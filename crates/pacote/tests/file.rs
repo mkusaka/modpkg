@@ -303,6 +303,35 @@ fn tarball_bytes_and_calculated_integrity() {
     assert_eq!(tarball(tmp.path(), raw, &expected).unwrap(), bytes);
 }
 
+// npm-package-arg e63b9418 lib/npa.js fromFile and npm/pacote
+// test/file.js "basic": relative URL aliases use the same package bytes.
+#[test]
+fn relative_url_spellings_keep_the_project_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let data = archive(json!({"name":"demo","version":"1.0.0"}));
+    fs::write(root.join("demo.tgz"), &data).unwrap();
+    for raw in [
+        "file:./demo.tgz",
+        "file:/./demo.tgz",
+        "file://./demo.tgz",
+        "file:///./demo.tgz",
+    ] {
+        let pkg = manifest(root, raw).unwrap();
+        assert_eq!(pkg["resolved"], "file:demo.tgz");
+        let sri = pkg["integrity"].as_str().unwrap();
+        assert_eq!(tarball(root, raw, sri).unwrap(), data);
+    }
+    for raw in [
+        "/./demo.tgz",
+        "file:////./demo.tgz",
+        "file:///./../demo.tgz",
+        "file:///demo.tgz",
+    ] {
+        assert!(manifest(root, raw).unwrap_err().contains("EINVALIDFILE"));
+    }
+}
+
 #[test]
 fn missing_tarball() {
     let tmp = tempfile::tempdir().unwrap();

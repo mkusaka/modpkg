@@ -5,6 +5,7 @@ mod interrupt;
 #[cfg(windows)]
 #[path = "ci/interrupt_windows.rs"]
 mod interrupt;
+use crate::utils::validate_lockfile::extension_state;
 use modpkg_arborist::{Arborist, Error};
 use std::{collections::BTreeMap, path::Path};
 // Split separate operands before collecting package specifications. Both
@@ -15,6 +16,7 @@ pub(super) fn takes_value(flag: &str) -> bool {
         "--save-prefix"
             | "--audit-level"
             | "--lockfile-version"
+            | "--extension-file"
             | "--userconfig"
             | "--globalconfig"
             | "--loglevel"
@@ -134,6 +136,8 @@ pub(super) fn config_from_flags(
             continue;
         }
         let key = match key {
+            "-p" => "--parseable",
+            "-l" => "--long",
             "-y" => "--yes",
             "-n" | "--no" => "--no-yes",
             "-S" => "--save",
@@ -163,16 +167,16 @@ pub(super) fn config_from_flags(
             typed.record(&key[2..], choice);
             continue;
         }
+        if arg == "--no-extension-file" {
+            cli.insert("extension-file".into(), "null".into());
+            continue;
+        }
         if arg == "--no-script-shell" {
             cli.insert("script-shell".into(), "null".into());
             continue;
         }
         if matches!(arg.as_str(), "-s" | "--silent") {
             cli.insert("loglevel".into(), "silent".into());
-            continue;
-        }
-        if arg == "-l" {
-            cli.insert("long".into(), "true".into());
             continue;
         }
         if arg == "-f" {
@@ -203,6 +207,8 @@ pub(super) fn config_from_flags(
                     | "dry-run"
                     | "json"
                     | "long"
+                    | "all"
+                    | "parseable"
                     | "color"
                     | "progress"
                     | "unicode"
@@ -936,7 +942,7 @@ pub(super) fn reify_selected(
                 .map(drop)
                 .map_err(|e| crate::utils::validate_lockfile::explain(&client, e, cfg))
         })?;
-        crate::utils::validate_lockfile::extension_state(&root, false)?;
+        extension_state(&root, cfg, false)?;
     }
     let cache = modpkg_pacote::extracted::ExtractionCache::default();
     let warn = !quiet && !matches!(cfg.get("loglevel"), Some("silent" | "error"));
@@ -1172,7 +1178,7 @@ pub(super) fn reify_selected(
                 return "EALLOWREMOTE: tarball outside selected registry".into();
             }
             if e.code == "ENOTSUP"
-                && let Err(detail) = crate::utils::validate_lockfile::extension_state(&root, true)
+                && let Err(detail) = extension_state(&root, cfg, true)
             {
                 return detail;
             }

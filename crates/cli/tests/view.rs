@@ -154,6 +154,59 @@ fn view_fields() {
     let out = invoke(d, &["view", "--offline", "purple@2", "version"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("E404"));
+
+    // npm/cli 7acc3775 view.js execWorkspaces prints the field heading
+    // before lookup. Silent mode suppresses the diagnostic, not the status.
+    let member = d.join("member");
+    fs::create_dir(&member).unwrap();
+    fs::rename(d.join("package.json"), member.join("package.json")).unwrap();
+    let app = r#"{"name":"host","workspaces":["member"]}"#;
+    fs::write(d.join("package.json"), app).unwrap();
+    for level in ["--silent", "--loglevel=error"] {
+        let mut args = vec!["view", "--offline", "--workspaces", level];
+        args.extend([".@2", "version"]);
+        let out = invoke(d, &args);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert_eq!(out.stdout, b"purple@2:\n");
+        let err = String::from_utf8_lossy(&out.stderr);
+        if level == "--silent" {
+            assert!(err.is_empty(), "{err}");
+        } else {
+            assert!(err.contains("E404"), "{err}");
+            assert!(err.contains("No match found for version 2"), "{err}");
+            assert!(err.contains("The requested resource 'undefined@2'"), "{err}");
+        }
+    }
+    // npm/cli 7acc3775 view.js uses the workspace name as the error
+    // key, but the packument's _id plus requested version in its detail.
+    let args = ["view", "--workspaces", "--json", "--offline", ".@2"];
+    let out = invoke(d, &args);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let error = &report["error"]["purple"];
+    assert_eq!(error["code"], "E404");
+    assert_eq!(error["summary"], "No match found for version 2");
+    let detail = error["detail"].as_str().unwrap();
+    assert!(detail.starts_with("The requested resource 'undefined@2'"));
+    assert!(detail.ends_with("tarball, folder, http url, or git url."));
+}
+
+// npm/cli 7acc3775 lib/commands/view.js #getData parses the requested
+// package before attempting a registry read.
+#[test]
+fn view_keeps_package_argument_error_codes_in_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (spec, code) in [
+        ("demo@bad tag", "EINVALIDTAGNAME"),
+        ("bad?@1", "EINVALIDPACKAGENAME"),
+        ("demo@unknown://pkg", "EUNSUPPORTEDPROTOCOL"),
+    ] {
+        let args = ["view", "--offline", "--json", "--silent", spec];
+        let out = invoke(tmp.path(), &args);
+        assert!(!out.status.success(), "{spec} {out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], code, "{report}");
+    }
 }
 
 #[test]
@@ -219,6 +272,90 @@ fn outdated() {
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
         json!({})
     );
+    // npm/cli 7acc3775 test/lib/commands/outdated.js "outdated --omit=dev --omit=peer",
+    // extended to cover flatOptions.legacyPeerDeps in outdated.js loadActual.
+    fs::write(
+        d.join("package.json"),
+        r#"{"name":"root","peerDependencies":{"example":"^1"}}"#,
+    )
+    .unwrap();
+    for flag in ["--legacy-peer-deps", "--omit=peer", "--no-legacy-peer-deps"] {
+        let out = invoke(d, &["outdated", "--json", "--offline", flag]);
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        if flag == "--no-legacy-peer-deps" {
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(data["example"]["wanted"], "1.1.0");
+        } else {
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(data, json!({}));
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/view.js "throws when unpublished" and
+// lib/commands/view.js truthiness guard on time.unpublished.
+#[test]
+fn view_checks_the_unpublished_marker_before_selecting_versions() {
+    for marker in [
+        json!(false),
+        Value::Null,
+        json!({}),
+        json!({"time":"2020-01-01"}),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let worker = local_registry(
+            d,
+            "GET /prefix/orange ",
+            json!({
+                "_id":"orange", "name":"orange", "time":{"unpublished":marker},
+                "dist-tags":{"latest":"1.0.0"},
+                "versions":{"1.0.0":{"name":"orange","version":"1.0.0"}}
+            }),
+        );
+        let out = invoke(d, &["view", "orange", "version", "--json"]);
+        worker.join().unwrap();
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        if marker.is_object() {
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(data["error"]["code"], "E404");
+            let when = marker["time"].as_str().unwrap_or("undefined");
+            assert_eq!(data["error"]["summary"], format!("Unpublished on {when}"));
+        } else {
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(data, json!(["1.0.0"]));
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/view.js "package with invalid version".
+#[test]
+fn view_reports_invalid_versions_at_info_level_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let worker = local_registry(
+        d,
+        "GET /prefix/orange ",
+        json!({
+            "name":"orange", "dist-tags":{"latest":"1.0.0"},
+            "versions":{
+                "bad-version":{"name":"orange","version":"bad-version"},
+                "1.0.0":{"name":"orange","version":"1.0.0"}
+            }
+        }),
+    );
+    let mut args = vec!["view", "orange", "versions", "--json", "--loglevel=info"];
+    for info in [true, false] {
+        let out = invoke(d, &args);
+        assert!(out.status.success(), "{out:?}");
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data, json!(["1.0.0"]));
+        let err = String::from_utf8_lossy(&out.stderr);
+        let message = "info view Ignoring invalid version: bad-version";
+        assert_eq!(err.contains(message), info, "{out:?}");
+        args.extend(["--offline", "--loglevel=warn"]);
+    }
+    worker.join().unwrap();
 }
 
 fn local_registry(d: &Path, expected: &'static str, body: Value) -> std::thread::JoinHandle<()> {

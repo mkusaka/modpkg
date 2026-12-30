@@ -98,6 +98,73 @@ fn portable_modes_retain_private_reads_and_executable_bits() {
     }
 }
 
+// npm/cli 7acc3775 pacote/lib/dir.js #tarOptions rewrites only a
+// patched package's tar entry, preserving indentation and line endings.
+#[test]
+fn stripped_package_uses_json_stringify_without_rewriting_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = root.join("package.json");
+    let first = "{\r\n\t\"name\": \"demo\",\r\n\t\"version\": \"1.0.0\",\r\n";
+    let raw = "\t\"count\": 9007199254740993,\r\n\t\"fraction\": 1e-6";
+    let js = "\t\"count\": 9007199254740992,\r\n\t\"fraction\": 0.000001";
+    for strip in [false, true] {
+        let patch = if strip {
+            ",\r\n\t\"patchedDependencies\": {}"
+        } else {
+            ""
+        };
+        let source = format!("{first}{raw}{patch}\r\n}}\r\n");
+        fs::write(&manifest, &source).unwrap();
+        let package = Package::load(root).unwrap();
+        let archive = package.archive(&options(root), &[]).unwrap();
+        let packed = archive.packed_text("package.json").unwrap().unwrap();
+        let fields = if strip { js } else { raw };
+        assert_eq!(packed, format!("{first}{fields}\r\n}}\r\n"));
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), source);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmpack/lib/index.js calls
+// pacote.manifest before packing. Gzip failures keep their zlib codes.
+#[test]
+fn local_pack_distinguishes_bad_checksums_from_short_trailers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    manifest(root, json!({}));
+    let opts = options(root);
+    let package = Package::load(root).unwrap();
+    let mut bytes = package.archive(&opts, &[]).unwrap().data;
+    let cfg = config(root, &[("allow-file", "all")]);
+    let path = root.join("sample.tgz");
+    let spec = "./sample.tgz";
+    let end = bytes.len();
+    fs::write(&path, &bytes).unwrap();
+    assert_eq!(local(spec, root, &cfg, &opts).unwrap()["entryCount"], 1);
+    for (offset, reason) in [(8, "incorrect data check"), (4, "incorrect length check")] {
+        bytes[end - offset] ^= 1;
+        fs::write(&path, &bytes).unwrap();
+        let err = local(spec, root, &cfg, &opts).unwrap_err();
+        assert_eq!(err, format!("Z_DATA_ERROR: {reason}"));
+        bytes[end - offset] ^= 1;
+    }
+    bytes[2] ^= 1;
+    fs::write(&path, &bytes).unwrap();
+    let err = local(spec, root, &cfg, &opts).unwrap_err();
+    assert_eq!(err, "Z_DATA_ERROR: unknown compression method");
+    bytes[2] ^= 1;
+    bytes.extend_from_slice(b"junk");
+    fs::write(&path, &bytes).unwrap();
+    let err = local(spec, root, &cfg, &opts).unwrap_err();
+    assert_eq!(err, "Z_DATA_ERROR: incorrect header check");
+    fs::write(&path, &bytes[..end - 1]).unwrap();
+    let err = local(spec, root, &cfg, &opts).unwrap_err();
+    assert!(err.starts_with("Z_BUF_ERROR:"), "{err}");
+    fs::write(&path, b"not an archive").unwrap();
+    let err = local(spec, root, &cfg, &opts).unwrap_err();
+    assert!(err.starts_with("ETAR:"), "{err}");
+}
+
 #[test]
 fn flattened_filename() {
     let tmp = tempfile::tempdir().unwrap();

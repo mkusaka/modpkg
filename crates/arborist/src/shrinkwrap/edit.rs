@@ -125,7 +125,12 @@ fn add_lookup_parents(tree: &crate::Tree, packages: &mut serde_json::Map<String,
         };
         let mut incoming = node.edges_in.iter();
         let external = parent.starts_with("../") && incoming.any(|(p, _)| p.starts_with("../"));
-        if (external || parent.starts_with("node_modules/.pnpm/"))
+        let sibling = node.sibling_slot() == Some(parent)
+            && node
+                .edges_in
+                .iter()
+                .any(|(from, _)| crate::node::package_parent(from) == Some(parent));
+        if (external || sibling)
             && tree.inventory.get(parent).is_none()
             && packages.contains_key(location)
         {
@@ -386,7 +391,7 @@ impl LockfileEditor {
             let inspected = tree
                 .inventory
                 .iter()
-                .any(|(loc, _)| loc.starts_with("../") || loc.starts_with("node_modules/.pnpm/"));
+                .any(|(loc, node)| loc.starts_with("../") || node.sibling_slot().is_some());
             if !inspected {
                 // Build the legacy table before removing stale physical
                 // targets. The compatibility entry still needs their flags.

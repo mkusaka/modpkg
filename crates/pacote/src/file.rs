@@ -20,6 +20,21 @@ pub fn archive_suffix(input: &str) -> bool {
     })
 }
 
+// npm-package-arg fromFile treats one to three URL slashes before
+// "./" as a relative file spec. Keep the dot and validate every component
+// below, including parents, symlinks and the canonical project boundary.
+fn local_input(raw: &str) -> &str {
+    let Some(input) = raw.strip_prefix("file:") else {
+        return raw;
+    };
+    let relative = input.trim_start_matches('/');
+    if input.len() - relative.len() <= 3 && relative.starts_with("./") {
+        relative
+    } else {
+        input
+    }
+}
+
 fn local_path(root: &Path, raw: &str) -> io::Result<(PathBuf, String)> {
     let invalid = || {
         Error::new(
@@ -27,7 +42,7 @@ fn local_path(root: &Path, raw: &str) -> io::Result<(PathBuf, String)> {
             "EINVALIDFILE: expected a regular in-project .tgz, .tar.gz or .tar file",
         )
     };
-    let input = raw.strip_prefix("file:").unwrap_or(raw);
+    let input = local_input(raw);
     if !archive_suffix(input) || input.contains(':') || cfg!(unix) && input.contains('\\') {
         return Err(invalid());
     }
@@ -313,7 +328,7 @@ impl FileFetcher {
     ) -> Result<Self, String> {
         let (path, from) = local_path(root, raw).map_err(|e| {
             if e.kind() == ErrorKind::NotFound {
-                let file = root.join(raw.strip_prefix("file:").unwrap_or(raw));
+                let file = root.join(local_input(raw));
                 format!(
                     "ENOENT: no such file or directory, open '{}' ({e})",
                     file.display()

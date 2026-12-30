@@ -55,8 +55,12 @@ fn initializer_args(dir: &Path, args: &[String]) -> Result<Vec<String>, String> 
              https://docs.npmjs.com/cli/commands/npx"
         )
     };
-    let package = if name.starts_with('@') && !name.contains('/') {
-        let (scope, version) = name[1..].split_once('@').unwrap_or((&name[1..], ""));
+    // init.js matches /^@[^/]+$/ and destructures the first two
+    // fields following the leading @. A lone @ still goes through npa.
+    let package = if name.starts_with('@') && name.len() > 1 && !name.contains('/') {
+        let mut parts = name[1..].split('@');
+        let scope = parts.next().unwrap();
+        let version = parts.next().unwrap_or_default();
         let base = format!("@{scope}/create");
         if version.is_empty() {
             base
@@ -74,10 +78,14 @@ fn initializer_args(dir: &Path, args: &[String]) -> Result<Vec<String>, String> 
             }
             name.replacen(&project, &format!("{user}/create-{}", host.project), 1)
         } else {
+            if spec.registry != Some(true) {
+                return Err(unsupported());
+            }
+            // execCreate calls req.name.replace for registry requests.
+            // A nameless range fails here without an npm error code.
             let name = spec
                 .name
-                .filter(|_| spec.registry == Some(true))
-                .ok_or_else(unsupported)?;
+                .ok_or("Cannot read properties of undefined (reading 'replace')")?;
             let pkg = if let Some((scope, name)) = name.split_once('/') {
                 format!("{scope}/create-{name}")
             } else {
@@ -99,6 +107,10 @@ fn create(
     notice: &mut dyn FnMut(&str),
 ) -> Result<bool, String> {
     let args = initializer_args(dir, args)?;
+    // libnpmexec resolves the translated root request before checking
+    // installation consent. Never fetch an initializer rejected by policy.
+    let spec = modpkg_npm_package_arg::npa(&args[0], dir).map_err(super::install::argument_error)?;
+    super::install::check_root_source(cfg, &spec)?;
     let mut opts = modpkg_run_script::RunOptions::new(dir, "npx");
     opts.env = super::script_env::script_env_for_selection(cfg, root, "init", workspace);
     opts.script_shell = cfg.script_shell().map(Into::into);
@@ -271,6 +283,9 @@ pub fn init(
                 | "optional"
                 | "dev"
                 | "dry-run"
+                | "all"
+                | "if-present"
+                | "rebuild-bundle"
                 | "legacy-bundling"
                 | "global-style"
                 | "legacy-peer-deps"
@@ -460,7 +475,9 @@ pub fn init(
                 initializer.extend(iter.cloned());
                 break;
             }
-            s if s.starts_with('-') => return Err("EUSAGE: unsupported init option".into()),
+            s if s != "-" && s.starts_with('-') => {
+                return Err("EUSAGE: unsupported init option".into());
+            }
             _ => initializer.push(arg.clone()),
         }
     }
@@ -592,6 +609,7 @@ pub fn init(
             "engine-strict",
             "force",
             "bin-links",
+            "rebuild-bundle",
             "install-links",
             "install-strategy",
             "before",
@@ -841,6 +859,8 @@ mod tests {
             ("react-app", "create-react-app@*"),
             ("@npmcli/something", "@npmcli/create-something@*"),
             ("@npmcli@foo", "@npmcli/create@foo"),
+            ("@npmcli@next@extra", "@npmcli/create@next"),
+            ("@npmcli@@extra", "@npmcli/create"),
             ("@npmcli/something@foo", "@npmcli/create-something@foo"),
             ("npm/something", "npm/create-something"),
             ("@npmcli", "@npmcli/create"),

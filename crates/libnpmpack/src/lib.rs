@@ -321,7 +321,10 @@ impl Package {
             #[cfg(unix)]
             let meta = source.symlink_metadata()?;
             let data = if path == "package.json" && strip {
-                current.render().map_err(io::Error::other)?.into_bytes()
+                current
+                    .render_for_pack()
+                    .map_err(io::Error::other)?
+                    .into_bytes()
             } else {
                 fs::read(&source)?
             };

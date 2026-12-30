@@ -18,7 +18,10 @@ pub enum Source {
 }
 
 fn tarball(bytes: Vec<u8>, expected: Option<&Value>) -> Result<Source, String> {
-    let contents = super::inspect(&bytes).map_err(|e| format!("ETAR: {e}"))?;
+    let contents = super::inspect(&bytes).map_err(|error| {
+        let code = modpkg_pacote::archive_error_code(&error);
+        format!("{code}: {error}")
+    })?;
     if let Some(expected) = expected
         && (expected["name"] != contents["name"] || expected["version"] != contents["version"])
     {

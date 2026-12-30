@@ -146,6 +146,9 @@ fn deprecated(m: &Value) -> bool {
 fn js_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
+        Value::Number(n) => ryu_js::Buffer::new()
+            .format_finite(n.as_f64().unwrap())
+            .to_owned(),
         Value::Object(_) => "[object Object]".into(),
         Value::Array(items) => items
             .iter()
@@ -404,7 +407,16 @@ pub fn pick_manifest_with_key(
         let received = match invalid {
             Value::Null => "null".to_owned(),
             Value::Bool(b) => format!("type boolean ({b})"),
-            Value::Number(n) => format!("type number ({})", n.as_f64().unwrap()),
+            Value::Number(n) => {
+                // Node's argument diagnostics preserve negative zero,
+                // unlike interpolation of a policy message or date.
+                let value = n.as_f64().unwrap();
+                if value == 0.0 && value.is_sign_negative() {
+                    "type number (-0)".to_owned()
+                } else {
+                    format!("type number ({})", js_text(invalid))
+                }
+            }
             Value::Array(_) => "an instance of Array".to_owned(),
             Value::Object(_) => "an instance of Object".to_owned(),
             Value::String(_) => unreachable!(),

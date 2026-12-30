@@ -1,61 +1,10 @@
 //! Preserve serde_json's two-space layout while rendering JS Number values.
 use serde_core::Serialize;
-use serde_json::ser::{Formatter, PrettyFormatter, Serializer};
-use std::io::{self, Write};
 
 /// Format a JSON projection for display. Stored manifests and lockfiles
 /// retain their original numeric representation.
 pub fn pretty_json<T: Serialize + ?Sized>(value: &T) -> serde_json::Result<String> {
-    let mut output = Vec::new();
-    value.serialize(&mut Serializer::with_formatter(
-        &mut output,
-        JsNumbers(PrettyFormatter::new()),
-    ))?;
-    String::from_utf8(output).map_err(serde_core::ser::Error::custom)
-}
-
-struct JsNumbers(PrettyFormatter<'static>);
-
-impl Formatter for JsNumbers {
-    // JSON.parse converts integer literals to binary64 too, including
-    // values which serde_json can keep losslessly as i64 or u64.
-    fn write_i64<W: Write + ?Sized>(&mut self, w: &mut W, value: i64) -> io::Result<()> {
-        self.write_f64(w, value as f64)
-    }
-    fn write_u64<W: Write + ?Sized>(&mut self, w: &mut W, value: u64) -> io::Result<()> {
-        self.write_f64(w, value as f64)
-    }
-    fn write_f64<W: Write + ?Sized>(&mut self, w: &mut W, value: f64) -> io::Result<()> {
-        w.write_all(ryu_js::Buffer::new().format_finite(value).as_bytes())
-    }
-
-    fn begin_array<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
-        self.0.begin_array(w)
-    }
-    fn begin_array_value<W: Write + ?Sized>(&mut self, w: &mut W, first: bool) -> io::Result<()> {
-        self.0.begin_array_value(w, first)
-    }
-    fn end_array_value<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
-        self.0.end_array_value(w)
-    }
-    fn end_array<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
-        self.0.end_array(w)
-    }
-    fn begin_object<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
-        self.0.begin_object(w)
-    }
-    fn begin_object_key<W: Write + ?Sized>(&mut self, w: &mut W, first: bool) -> io::Result<()> {
-        self.0.begin_object_key(w, first)
-    }
-    fn begin_object_value<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
-        self.0.begin_object_value(w)
-    }
-    fn end_object_value<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
-        self.0.end_object_value(w)
-    }
-    fn end_object<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
-        self.0.end_object(w)
-    }
+    modpkg_package_json::render_js_json(value, "  ")
 }
 
 #[test]

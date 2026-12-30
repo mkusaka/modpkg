@@ -1184,6 +1184,30 @@ Keep these results separate from process I/O totals. Compare both seeded
 and empty-cache project profiles with the paired counters above before
 drawing conclusions about the effect on complete installations.
 
+[Windows x64 on 47325c68](https://github.com/mkusaka/modpkg/actions/runs/52745556442/job/163249280716)
+compared the candidate with 124c1687 on the same runner. Across three
+seeded pairs per project the median changes in read and write bytes and
+operation counts were all zero. Paired elapsed time rose by 111 ms on
+lowdb and fell by 534 ms on checkout. This trial shows no reduction in
+process writes relative to the native baseline.
+
+The table reports the median paired difference from npm 12.2.3 across
+three measured runs after warmup. Each project matched npm's complete
+installation and both lockfiles in both cache states.
+
+| Project | Cache | Time (ms) | Peak RSS (bytes) | Process write bytes |
+| --- | --- | ---: | ---: | ---: |
+| lowdb | Seeded | −8,159 | −167,297,024 | +19,633,239 |
+| lowdb | Empty | −10,769 | −120,475,648 | +24,395,230 |
+| checkout | Seeded | −104,621 | −330,485,760 | +72,680,766 |
+| checkout | Empty | −120,683 | −306,475,008 | +74,717,110 |
+
+For seeded checkout the installed files contained 123,808,567 bytes.
+The mod process reported 238,005 bytes above that size, while npm reported
+72,442,761 fewer bytes than the files contained. Optimizing the excess
+above the installed size alone cannot close this counter gap. Compare
+process counters separately from logical file sizes and physical disk I/O.
+
 #### Paired install time and peak memory (PERF-021)
 
 The following comparison reuses the per-round samples from

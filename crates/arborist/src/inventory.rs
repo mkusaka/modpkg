@@ -157,6 +157,9 @@ impl Inventory {
         let package = &node.package;
         match key {
             "name" => Some(&node.name),
+            "packageName" if node.target.is_some() && package["name"].is_null() => {
+                package["packageName"].as_str()
+            }
             "packageName" => Some(node.package_name()),
             "realpath" => Some(node.target.as_deref().unwrap_or(&node.location)),
             "license" => {
@@ -217,6 +220,49 @@ impl Inventory {
             return Some(index);
         }
         exact
+    }
+
+    // loadVirtual inserts package nodes in lock order. Node.root
+    // detaches the previous child of an existing parent on a spelling
+    // collision. A later descendant of the detached location is a new
+    // filesystem top and remains visible. Rebuild the indexes at most once.
+    pub(crate) fn inspected_children(self) -> Self {
+        let mut detached = HashMap::new();
+        let mut positions = Vec::new();
+        for (key, variants) in &self.spellings {
+            positions.clear();
+            positions.extend(self.nodes.get_index_of(key.as_str()));
+            for path in variants.iter() {
+                positions.extend(self.nodes.get_index_of(path.as_ref()));
+            }
+            positions.sort_unstable();
+            positions.dedup();
+            for pair in positions.windows(2) {
+                let old = &self.nodes[pair[0]];
+                let parent = old.in_node_modules().and_then(|p| self.nodes.get_index_of(p));
+                if parent.is_some_and(|index| index < pair[1]) {
+                    detached.insert(old.location.clone(), pair[1]);
+                }
+            }
+        }
+        if detached.is_empty() {
+            return self;
+        }
+        let count = self.nodes.len() - detached.len();
+        let mut visible = Self::with_virtual_capacity(count, count);
+        for (index, node) in self.nodes.into_values().enumerate() {
+            let location = node.location.as_str();
+            if detached.contains_key(location)
+                || location.match_indices('/').any(|(i, _)| {
+                    let prefix = &location[..i];
+                    detached.get(prefix).is_some_and(|end| index < *end)
+                })
+            {
+                continue;
+            }
+            visible.add(node);
+        }
+        visible
     }
 
     /// Insert a detached node. Use add_owned to preserve the source graph

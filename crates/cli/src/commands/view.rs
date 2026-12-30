@@ -7,6 +7,16 @@ use serde_json::{Map, Value};
 use std::io::IsTerminal;
 use std::path::Path;
 
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
 fn cleanup(v: &mut Value) {
     if let Some(a) = v.as_array_mut() {
         for item in a {
@@ -19,13 +29,7 @@ fn cleanup(v: &mut Value) {
         let email = v["email"].as_str().filter(|s| !s.is_empty());
         let url = v["url"].as_str().filter(|s| !s.is_empty());
         if m.len() == 1 + usize::from(email.is_some()) + usize::from(url.is_some())
-            || match &v["trustedPublisher"] {
-                Value::Null => false,
-                Value::Bool(b) => *b,
-                Value::Number(n) => n.as_f64() != Some(0.0),
-                Value::String(s) => !s.is_empty(),
-                _ => true,
-            }
+            || truthy(&v["trustedPublisher"])
         {
             *v = format!(
                 "{name}{}{}",
@@ -37,16 +41,18 @@ fn cleanup(v: &mut Value) {
     }
 }
 fn select(
+    cfg: &modpkg_config::Config,
     mut pack: Value,
     spec: &str,
     fields: &[String],
     pretty: bool,
 ) -> Result<Vec<(String, Value)>, String> {
-    if let Some(u) = pack["time"].get("unpublished") {
+    let u = &pack["time"]["unpublished"];
+    if truthy(u) {
         return Err(format!(
             "E404: {}: Unpublished on {}",
             pack["_id"].as_str().unwrap_or("unknown"),
-            u["time"].as_str().unwrap_or("unknown date")
+            u["time"].as_str().unwrap_or("undefined")
         ));
     }
     let want = pack["dist-tags"][spec].as_str().unwrap_or(spec).to_string();
@@ -63,7 +69,17 @@ fn select(
         .as_object()
         .into_iter()
         .flat_map(|m| m.keys())
-        .filter_map(|s| SemVer::parse(s).ok().map(|v| (v, s)))
+        .filter_map(|s| {
+            if let Ok(v) = SemVer::parse(s) {
+                return Some((v, s));
+            }
+            if matches!(cfg.get("loglevel"), Some("info" | "verbose" | "silly")) {
+                let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+                let prefix = modpkg_cli::display::log_prefix("mod", "info", "view", color);
+                eprintln!("{prefix} Ignoring invalid version: {}", s.escape_debug());
+            }
+            None
+        })
         .collect::<Vec<_>>();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
     pack["versions"] = Value::Array(
@@ -112,7 +128,7 @@ fn select(
     if !matched && want != "latest" {
         return Err(format!(
             "E404: {}@{want}: No match found for version {want}",
-            pack["_id"].as_str().unwrap_or("unknown")
+            pack["_id"].as_str().unwrap_or("undefined")
         ));
     }
     Ok(rows)
@@ -255,29 +271,39 @@ fn workspace(
             }
             Ok(None) => {}
             Err(e) if e.starts_with("E404:") => {
-                let summary = e
-                    .trim_start_matches("E404: ")
-                    .rsplit_once(": ")
-                    .map_or_else(|| e.trim_start_matches("E404: "), |(_, s)| s);
-                let summary = if summary == "registry request failed" {
-                    "404"
+                // Match the single-package E404 formatter. A transport
+                // failure without a public package id only reports 404.
+                let (summary, detail) = crate::utils::error_message::describe(&e);
+                let (summary, detail) = if summary == "registry request failed" {
+                    ("404", "")
                 } else {
-                    summary
+                    (summary, detail.as_str())
                 };
                 errors.insert(
                     name,
-                    serde_json::json!({"code":"E404","summary":summary,"detail":""}),
+                    serde_json::json!({"code":"E404","summary":summary,"detail":detail.trim()}),
                 );
-                if !json {
+                if !json && cfg.get("loglevel") != Some("silent") {
                     let key = |s: &str| {
-                        if cfg.color_for_tty(std::io::stdout().is_terminal()) {
+                        if cfg.color_for_tty(std::io::stderr().is_terminal()) {
                             format!("\x1b[94m{s}\x1b[39m")
                         } else {
                             s.to_string()
                         }
                     };
                     emit(true, format!("error {} E404", key("code")));
-                    emit(true, format!("error {} {}", key("404"), printable(summary)));
+                    let label = key("404");
+                    emit(true, format!("error {label} {}", printable(summary)));
+                    for line in detail.lines() {
+                        let space = if line.is_empty() {
+                            ""
+                        } else if line.starts_with("The requested resource") {
+                            "  "
+                        } else {
+                            " "
+                        };
+                        emit(true, format!("error {label}{space}{}", printable(line)));
+                    }
                 }
             }
             Err(e) => return Err(e),
@@ -289,6 +315,7 @@ fn workspace(
             && values
                 .insert("error".into(), Value::Object(errors))
                 .is_some()
+            && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
         {
             emit(
                 true,
@@ -369,7 +396,7 @@ fn render(
     fetch: impl FnOnce(&modpkg_config::Config, &PackageSpec) -> Result<Value, String>,
     mut emit: impl FnMut(String),
 ) -> Result<Option<Value>, String> {
-    let n = npa(pkg, Path::new(".")).map_err(|e| e.to_string())?;
+    let n = npa(pkg, Path::new(".")).map_err(super::install::argument_error)?;
     let n = n.sub_spec.as_deref().unwrap_or(&n);
     if n.kind == Kind::Git && !matches!(cfg.get("allow-git"), Some("all" | "root")) {
         return Err(format!(
@@ -403,7 +430,7 @@ fn render(
     } else {
         Value::Null
     };
-    let rows = select(pack, wanted, fields, pretty)?;
+    let rows = select(cfg, pack, wanted, fields, pretty)?;
     if rows.is_empty() {
         return Ok(None);
     }

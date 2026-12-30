@@ -34,9 +34,7 @@ impl Tree {
             }
             // load-actual.js #findMissingEdges uses a dummy parent for
             // store siblings. Keep that step before the hoisted fallback.
-            // Older pnpm layouts nest the slot under registry/name/version.
-            if node.store_slot() == Some(parent) || parent.starts_with("node_modules/.pnpm/")
-            {
+            if node.sibling_slot() == Some(parent) {
                 return Some(parent);
             }
         }

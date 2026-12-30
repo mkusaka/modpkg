@@ -596,7 +596,7 @@ fn bind_local_option(args: &mut Vec<String>, index: usize, run: bool) -> Result<
         .map_or((args[index].as_str(), None), |(key, v)| (key, Some(v)));
     let path_option = matches!(
         flag,
-        "--userconfig" | "--globalconfig" | "--cache" | "--node-gyp"
+        "--userconfig" | "--globalconfig" | "--cache" | "--node-gyp" | "--extension-file"
     );
     if !path_option && flag != "--registry" {
         return Ok(());
@@ -608,6 +608,9 @@ fn bind_local_option(args: &mut Vec<String>, index: usize, run: bool) -> Result<
                 .filter(|v| *v != "--")
         })
         .ok_or_else(|| format!("EUSAGE: Missing value for {flag}"))?;
+    if flag == "--extension-file" && inline.is_none() && value.starts_with('-') {
+        return Err("EUSAGE: Missing value for --extension-file".into());
+    }
     if run && flag == "--registry" && inline.is_none() && value.starts_with('-') {
         return Err("EUSAGE: Missing value for --registry".into());
     }
@@ -615,6 +618,7 @@ fn bind_local_option(args: &mut Vec<String>, index: usize, run: bool) -> Result<
     // Home and environment expansion belong to the typed config parser.
     let value = value.trim();
     let path = if flag == "--registry"
+        || flag == "--extension-file" && matches!(value, "false" | "null")
         || value.starts_with("~/")
         || value.starts_with("~\\")
         || value.contains("${")
@@ -754,7 +758,9 @@ pub(crate) fn platform_operand(arg: &str) -> bool {
 }
 
 fn install_operand(arg: &str) -> bool {
-    release_operand(arg) || platform_operand(arg) || matches!(arg, "--install-strategy" | "--depth")
+    release_operand(arg)
+        || platform_operand(arg)
+        || matches!(arg, "--install-strategy" | "--depth" | "--extension-file")
 }
 
 fn diff_operand(arg: &str) -> bool {
@@ -1168,6 +1174,9 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, install: bo
                     | "-y"
                     | "-n"
                     | "--no"
+                    | "--all"
+                    | "--no-all"
+                    | "-l"
                     | "--progress"
                     | "--no-progress"
                     | "--unicode"
@@ -1383,7 +1392,9 @@ fn normalize_lockfile_choice(args: &mut [String]) {
 // as plain strings. Keep false distinct from an empty or nullable value.
 fn negated_script_string(args: &[String], init: bool) -> Option<(String, usize)> {
     let raw = args.first()?.strip_prefix("--no-")?;
-    let (key, inline) = raw.split_once('=').map_or((raw, None), |(k, v)| (k, Some(v)));
+    let (key, inline) = raw
+        .split_once('=')
+        .map_or((raw, None), |(k, v)| (k, Some(v)));
     let template = init
         && matches!(
             key,
@@ -1692,7 +1703,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 leading_location.get_or_insert(i);
                 i += 2;
             }
-            "--no-init-version" | "--no-init.version" | "--no-init-author-url"
+            "--no-init-version"
+            | "--no-init.version"
+            | "--no-init-author-url"
             | "--no-init.author.url" => {
                 i += 1;
                 if args
@@ -2079,7 +2092,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             }
             if command == "exec" && project_path_option(&args[end]) {
                 bind_exec_path(args, end)?;
-            } else if local_config || run || (install && project_path_option(&args[end])) {
+            } else if local_config
+                || run
+                || install
+                    && (project_path_option(&args[end])
+                        || args[end].split('=').next() == Some("--extension-file"))
+            {
                 bind_local_option(args, end, run)?;
             }
             // A package spec named "set" or "delete" must not become

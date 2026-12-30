@@ -152,7 +152,11 @@ fn linked_workspace_synthesis_only_indexes_root_fs_children() {
         };
         package(root, "", json!({"name":"root","workspaces":workspaces}));
         package(root, "outer", json!({"name":"outer","version":"1.0.0"}));
-        package(root, "outer/inner", json!({"name":"inner","version":"1.0.0"}));
+        package(
+            root,
+            "outer/inner",
+            json!({"name":"inner","version":"1.0.0"}),
+        );
         package(root, "sibling", json!({"name":"sibling","version":"1.0.0"}));
         let mut tree = Arborist::new(root).load_actual().unwrap();
         tree.synthesize_workspace_links().unwrap();
@@ -344,7 +348,14 @@ mod store {
     // A direct child shadows the store sibling even for optional edges.
     #[test]
     fn store_sibling_is_loaded_only_without_a_direct_child() {
-        for name in ["leaf", "@scope/leaf"] {
+        // #findMissingEdges checks the resolved child's parent even
+        // when its spelling or version differs from the request.
+        for (name, installed) in [
+            ("leaf", "leaf"),
+            ("@scope/leaf", "@scope/leaf"),
+            ("leaf", "LEAF"),
+            ("@scope/leaf", "@SCOPE/Leaf"),
+        ] {
             let tmp = tempdir().unwrap();
             let root = tmp.path();
             package(root, "", json!({"name":"root","dependencies":{"dep":"1"}}));
@@ -360,7 +371,7 @@ mod store {
             let arb = Arborist::new(root);
             let tree = arb.load_actual().unwrap();
             assert!(tree.inventory.get(&sibling).is_some());
-            let local = format!("{owner}/node_modules/{name}");
+            let local = format!("{owner}/node_modules/{installed}");
             package(root, &local, json!({"name":name,"version":"2.0.0"}));
             let tree = arb.load_actual().unwrap();
             let edge = &tree.inventory.get(&owner).unwrap().edges_out[name];
@@ -373,7 +384,10 @@ mod store {
     // inserts a dummy parent for the store slot before resolving edges.
     #[test]
     fn structural_store_parent_precedes_a_hoisted_provider() {
-        for slot in ["node_modules/.store/@scope/dep@1", "node_modules/.pnpm/dep@1"] {
+        for slot in [
+            "node_modules/.store/@scope/dep@1",
+            "node_modules/.pnpm/dep@1",
+        ] {
             let tmp = tempdir().unwrap();
             let root = tmp.path();
             let owner = format!("{slot}/node_modules/dep");
@@ -395,6 +409,103 @@ mod store {
             let edge = &tree.inventory.get(&owner).unwrap().edges_out["leaf"];
             assert_eq!(edge.to.as_deref(), Some(child.as_str()));
             assert!(tree.edge_valid(edge));
+        }
+    }
+
+    // npm/cli 7acc3775 lib/arborist/load-actual.js #findMissingEdges.
+    // A workspace-local pnpm slot wins over the project's hoisted copy.
+    #[test]
+    fn workspace_store_optional_sibling_precedes_hoisted_copy() {
+        use modpkg_arborist::shrinkwrap::LockfileEditor;
+
+        for key in [
+            ".pnpm/dep@1",
+            ".pnpm/registry.npmjs.org/dep/1.0.0",
+            ".store/dep@1",
+        ] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            let parent = format!("packages/app/node_modules/{key}");
+            let slot = format!("{parent}/node_modules");
+            let owner = format!("{slot}/dep");
+            let sibling = format!("{slot}/leaf");
+            package(root, "", json!({"name":"root","workspaces":["packages/*"]}));
+            package(
+                root,
+                "packages/app",
+                json!({"name":"app","version":"1.0.0","dependencies":{"dep":"1"}}),
+            );
+            package(
+                root,
+                &owner,
+                json!({"name":"dep","version":"1.0.0","optionalDependencies":{"leaf":"1"}}),
+            );
+            package(root, &sibling, json!({"name":"leaf","version":"1.0.0"}));
+            package(
+                root,
+                "node_modules/leaf",
+                json!({"name":"leaf","version":"2.0.0"}),
+            );
+            let link = root.join("packages/app/node_modules/dep");
+            symlink(root.join(&owner), link).unwrap();
+            let mut tree = Arborist::new(root).load_actual_force().unwrap();
+            tree.synthesize_workspace_links().unwrap();
+            let dep = tree.inventory.get(&owner).unwrap();
+            assert_eq!(dep.is_in_store(), key.starts_with(".store/"));
+            let edge = &dep.edges_out["leaf"];
+            assert_eq!(edge.to.as_deref(), Some(sibling.as_str()));
+            assert!(tree.edge_valid(edge));
+
+            // npm/cli 7acc3775 lib/shrinkwrap.js commit / #buildLegacyLockfile.
+            // Lookup parents enter packages, but never the logical v2 tree.
+            let mut editor = LockfileEditor::reset(root, false).unwrap();
+            for version in [2, 3] {
+                editor.original_version = Some(version);
+                let lock = editor.commit_actual(&tree).unwrap();
+                assert_eq!(lock["packages"][&parent], json!({}));
+                assert_eq!(lock["packages"][&sibling]["optional"], true);
+                if version == 2 {
+                    let dep = &lock["dependencies"]["app"]["dependencies"]["dep"];
+                    assert_eq!(dep["requires"]["leaf"], "1");
+                    assert!(dep.get("dependencies").is_none());
+                }
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 #findMissingEdges does not create a dummy
+    // lookup parent for a store package with only hoisted dependencies.
+    #[test]
+    fn hoisted_provider_does_not_publish_a_store_lookup_parent() {
+        use modpkg_arborist::shrinkwrap::LockfileEditor;
+
+        for dir in [".pnpm", ".store"] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            let parent = format!("node_modules/{dir}/dep@1");
+            let owner = format!("{parent}/node_modules/dep");
+            package(root, "", json!({"name":"root","dependencies":{"dep":"1"}}));
+            package(
+                root,
+                &owner,
+                json!({"name":"dep","version":"1.0.0","optionalDependencies":{"leaf":"1"}}),
+            );
+            package(
+                root,
+                "node_modules/leaf",
+                json!({"name":"leaf","version":"1.0.0"}),
+            );
+            symlink(root.join(&owner), root.join("node_modules/dep")).unwrap();
+            let tree = Arborist::new(root).load_actual_force().unwrap();
+            let mut editor = LockfileEditor::reset(root, false).unwrap();
+            for version in [2, 3] {
+                editor.original_version = Some(version);
+                let lock = editor.commit_actual(&tree).unwrap();
+                let packages = &lock["packages"];
+                assert!(packages.get(&parent).is_none());
+                assert_eq!(packages[&owner]["version"], "1.0.0");
+                assert_eq!(packages["node_modules/leaf"]["optional"], true);
+            }
         }
     }
 

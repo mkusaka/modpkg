@@ -916,3 +916,69 @@ fn offline_yes_preserves_selection_errors_before_cache_creation() {
         assert!(!root.join(entry).exists(), "{entry}");
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/init.js "npm init @scope@spec".
+// The translated request is parsed before prompting or creating the cache.
+#[test]
+fn scoped_initializer_reports_invalid_tags_before_install_consent() {
+    let tmp = fixture("@scope/create");
+    let root = tmp.path();
+    for (name, package) in [("@", "@"), ("@scope@bad tag", "@scope/create@bad tag")] {
+        let args = ["init", "--json", "--silent", "--no", name];
+        let out = run(root, &args, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EINVALIDTAGNAME", "{report}");
+        let message = report["error"]["summary"].as_str().unwrap();
+        assert!(message.contains(package), "{message}");
+    }
+    let args = ["init", "--no", "@scope@next@extra"];
+    let out = run(root, &args, false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(r#"["@scope/create@1.0.0"]"#), "{err}");
+    assert!(!root.join("npm-exec-test-success").exists());
+    assert!(!root.join("cache/_npx").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "npm init git spec" and
+// libnpmexec getManifest check the translated creator as a root request.
+#[test]
+fn hosted_initializer_obeys_git_policy_before_consent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let summary = r#"Fetching packages of type "git" have been disabled"#;
+    let detail = r#"Refusing to fetch "github:npm/create-something""#;
+    for spec in ["npm/something", "github:npm/something"] {
+        for answer in ["--yes", "--no"] {
+            let mut opts = vec!["init", "--json", "--silent", "--allow-git=none"];
+            opts.extend([answer, spec]);
+            let out = run(root, &opts, false);
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let expected = json!({"code":"EALLOWGIT","summary":summary,"detail":detail});
+            assert_eq!(report["error"], expected, "{opts:?}");
+        }
+    }
+    let paths = ["node_modules", "package.json", "package-lock.json"];
+    for entry in paths.into_iter().chain(["cache/_npx"]) {
+        assert!(!root.join(entry).exists(), "{entry}");
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/init.js execCreate translates a registry
+// name before asking libnpmexec to resolve the resulting creator.
+#[test]
+fn nameless_initializer_reports_the_registry_error_without_side_effects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let summary = "Cannot read properties of undefined (reading 'replace')";
+    for spec in ["-", "", "^1", "<2"] {
+        let args = ["init", "--silent", "--json", "--no", spec];
+        let out = run(root, &args, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let expected = json!({"error":{"summary":summary,"detail":""}});
+        assert_eq!(report, expected, "{args:?}");
+    }
+    assert!(!root.join("package.json").exists());
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("cache/_npx").exists());
+}

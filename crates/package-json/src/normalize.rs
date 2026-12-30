@@ -99,7 +99,15 @@ pub(super) fn normalize_bin(
         let received = match invalid {
             Value::Null => "null".to_owned(),
             Value::Bool(b) => format!("type boolean ({b})"),
-            Value::Number(_) => format!("type number ({})", field_label(invalid)?),
+            Value::Number(n) => {
+                // Node inspects an invalid path argument, retaining -0.
+                let value = n.as_f64().unwrap();
+                if value == 0.0 && value.is_sign_negative() {
+                    "type number (-0)".to_owned()
+                } else {
+                    format!("type number ({})", field_label(invalid)?)
+                }
+            }
             Value::Array(_) => "an instance of Array".to_owned(),
             Value::Object(_) => "an instance of Object".to_owned(),
             Value::String(_) => unreachable!(),
@@ -516,6 +524,13 @@ fn fix_name(
     next["name"] = name.into();
     Ok(())
 }
+
+pub(super) fn package_id(data: &Value) -> Result<String, String> {
+    let name = field_label(&data["name"])?;
+    let version = field_label(&data["version"])?;
+    Ok(format!("{name}@{version}"))
+}
+
 // JavaScript template interpolation for pkgId and the invalid version error.
 // Nullish fields and null elements of arrays contribute empty strings.
 fn field_label(value: &Value) -> Result<std::borrow::Cow<'_, str>, String> {
@@ -603,12 +618,35 @@ impl PackageJson {
         // syncSteps captures pkgId before fixing the fields, then checks
         // whether the resulting name and version are still present.
         let id = if has("_id") {
-            let name = field_label(&self.content["name"])?;
-            let version = field_label(&self.content["version"])?;
-            Some(format!("{name}@{version}"))
+            Some(package_id(&self.content)?)
         } else {
             None
         };
+        // asyncSteps normalizes bins before any synchronous field fixes.
+        // A string bin uses the original name, even when fixName trims it.
+        if has("bin") || has("binDir") || has("binRefs") {
+            let root = self.filename.parent().filter(|_| has("binDir"));
+            // Rebuild must reject a directory outside the package before
+            // normalize.js can rebase it onto an unrelated local directory.
+            if root.is_some()
+                && !present(&self.content["bin"])
+                && let Some(dir) = self.content["directories"]["bin"].as_str()
+            {
+                let mut depth = 0;
+                for part in dir.split(['/', '\\', ':']) {
+                    match part {
+                        "" | "." => {}
+                        ".." if depth == 0 => return Err("Invalid directories.bin".into()),
+                        ".." => depth -= 1,
+                        _ => depth += 1,
+                    }
+                }
+                if Path::new(dir).has_root() {
+                    return Err("Invalid directories.bin".into());
+                }
+            }
+            normalize_bin(&mut self.content, root, changes.as_deref_mut())?;
+        }
         let full = has("normalizeData");
         if full || has("fixName") || has("fixNameField") {
             fix_name(&mut self.content, false, false, changes.as_deref_mut())?;
@@ -696,31 +734,8 @@ impl PackageJson {
             let fields = self.content.as_object_mut().unwrap();
             dependencies(fields, changes.as_deref_mut());
             if full {
-                normalize_data::normalize_data(fields, changes.as_deref_mut());
+                normalize_data::normalize_data(fields, changes);
             }
-        }
-        if has("bin") || has("binDir") || has("binRefs") {
-            let root = self.filename.parent().filter(|_| has("binDir"));
-            // Rebuild must reject a directory outside the package before
-            // normalize.js can rebase it onto an unrelated local directory.
-            if root.is_some()
-                && !present(&self.content["bin"])
-                && let Some(dir) = self.content["directories"]["bin"].as_str()
-            {
-                let mut depth = 0;
-                for part in dir.split(['/', '\\', ':']) {
-                    match part {
-                        "" | "." => {}
-                        ".." if depth == 0 => return Err("Invalid directories.bin".into()),
-                        ".." => depth -= 1,
-                        _ => depth += 1,
-                    }
-                }
-                if Path::new(dir).has_root() {
-                    return Err("Invalid directories.bin".into());
-                }
-            }
-            normalize_bin(&mut self.content, root, changes)?;
         }
         Ok(())
     }
@@ -742,14 +757,14 @@ impl PackageJson {
         if !next.is_object() {
             return Err("Can not normalize without content".into());
         }
+        normalize_bin(&mut next, None, changes.as_deref_mut())?;
         fix_name(&mut next, strict, allow_legacy_case, changes.as_deref_mut())?;
         fix_version(&mut next, strict, changes.as_deref_mut())?;
         let data = next.as_object_mut().unwrap();
         bundles(data, false, changes.as_deref_mut());
         scripts(data, true, changes.as_deref_mut());
         repository(&mut next, changes.as_deref_mut());
-        dependencies(next.as_object_mut().unwrap(), changes.as_deref_mut());
-        normalize_bin(&mut next, None, changes)?;
+        dependencies(next.as_object_mut().unwrap(), changes);
         self.content = next;
         Ok(())
     }
@@ -1033,4 +1048,32 @@ fn optional_dedupe_leaves_holes_in_legacy_dependency_arrays() {
     pkg.content["dependencies"] = json!([null, null]);
     pkg.normalize_steps(&["optionalDedupe"], None).unwrap();
     assert_eq!(pkg.content["dependencies"], json!([null, null]));
+}
+
+// npm/package-json v8.0.0 test/normalize.js "cleanup bins" and
+// lib/normalize.js: asyncSteps reports bin conversion before syncSteps.
+#[test]
+fn a_string_bin_uses_the_original_name_before_synchronous_fixes() {
+    for fix in [false, true] {
+        let input = json!({"name":" demo ","version":"1.0.0","bin":"./missing"});
+        let mut pkg = PackageJson::from_content(input).unwrap();
+        let mut changes = Vec::new();
+        if fix {
+            pkg.fix_with_changes(false, false, Some(&mut changes))
+                .unwrap();
+        } else {
+            let steps = ["fixName", "bin"];
+            pkg.normalize_steps(&steps, Some(&mut changes)).unwrap();
+        }
+        assert_eq!(pkg.content["name"], "demo");
+        assert_eq!(pkg.content["bin"], json!({" demo ":"missing"}));
+        assert_eq!(
+            changes,
+            [
+                r#""bin" was converted to an object"#,
+                r#""bin[ demo ]" script name missing was invalid and removed"#,
+                r#"Whitespace was trimmed from "name""#,
+            ]
+        );
+    }
 }

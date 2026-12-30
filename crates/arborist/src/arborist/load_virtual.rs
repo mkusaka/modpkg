@@ -1,16 +1,33 @@
 //! Read the root, load ordinary nodes, then resolve links as in load-virtual.js.
 use crate::{Arborist, Error, Inventory, Node, Shrinkwrap, Tree};
 use serde_json::{json, Value};
-use std::fs;
 
 mod conflict;
 mod damaged;
 mod inspection;
 
+// npm/cli 7acc3775 #loadNode derives the install name from the path,
+// even when the project declares a different registry name.
+fn virtual_root_folder(path: &std::path::Path) -> Option<String> {
+    let path = std::path::absolute(path).ok()?;
+    let name = path.file_name()?.to_str()?;
+    let parent = path.parent()?.file_name().and_then(|s| s.to_str());
+    match parent {
+        Some(scope) if scope.starts_with('@') => Some(format!("{scope}/{name}")),
+        _ => Some(name.to_owned()),
+    }
+}
+
 impl Arborist {
     pub fn load_virtual(&self) -> Result<Tree, Error> {
         let lock = Shrinkwrap::load(&self.path)?;
-        self.virtual_with_manifest(lock)
+        // PackageJson.normalize rejects a scalar before constructing
+        // the root. Inspection falls back to the lock in that case.
+        let manifest = super::reify::read_manifest(&self.path)
+            .ok()
+            .filter(|pkg| pkg.is_object() || pkg.is_array());
+        let folder = virtual_root_folder(&self.path);
+        self.read_virtual_projected(std::sync::Arc::new(lock), manifest, false, folder)
     }
 
     /// Reuse a caller-provided virtual tree for one Arborist operation. The
@@ -33,6 +50,7 @@ impl Arborist {
         let package = root
             .root()
             .ok_or_else(|| Error::new("ENOENT", "Missing root"))?;
+        let supplied_virtual_root = metadata.is_none();
         let lock = match metadata {
             Some(lock) => lock,
             None => match Shrinkwrap::load(&self.path) {
@@ -45,6 +63,7 @@ impl Arborist {
         };
         let hydrated = self.read_virtual(lock, Some(package.package.clone()))?;
         *root = hydrated;
+        root.supplied_virtual_root = supplied_virtual_root;
         Ok(root)
     }
 
@@ -60,7 +79,7 @@ impl Arborist {
                 .as_ref()
                 .is_some_and(|dirs| dirs.allows_location(&self.path, location))
         })?;
-        self.virtual_with_manifest(lock)
+        self.read_virtual(lock, super::reify::read_manifest(&self.path).ok())
     }
 
     /// Use the same bytes for strict validation, virtual loading and the
@@ -96,13 +115,6 @@ impl Arborist {
         Ok((tree, reference))
     }
 
-    fn virtual_with_manifest(&self, lock: Shrinkwrap) -> Result<Tree, Error> {
-        let manifest = fs::read(self.path.join("package.json"))
-            .ok()
-            .and_then(|data| serde_json::from_slice(&data).ok());
-        self.read_virtual(lock, manifest)
-    }
-
     pub fn load_from_shrinkwrap(lock: Shrinkwrap, manifest: Option<Value>) -> Result<Tree, Error> {
         Self::new(".").read_virtual(lock, manifest)
     }
@@ -129,6 +141,16 @@ impl Arborist {
         manifest: Option<Value>,
         inspect: bool,
     ) -> Result<Tree, Error> {
+        self.read_virtual_projected(lock, manifest, inspect, None)
+    }
+
+    fn read_virtual_projected(
+        &self,
+        lock: std::sync::Arc<Shrinkwrap>,
+        manifest: Option<Value>,
+        inspect: bool,
+        folder: Option<String>,
+    ) -> Result<Tree, Error> {
         // Keep the parsed lock intact as the original. Only node manifests
         // need mutable copies. Paths, link records and extras stay borrowed.
         let has_root = lock.packages.contains_key("");
@@ -137,6 +159,12 @@ impl Arborist {
             .or_else(|| lock.packages.get("").cloned())
             .unwrap_or_else(|| json!({}));
         let mut root_node = Node::for_install("", root, self.legacy_peer_deps)?;
+        if let Some(name) = folder {
+            root_node.name = name;
+            if !crate::node::truthy(&root_node.package["name"]) {
+                root_node.package["name"] = root_node.name.clone().into();
+            }
+        }
         if !root_node.package["workspaces"].is_null() {
             let base = std::path::Path::new("");
             // An explicit manifest replaces a lock root in its original slot.
@@ -191,11 +219,27 @@ impl Arborist {
                 {
                     node.inspect_as_top()?;
                 }
+                // Non-links are loaded before links. When Node.root later
+                // attaches a Link it detaches the old physical subtree at
+                // that slot. Skip indexing those rows for inspection only.
+                if inspect
+                    && link_count > 0
+                    && location.match_indices('/').any(|(i, _)| {
+                        lock.packages
+                            .get(&location[..i])
+                            .is_some_and(|parent| parent["link"] == true)
+                    })
+                {
+                    continue;
+                }
                 node.locked_git = node.package["resolved"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("git+"));
                 inventory.add(node);
             }
+        }
+        if inspect {
+            inventory = inventory.inspected_children();
         }
         for (location, meta) in links {
             let target = meta["resolved"]
@@ -230,6 +274,11 @@ impl Tree {
     /// npm's checkRootEdges. A lock reconstructed in memory or an ancient
     /// shrinkwrap cannot provide a reliable comparison with the manifest.
     pub fn flags_suspect(&self, loaded_from_disk: bool) -> Result<bool, Error> {
+        // loadVirtual({ root }) marks the descendants suspect before
+        // checkRootEdges. Supplying root.meta instead uses the normal path.
+        if self.supplied_virtual_root {
+            return Ok(true);
+        }
         if !loaded_from_disk {
             return Ok(false);
         }
@@ -456,6 +505,7 @@ impl Tree {
 #[cfg(test)]
 mod borrowed_lock {
     use super::*;
+    use std::fs;
 
     // npm/cli 7acc3775 lib/node.js _loadDeps and lib/arborist/load-virtual.js.
     // legacyPeerDeps bypasses invalid peer declarations before making edges.

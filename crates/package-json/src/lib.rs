@@ -2,7 +2,7 @@
 use serde::Serialize;
 use serde_json::{
     Map, Value,
-    ser::{PrettyFormatter, Serializer},
+    ser::{CompactFormatter, Formatter, PrettyFormatter, Serializer},
 };
 use std::{
     fs,
@@ -64,6 +64,68 @@ fn format(input: &str) -> (&str, &str) {
     // JSON.stringify, at most ten indent characters are significant.
     let length = line.len() - line.trim_start_matches([' ', '\t', '\r', '\n']).len();
     (&line[..length.min(10)], nl)
+}
+
+/// Render a generated JSON projection with ECMAScript Number spelling.
+/// Use this for CLI output and generated pack metadata, never for saving
+/// user manifests or lockfiles, where large integers must remain exact.
+pub fn render_js_json<T: Serialize + ?Sized>(
+    value: &T,
+    indent: &str,
+) -> serde_json::Result<String> {
+    let mut output = Vec::new();
+    if indent.is_empty() {
+        let format = JsNumbers(CompactFormatter);
+        value.serialize(&mut Serializer::with_formatter(&mut output, format))?;
+    } else {
+        let format = JsNumbers(PrettyFormatter::with_indent(indent.as_bytes()));
+        value.serialize(&mut Serializer::with_formatter(&mut output, format))?;
+    }
+    String::from_utf8(output).map_err(serde::ser::Error::custom)
+}
+
+struct JsNumbers<F>(F);
+
+impl<F: Formatter> Formatter for JsNumbers<F> {
+    // JSON.parse converts integer literals to binary64 too, including
+    // values which serde_json can keep losslessly as i64 or u64.
+    fn write_i64<W: Write + ?Sized>(&mut self, w: &mut W, value: i64) -> io::Result<()> {
+        self.write_f64(w, value as f64)
+    }
+    fn write_u64<W: Write + ?Sized>(&mut self, w: &mut W, value: u64) -> io::Result<()> {
+        self.write_f64(w, value as f64)
+    }
+    fn write_f64<W: Write + ?Sized>(&mut self, w: &mut W, value: f64) -> io::Result<()> {
+        w.write_all(ryu_js::Buffer::new().format_finite(value).as_bytes())
+    }
+
+    fn begin_array<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
+        self.0.begin_array(w)
+    }
+    fn begin_array_value<W: Write + ?Sized>(&mut self, w: &mut W, first: bool) -> io::Result<()> {
+        self.0.begin_array_value(w, first)
+    }
+    fn end_array_value<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
+        self.0.end_array_value(w)
+    }
+    fn end_array<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
+        self.0.end_array(w)
+    }
+    fn begin_object<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
+        self.0.begin_object(w)
+    }
+    fn begin_object_key<W: Write + ?Sized>(&mut self, w: &mut W, first: bool) -> io::Result<()> {
+        self.0.begin_object_key(w, first)
+    }
+    fn begin_object_value<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
+        self.0.begin_object_value(w)
+    }
+    fn end_object_value<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
+        self.0.end_object_value(w)
+    }
+    fn end_object<W: Write + ?Sized>(&mut self, w: &mut W) -> io::Result<()> {
+        self.0.end_object(w)
+    }
 }
 
 // JSON.stringify enumerates array-index keys before the remaining
@@ -220,6 +282,15 @@ impl PackageJson {
         Ok(())
     }
 
+    /// pacote/lib/dir.js generates a temporary manifest when stripping
+    /// patchedDependencies. Retain the original indentation and newlines
+    /// but serialize numbers as JSON.stringify would.
+    pub fn render_for_pack(&self) -> Result<String, String> {
+        let (indent, newline) = format(self.original.as_deref().unwrap_or_default());
+        let text = render_js_json(&JsonOrder(&self.content), indent).map_err(|e| e.to_string())?;
+        Ok(format!("{text}\n").replace('\n', newline))
+    }
+
     pub fn render(&self) -> Result<String, String> {
         let (indent, newline) = format(self.original.as_deref().unwrap_or_default());
         self.render_with_format(indent, newline)
@@ -287,6 +358,23 @@ impl PackageJson {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cli 7acc3775 pacote/lib/dir.js #tarOptions uses JSON.stringify
+    // for the temporary archive copy only, never the original manifest.
+    #[test]
+    fn pack_projection_uses_js_numbers_without_rounding_saved_integers() {
+        let source =
+            r#"{"numbers":[-0.0,1.0,1e-7,1e-6,1e20,1e21,9007199254740993],"text":"1e-6"}"#;
+        let content = parse(source).unwrap();
+        let pkg = PackageJson::from_content(content).unwrap();
+        let text = render_js_json(&JsonOrder(&pkg.content), "").unwrap();
+        let numbers = "[0,1,1e-7,0.000001,100000000000000000000,1e+21,9007199254740992]";
+        assert_eq!(text, format!(r#"{{"numbers":{numbers},"text":"1e-6"}}"#));
+        let packed = pkg.render_for_pack().unwrap();
+        assert!(packed.contains("    9007199254740992\n"));
+        let saved = pkg.render().unwrap();
+        assert!(saved.contains("    9007199254740993\n"));
+    }
 
     // npm/cli 7acc3775 json-parse-even-better-errors EMPTY and FORMAT
     // captures are preserved by @npmcli/package-json v8.0.0 save().

@@ -242,7 +242,8 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             .ok_or("Missing project configuration path")?
             .to_owned()
     };
-    let arborist = Arborist::new(&cwd);
+    let arborist =
+        Arborist::new(&cwd).with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let tree = if global || cfg.flat_global() {
         super::prefix::inspection_tree(&arborist)
     } else {

@@ -1542,6 +1542,7 @@ dependencies = [
  "modpkg-npm-install-checks",
  "modpkg-npm-normalize-package-bin",
  "modpkg-npm-package-arg",
+ "ryu-js",
  "serde_json",
 ]
 

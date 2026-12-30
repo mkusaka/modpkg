@@ -2443,3 +2443,120 @@ fn numeric_workspace_listing_indents_the_nested_script_map() {
     let actual = String::from_utf8(out.stdout).unwrap();
     assert_eq!(actual.replace("\r\n", "\n"), format!("{expected:#}\n"));
 }
+
+// npm/cli 7acc3775 lib/commands/run.js uses npm start for implicit
+// restart. set-envs.js exports non-default config and explicit resets.
+#[test]
+fn implicit_restart_binds_nested_install_flags_without_editing_the_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"scripts":{"stop":"node args.cjs","start":"node args.cjs"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    fs::write(
+        root.join("args.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_save_exact,
+  e.npm_config_save_bundle, e.npm_config_package_lock_only, e.npm_config_install_links,
+  e.npm_config_legacy_peer_deps, e.npm_config_strict_peer_deps, e.npm_config_prefer_dedupe,
+  ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+    for key in [
+        "save_exact",
+        "save_bundle",
+        "package_lock_only",
+        "install_links",
+        "legacy_peer_deps",
+        "strict_peer_deps",
+        "prefer_dedupe",
+    ] {
+        let name = format!("npm_config_{key}");
+        command
+            .env_remove(&name)
+            .env_remove(name.to_ascii_uppercase());
+    }
+    let out = command
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["restart", "--silent", "--legacy-peer-deps", "--"])
+        .args(["-E", "-B", "--package-lock-only", "--install-links=true"])
+        .args(["--legacy-peer-deps=false", "--strict-peer-deps", "true"])
+        .args(["--prefer-dedupe", "--", "-E", "--no-install-links"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        text.lines().collect::<Vec<_>>(),
+        [
+            r#"["stop",null,null,null,null,"true",null,null]"#,
+            r#"["start","true","true","true","true","","true","true","-E","--no-install-links"]"#
+        ]
+    );
+    assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), pkg);
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/set-envs.js distinguishes
+// disabled default-on flags from absent settings in the start child.
+#[test]
+fn implicit_restart_exports_default_on_switches_and_resets_to_start_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"scripts":{"stop":"node args.cjs","start":"node args.cjs"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    fs::write(
+        root.join("args.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_package_lock,
+  e.npm_config_format_package_lock, e.npm_config_save, e.npm_config_bin_links,
+  ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for key in ["package_lock", "format_package_lock", "save", "bin_links"] {
+            let name = format!("npm_config_{key}");
+            cmd.env_remove(&name).env_remove(name.to_ascii_uppercase());
+        }
+        let out = cmd
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["restart", "--silent", "--"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let disabled = run(&[
+        "--no-package-lock",
+        "--format-package-lock=false",
+        "--save",
+        "false",
+        "--no-bin-links",
+        "--",
+        "--no-save",
+    ]);
+    assert_eq!(
+        disabled.lines().collect::<Vec<_>>(),
+        [
+            r#"["stop",null,null,null,null]"#,
+            r#"["start","","","","","--no-save"]"#
+        ]
+    );
+    fs::write(root.join(".npmrc"), "save=false\npackage-lock=false\n").unwrap();
+    let enabled = run(&["-S", "--package-lock", "--", "-S"]);
+    assert_eq!(
+        enabled.lines().collect::<Vec<_>>(),
+        [
+            r#"["stop","",null,"",null]"#,
+            r#"["start","true",null,"true",null,"-S"]"#
+        ]
+    );
+    assert!(!root.join("package-lock.json").exists());
+}

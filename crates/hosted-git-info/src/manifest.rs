@@ -9,10 +9,12 @@ pub enum Repository {
 }
 
 pub fn from_manifest(manifest: &Value) -> Result<Option<Repository>, &'static str> {
-    let Some(fields) = manifest.as_object() else {
+    // fromManifest checks typeof first. Arrays pass that test, then fail
+    // the same repository lookup as a manifest with no repository field.
+    if !manifest.is_object() && !manifest.is_array() {
         return Ok(None);
-    };
-    let repo = fields.get("repository").ok_or("no repository")?;
+    }
+    let repo = manifest.get("repository").ok_or("no repository")?;
     let raw = repo
         .as_str()
         .or_else(|| repo["url"].as_str())
@@ -39,4 +41,23 @@ pub fn from_manifest(manifest: &Value) -> Result<Option<Repository>, &'static st
             .map(Repository::Hosted)
             .unwrap_or(Repository::Other(clean)),
     ))
+}
+
+// npm/hosted-git-info v10.1.1 lib/index.js GitHost.fromManifest.
+#[test]
+fn repository_lookup_distinguishes_arrays_from_primitive_manifests() {
+    use serde_json::json;
+
+    for input in [Value::Null, json!(1), json!("string"), json!(false)] {
+        assert_eq!(from_manifest(&input), Ok(None));
+    }
+    for input in [
+        json!([]),
+        json!([{"repository":"foo/bar"}]),
+        json!({}),
+        json!({"repository":[]}),
+        json!({"repository":{"url":[]}}),
+    ] {
+        assert_eq!(from_manifest(&input), Err("no repository"));
+    }
 }

@@ -272,11 +272,25 @@ pub fn archive_error_code(error: &io::Error) -> &'static str {
 /// gzip trailer. This reader does not interpret or extract archive paths.
 pub fn tar_reader(data: &[u8]) -> io::Result<Box<dyn io::Read + '_>> {
     if data.len() >= 4 && data.starts_with(&[0x1f, 0x8b]) {
-        Ok(Box::new(ArchiveDecoder::new(data)?))
+        Ok(Box::new(InspectionDecoder(ArchiveDecoder::new(data)?)))
     } else if plain_tar(data, false) {
         Ok(Box::new(data))
     } else {
         Err(Error::new(ErrorKind::InvalidData, TarFailure::Unrecognized))
+    }
+}
+
+// Extraction maps errors after visiting all entries. A read-only consumer
+// can also encounter a gzip error while draining the trailer or opening
+// the next member, after tar_reader has returned successfully.
+struct InspectionDecoder<'a>(ArchiveDecoder<&'a [u8]>);
+
+impl io::Read for InspectionDecoder<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf).map_err(|error| {
+            let kind = self.0.failure.unwrap_or_else(|| error.kind());
+            Error::new(kind, GzipError(error, kind))
+        })
     }
 }
 
@@ -633,38 +647,35 @@ fn drain_filtered(mut reader: impl io::Read, size: u64) -> io::Result<()> {
     Ok(())
 }
 
-// node-tar header.js decodes a mode without initial octal digits as
-// undefined. Pacote then supplies the ordinary file mode. Positive
-// base-256 fields are also accepted for GNU writers.
-#[cfg(unix)]
-fn package_mode(header: &tar::Header) -> io::Result<u32> {
+/// Read the optional mode for package listings and extraction. node-tar
+/// header.js leaves a field with no initial octal digits undefined and
+/// read-entry.js masks file type bits. Keep malformed numerals as errors.
+pub fn tar_mode(header: &tar::Header) -> io::Result<Option<u32>> {
     let field = &header.as_bytes()[100..108];
-    if field[..4] == [0x80, 0, 0, 0] {
-        return Ok(u32::from_be_bytes(field[4..].try_into().unwrap()));
+    if matches!(field[0], b'0'..=b'7') {
+        return header.mode().map(|mode| Some(mode & 0o7777));
     }
-    header.mode().or_else(|error| {
-        // node-tar header.js decSmallNumber ignores padding after NUL.
-        // Bytes there cannot supply digits or change the execute bits.
-        let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
-        let field = &field[..end];
-        // Fall back only when an ASCII field has no possible octal
-        // prefix. Do not grant execute bits from a malformed numeral.
-        // parseInt consumes at most one sign, with no space before
-        // the first digit. Vertical tab is JS whitespace as well.
-        let mut bytes = field
-            .iter()
-            .copied()
-            .skip_while(|b| b.is_ascii_whitespace() || *b == 11);
-        let first = match bytes.next() {
-            Some(b'+' | b'-') => bytes.next(),
-            byte => byte,
-        };
-        if field.is_ascii() && !matches!(first, Some(b'0'..=b'7')) {
-            Ok(0)
-        } else {
-            Err(error)
-        }
-    })
+    if field[..4] == [0x80, 0, 0, 0] {
+        let binary = u32::from_be_bytes(field[4..].try_into().unwrap());
+        return Ok(Some(binary & 0o7777));
+    }
+    // Ignore padding after NUL. Only ASCII fields with no possible octal
+    // prefix can fall back to the package default. parseInt accepts one
+    // sign with no space before the first digit, and JS trims vertical tab.
+    let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    let field = &field[..end];
+    let mut bytes = field
+        .iter()
+        .copied()
+        .skip_while(|b| b.is_ascii_whitespace() || *b == 11);
+    let first = match bytes.next() {
+        Some(b'+' | b'-') => bytes.next(),
+        byte => byte,
+    };
+    if field.is_ascii() && !matches!(first, Some(b'0'..=b'7')) {
+        return Ok(None);
+    }
+    header.mode().map(|mode| Some(mode & 0o7777))
 }
 
 // Comparison uses the same name normalization, entry policy and decode limits
@@ -972,7 +983,7 @@ fn visit_entries(
             let mut bits = if mode.is_checkout() {
                 entry.header().mode()?
             } else {
-                package_mode(entry.header())?
+                tar_mode(entry.header())?.unwrap_or_default()
             };
             // pacote/lib/fetcher.js #entryMode uses the already loaded
             // package manifest. Match the original tar name before any

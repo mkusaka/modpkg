@@ -157,3 +157,37 @@ fn borrowed_root_comparison_includes_peers_and_workspace_edges() {
         assert_eq!(tree.flags_suspect(true).unwrap(), suspect, "{field}");
     }
 }
+
+// npm/cli 7acc3775 test/arborist/load-virtual.js "do not reset flags on
+// supplied root option". #loadFromShrinkwrap resets the descendants even
+// when all declarations match. The lock remains available in its input form.
+#[test]
+fn supplied_root_recalculates_descendants_unless_metadata_was_provided() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let root = json!({"name":"root","dependencies":{"p":"1"}});
+    let lock = json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":root,
+            "node_modules/p":{"version":"1.0.0","dev":true,"optional":true,"peer":true},
+            "node_modules/q":{"version":"1.0.0"}
+        }
+    });
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
+    let mut tree = arb.load_actual().unwrap();
+    for supplied in [false, true, false] {
+        let metadata = supplied.then(|| Shrinkwrap::from_json(lock.clone()).unwrap());
+        let tree = arb.load_virtual_into(&mut tree, metadata).unwrap();
+        assert_eq!(tree.flags_suspect(true).unwrap(), !supplied);
+        let flags = tree.virtual_flags().unwrap();
+        let p = flags["node_modules/p"];
+        assert_eq!((p.dev, p.optional, p.peer), (supplied, supplied, supplied));
+        assert_eq!(flags["node_modules/q"].extraneous, !supplied);
+        let input = tree.loaded_lock_snapshot().unwrap();
+        assert_eq!(input.packages["node_modules/p"]["dev"], true);
+    }
+}

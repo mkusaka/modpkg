@@ -3913,3 +3913,173 @@ fn ci_ignores_a_corrupt_shrinkwrap_with_a_valid_package_lock() {
         assert_eq!(fs::read_to_string(root.join(file)).unwrap(), expected);
     }
 }
+
+// npm/cli 7acc3775 lib/commands/ci.js hashes the selected extension even
+// under --ignore-scripts, without importing project code.
+#[test]
+fn ci_checks_the_project_extension_without_importing_it() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let script = "require('fs').writeFileSync('ran', '')";
+    fs::create_dir(root.join("tools")).unwrap();
+    fs::write(root.join("tools/custom.cjs"), script).unwrap();
+    fs::write(root.join(".npmrc"), "extension-file=tools/custom.cjs\n").unwrap();
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    failure(root, &[], "Missing: .npm-extension state from lock file");
+    fs::remove_file(root.join("tools/custom.cjs")).unwrap();
+    failure(root, &[], "was not found");
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    assert!(!root.join("ran").exists());
+}
+
+// npm/cli 7acc3775 workspaces/config/test/extension-file.js accepts
+// an explicit path from the CLI. CI.exec validates its hash without import.
+#[test]
+fn ci_uses_the_requested_extension_before_default_discovery() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let script = "require('fs').writeFileSync('ran', '')";
+    fs::write(root.join("custom.cjs"), script).unwrap();
+    for name in [".npm-extension.mjs", ".npm-extension.cjs"] {
+        fs::write(root.join(name), script).unwrap();
+    }
+    fs::write(root.join(".npmrc"), "extension-file=missing.cjs\n").unwrap();
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    for args in [
+        &["--extension-file", "custom.cjs", "ci"][..],
+        &["ci", "--extension-file=custom.cjs"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root.join("home"))
+            .env("USERPROFILE", root.join("home"))
+            .args(args)
+            .args(["--offline", "--ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let message = "Missing: .npm-extension state from lock file";
+        assert!(err.contains(message), "{args:?} {err}");
+    }
+    for flag in ["--no-extension-file", "--extension-file=false"] {
+        failure(root, &[flag], "keep only one");
+    }
+    let marker = root.join("node_modules/test-file");
+    assert_eq!(fs::read_to_string(marker).unwrap(), "should not be removed");
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    assert!(!root.join("ran").exists());
+}
+
+// npm/cli 7acc3775 CI.exec resolves --extension-file from the invocation
+// directory. Only the selected project may supply the extension source.
+#[test]
+fn ci_binds_extension_paths_before_prefix_and_rejects_external_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let caller = tmp.path();
+    let root = caller.join("app");
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    let marker = root.join("node_modules/marker");
+    fs::write(&marker, "original").unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let lock = r#"{"lockfileVersion":3,"packages":{"":{"name":"app"}}}"#;
+    fs::write(root.join("package-lock.json"), lock).unwrap();
+    let script = "require('fs').writeFileSync('ran', '')";
+    fs::write(caller.join("example.cjs"), script).unwrap();
+    fs::write(root.join("example.cjs"), script).unwrap();
+    let missing = "Missing: .npm-extension state from lock file";
+    let outside = "must resolve inside the project root";
+    for (file, expected) in [("app/example.cjs", missing), ("example.cjs", outside)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(caller)
+            .env("HOME", caller)
+            .env("USERPROFILE", caller)
+            .args(["ci", "--prefix", "app", "--extension-file", file])
+            .args(["--offline", "--ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{file}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(expected), "{file}: {err}");
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "original");
+        let saved = fs::read_to_string(root.join("package-lock.json")).unwrap();
+        assert_eq!(saved, lock);
+        assert!(!root.join("ran").exists());
+        assert!(!caller.join("ran").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/ci.js "fails when both .npm-extension
+// files are present" and "fails when packageExtensions are out of sync".
+#[test]
+fn ci_reports_extension_errors_together_only_after_loading_the_lock() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let pkg = r#"{"dependencies":{"abbrev":"1.0.0"},"packageExtensions":{}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    for file in [".npm-extension.mjs", ".npm-extension.cjs"] {
+        fs::write(root.join(file), "throw Error('must not run')").unwrap();
+    }
+    let err = failure(root, &[], "package.json and package-lock.json are in sync");
+    let first = err.find("Missing: packageExtensions state").unwrap();
+    let second = err.find("Invalid: found both .npm-extension").unwrap();
+    assert!(first < second, "{err}");
+    let lock = root.join("package-lock.json");
+    fs::write(&lock, "{").unwrap();
+    for absent in [false, true] {
+        if absent {
+            fs::remove_file(&lock).unwrap();
+        }
+        let err = failure(root, &[], "package-lock.json with lockfileVersion >= 1");
+        assert!(!err.contains("keep only one"), "{err}");
+        assert!(!err.contains("Missing: packageExtensions"), "{err}");
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/ci.js "lifecycle scripts" and
+// workspaces/config/lib/set-envs.js export the caller's display settings.
+#[test]
+fn owner_hooks_receive_display_switches_without_new_package_operands() {
+    let script = r#"const e = process.env
+require('fs').writeFileSync(e.npm_lifecycle_event + '.json', JSON.stringify([
+  e.npm_config_all, e.npm_config_parseable, e.npm_config_long
+]))"#;
+    for command in ["ci", "install"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = json!({"name":"app","scripts":{
+            "preinstall":"node display.cjs","postinstall":"node display.cjs"
+        }});
+        let lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        fs::write(root.join("display.cjs"), script).unwrap();
+        let long = [command, "--all", "true", "--parseable=true", "--long"];
+        let reset = [command, "-a", "false", "-p", "false", "-l", "false"];
+        for (args, expected) in [
+            (&["-a", command, "-p", "-l"][..], "true"),
+            (&long, "true"),
+            (&reset, ""),
+        ] {
+            if expected.is_empty() {
+                fs::write(root.join(".npmrc"), "all=true\nparseable=true\nlong=true\n").unwrap();
+            }
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .env("HOME", root.join("home"))
+                .env("USERPROFILE", root.join("home"))
+                .args(args)
+                .args(["--offline", "--no-audit", "--no-fund", "--silent"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?} {out:?}");
+            for name in ["preinstall.json", "postinstall.json"] {
+                let path = root.join(name);
+                let values = fs::read_to_string(&path).unwrap();
+                assert_eq!(values, json!([expected, expected, expected]).to_string());
+                fs::remove_file(path).unwrap();
+            }
+        }
+        assert!(!root.join("node_modules/false").exists());
+    }
+}

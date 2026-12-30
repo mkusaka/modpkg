@@ -1468,7 +1468,11 @@ fn install_warns_once_when_switching_dependency_sections() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let line = "Removing dependencies.actual in favor of devDependencies.actual";
         assert_eq!(stderr.contains("mod warn idealTree"), warning);
-        assert_eq!(stderr.matches(line).count(), usize::from(warning), "{stderr}");
+        assert_eq!(
+            stderr.matches(line).count(),
+            usize::from(warning),
+            "{stderr}"
+        );
         let pkg = read(root, "package.json");
         if dry {
             assert_eq!(pkg, app);
@@ -1646,7 +1650,10 @@ fn install_preserves_original_prod_peer_mirrors_only_on_disk() {
         assert_eq!(pkg["peerDependenciesMeta"]["actual"]["optional"], true);
         assert!(owner.get("dependencies").is_none());
         assert_eq!(owner["peerDependencies"]["actual"], mirrored);
-        assert_eq!(owner["peerDependenciesMeta"]["actual"]["optional"], optional);
+        assert_eq!(
+            owner["peerDependenciesMeta"]["actual"]["optional"],
+            optional
+        );
     }
 }
 
@@ -1662,7 +1669,12 @@ fn install_preserves_unrelated_manifest_fields_without_revalidating_them() {
         let root = tmp.path();
         registry(root, "actual");
         manifest(root, app.clone());
-        let args = ["install", "actual", "--ignore-scripts", "--package-lock-only"];
+        let args = [
+            "install",
+            "actual",
+            "--ignore-scripts",
+            "--package-lock-only",
+        ];
         run(root, &args, true);
         app["dependencies"] = json!({"actual":"^1.1.0"});
         assert_eq!(read(root, "package.json"), app);
@@ -1855,4 +1867,36 @@ fn global_npm_preflight_precedes_operand_and_lockfile_checks() {
         assert!(err.contains(expected), "{args:?} {err}");
         assert!(!global_modules(&prefix).join("npm").exists());
     }
+}
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js and update.js validate
+// positional requests in Arborist. A lone dash is not a CLI switch.
+#[test]
+fn lone_dash_is_validated_as_an_edit_request_in_both_scopes() {
+    let tmp = removal(true);
+    let root = tmp.path();
+    let manifest = fs::read(root.join("package.json")).unwrap();
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    let prefix = root.join("global");
+    for (cmd, code, hint) in [
+        ("rm", "ERMARGS", "mod rm <pkg>"),
+        ("up", "EUPDATEARGS", "mod update undefined"),
+    ] {
+        for global in [false, true] {
+            let mut args = vec![cmd, "--silent", "--json"];
+            if global {
+                args.extend(["-g", "--prefix", prefix.to_str().unwrap()]);
+            }
+            args.push("-");
+            let out = run(root, &args, false);
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let error = &report["error"];
+            assert_eq!(error["code"], code, "{args:?} {error}");
+            assert!(error["summary"].as_str().unwrap().ends_with(hint));
+        }
+    }
+    assert_eq!(fs::read(root.join("package.json")).unwrap(), manifest);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    assert!(root.join("node_modules/a/package.json").is_file());
+    assert!(!global_modules(&prefix).exists());
 }

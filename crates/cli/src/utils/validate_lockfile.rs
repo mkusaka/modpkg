@@ -230,31 +230,69 @@ fn validate_npm_extension(
 }
 
 // Discovery only. Never import an extension or follow a link to its source.
-pub fn extension_state(root: &Value, inspect_lock: bool) -> Result<(), String> {
-    let extension = modpkg_arborist::npm_extension::discover(Path::new("."), None)
-        .map_err(|e| format!("EUSAGE: {}", e.message))?;
-    if !inspect_lock && extension.is_none() && root.get("packageExtensions").is_none() {
+pub fn extension_state(
+    root: &Value,
+    cfg: &modpkg_config::Config,
+    inspect_lock: bool,
+) -> Result<(), String> {
+    // validate_cli rejects non-project configuration. Keep interpolated
+    // paths out of discovery and diagnostics, even for an explicit option.
+    let configured = cfg.get("extension-file").filter(|v| *v != "null");
+    if configured.is_some() && cfg.interpolated("extension-file") {
+        return Err("ENPMEXTENSIONCONFIG: interpolated extension-file path".into());
+    }
+    // Windows canonical paths may carry a verbatim prefix. Make a local
+    // path relative before discover checks each component without following
+    // links. Preserve outside paths for its containment check.
+    let file = if let Some(path) = configured.map(Path::new) {
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        let selected = path.strip_prefix(&cwd).unwrap_or(path);
+        Some(if selected.as_os_str().is_empty() {
+            path
+        } else {
+            selected
+        })
+    } else {
+        None
+    };
+    let extension = modpkg_arborist::npm_extension::discover(Path::new("."), file);
+    let declarations = root.get("packageExtensions");
+    if !inspect_lock && matches!(&extension, Ok(None)) && declarations.is_none() {
         return Ok(());
     }
     let path = Path::new("package-lock.json");
     if !path.is_file() {
         return Ok(());
     }
-    let data = fs::read(path).map_err(|e| e.to_string())?;
+    // CI.exec loads the virtual tree before reporting extension errors.
+    // A malformed lock therefore takes precedence over discovery failures.
+    let missing = crate::commands::ci::missing_lock_error;
+    let data = fs::read(path).map_err(|_| missing())?;
     let lock: Value = serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
-        .map_err(|e| e.to_string())?;
-    validate_package_extensions(&lock, root.get("packageExtensions"))
-        .map_err(|e| format!("EUSAGE: {e}"))?;
-    let hash = extension.map(|source| source.hash);
+        .map_err(|_| missing())?;
+    let mut errors = Vec::new();
+    if let Err(detail) = validate_package_extensions(&lock, declarations) {
+        errors.push(detail);
+    }
+    let hash = match extension {
+        Ok(source) => source.map(|source| source.hash),
+        Err(error) => {
+            errors.push(format!("Invalid: {}", error.message));
+            None
+        }
+    };
     let provenance = lock["packages"]
         .as_object()
         .is_some_and(|pkgs| pkgs.values().any(|p| !p["npmExtensionApplied"].is_null()));
-    validate_npm_extension(
-        lock["npmExtensionHash"].as_str(),
-        provenance,
-        hash.as_deref(),
-    )
-    .map_err(|e| format!("EUSAGE: {e}"))
+    let recorded = lock["npmExtensionHash"].as_str();
+    if let Err(detail) = validate_npm_extension(recorded, provenance, hash.as_deref()) {
+        errors.push(detail);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::commands::ci::stale_lock_error(&errors))
+    }
 }
 
 #[cfg(test)]

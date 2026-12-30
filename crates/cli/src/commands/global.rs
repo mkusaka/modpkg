@@ -1763,7 +1763,7 @@ pub(super) fn run_with_config(
                 flags.push(arg.clone());
                 flags.push(it.next().ok_or("Missing value")?.clone());
             }
-            s if s.starts_with('-') => flags.push(arg.clone()),
+            s if s != "-" && s.starts_with('-') => flags.push(arg.clone()),
             _ => specs.push(arg),
         }
     }

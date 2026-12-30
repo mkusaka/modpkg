@@ -272,15 +272,26 @@ impl Partial {
     }
 }
 fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
-    let lo = Partial::parse(a, o, false)?;
-    let hi = Partial::parse(b, o, false)?;
+    // hyphenReplace retains full endpoints verbatim, but reconstructs partial
+    // bounds and upper prereleases from the captured numeric components.
+    let lo = Partial::parse(a.trim_start_matches(['v', '=']), o, false)?;
+    let hi = Partial::parse(b.trim_start_matches(['v', '=']), o, false)?;
     let mut out = vec![];
-    if lo.precision > 0 {
+    if lo.precision == 3 {
+        let suffix = if o.include_prerelease && lo.version.prerelease.is_empty() {
+            "-0"
+        } else {
+            ""
+        };
+        out.push(format!(">={a}{suffix}"));
+    } else if lo.precision > 0 {
         out.push(lo.lower(o));
     }
     if hi.precision > 0 {
         if hi.precision < 3 || (o.include_prerelease && hi.version.prerelease.is_empty()) {
             out.push(format!("<{}-0", hi.next(hi.precision)));
+        } else if hi.version.prerelease.is_empty() {
+            out.push(format!("<={b}"));
         } else {
             out.push(format!("<={}", hi.version));
         }
@@ -346,31 +357,41 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
         _ => p.lower(o),
     }])
 }
+// node-semver classes/range.js removes every BUILD match, even adjacent ones.
+// Leave unmatched punctuation for the usual strict or loose range parser.
+fn strip_build_metadata(s: &str) -> Cow<'_, str> {
+    let Some((first, rest)) = s.split_once('+') else {
+        return Cow::Borrowed(s);
+    };
+    let mut stripped = String::with_capacity(s.len());
+    stripped.push_str(first);
+    for part in rest.split('+') {
+        let mut consumed = 0;
+        for id in part.split('.') {
+            let len = id
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
+                .count();
+            if len == 0 {
+                break;
+            }
+            consumed += usize::from(consumed > 0) + len;
+            if len != id.len() {
+                break;
+            }
+        }
+        if consumed == 0 {
+            stripped.push('+');
+        }
+        stripped.push_str(&part[consumed..]);
+    }
+    Cow::Owned(stripped)
+}
+
 fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
     let normalized = s.trim_matches(crate::internal::constants::whitespace);
-    let stripped;
-    let normalized = if normalized.contains('+') {
-        stripped = normalized
-            .split(' ')
-            .map(|w| {
-                w.split_once('+').map_or(w, |(v, b)| {
-                    if b.split('.').any(|part| {
-                        part.is_empty()
-                            || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    }) {
-                        w
-                    } else {
-                        v
-                    }
-                })
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        stripped.as_str()
-    } else {
-        normalized
-    };
-    let normalized = crate::trim_comparator_whitespace(normalized);
+    let stripped = strip_build_metadata(normalized);
+    let normalized = crate::trim_comparator_whitespace(&stripped);
     crate::debug(format_args!("comparator trim {normalized}"));
     let words: Vec<_> = normalized.split(' ').collect();
     let mut list = vec![];
@@ -493,6 +514,51 @@ impl Range {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn range_build_metadata_is_removed_globally() {
+        // npm/node-semver@10745038 test/fixtures/range-parse.js, extended to adjacent builds.
+        for (spec, expected) in [
+            ("1.2.3+build - 2.0.0+build", ">=1.2.3 <=2.0.0"),
+            ("1.2.3+build+local", "1.2.3"),
+            ("~1.2+foo.1+bar", ">=1.2.0 <1.3.0-0"),
+            ("1.2.3+one+two - 2+three+four", ">=1.2.3 <3.0.0-0"),
+            ("^1.2.3-beta+build.1+foo.2", ">=1.2.3-beta <2.0.0-0"),
+            ("1.2.3+one+two || 2.0.0+meta", "1.2.3||2.0.0"),
+        ] {
+            assert_eq!(Range::parse(spec).unwrap().format(), expected, "{spec}");
+        }
+        for spec in [
+            "1.2.3+build..1",
+            "1.2.3++foo",
+            "1.2.3+foo?bar",
+            "1.2.3+abc+β",
+        ] {
+            assert!(Range::parse(spec).is_err(), "{spec}");
+        }
+        assert!(SemVer::parse_with("1.2.3+build+local", Options::default()).is_err());
+    }
+
+    #[test]
+    fn hyphen_ranges_keep_raw_full_bounds_until_comparator_parsing() {
+        // npm/node-semver@10745038 classes/range.js hyphenReplace and replaceGTE0.
+        for (spec, expected) in [
+            ("v0.0.0 - 2.0.0", ">=0.0.0 <=2.0.0"),
+            ("0.0.0 - 2.0.0", "<=2.0.0"),
+            ("1 - =2.0.0-alpha", ">=1.0.0 <=2.0.0-alpha"),
+            ("=1.2 - =2.0", ">=1.2.0 <2.1.0-0"),
+        ] {
+            assert_eq!(Range::parse(spec).unwrap().format(), expected, "{spec}");
+        }
+        assert!(Range::parse("1 - =2.0.0").is_err());
+        assert!(Range::parse("=1.2.3 - 2.0.0").is_err());
+        let options = Options {
+            include_prerelease: true,
+            ..Options::default()
+        };
+        let range = Range::parse_with("1 - =2.0.0", options).unwrap();
+        assert_eq!(range.format(), ">=1.0.0-0 <2.0.1-0");
+    }
 
     #[test]
     fn warm_checks_borrow_the_spec_and_reuse_the_same_key() {

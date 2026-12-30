@@ -232,6 +232,72 @@ enum InstallMode {
     Incremental,
 }
 
+struct ValidatedLocals {
+    unnamed: Vec<String>,
+    copies: Vec<Node>,
+    peer_edits: Vec<(String, Value)>,
+}
+
+// npm ci reloads link targets from disk. Validate registry requests
+// separately from the local package's other dependencies, then check the
+// projected graph against the same providers before pruning.
+fn linked_peer_edit(locked: &Value, live: &Value) -> Option<Value> {
+    if !saved_optional_peer(locked, live) && !saved_optional_peer(live, locked) {
+        return None;
+    }
+    for pkg in [locked, live] {
+        if let Some(peers) = pkg.get("peerDependencies") {
+            for spec in peers.as_object()?.values() {
+                modpkg_node_semver::Range::parse(spec.as_str()?).ok()?;
+            }
+        }
+    }
+    let mut projected = locked.clone();
+    for field in ["peerDependencies", "peerDependenciesMeta"] {
+        if let Some(value) = live.get(field) {
+            projected[field] = value.clone();
+        } else {
+            projected.as_object_mut()?.shift_remove(field);
+        }
+    }
+    Some(projected)
+}
+
+// A production pin shared with the project survives the edit independently
+// of this consumer. Never promote a transitive pin or a local link here.
+fn linked_peer_valid(tree: &Tree, location: &str, old: &Value, name: &str) -> bool {
+    let owner = &tree.inventory.nodes[location];
+    let live = &owner.package;
+    if old["peerDependencies"][name] == live["peerDependencies"][name]
+        && old["peerDependenciesMeta"][name] == live["peerDependenciesMeta"][name]
+    {
+        return true;
+    }
+    let edge = owner.edges_out.get(name);
+    if live["peerDependencies"].get(name).is_some() && !edge.is_some_and(crate::Edge::peer) {
+        return false;
+    }
+    let Some(to) = tree.resolve(location, name) else {
+        return edge.map_or_else(
+            || old["peerDependenciesMeta"][name]["optional"] == true,
+            crate::Edge::optional,
+        );
+    };
+    let provider = &tree.inventory.nodes[&to];
+    let Some(root) = tree.root().and_then(|root| root.edges_out.get(name)) else {
+        return false;
+    };
+    root.prod()
+        && root.spec == root.raw_spec
+        && modpkg_node_semver::Range::parse(&root.spec).is_ok()
+        && root.to.as_deref() == Some(to.as_str())
+        && tree.edge_valid(root)
+        && provider.target.is_none()
+        && provider.package_name() == name
+        && tree.registry_package_names(provider) == [name]
+        && edge.is_none_or(|peer| peer.optional() || tree.edge_valid(peer))
+}
+
 fn check_supported(pkg: &Value) -> Result<(), Error> {
     if !pkg.is_object() {
         return Err(Error::new(
@@ -620,7 +686,7 @@ impl Arborist {
             .collect();
         // All planning views share this immutable input. Their nodes remain
         // independent, including any preview pruned for an edited manifest.
-        let lock = std::sync::Arc::new(lock);
+        let mut lock = std::sync::Arc::new(lock);
         if edited && !self.frozen_registry_edits(&lock, &pkg)? {
             return Err(Error::new("EUSAGE", "Lockfile out of sync: dependencies"));
         }
@@ -638,8 +704,20 @@ impl Arborist {
                 prepared = Some(candidate);
             }
         }
-        let (unnamed, copies) =
-            self.validate_lock(&lock, options, &Default::default(), Some(&pkg), preview)?;
+        let ValidatedLocals {
+            unnamed,
+            copies,
+            mut peer_edits,
+        } = self.validate_lock(&lock, options, &Default::default(), Some(&pkg), preview)?;
+        if !peer_edits.is_empty() {
+            // Discard the preflight view before editing the private input.
+            // Keep the original entries to restore the public snapshot.
+            prepared = None;
+            let packages = &mut std::sync::Arc::make_mut(&mut lock).packages;
+            for (location, meta) in &mut peer_edits {
+                std::mem::swap(packages.get_mut(location.as_str()).unwrap(), meta);
+            }
+        }
         let mut tree = match prepared {
             Some(candidate) => {
                 drop(lock);
@@ -652,8 +730,20 @@ impl Arborist {
                 node.unnamed_local = true;
             }
         }
+        for (location, old) in &peer_edits {
+            let live = &tree.inventory.nodes[location].package;
+            let mut names = [old, live]
+                .into_iter()
+                .filter_map(|pkg| pkg["peerDependencies"].as_object())
+                .flat_map(|peers| peers.keys());
+            if names.any(|name| !linked_peer_valid(&tree, location, old, name)) {
+                return Err(Error::new("EUSAGE", format!("Stale peers in {location}")));
+            }
+        }
         if let Some(original) = &mut tree.original {
-            std::sync::Arc::make_mut(original).packages.extend(orphans);
+            let packages = &mut std::sync::Arc::make_mut(original).packages;
+            packages.extend(orphans);
+            packages.extend(peer_edits);
         }
         if self.legacy_peer_deps || edited {
             tree.prune_extraneous();
@@ -695,7 +785,7 @@ impl Arborist {
         overlays: &super::Overlays,
         frozen_manifest: Option<&Value>,
         preview: bool,
-    ) -> Result<(Vec<String>, Vec<Node>), Error> {
+    ) -> Result<ValidatedLocals, Error> {
         let mut paths = std::collections::HashSet::new();
         let mut root = Node::for_install(
             "",
@@ -712,6 +802,7 @@ impl Arborist {
             restore_overrides(&mut root.package, pkg);
         }
         let locals = self.load_locked_local_nodes(&mut root, overlays, frozen.then_some(lock))?;
+        let mut peer_edits = Vec::new();
         let workspaces = workspace::workspace_paths(&root);
         let module_paths = workspace::active_paths(
             &root,
@@ -762,6 +853,19 @@ impl Arborist {
                         }
                     }
                 }
+                let peer_edit = frozen
+                    && !self.legacy_peer_deps
+                    && node.is_top()
+                    && !location.starts_with("../")
+                    && (workspaces.contains(location) || !self.install_links)
+                    && (!same_field(meta, &node.package, "peerDependencies")
+                        || !same_field(meta, &node.package, "peerDependenciesMeta"));
+                if peer_edit {
+                    let Some(edited) = linked_peer_edit(meta, &node.package) else {
+                        return Err(Error::new("EUSAGE", format!("Stale peers in {location}")));
+                    };
+                    peer_edits.push((location.to_owned(), edited));
+                }
                 for field in [
                     "version",
                     "dependencies",
@@ -776,7 +880,7 @@ impl Arborist {
                         continue;
                     }
                     if frozen
-                        && self.legacy_peer_deps
+                        && (self.legacy_peer_deps || peer_edit)
                         && node.is_top()
                         && matches!(field, "peerDependencies" | "peerDependenciesMeta")
                     {
@@ -991,7 +1095,11 @@ impl Arborist {
                 }
             }
         }
-        Ok((unnamed, copies))
+        Ok(ValidatedLocals {
+            unnamed,
+            copies,
+            peer_edits,
+        })
     }
 
     fn validate_graph(&self, tree: &Tree, frozen: bool) -> Result<(), Error> {

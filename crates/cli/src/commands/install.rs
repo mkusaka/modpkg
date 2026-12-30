@@ -51,15 +51,18 @@ fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
     let qualifier = if non_root { " non-root" } else { "" };
     let mut message =
         format!(r#"Fetching{qualifier} packages of type "{source}" have been disabled"#);
-    let prefix = if spec.hosted == Some("github")
-        && spec
-            .raw_spec
+    let github = spec
+        .raw_spec
+        .strip_prefix("github:")
+        .unwrap_or(&spec.raw_spec);
+    let (prefix, raw) = if spec.hosted == Some("github")
+        && github
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-/".contains(&c))
     {
-        "github:"
+        ("github:", github)
     } else if spec.kind == Kind::Remote && public_tarball(&spec.raw_spec) {
-        ""
+        ("", spec.raw_spec.as_str())
     } else {
         return Error::new(code, message);
     };
@@ -67,10 +70,7 @@ fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
         .name
         .as_ref()
         .map_or_else(String::new, |name| format!("{name}@"));
-    message.push_str(&format!(
-        "\nRefusing to fetch \"{name}{prefix}{}\"",
-        spec.raw_spec
-    ));
+    message.push_str(&format!("\nRefusing to fetch \"{name}{prefix}{raw}\""));
     Error::new(code, message)
 }
 
@@ -619,7 +619,7 @@ pub(super) fn install_with_config(
                 flags.push(a.clone());
                 flags.push(it.next().ok_or("EUSAGE: expected value")?.clone())
             }
-            s if s.starts_with('-') => flags.push(a.clone()),
+            s if s != "-" && s.starts_with('-') => flags.push(a.clone()),
             _ => specs.push(a.clone()),
         }
     }

@@ -23,10 +23,12 @@ fn decode(input: &str) -> Option<String> {
 }
 
 fn is_github_shorthand(base: &str) -> bool {
+    // JavaScript /\s/ includes BOM but excludes NEXT LINE.
+    let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
     !base.starts_with(['.', '/'])
         && !base.ends_with('/')
         && !base.contains(['@', ':'])
-        && !base.contains(char::is_whitespace)
+        && !base.contains(space)
         && base.matches('/').count() == 1
 }
 
@@ -155,6 +157,9 @@ fn shortcut_host(
     provider: &'static str,
     domain: &'static str,
 ) -> Option<GitHost> {
+    // hosted-git-info reads URL.pathname, not the query. Split before
+    // decoding so an escaped question mark stays part of the project.
+    let path = path.split_once('?').map_or(path, |(path, _)| path);
     let path = path.strip_prefix('/').unwrap_or(path);
     let path = path.split_once('@').map_or(path, |(_, s)| s);
     let (user, project) = match path.rsplit_once('/') {
@@ -171,4 +176,36 @@ fn shortcut_host(
         auth: None,
         representation: "shortcut",
     })
+}
+
+// npm/hosted-git-info v10.1.1 test/github.js shorthand and shortcuts,
+// extended with queries as parsed by lib/from-url.js.
+#[test]
+fn shortcut_coordinates_ignore_queries_but_keep_encoded_delimiters() {
+    for input in [
+        "foo/bar.git?tab=readme#feature%2Fone",
+        "github:foo/bar.git?tab=readme#feature%2Fone",
+        "github:foo/bar?path=other/file#feature%2Fone",
+    ] {
+        let host = from_url(input).unwrap();
+        assert_eq!(host.user.as_deref(), Some("foo"));
+        assert_eq!(host.project, "bar");
+        assert_eq!(host.committish.as_deref(), Some("feature/one"));
+        assert_eq!(host.to_string(), "github:foo/bar#feature/one");
+    }
+    let host = from_url("github:foo/bar%3Fquery#ref?literal").unwrap();
+    assert_eq!(host.project, "bar?query");
+    assert_eq!(host.committish.as_deref(), Some("ref?literal"));
+}
+
+// npm/hosted-git-info v10.1.1 test/github.js "foo/bar shorthand but
+// with a space in it". Only whitespace before the first hash matters.
+#[test]
+fn shorthand_checks_ecmascript_whitespace_before_the_fragment() {
+    for space in [' ', '\t', '\u{a0}', '\u{feff}'] {
+        assert!(from_url(&format!("foo/b{space}ar")).is_none());
+    }
+    let host = from_url("foo/bar\u{85}#ref\u{feff}one").unwrap();
+    assert_eq!(host.project, "bar\u{85}");
+    assert_eq!(host.committish.as_deref(), Some("ref\u{feff}one"));
 }

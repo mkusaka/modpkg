@@ -100,7 +100,7 @@ pub fn explain(
             }
             _ => {}
         }
-        if arg.starts_with('-') {
+        if arg != "-" && arg.starts_with('-') {
             return Err("EUSAGE: explain <package-spec> ...".into());
         } else {
             args.push(arg.as_str());

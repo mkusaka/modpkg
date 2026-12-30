@@ -80,3 +80,24 @@ fn explain_json_matches_exit_selection() {
     assert!(text.is_empty());
     assert!(errors.contains("No dependencies found matching --json"));
 }
+
+// npm/cli 7acc3775 test/lib/commands/explain.js "no match throws not
+// found". nopt preserves a single dash among the package selectors.
+#[test]
+fn lone_dash_is_a_selector_before_and_after_the_separator() {
+    let tmp = fixture();
+    let root = tmp.path();
+    for args in [
+        &["explain", "--json", "-"][..],
+        &["why", "--json", "--", "-"],
+    ] {
+        let (text, _) = invoke(root, args, 1);
+        let report: Value = serde_json::from_str(&text).unwrap();
+        let summary = "No dependencies found matching -";
+        assert_eq!(report, json!({"error":{"summary":summary,"detail":""}}));
+    }
+    let (text, _) = invoke(root, &["explain", "--json", "-", "extra", "extra"], 0);
+    let nodes: Vec<Value> = serde_json::from_str(&text).unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["name"], "extra");
+}

@@ -379,6 +379,17 @@ impl Node {
         (!key.is_empty() && !key.contains('/') && !key.starts_with('.')).then_some(slot)
     }
 
+    // loadActual can resolve a dependency beside a physical store
+    // package below the project or a workspace. Older pnpm slots use
+    // registry/name/version. They are not npm linked-strategy payloads.
+    pub(crate) fn sibling_slot(&self) -> Option<&str> {
+        self.store_slot().or_else(|| {
+            self.in_node_modules().filter(|slot| {
+                slot.starts_with("node_modules/.pnpm/") || slot.contains("/node_modules/.pnpm/")
+            })
+        })
+    }
+
     pub fn is_in_store(&self) -> bool {
         self.store_slot().is_some()
     }
@@ -671,10 +682,7 @@ impl Arborist {
             // The store itself is intentionally excluded from the root
             // scan. Follow declared sibling edges only, including optional
             // dependencies which do not report "missing" when unresolved.
-            let slot = node.store_slot().or_else(|| {
-                node.in_node_modules()
-                    .filter(|slot| slot.starts_with("node_modules/.pnpm/"))
-            });
+            let slot = node.sibling_slot();
             let mut siblings = None;
             if let Some(slot) = slot.filter(|_| !node.edges_out.is_empty()) {
                 let start = queue.len();
@@ -749,14 +757,20 @@ impl Arborist {
             // version is incompatible. Filter only this owner's siblings:
             // another consumer may still need the same store entry.
             if let Some((start, dir)) = siblings.filter(|_| !packages.is_empty()) {
+                // Node.children is case-insensitive. Fold only the child
+                // key, preserving each actual path used for filesystem I/O.
+                use crate::case_insensitive_map::normalize;
                 let direct: HashSet<_> = packages
                     .iter()
-                    .filter_map(|path| path.strip_prefix(&modules).ok())
+                    .filter_map(|path| path.strip_prefix(&modules).ok()?.to_str())
+                    .map(normalize)
                     .collect();
                 let mut pending = queue.split_off(start);
                 pending.retain(|path| {
                     path.strip_prefix(&dir)
-                        .is_ok_and(|name| !direct.contains(name))
+                        .ok()
+                        .and_then(Path::to_str)
+                        .is_some_and(|name| !direct.contains(normalize(name).as_ref()))
                 });
                 queue.append(&mut pending);
             }

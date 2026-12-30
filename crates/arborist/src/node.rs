@@ -401,7 +401,9 @@ impl Node {
 impl Node {
     /// Display an installed alias without losing the package's registry name.
     pub fn pkgid(&self) -> String {
-        let version = self.version();
+        // Link.version follows its live target, but Node.pkgid reads
+        // the package snapshot captured when this link was constructed.
+        let version = self.package["version"].as_str().unwrap_or_default();
         let package = self.package_name();
         if self.location.is_empty() && !package.is_empty() {
             format!("{package}@{version}")

@@ -19,12 +19,14 @@ fn encode(value: &str) -> String {
 fn fragment(text: &str) -> String {
     let mut result = String::new();
     let mut separator = false;
-    for c in text.chars().filter(|c| *c != '/') {
+    // hosts.js lowercases before applying its ASCII word-character check.
+    let letters = text.chars().flat_map(char::to_lowercase);
+    for c in letters.filter(|c| *c != '/') {
         if c.is_ascii_alphanumeric() || c == '_' {
             if separator {
                 result.push('-');
             }
-            result.push(c.to_ascii_lowercase());
+            result.push(c);
             separator = false;
         } else {
             separator = !result.is_empty();
@@ -171,5 +173,25 @@ impl GitHost {
             "sourcehut" => format!("{}/blob/{rev}/{path}", self.web_base()),
             _ => format!("{}/raw/{rev}/{path}", self.web_base()),
         }
+    }
+}
+
+// npm/hosted-git-info v10.1.1 test/github.js browseFile('/lib/index.js',
+// 'L100') and lib/hosts.js formatHashFragment, including gist filenames.
+#[test]
+fn browse_fragments_lowercase_before_matching_ascii_words() {
+    let github = crate::from_url("foo/bar").unwrap();
+    let gist = crate::from_url("gist:123abc").unwrap();
+    for (input, expected) in [
+        ("L100", "l100"),
+        ("\u{212a}elvin", "kelvin"),
+        ("\u{130}stanbul/\u{212a}it", "i-stanbulkit"),
+        ("Read/Me!", "readme"),
+    ] {
+        let file = github.browse_file("/lib/index.js", Some(input));
+        let base = "https://github.com/foo/bar/blob/HEAD/lib/index.js";
+        assert_eq!(file, format!("{base}#{expected}"));
+        let file = gist.browse(Some(input), None);
+        assert_eq!(file, format!("https://gist.github.com/123abc#file-{expected}"));
     }
 }

@@ -5,6 +5,34 @@ use modpkg_package_json::PackageJson;
 use serde_json::Value;
 use std::collections::HashSet;
 
+// #loadNode supplies a name for lock metadata. #resolveLinks later
+// assigns a normalized manifest without that fallback, and the next
+// alias sees this same manifest rather than a synthesized alias name.
+fn refreshed_node(
+    location: &str,
+    package: Value,
+    target: Option<String>,
+    legacy: bool,
+) -> Result<Node, Error> {
+    use crate::node::ManifestName;
+
+    let name = match package.get("name") {
+        None => ManifestName::Absent,
+        Some(Value::Null) => ManifestName::Null,
+        Some(_) => ManifestName::Declared,
+    };
+    let mut node = Node::with_target_mode(location, package, target, legacy)?;
+    node.manifest_name = name;
+    match name {
+        ManifestName::Absent => {
+            node.package.as_object_mut().unwrap().shift_remove("name");
+        }
+        ManifestName::Null => node.package["name"] = Value::Null,
+        ManifestName::Declared => {}
+    }
+    Ok(node)
+}
+
 impl Arborist {
     /// Refresh linked members after creating the links. npm retains the
     /// link's package snapshot but resolves its version through the target.
@@ -49,7 +77,7 @@ impl Arborist {
                     PackageJson::load(path).map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
                 pkg.normalize()
                     .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
-                let node = Node::for_install(&loc, pkg.content, self.legacy_peer_deps)?;
+                let node = refreshed_node(&loc, pkg.content, None, self.legacy_peer_deps)?;
                 updates.insert(loc, node);
             }
         }
@@ -89,7 +117,7 @@ impl Arborist {
                 if pkg.normalize().is_err() {
                     continue;
                 }
-                let node = Node::for_install(&loc, pkg.content, self.legacy_peer_deps)?;
+                let node = refreshed_node(&loc, pkg.content, None, self.legacy_peer_deps)?;
                 updates.insert(loc, node);
             }
         }
@@ -107,7 +135,7 @@ impl Arborist {
                 if seen.insert(target.location.as_str()) {
                     link.version.clone_from(&target.version);
                 } else {
-                    aliases.push(Node::with_target_mode(
+                    aliases.push(refreshed_node(
                         &link.location,
                         target.package.clone(),
                         link.target.clone(),
@@ -140,9 +168,15 @@ fn inspection_refreshes_only_declared_in_project_link_targets() {
     let project = json!({"name":"root","dependencies":{"owner":"file:owner"}});
     for (manifest, refresh) in [
         (None, false),
-        (Some(json!({"dependencies":{"owner":"file:different"}})), false),
+        (
+            Some(json!({"dependencies":{"owner":"file:different"}})),
+            false,
+        ),
         (Some(project.clone()), true),
-        (Some(json!({"peerDependencies":{"owner":"file:owner"}})), true),
+        (
+            Some(json!({"peerDependencies":{"owner":"file:owner"}})),
+            true,
+        ),
         (
             Some(json!({
                 "peerDependencies":{"owner":"file:owner"},
@@ -150,7 +184,10 @@ fn inspection_refreshes_only_declared_in_project_link_targets() {
             })),
             true,
         ),
-        (Some(json!({"peerDependencies":{"owner":"file:other"}})), false),
+        (
+            Some(json!({"peerDependencies":{"owner":"file:other"}})),
+            false,
+        ),
         (Some(json!({"name":"root","workspaces":["owner"]})), true),
     ] {
         let lock = Shrinkwrap::from_json(json!({
@@ -254,6 +291,9 @@ fn inspection_updates_later_aliases_in_lock_order_and_reindexes_metadata() {
         assert_eq!(later.package["version"], "2.0.0");
         assert_eq!(initial.version.as_deref(), Some("2.0.0"));
         assert_eq!(later.version, initial.version);
+        // npm/cli 7acc3775 lib/node.js pkgid and lib/link.js version.
+        assert_eq!(initial.pkgid(), format!("{}@npm:owner@1.0.0", initial.name));
+        assert_eq!(later.pkgid(), format!("{}@npm:owner@2.0.0", later.name));
         for (license, slot) in [("ISC", first), ("MIT", next)] {
             let aliases: Vec<_> = tree
                 .inventory
@@ -365,5 +405,126 @@ fn inspection_infers_falsy_scoped_names_before_linking() {
         assert_eq!(link.pkgid(), format!("alias@npm:{expected}@1.0.0"));
         let original = tree.original.as_ref().unwrap();
         assert_eq!(original.packages[target]["name"], name);
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js set root and load-virtual.js #resolveLinks.
+// The physical subtree can live under the target, never under the link.
+#[cfg(test)]
+#[test]
+fn inspection_drops_shadowed_physical_children_of_virtual_links() {
+    use serde_json::json;
+
+    let alias = "node_modules/alias";
+    let physical = "foo/node_modules/dep";
+    let sibling = "node_modules/alias-extra";
+    for extra in [
+        "node_modules/dep",
+        "node_modules/dep/node_modules/kid",
+        "node_modules/@scope/dep",
+        "other/node_modules/dep",
+    ] {
+        let shadow = format!("{alias}/{extra}");
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"alias":"file:foo"}},
+                "foo":{"version":"1.0.0","dependencies":{"dep":"1"}},
+                (alias):{"link":true,"resolved":"foo"},
+                (physical):{"version":"1.0.0"},
+                (sibling):{"version":"1.0.0"},
+                (shadow.clone()):{"version":"2.0.0"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(".").load_inspection_tree(lock, None).unwrap();
+        assert!(tree.inventory.get(&shadow).is_none());
+        assert!(tree.inventory.get(sibling).is_some());
+        let target = tree.inventory.get("foo").unwrap();
+        assert_eq!(target.edges_out["dep"].to.as_deref(), Some(physical));
+        let original = tree.original.as_ref().unwrap();
+        assert!(original.packages.contains_key(&shadow));
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js set root and lib/case-insensitive-map.js.
+// The old child loses the descendants attached at replacement time.
+#[cfg(test)]
+#[test]
+fn inspection_replaces_case_variants_without_losing_later_orphans() {
+    use serde_json::json;
+
+    for (first, last) in [("a", "A"), ("A", "a"), ("foo", "ＦＯＯ"), ("@s/d", "@S/D")] {
+        let old = format!("node_modules/{first}");
+        let new = format!("node_modules/{last}");
+        let child = format!("{old}/node_modules/child");
+        for early in [false, true] {
+            let mut packages = json!({
+                "":{"name":"root","dependencies":{(first):"*"}},
+                (old.clone()):{"version":"1.0.0"}
+            });
+            if early {
+                packages[child.as_str()] = json!({"version":"1.0.0"});
+            }
+            packages[new.as_str()] = json!({"version":"2.0.0"});
+            if !early {
+                packages[child.as_str()] = json!({"version":"1.0.0"});
+            }
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            let tree = Arborist::new(".")
+                .load_inspection_tree(lock.unwrap(), None)
+                .unwrap();
+            assert!(tree.inventory.get(&old).is_none());
+            assert_eq!(tree.inventory.get(&child).is_none(), early);
+            let edge = &tree.root().unwrap().edges_out[first];
+            assert_eq!(edge.to.as_deref(), Some(new.as_str()));
+            assert_eq!(tree.inventory.get(&new).unwrap().edges_in.len(), 1);
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #resolveLinks, lib/node.js
+// package setter and lib/inventory.js add. An unnamed live manifest does
+// not inherit the folder name supplied for the lockfile node.
+#[test]
+fn refreshed_target_and_later_alias_keep_an_absent_manifest_name() {
+    use serde_json::json;
+    use std::fs;
+
+    for workspace in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("owner");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("package.json"), r#"{"version":"2.0.0"}"#).unwrap();
+        let root = if workspace {
+            json!({"name":"root","workspaces":["owner"]})
+        } else {
+            json!({"name":"root","dependencies":{"owner":"file:owner"}})
+        };
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":root,
+                "owner":{"name":"owner","version":"1.0.0"},
+                "node_modules/owner":{"link":true,"resolved":"owner"},
+                "node_modules/alias":{"link":true,"resolved":"owner"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(tmp.path())
+            .load_inspection_tree(lock, Some(root))
+            .unwrap();
+        let owner = tree.inventory.get("owner").unwrap();
+        let first = tree.inventory.get("node_modules/owner").unwrap();
+        let alias = tree.inventory.get("node_modules/alias").unwrap();
+        assert_eq!(first.declared_name(), Some("owner"));
+        assert_eq!(first.pkgid(), "owner@1.0.0");
+        for node in [owner, alias] {
+            assert!(node.package.get("name").is_none());
+            assert_eq!(node.declared_name(), None);
+            assert_eq!(node.version.as_deref(), Some("2.0.0"));
+        }
+        assert_eq!(alias.pkgid(), "alias@2.0.0");
+        let mut unnamed = tree.inventory.query("packageName", None);
+        assert_eq!(unnamed.next().unwrap().location, alias.location);
+        assert!(unnamed.next().is_none());
     }
 }

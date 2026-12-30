@@ -160,8 +160,10 @@ fn manual_pages(root: &Path, data: &mut Value) -> Result<(), String> {
         if (!dir.is_empty() || Path::new(raw) == Path::new("."))
             && let Some(path) = local(root, Path::new(&dir)).filter(|p| p.is_dir())
         {
+            // glob processes a directory's matches before descending.
+            // path-scurry prepends each child, reversing sibling order.
             for file in WalkDir::new(path)
-                .sort_by_file_name()
+                .sort_by(|a, b| b.file_name().cmp(a.file_name()))
                 .into_iter()
                 .filter_entry(|entry| {
                     entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
@@ -179,6 +181,7 @@ fn manual_pages(root: &Path, data: &mut Value) -> Result<(), String> {
                     pages.push(path.to_string_lossy().replace('\\', "/"));
                 }
             }
+            pages.sort_by_cached_key(|name| name.matches('/').count());
         }
     }
     if pages.is_empty() {
@@ -225,7 +228,9 @@ fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
         } else if !path.set_extension("d.ts") {
             return Ok(());
         }
-        if local(root, &path).is_some_and(|p| p.is_file()) {
+        // fs.access checks existence, not the entry type. local already
+        // checks every component and rejects symlink traversal.
+        if local(root, &path).is_some() {
             data["types"] = format!("./{}", relative(&path.to_string_lossy())).into();
         }
     }
@@ -265,7 +270,10 @@ fn infer_gypfile(data: &mut Value, files: &[String]) {
 
 fn readme_file(files: &[String]) -> Option<&String> {
     let mut fallback = None;
-    for name in files {
+    // glob's path-scurry prepends each directory entry. With our sorted
+    // package listing, reverse traversal gives README.md precedence over
+    // README.markdown and README.en.md. The last bare fallback still wins.
+    for name in files.iter().rev() {
         let base = name.split('.').next().unwrap_or_default();
         if !base.eq_ignore_ascii_case("README") {
             continue;
@@ -379,9 +387,7 @@ impl PackageJson {
             }
             Err(error) => return Err(error),
         };
-        let name = pkg.content["name"].as_str().unwrap_or_default();
-        let version = pkg.content["version"].as_str().unwrap_or_default();
-        let id = format!("{name}@{version}");
+        let id = crate::normalize::package_id(&pkg.content)?;
         // npm reads AUTHORS and README before normalizeData parses people
         // and derives a description. Selected filesystem steps alone leave
         // contributor lines as strings.
@@ -415,21 +421,6 @@ impl PackageJson {
                 data["readme"] = "ERROR: No README data found!".into();
             }
         }
-        if let Some(steps) = steps {
-            // Explicit steps can select individual sync fixes outside
-            // prepare's defaults. Bin handling stays in the filesystem pass.
-            let selected: Vec<_> = steps
-                .iter()
-                .copied()
-                .filter(|s| !matches!(*s, "bin" | "binDir" | "binRefs"))
-                .collect();
-            if !selected.is_empty() {
-                pkg.normalize_steps(&selected, None)?;
-            }
-        } else {
-            pkg.normalize_steps(SYNC, None)?;
-        }
-        let data = &mut pkg.content;
         if enabled("mans") {
             manual_pages(&root, data)?;
         }
@@ -452,11 +443,34 @@ impl PackageJson {
         if enabled("binRefs")
             && let Some(bins) = data["bin"].as_object()
         {
-            for target in bins.values().filter_map(Value::as_str) {
-                if !local(&root, Path::new(target)).is_some_and(|p| p.is_file()) {
+            // JS for-in visits integer keys first, even if they follow
+            // named commands in the input manifest.
+            let mut entries: Vec<_> = bins.iter().collect();
+            entries.sort_by_key(|(key, _)| crate::normalize::object_key_index(key));
+            for target in entries.into_iter().filter_map(|(_, path)| path.as_str()) {
+                // A directories.bin glob may also return directories.
+                // binRefs only reports missing paths and never executes them.
+                if local(&root, Path::new(target)).is_none() {
                     warn(&id, format!("No bin file found at {target}"));
                 }
             }
+        }
+        // normalize.js runs asyncSteps before syncSteps. Bin names still
+        // use the original package name, and filesystem diagnostics precede
+        // any validation error from fixing name or version.
+        if let Some(steps) = steps {
+            // Explicit steps can select individual sync fixes outside
+            // prepare's defaults. Bin handling stays in the filesystem pass.
+            let selected: Vec<_> = steps
+                .iter()
+                .copied()
+                .filter(|s| !matches!(*s, "bin" | "binDir" | "binRefs"))
+                .collect();
+            if !selected.is_empty() {
+                pkg.normalize_steps(&selected, None)?;
+            }
+        } else {
+            pkg.normalize_steps(SYNC, None)?;
         }
         if pkg.original.is_none() {
             pkg.filename.clear();

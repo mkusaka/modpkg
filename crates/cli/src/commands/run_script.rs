@@ -835,6 +835,20 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
             Some("init-private") => Some("npm_config_init_private"),
             Some("prefer-offline") => Some("npm_config_prefer_offline"),
             Some("prefer-online") => Some("npm_config_prefer_online"),
+            Some("package-lock") => Some("npm_config_package_lock"),
+            Some("format-package-lock") => Some("npm_config_format_package_lock"),
+            Some("save") => Some("npm_config_save"),
+            Some("bin-links") => Some("npm_config_bin_links"),
+            _ if flag == "-S" => Some("npm_config_save"),
+            Some("save-exact") => Some("npm_config_save_exact"),
+            Some("save-bundle") => Some("npm_config_save_bundle"),
+            Some("package-lock-only") => Some("npm_config_package_lock_only"),
+            Some("install-links") => Some("npm_config_install_links"),
+            Some("legacy-peer-deps") => Some("npm_config_legacy_peer_deps"),
+            Some("strict-peer-deps") => Some("npm_config_strict_peer_deps"),
+            Some("prefer-dedupe") => Some("npm_config_prefer_dedupe"),
+            _ if flag == "-E" => Some("npm_config_save_exact"),
+            _ if flag == "-B" => Some("npm_config_save_bundle"),
             Some("json") => Some("npm_config_json"),
             Some("parseable") => Some("npm_config_parseable"),
             Some("long") => Some("npm_config_long"),
@@ -873,7 +887,30 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
         }
     }
     for (key, enabled) in exported {
-        if enabled || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
+        // npm's default-on switches export false as an empty string.
+        // Returning to true only needs an override for a lower config
+        // layer. An empty variable from the outer CLI stays inherited.
+        let default_on = match key {
+            "npm_config_package_lock" => Some("package-lock"),
+            "npm_config_format_package_lock" => Some("format-package-lock"),
+            "npm_config_save" => Some("save"),
+            "npm_config_bin_links" => Some("bin-links"),
+            _ => None,
+        };
+        if let Some(option) = default_on {
+            use modpkg_config::Source::{Builtin, Environment, Global, Project, User};
+            let inherited = [Environment, Project, User, Global, Builtin]
+                .into_iter()
+                .find_map(|source| flags.config.get_all_at(source, option).last());
+            if enabled && inherited.is_none_or(|value| value != "false") {
+                continue;
+            }
+        }
+        if default_on.is_some()
+            || enabled
+            || flags.env.contains_key(key)
+            || std::env::var_os(key).is_some()
+        {
             let value = if enabled { "true" } else { "" };
             flags.env.insert(key.into(), value.into());
         }

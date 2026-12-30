@@ -23,6 +23,9 @@ fn bin_arrays_require_string_paths_before_assigning_converted_keys() {
         (Value::Null, "null"),
         (json!(false), "type boolean (false)"),
         (json!(1.5), "type number (1.5)"),
+        (json!(-0.0), "type number (-0)"),
+        (json!(1e-7), "type number (1e-7)"),
+        (json!(1e21), "type number (1e+21)"),
         (json!([]), "an instance of Array"),
         (json!({}), "an instance of Object"),
     ] {

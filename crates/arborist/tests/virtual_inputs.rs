@@ -134,3 +134,66 @@ fn supplied_lock_metadata() {
     assert_eq!(empty.inventory.iter().len(), 1);
     assert_eq!(empty.root().unwrap().package, manifest);
 }
+
+// npm/cli 7acc3775 test/arborist/load-virtual.js "load without a root
+// package.json is fine". A single BOM is valid. Normalization failures
+// fall back to the locked package before checking root edges.
+#[test]
+fn virtual_root_distinguishes_a_bom_from_an_unreadable_manifest() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let lock = json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"lock","dependencies":{"old":"1"}},
+            "node_modules/p":{"version":"1.0.0","dev":true}
+        }
+    });
+    let path = tmp.path().join("package.json");
+    fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
+    let live = json!({"name":"live","dependencies":{"p":"1"}});
+    fs::write(&path, format!("\u{feff}{live}")).unwrap();
+    for tree in [arb.load_virtual(), arb.load_virtual_for_install()] {
+        let tree = tree.unwrap();
+        assert_eq!(tree.root().unwrap().package_name(), "live");
+        assert!(tree.flags_suspect(true).unwrap());
+        assert!(!tree.virtual_flags().unwrap()["node_modules/p"].dev);
+    }
+    for invalid in ["null", "true", r#""invalid""#, "\u{feff}\u{feff}{}"] {
+        fs::write(&path, invalid).unwrap();
+        let tree = arb.load_virtual().unwrap();
+        assert_eq!(tree.root().unwrap().package_name(), "lock");
+        assert!(!tree.flags_suspect(true).unwrap());
+        assert!(tree.virtual_flags().unwrap()["node_modules/p"].dev);
+    }
+}
+
+// npm/cli 7acc3775 test/arborist/load-virtual.js "load a tree with an
+// empty root, pj, and a lockfile" and the corresponding "no pj" case.
+#[test]
+fn disk_virtual_root_uses_its_folder_without_changing_the_lock_snapshot() {
+    let tmp = tempdir().unwrap();
+    for folder in ["project", "@scope/project"] {
+        let path = tmp.path().join(folder);
+        fs::create_dir_all(&path).unwrap();
+        let lock = json!({"lockfileVersion":3,"packages":{"":{}}});
+        fs::write(path.join("package-lock.json"), lock.to_string()).unwrap();
+        let arb = Arborist::new(&path);
+        for (manifest, expected) in [
+            (None, folder),
+            (Some(json!({})), folder),
+            (Some(json!({"name":""})), folder),
+            (Some(json!({"name":"app"})), "app"),
+        ] {
+            if let Some(pkg) = &manifest {
+                fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+            }
+            let tree = arb.load_virtual().unwrap();
+            let root = tree.root().unwrap();
+            assert_eq!(root.name, folder);
+            assert_eq!(root.package_name(), expected);
+            assert_eq!(root.pkgid(), format!("{expected}@"));
+            assert_eq!(tree.loaded_lock_snapshot().unwrap().packages[""], json!({}));
+        }
+    }
+}

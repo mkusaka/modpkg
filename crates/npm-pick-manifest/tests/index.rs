@@ -290,6 +290,9 @@ fn only_the_selected_bin_array_must_have_string_paths() {
         (Value::Null, "null"),
         (json!(false), "type boolean (false)"),
         (json!(45), "type number (45)"),
+        (json!(-0.0), "type number (-0)"),
+        (json!(1e-7), "type number (1e-7)"),
+        (json!(1e21), "type number (1e+21)"),
         (json!([]), "an instance of Array"),
         (json!({}), "an instance of Object"),
     ] {
@@ -695,4 +698,30 @@ fn non_string_publication_dates_follow_date_parse() {
         p["time"] = json!({"1.1.0":[date]});
         assert_eq!(version(&p, "*", &opts), expected);
     }
+}
+
+// npm/npm-pick-manifest 32e5062c test/index.js "accepts opts.before
+// option to do date-based cutoffs" and lib/index.js message interpolation.
+#[test]
+fn numeric_dates_and_policy_messages_use_ecmascript_number_strings() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    p["name"] = json!("demo");
+    let cutoff = timestamp("2024-01-01").unwrap();
+    for date in [json!(2024.0), json!([2024.0])] {
+        p["time"] = json!({"1.1.0":date});
+        let mut opts = Options {
+            before: Some(cutoff),
+            ..Default::default()
+        };
+        assert_eq!(version(&p, "*", &opts), "1.1.0");
+        opts.before = Some(cutoff - 1);
+        assert_eq!(version(&p, "*", &opts), "1.0.0");
+    }
+    p["policyRestrictions"] = json!({
+        "versions":{"1.0.0":{"version":"1.0.0"}},
+        "message":[-0.0,1e-7,1e21,9007199254740993_u64]
+    });
+    let err = pick_manifest(&p, "1.0.0", &Options::default()).unwrap_err();
+    assert_eq!(err.code, "E403");
+    assert!(err.message.ends_with("\n0,1e-7,1e+21,9007199254740992"));
 }

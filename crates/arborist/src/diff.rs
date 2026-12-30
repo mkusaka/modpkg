@@ -76,7 +76,10 @@ impl Arborist {
         if actual.as_ref().is_some_and(|old| {
             old.inventory.iter().any(|(loc, node)| {
                 selected(old, node)
-                    && tree.inventory.get(loc).is_none_or(|next| !selected(tree, next))
+                    && tree
+                        .inventory
+                        .get(loc)
+                        .is_none_or(|next| !selected(tree, next))
             })
         }) {
             return Ok(true);

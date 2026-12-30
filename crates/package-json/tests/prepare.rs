@@ -194,6 +194,22 @@ fn directory_expansion_requires_a_string_only_when_selected() {
     }
 }
 
+// npm/package-json v8.0.0 lib/normalize.js mans uses glob **/*.[0-9].
+#[test]
+fn directory_manuals_list_parent_matches_before_nested_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for page in ["a/b/help.1", "a/help.1", "help.1", "z.8", ".hidden.1"] {
+        write(root, &format!("man/{page}"), "manual");
+    }
+    let data = prepare(root, json!({"directories":{"man":"man"}}));
+    let pages = ["man/z.8", "man/help.1", "man/a/help.1", "man/a/b/help.1"];
+    assert_eq!(data["man"], json!(pages));
+    let declared = ["man/a/help.1", "man/z.8", "man/help.1"];
+    let data = prepare(root, json!({"directories":{"man":"man"},"man":declared}));
+    assert_eq!(data["man"], json!(declared));
+}
+
 // npm/package-json v8.0.0 test/prepare.js "directories.man with man",
 // extended to path.join's trailing separator and empty string behavior.
 #[test]
@@ -357,7 +373,11 @@ fn empty_loose_refs_fall_back_to_lowercase_packed_revisions() {
         let packed = format!("{upper} refs/heads/main\n{lower} refs/heads/main\n");
         write(root, ".git/packed-refs", &packed);
         assert_eq!(prepare(root, json!({}))["gitHead"], lower);
-        write(root, ".git/packed-refs", &format!("{upper} refs/heads/main"));
+        write(
+            root,
+            ".git/packed-refs",
+            &format!("{upper} refs/heads/main"),
+        );
         assert!(prepare(root, json!({})).get("gitHead").is_none());
     }
     write(root, ".git/refs/heads/main", "abc\n");
@@ -913,6 +933,32 @@ fn readme_step_alone_handles_empty_or_absent_files() {
     }
 }
 
+// npm/package-json v8.0.0 test/prepare.js README selection, with
+// multiple candidates matched by the same glob in lib/normalize.js.
+#[test]
+fn readme_selection_prefers_the_first_markdown_in_glob_order() {
+    for reversed in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut names = ["README", "README.README", "README.markdown", "README.en.md"];
+        if reversed {
+            names.reverse();
+        }
+        for name in names {
+            write(root, name, name);
+        }
+        write(root, "README.md", "selected");
+        let data = prepare(root, json!({}));
+        assert_eq!(data["readmeFilename"], "README.md");
+        assert_eq!(data["readme"], "selected");
+        for name in ["README.md", "README.markdown", "README.en.md"] {
+            fs::remove_file(root.join(name)).unwrap();
+        }
+        let data = prepare(root, json!({}));
+        assert_eq!(data["readmeFilename"], "README");
+    }
+}
+
 // Extend @npmcli/package-json v8.0.0 test/prepare.js README fixtures with
 // the glob and suffix rules in lib/normalize.js.
 #[test]
@@ -959,4 +1005,78 @@ fn fill_types_distinguishes_falsy_main_from_explicit_declaration_fields() {
         let err = run(json!({"main":main})).unwrap_err();
         assert_eq!(err, r#"The "main" attribute must be of type string."#);
     }
+}
+
+// npm/package-json v8.0.0 test/prepare.js bin "missing" and "good".
+// asyncSteps uses fs.access for both binRefs and fillTypes.
+#[test]
+fn metadata_access_checks_accept_existing_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("index.d.ts")).unwrap();
+    write(root, "bin/nested/tool", "data");
+    let pkg = json!({"name":"demo","directories":{"bin":"bin"}});
+    write(root, "package.json", &pkg.to_string());
+    let steps = ["binDir", "binRefs", "fillTypes"];
+    let result = PackageJson::prepare_with_steps(root, root, Some(&steps), |_, msg| {
+        panic!("{msg}")
+    })
+    .unwrap();
+    assert_eq!(result.content["types"], "./index.d.ts");
+    assert_eq!(result.content["bin"]["nested"], "bin/nested");
+    assert_eq!(result.content["bin"]["tool"], "bin/nested/tool");
+}
+
+// npm/package-json v8.0.0 lib/normalize.js asyncSteps captures pkgId
+// before normalization and reports missing bins in JS enumeration order.
+#[test]
+fn bin_warnings_use_the_original_package_id_and_numeric_key_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (version, id) in [
+        (Value::Null, "demo@"),
+        (json!(false), "demo@false"),
+        (json!(1e-6), "demo@0.000001"),
+        (json!(["one", "two"]), "demo@one,two"),
+    ] {
+        let bin = json!({"z":"missingZ","10":"missing10","2":"missing2"});
+        let pkg = json!({"name":"demo","version":version,"bin":bin});
+        write(root, "package.json", &pkg.to_string());
+        let mut warnings = Vec::new();
+        let steps = ["binRefs"];
+        PackageJson::prepare_with_steps(root, root, Some(&steps), |label, message| {
+            assert_eq!(label, id);
+            warnings.push(message);
+        })
+        .unwrap();
+        let expected = ["missing2", "missing10", "missingZ"];
+        assert_eq!(warnings, expected.map(|p| format!("No bin file found at {p}")));
+    }
+}
+
+// npm/package-json v8.0.0 lib/normalize.js normalize() awaits asyncSteps
+// before syncSteps regardless of the order of the requested step names.
+#[test]
+fn prepare_checks_bins_and_types_before_fixing_name_and_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let steps = ["fixName", "fixVersionField", "binRefs", "fillTypes"];
+    let mut pkg = json!({"name":" demo ","version":"1.0.0","bin":"./missing"});
+    let mut warnings = Vec::new();
+    let mut run = |input: &Value| {
+        write(root, "package.json", &input.to_string());
+        PackageJson::prepare_with_steps(root, root, Some(&steps), |id, message| {
+            assert_eq!(message, "No bin file found at missing");
+            warnings.push(id.to_owned());
+        })
+    };
+    let data = run(&pkg).unwrap().content;
+    assert_eq!(data["name"], "demo");
+    assert_eq!(data["bin"], json!({" demo ":"missing"}));
+    pkg["version"] = json!("bad");
+    assert_eq!(run(&pkg).unwrap_err(), r#"Invalid version: "bad""#);
+    pkg["main"] = json!(123);
+    let error = run(&pkg).unwrap_err();
+    assert_eq!(error, r#"The "main" attribute must be of type string."#);
+    assert_eq!(warnings, [" demo @1.0.0", " demo @bad"]);
 }

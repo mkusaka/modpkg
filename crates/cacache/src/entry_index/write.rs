@@ -59,8 +59,8 @@ pub fn seed(
         Err(error) => return Err(error),
     }
     let item = json!({
-        "key": key, "integrity": integrity.to_string(), "size": size,
-        "time": time, "metadata": metadata
+        "key": key, "integrity": integrity.to_string(), "time": time,
+        "size": size, "metadata": metadata
     });
     let mut tmp = tempfile::NamedTempFile::new_in(crate::util::staging(cache)?)?;
     tmp.write_all(line(&item)?.as_bytes())?;
@@ -203,6 +203,32 @@ mod tests {
         assert_eq!(disk.len(), 2);
         assert_eq!(disk[0]["time"], 3);
         assert_eq!(disk[1]["time"], 4);
+    }
+
+    // npm/cacache v21.0.1 lib/entry-index.js insert: the serialized
+    // bucket puts time before size, unlike the public formatEntry view.
+    #[test]
+    fn seeded_bucket_matches_an_insert_with_the_same_metadata() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let key = "demo";
+        let sri = from_data(b"example", "sha512").unwrap().to_string();
+        let pin = modpkg_ssri::Integrity::parse(&sri).unwrap();
+        let meta = json!({"test":true});
+        assert!(seed(a.path(), key, &pin, 7, 1234, meta.clone()).unwrap());
+        let options = EntryOptions {
+            time: Some(1234),
+            size: Some(7),
+            metadata: Some(meta),
+        };
+        insert(b.path(), key, Some(&sri), options).unwrap();
+        let bucket = bucket_path(a.path(), key).unwrap();
+        let expected = bucket_path(b.path(), key).unwrap();
+        assert_eq!(fs::read(&bucket).unwrap(), fs::read(expected).unwrap());
+        let records = bucket_entries(&bucket).unwrap();
+        let keys = records[0].as_object().unwrap().keys().map(String::as_str);
+        let order = ["key", "integrity", "time", "size", "metadata"];
+        assert_eq!(keys.collect::<Vec<_>>(), order);
     }
 
     #[test]

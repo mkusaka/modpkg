@@ -300,7 +300,10 @@ fn frozen_legacy_peer_edits_do_not_invalidate_ordinary_dependencies() {
         let tree = arb.frozen_tree().unwrap();
         let current = tree.root().unwrap();
         assert!(current.edges_out.is_empty());
-        assert_eq!(current.package["peerDependencies"], edited["peerDependencies"]);
+        assert_eq!(
+            current.package["peerDependencies"],
+            edited["peerDependencies"]
+        );
     }
     let mut changed = malformed;
     changed["optionalDependencies"] = json!({"peer":"1"});
@@ -563,4 +566,141 @@ fn install_snapshot_validates_only_active_peer_specs() {
         }
     }
     assert!(!tmp.path().join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #resolveLinks and
+// lib/commands/ci.js. npm 11.21.3 ci --offline updates the hidden entry
+// from the linked manifest without rewriting the public package table.
+#[test]
+fn frozen_link_targets_refresh_missing_optional_registry_peers() {
+    let empty = json!({"name":"owner","version":"1.0.0"});
+    let optional = json!({
+        "name":"owner","version":"1.0.0","peerDependencies":{"peer":"1"},
+        "peerDependenciesMeta":{"peer":{"optional":true}}
+    });
+    let mut changed = optional.clone();
+    changed["peerDependencies"]["peer"] = "2".into();
+    let required = json!({"name":"owner","version":"1.0.0","peerDependencies":{"peer":"1"}});
+    for workspace in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("owner");
+        fs::create_dir(&dir).unwrap();
+        let root = if workspace {
+            json!({"name":"root","workspaces":["owner"]})
+        } else {
+            json!({"name":"root","dependencies":{"owner":"file:owner"}})
+        };
+        let arb = Arborist::new(tmp.path());
+        let public = tmp.path().join("package-lock.json");
+        let manifest = dir.join("package.json");
+        fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+        for (old, live) in [
+            (&empty, &optional),
+            (&optional, &empty),
+            (&required, &optional),
+            (&optional, &changed),
+        ] {
+            let lock = json!({
+                "lockfileVersion":3,
+                "packages":{
+                    "":root,
+                    "owner":old,
+                    "node_modules/owner":{"link":true,"resolved":"owner"}
+                }
+            });
+            fs::write(&public, lock.to_string()).unwrap();
+            fs::write(&manifest, live.to_string()).unwrap();
+            let tree = arb.frozen_tree().unwrap();
+            let owner = tree.inventory.get("owner").unwrap();
+            assert_eq!(tree.loaded_lock_snapshot().unwrap().packages["owner"], *old);
+            assert_eq!(owner.edges_out.contains_key("peer"), live != &empty);
+            if live != &empty {
+                let edge = &owner.edges_out["peer"];
+                assert!(edge.optional());
+                assert!(edge.to.is_none());
+                assert_eq!(live["peerDependencies"]["peer"], edge.spec);
+            }
+            #[cfg(unix)]
+            {
+                arb.reify(|_, _| panic!("unexpected extraction")).unwrap();
+                let path = tmp.path().join("node_modules/.package-lock.json");
+                let hidden: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                for field in ["peerDependencies", "peerDependenciesMeta"] {
+                    assert_eq!(hidden["packages"]["owner"][field], live[field]);
+                }
+            }
+            assert_eq!(fs::read_to_string(&public).unwrap(), lock.to_string());
+        }
+        let mut local = optional.clone();
+        local["peerDependencies"]["peer"] = "file:peer".into();
+        for invalid in [&local, &required] {
+            fs::write(&manifest, invalid.to_string()).unwrap();
+            assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js and lib/utils/validate-lockfile.js.
+// npm 11.21.3 ci --dry-run --offline keeps a root production pin for
+// a new workspace peer, a narrowed request and an optional-to-required edit.
+#[test]
+fn frozen_workspace_peer_edits_can_share_a_direct_production_pin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("owner");
+    fs::create_dir(&dir).unwrap();
+    let root = json!({"name":"root","workspaces":["owner"],"dependencies":{"peer":"1"}});
+    let arb = Arborist::new(tmp.path());
+    let public = tmp.path().join("package-lock.json");
+    let manifest = dir.join("package.json");
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    let mut live = json!({
+        "name":"owner","version":"1.0.0","peerDependencies":{"peer":"^1.2.0"}
+    });
+    for old in [
+        json!({"name":"owner","version":"1.0.0"}),
+        json!({"name":"owner","version":"1.0.0","peerDependencies":{"peer":"1"}}),
+        json!({
+            "name":"owner","version":"1.0.0","peerDependencies":{"peer":"1"},
+            "peerDependenciesMeta":{"peer":{"optional":true}}
+        }),
+    ] {
+        let lock = json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":root,
+                "owner":old,
+                "node_modules/owner":{"link":true,"resolved":"owner"},
+                "node_modules/peer":{
+                    "version":"1.2.3",
+                    "resolved":"https://registry.npmjs.org/peer/-/peer-1.2.3.tgz",
+                    "integrity":"sha512-fixture"
+                }
+            }
+        });
+        fs::write(&public, lock.to_string()).unwrap();
+        fs::write(&manifest, live.to_string()).unwrap();
+        let tree = arb.frozen_tree().unwrap();
+        let peer = &tree.inventory.get("owner").unwrap().edges_out["peer"];
+        assert_eq!(peer.spec, "^1.2.0");
+        assert!(peer.peer() && !peer.optional() && tree.edge_valid(peer));
+        assert_eq!(peer.to.as_deref(), Some("node_modules/peer"));
+        assert_eq!(tree.loaded_lock_snapshot().unwrap().packages["owner"], old);
+        assert_eq!(fs::read_to_string(&public).unwrap(), lock.to_string());
+    }
+    let optional = json!({
+        "name":"owner","version":"1.0.0","peerDependencies":{"peer":"2"},
+        "peerDependenciesMeta":{"peer":{"optional":true}}
+    });
+    fs::write(&manifest, optional.to_string()).unwrap();
+    let tree = arb.frozen_tree().unwrap();
+    let peer = &tree.inventory.get("owner").unwrap().edges_out["peer"];
+    assert!(peer.optional());
+    assert_eq!(peer.spec, "2");
+    assert_eq!(peer.to.as_deref(), Some("node_modules/peer"));
+
+    for invalid in ["2", "file:peer"] {
+        live["peerDependencies"]["peer"] = invalid.into();
+        fs::write(&manifest, live.to_string()).unwrap();
+        assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+    }
 }

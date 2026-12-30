@@ -1,5 +1,5 @@
 //! Read-only getContents for downloaded package archives (npm/cli/lib/utils/tar.js).
-use modpkg_pacote::tar_reader;
+use modpkg_pacote::{tar_mode, tar_reader};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -45,23 +45,6 @@ pub(super) fn bundled_names(files: &[Value]) -> Vec<String> {
     bundled
 }
 
-// node-tar ReadEntry reports only permission bits and leaves a missing
-// mode undefined. An explicit octal zero must still be present in JSON.
-fn listed_mode(header: &tar::Header) -> io::Result<Option<u32>> {
-    let field = &header.as_bytes()[100..108];
-    let mode = if field[..4] == [0x80, 0, 0, 0] {
-        // Match pacote's supported positive base-256 range.
-        u32::from_be_bytes(field[4..].try_into().unwrap())
-    } else {
-        let prefix = field.split(|&byte| byte == 0).next().unwrap_or_default();
-        if prefix.iter().all(|b| b.is_ascii_whitespace() || *b == 11) {
-            return Ok(None);
-        }
-        header.mode()?
-    };
-    Ok(Some(mode & 0o7777))
-}
-
 pub fn inspect(data: &[u8]) -> io::Result<Value> {
     inspect_manifest(data).map(|(contents, _)| contents)
 }
@@ -73,8 +56,15 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
     let mut names = HashSet::new();
     let mut files = vec![];
     let mut unpacked = 0;
+    let mut invalid_header = false;
     for entry in tar::Archive::new(&mut decoder).entries()? {
-        let mut entry = entry?;
+        let mut entry = match entry {
+            Err(e) if names.is_empty() && modpkg_pacote::archive_error_code(&e) == "ETAR" => {
+                invalid_header = true;
+                break;
+            }
+            entry => entry?,
+        };
         let kind = entry.header().entry_type();
         let path = std::str::from_utf8(&entry.path_bytes())
             .ok()
@@ -105,21 +95,31 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
                 return Err(Error::other("package.json exceeds size limit"));
             }
             // npm/libnpmpack reads this through pacote and package-json.
-            // Strip one initial UTF-8 BOM without buffering the manifest
-            // or changing the size and hashes of the original archive.
-            let mut prefix = [0; 3];
-            let count = entry.size().min(3) as usize;
-            entry.read_exact(&mut prefix[..count])?;
-            let bytes = &prefix[..count];
-            let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-            manifest = serde_json::from_reader(json.chain(&mut entry))?;
+            // Decode UTF-8 before parsing and remove only the first BOM.
+            // Hash and size reporting still use the original archive bytes.
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes)?;
+            if bytes.len() as u64 != entry.size() {
+                return Err(Error::other("incomplete package.json"));
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            manifest = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text))?;
         }
         unpacked += entry.size();
         let mut file = json!({"path":path,"size":entry.size()});
-        if let Some(mode) = listed_mode(entry.header())? {
+        if let Some(mode) = tar_mode(entry.header())? {
             file["mode"] = Value::from(mode);
         }
         files.push(file);
+    }
+    if invalid_header {
+        // Like pacote's unpack_stream, check for a nearby zlib failure
+        // before reporting an unrecognized first tar header. Never drain
+        // an unbounded amount of rejected input to refine a diagnostic.
+        if data.starts_with(&[0x1f, 0x8b]) {
+            io::copy(&mut decoder.take(16 * 1024), &mut io::sink())?;
+        }
+        return Err(Error::new(io::ErrorKind::InvalidData, "unrecognized archive"));
     }
     io::copy(&mut decoder, &mut io::sink())?;
     if decoder.limit() == 0 {
@@ -253,8 +253,15 @@ fn inspection_and_packed_text_read_all_gzip_members() {
         };
         let readme = packed.packed_text("README").unwrap();
         assert_eq!(readme.as_deref(), Some("docs"));
-        packed.data[crc] ^= 1;
-        assert!(inspect(&packed.data).is_err());
+        for (offset, reason) in [(0, "incorrect data check"), (4, "incorrect length check")] {
+            packed.data[crc + offset] ^= 1;
+            let err = inspect(&packed.data).unwrap_err();
+            assert_eq!(modpkg_pacote::archive_error_code(&err), "Z_DATA_ERROR");
+            assert_eq!(err.to_string(), reason);
+            packed.data[crc + offset] ^= 1;
+        }
+        let err = inspect(&packed.data[..crc + 7]).unwrap_err();
+        assert_eq!(modpkg_pacote::archive_error_code(&err), "Z_BUF_ERROR");
     }
 }
 
@@ -323,6 +330,8 @@ fn listings_distinguish_blank_zero_and_binary_modes() {
     for (field, expected) in [
         ([0; 8], None),
         ([b' '; 8], None),
+        (*b"88888888", None),
+        (*b"abcdefgh", None),
         (*b"0000000\0", Some(0)),
         ([0x80, 0, 0, 0, 0, 0, 1, 0xed], Some(0o755)),
     ] {
@@ -337,4 +346,47 @@ fn listings_distinguish_blank_zero_and_binary_modes() {
         let mode = contents["files"][0].get("mode").cloned();
         assert_eq!(mode, expected.map(Value::from));
     }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmpack/lib/index.js calls
+// pacote.manifest, which reads package.json as UTF-8 before JSON.parse.
+#[test]
+fn invalid_utf8_in_a_description_does_not_change_the_archive() {
+    let raw = b"{\"name\":\"demo\",\"version\":\"1.0.0\",\"description\":\"oops\xff\"}";
+    let mut tar = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_ustar();
+    header.set_mode(0o644);
+    header.set_size(raw.len() as u64);
+    tar.append_data(&mut header, "package/package.json", &raw[..])
+        .unwrap();
+    let data = tar.into_inner().unwrap();
+    let (contents, manifest) = inspect_manifest(&data).unwrap();
+    assert_eq!(manifest["description"], "oops\u{fffd}");
+    assert_eq!(contents["unpackedSize"], raw.len());
+    assert_eq!(contents["files"][0]["size"], raw.len());
+    assert_eq!(contents["size"], data.len());
+}
+
+// npm/cli 7acc3775 pack and pacote.manifest: minizlib trailer failures
+// take priority over TAR_BAD_ARCHIVE for a small invalid first header.
+#[test]
+fn bad_first_header_does_not_hide_gzip_diagnostics() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+    gzip.write_all(&b"not a tarball".repeat(60)).unwrap();
+    let mut data = gzip.finish().unwrap();
+    let err = inspect(&data).unwrap_err();
+    assert_eq!(err.to_string(), "unrecognized archive");
+    let end = data.len();
+    for (offset, reason) in [(8, "incorrect data check"), (4, "incorrect length check")] {
+        data[end - offset] ^= 1;
+        let err = inspect(&data).unwrap_err();
+        assert_eq!(modpkg_pacote::archive_error_code(&err), "Z_DATA_ERROR");
+        assert_eq!(err.to_string(), reason);
+        data[end - offset] ^= 1;
+    }
+    let err = inspect(&data[..end - 1]).unwrap_err();
+    assert_eq!(modpkg_pacote::archive_error_code(&err), "Z_BUF_ERROR");
 }
