@@ -9,6 +9,7 @@ publish = false
 modpkg-npm-registry-fetch = { path = "../npm-registry-fetch" }
 modpkg-config = { path = "../config" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+ryu-js = "1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 url = "2"
 

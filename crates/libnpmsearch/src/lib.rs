@@ -1,5 +1,5 @@
 //! Rust port of npm/cli workspaces/libnpmsearch/lib/index.js.
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, SecondsFormat};
 use modpkg_config::Config;
 use modpkg_npm_registry_fetch::endpoint;
 use serde_json::Value;
@@ -77,38 +77,57 @@ impl Options {
 }
 pub fn search_url(registry: &str, terms: &[String], options: &Options) -> Result<Url, String> {
     let mut url = endpoint(registry, "-/v1/search")?;
+    // npm-registry-fetch assigns numeric weights with URLSearchParams.set.
+    let weight = |value: f64| ryu_js::Buffer::new().format(value).to_owned();
     url.query_pairs_mut().extend_pairs([
         ("text", terms.join(" ")),
         ("size", options.limit.to_string()),
         ("from", options.from.to_string()),
-        ("quality", options.quality.to_string()),
-        ("popularity", options.popularity.to_string()),
-        ("maintenance", options.maintenance.to_string()),
+        ("quality", weight(options.quality)),
+        ("popularity", weight(options.popularity)),
+        ("maintenance", weight(options.maintenance)),
     ]);
     Ok(url)
 }
-// libnpmsearch converts truthy package dates to Date objects before
-// choosing detailed or package-only output. Date-only ISO values use UTC.
-fn search_date(value: &Value) -> Option<DateTime<Utc>> {
-    match value {
-        Value::String(s) if s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' => {
-            NaiveDate::parse_from_str(s, "%Y-%m-%d")
-                .ok()?
-                .and_hms_opt(0, 0, 0)
-                .map(|date| date.and_utc())
-        }
-        Value::String(s) => DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|date| date.to_utc()),
+
+// npm/cli 7acc3775 workspaces/libnpmsearch/lib/index.js converts truthy
+// dates before projection. JSON.stringify emits null for an invalid Date.
+fn search_date(value: &Value) -> Option<Value> {
+    let millis = match value {
+        Value::String(s) if !s.is_empty() => modpkg_config::typed_field::timestamp(s),
         Value::Number(n) => {
-            let millis = n.as_f64()?;
-            if millis == 0.0 {
+            let ms = n.as_f64()?;
+            if ms == 0.0 {
                 return None;
             }
-            DateTime::from_timestamp_millis(millis.trunc() as i64)
+            Some(ms.trunc() as i64)
         }
-        _ => None,
+        Value::Bool(true) => Some(1),
+        Value::Array(items) if items.len() == 1 => {
+            modpkg_config::typed_field::timestamp(items[0].as_str().unwrap_or_default())
+        }
+        Value::Array(_) | Value::Object(_) => None,
+        _ => return None,
+    };
+    Some(millis.and_then(date_iso).map_or(Value::Null, Value::String))
+}
+
+// TimeClip allows dates beyond chrono's calendar. The Gregorian calendar
+// repeats every 400 years, so only the printed year needs adjustment.
+fn date_iso(ms: i64) -> Option<String> {
+    const CYCLE: i64 = 146_097 * 86_400_000;
+    if ms.unsigned_abs() > 8_640_000_000_000_000 {
+        return None;
     }
+    if let Some(date) = DateTime::from_timestamp_millis(ms)
+        && (0..=9999).contains(&date.year())
+    {
+        return Some(date.to_rfc3339_opts(SecondsFormat::Millis, true));
+    }
+    let date = DateTime::from_timestamp_millis(ms.rem_euclid(CYCLE))?;
+    let year = i64::from(date.year()) + ms.div_euclid(CYCLE) * 400;
+    let iso = date.to_rfc3339_opts(SecondsFormat::Millis, true);
+    Some(format!("{year:+07}{}", &iso[4..]))
 }
 
 fn results(
@@ -128,7 +147,7 @@ fn results(
             .filter(|p| p.is_object())
             .ok_or("missing search package")?;
         if let Some(parsed) = search_date(&pkg["date"]) {
-            pkg["date"] = parsed.to_rfc3339_opts(SecondsFormat::Millis, true).into();
+            pkg["date"] = parsed;
         }
         Ok(if detailed { obj } else { pkg.take() })
     }))
@@ -159,6 +178,23 @@ pub fn search_stream(
 mod tests {
     use super::*;
     use serde_json::json;
+    // npm/cli 7acc3775 workspaces/libnpmsearch/test/index.js
+    // "accepts quality/maintenance/popularity options" with JS exponents.
+    #[test]
+    fn numeric_search_weights_use_javascript_number_strings() {
+        let options = Options {
+            quality: -0.0,
+            popularity: 1e-7,
+            maintenance: 1e21,
+            ..Options::default()
+        };
+        let url = search_url("https://registry.test/", &["demo".into()], &options).unwrap();
+        assert_eq!(
+            url.query(),
+            Some("text=demo&size=20&from=0&quality=0&popularity=1e-7&maintenance=1e%2B21")
+        );
+    }
+
     #[test]
     fn all_results_and_detailed_format() {
         let data = json!({"objects":[
@@ -179,6 +215,8 @@ mod tests {
         assert_eq!(detail[0]["package"], packages[0]);
     }
 
+    // Extend workspaces/libnpmsearch/test/index.js "detailed format"
+    // and "search.stream" with Date.prototype.toJSON boundary cases.
     #[test]
     fn date_projection_matches_truthy_js_dates_in_both_shapes() {
         let records = json!({"objects":[
@@ -187,7 +225,19 @@ mod tests {
             {"package":{"date":-1.75}},
             {"package":{"date":0}},
             {"package":{"date":null}},
-            {"package":{}}
+            {"package":{}},
+            {"package":{"date":"2024-02-31"}},
+            {"package":{"date":"2024-01-01T01:02+0130"}},
+            {"package":{"date":"2024-12-31T23:59:60Z"}},
+            {"package":{"date":true}},
+            {"package":{"date":false}},
+            {"package":{"date":""}},
+            {"package":{"date":"n/a"}},
+            {"package":{"date":8640000000000000_i64}},
+            {"package":{"date":8640000000000001_i64}},
+            {"package":{"date":-8640000000000000_i64}},
+            {"package":{"date":"+010000-01-01"}},
+            {"package":{"date":"-000001-12-31"}}
         ]});
         for detailed in [false, true] {
             let packages = results(records.clone(), detailed)
@@ -207,6 +257,18 @@ mod tests {
             assert_eq!(packages[3]["date"], 0);
             assert_eq!(packages[4], json!({"date":null}));
             assert!(packages[5].get("date").is_none());
+            assert_eq!(packages[6]["date"], "2024-03-02T00:00:00.000Z");
+            assert_eq!(packages[7]["date"], "2023-12-31T23:32:00.000Z");
+            assert_eq!(packages[8], json!({"date":null}));
+            assert_eq!(packages[9]["date"], "1970-01-01T00:00:00.001Z");
+            assert_eq!(packages[10]["date"], false);
+            assert_eq!(packages[11]["date"], "");
+            assert_eq!(packages[12], json!({"date":null}));
+            assert_eq!(packages[13]["date"], "+275760-09-13T00:00:00.000Z");
+            assert_eq!(packages[14], json!({"date":null}));
+            assert_eq!(packages[15]["date"], "-271821-04-20T00:00:00.000Z");
+            assert_eq!(packages[16]["date"], "+010000-01-01T00:00:00.000Z");
+            assert_eq!(packages[17]["date"], "-000001-12-31T00:00:00.000Z");
         }
     }
 }

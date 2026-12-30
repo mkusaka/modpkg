@@ -369,12 +369,7 @@ impl Package {
             #[cfg(not(unix))]
             let mut mode = 0o644;
             #[cfg(unix)]
-            let mut mode = {
-                use std::os::unix::fs::PermissionsExt;
-                // Portable tar forces owner read/write and clears group/other
-                // writes. Keep private files private and omit special bits.
-                0o600 | (meta.permissions().mode() & 0o155)
-            };
+            let mut mode = modpkg_pacote::dir::portable_file_mode(&meta);
             if bins.contains(&path) {
                 mode |= 0o111;
             }

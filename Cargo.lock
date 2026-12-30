@@ -1465,6 +1465,7 @@ dependencies = [
  "chrono",
  "modpkg-config",
  "modpkg-npm-registry-fetch",
+ "ryu-js",
  "serde_json",
  "url",
 ]
@@ -1534,6 +1535,7 @@ dependencies = [
  "icu_locale_core",
  "ignore",
  "modpkg-arborist",
+ "modpkg-map-workspaces",
  "serde_json",
  "tempfile",
  "walkdir",

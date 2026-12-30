@@ -206,6 +206,37 @@ fn date_string(s: &str) -> Option<i64> {
     spaced_clock(&day.to_string(), time)
 }
 
+// As in packument selection, accept one-digit month and day fields
+// with an explicit zone. Keep ISO timestamps with T on the strict path.
+fn legacy_day(date: &str) -> Option<String> {
+    if matches!(date.as_bytes().get(10), Some(b'T' | b't'))
+        && date.as_bytes().get(7) == Some(&b'-')
+    {
+        return None;
+    }
+    let end = date
+        .bytes()
+        .take(11)
+        .position(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))?;
+    if !(8..=10).contains(&end) || date.starts_with("00") {
+        return None;
+    }
+    let (day, tail) = date.split_at_checked(end)?;
+    if end == 10 && !day.contains('/') {
+        return None;
+    }
+    let (year, rest) = day.split_once(['/', '-'])?;
+    let (month, day) = rest.split_once(['/', '-'])?;
+    if year.len() != 4
+        || !year.bytes().all(|b| b.is_ascii_digit())
+        || !clock_field(month)
+        || !clock_field(day)
+    {
+        return None;
+    }
+    Some(format!("{year}-{month:0>2}-{day:0>2}{tail}"))
+}
+
 pub fn timestamp(s: &str) -> Option<i64> {
     // With a terminal Z and no other fields, V8 treats years 0..99
     // as legacy numbers. Bare ISO years without Z retain their year.
@@ -233,18 +264,8 @@ pub fn timestamp(s: &str) -> Option<i64> {
     if s.starts_with(['+', '-']) {
         return expanded_year(s);
     }
-    // V8 accepts legacy YYYY/MM/DD with a space or an explicit Z.
-    // Keep T for ISO dates only, as in packument time selection.
-    let trimmed = s.trim_ascii();
-    if trimmed.as_bytes().get(4) == Some(&b'/')
-        && trimmed.as_bytes().get(7) == Some(&b'/')
-        && trimmed
-            .as_bytes()
-            .get(10)
-            .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))
-        && !trimmed.starts_with("00")
-    {
-        return timestamp(&trimmed.replacen('/', "-", 2));
+    if let Some(day) = legacy_day(s.trim_ascii()) {
+        return timestamp(&day);
     }
     if let Some((date, time)) = s.split_at_checked(10)
         && time.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
@@ -389,6 +410,13 @@ fn before_accepts_spaced_clocks_with_explicit_zones() {
         ("2024-02-30 24:00+01:00", "2024-03-01T23:00Z"),
         ("2024/05/01 01:02+0900", "2024-04-30T16:02Z"),
         ("2024/05/01Z", "2024-05-01"),
+        ("2024/2/31Z", "2024-03-02"),
+        ("2024/2/29 1:02 PM UTC", "2024-02-29T13:02Z"),
+        ("2024-02-3 01:02 +04:00", "2024-02-02T21:02Z"),
+        (" 2024-2-3Z ", "2024-02-03"),
+        ("2024-2/3Z", "2024-02-03"),
+        ("2024/2/3 UTC", "2024-02-03"),
+        ("2024/02-03Z", "2024-02-03"),
         (" 2024/05/01Z ", "2024-05-01"),
         (" 2024/05/01 01:02 UTC ", "2024-05-01T01:02Z"),
         ("2024/02/30 UTC", "2024-03-01"),
@@ -415,6 +443,9 @@ fn before_accepts_spaced_clocks_with_explicit_zones() {
         "2024/05/01T01:02:03Z",
         "2024/05/01 +0400",
         "2024/13/01 UTC",
+        "2024-2-3T01:02Z",
+        "2024/2/3T01:02Z",
+        "2024/2/32Z",
     ] {
         assert_eq!(timestamp(raw), None, "{raw}");
     }

@@ -118,51 +118,70 @@ pub fn read_with(
     {
         return Err("Expected regular package.json in diff source".into());
     }
-    let pkg = PackageJson::load(&root)?.content;
+    let mut manifest = PackageJson::load(&root)?;
+    manifest.normalize_steps(&["bin"], None)?;
+    let mut pkg = manifest.content;
     let mut source = Source {
         name: pkg["name"].as_str().map(str::to_owned),
         version: pkg["version"].as_str().unwrap_or("undefined").into(),
         files: vec![],
         refs: HashMap::new(),
     };
-    let bins = modpkg_npm_packlist::bins(&pkg);
+    // tarball.js tests relative(where, resolved), so a shared
+    // node_modules ancestor does not mark a sibling as installed.
+    let in_modules = match modules_parent(path) {
+        Some(dir) => std::path::absolute(cwd).is_ok_and(|base| !base.starts_with(dir)),
+        None => false,
+    };
+    // nodeModulesTarball uses installed-package-contents, so the publish
+    // whitelist must not hide generated files. Retain packlist's ignore
+    // and link protections, including the whitelist for linked workspaces.
+    if in_modules
+        && modules_parent(&root).is_some()
+        && let Some(fields) = pkg.as_object_mut()
+    {
+        fields.shift_remove("files");
+    }
     let mut paths = modpkg_npm_packlist::packlist(&root, &pkg).map_err(|e| e.to_string())?;
-    if installed(path) {
-        // Installed contents use directory order, not packlist's
-        // extension-based ordering. Do not run prepare or include peers.
+    if in_modules {
         paths.retain(|name| !name.starts_with("node_modules/"));
-        paths.sort();
+        // node-tar appends each directory's sorted children to the queue.
+        // At the same depth, compare components rather than separator bytes.
+        let depth = |s: &str| s.bytes().filter(|&b| b == b'/').count();
+        paths.sort_unstable_by(|a, b| {
+            depth(a)
+                .cmp(&depth(b))
+                .then_with(|| a.split('/').cmp(b.split('/')))
+        });
     }
     for name in paths {
         if !filters.is_empty() && !include(&format!("package/{name}")) {
             continue;
         }
         let path = root.join(&name);
+        let Ok(meta) = path.symlink_metadata() else {
+            return Err("EDIFFUNTAR: invalid diff input".into());
+        };
         if name.chars().any(char::is_control)
-            || !path.symlink_metadata().is_ok_and(|m| m.is_file())
+            || !meta.is_file()
             || !path.canonicalize().is_ok_and(|p| p.starts_with(&root))
         {
             return Err("EDIFFUNTAR: invalid diff input".into());
         }
-        let executable = bins.contains(&name);
         #[cfg(unix)]
-        let executable = {
-            use std::os::unix::fs::PermissionsExt;
-            executable
-                || path
-                    .metadata()
-                    .map_err(|e| e.to_string())?
-                    .permissions()
-                    .mode()
-                    & 0o111
-                    != 0
-        };
-        let mode = if executable { "100755" } else { "100644" };
+        let mut mode = modpkg_pacote::dir::portable_file_mode(&meta);
+        #[cfg(not(unix))]
+        let mut mode = 0o644;
+        // node-tar calls the filter with job.path, before adding the
+        // package/ header prefix. Only the reported mode changes here.
+        if modpkg_pacote::dir::is_package_bin(&pkg, &name) {
+            mode |= 0o111;
+        }
         let data = fs::read(path).map_err(|e| e.to_string())?;
         source.refs.insert(
             name.clone(),
             File {
-                mode: mode.into(),
+                mode: format!("100{mode:o}"),
                 data,
             },
         );
@@ -171,18 +190,13 @@ pub fn read_with(
     Ok(source)
 }
 
-fn installed(path: &Path) -> bool {
-    let Some(mut parent) = path.parent() else {
-        return false;
-    };
+fn modules_parent(path: &Path) -> Option<&Path> {
+    let mut parent = path.parent()?;
     if parent
         .file_name()
         .is_some_and(|name| name.to_string_lossy().starts_with('@'))
     {
-        let Some(grandparent) = parent.parent() else {
-            return false;
-        };
-        parent = grandparent;
+        parent = parent.parent()?;
     }
-    parent.ends_with("node_modules")
+    parent.ends_with("node_modules").then_some(parent)
 }

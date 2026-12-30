@@ -11,6 +11,15 @@ use std::{
 };
 use tar::{Builder, Header};
 
+/// node-tar mode-fix.js portable mode requires owner read/write and
+/// removes group/other writes. Do not add read access for those classes
+/// or carry special bits into a package archive.
+#[cfg(unix)]
+pub fn portable_file_mode(meta: &fs::Metadata) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    (meta.permissions().mode() & 0o755) | 0o600
+}
+
 pub type Packlist<'a> = dyn Fn(&Path, &Value, Option<&Path>) -> io::Result<Vec<String>> + 'a;
 pub type Prepare<'a> = dyn Fn(&Path, &Value, Option<&str>, bool) -> io::Result<()> + 'a;
 
@@ -223,14 +232,8 @@ impl<'a> DirFetcher<'a> {
                 .checked_add(size.max(meta.len()))
                 .filter(|n| *n <= 1024 * 1024 * 1024)
                 .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
-            // node-tar mode-fix.js portable mode requires owner read/write
-            // and removes group/other writes. Never add read access for
-            // those classes or carry special mode bits into the archive.
             #[cfg(unix)]
-            let mut mode = {
-                use std::os::unix::fs::PermissionsExt;
-                (meta.permissions().mode() & 0o755) | 0o600
-            };
+            let mut mode = portable_file_mode(&meta);
             #[cfg(not(unix))]
             let mut mode = 0o644;
             let entry = format!("{}{path}", tar_options.prefix);

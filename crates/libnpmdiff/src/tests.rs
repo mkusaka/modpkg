@@ -555,6 +555,81 @@ fn archive_rejects_invalid_names_and_corrupt_trailers() {
     assert!(crate::untar::read("./fixture.tgz", root, &[]).is_err());
 }
 
+// npm/cli 7acc3775 workspaces/libnpmdiff/test/tarball.js
+// "returns a tarball from node_modules" applies pacote's portable modes.
+#[cfg(unix)]
+#[test]
+fn diff_preserves_portable_permissions_for_installed_and_local_inputs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["node_modules/demo", "local"] {
+        let path = root.join(dir);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(
+            path.join("package.json"),
+            r#"{"name":"demo","version":"1.0.0","bin":{"tool":"tool.js"}}"#,
+        )
+        .unwrap();
+        let files = [
+            ("tool.js", 0o600, "100711"),
+            ("private", 0o600, "100600"),
+            ("group", 0o640, "100640"),
+            ("exec", 0o744, "100744"),
+            ("writable", 0o666, "100644"),
+        ];
+        for (name, mode, _) in files {
+            let target = path.join(name);
+            std::fs::write(&target, "demo").unwrap();
+            std::fs::set_permissions(target, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let source = crate::untar::read(&format!("./{dir}"), root, &[]).unwrap();
+        for (name, _, expected) in files {
+            assert_eq!(source.refs[name].mode, expected, "{dir}/{name}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/tarball.js passes the
+// normalized manifest to pacote's is-package-bin.js before tar prefixing.
+#[test]
+fn diff_bin_modes_use_the_unprefixed_tar_job_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["node_modules/demo", "local"] {
+        let path = root.join(dir);
+        std::fs::create_dir_all(path.join("lib/bin")).unwrap();
+        std::fs::create_dir(path.join("bin")).unwrap();
+        let file = path.join("package.json");
+        std::fs::write(
+            &file,
+            r#"{"name":"demo","version":"1.0.0","bin":{"tool":"lib/../bin/tool"}}"#,
+        )
+        .unwrap();
+        for name in ["bin/tool", "lib/bin/tool"] {
+            let target = path.join(name);
+            std::fs::write(&target, "demo").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let permissions = std::fs::Permissions::from_mode(0o644);
+                std::fs::set_permissions(target, permissions).unwrap();
+            }
+        }
+        let spec = format!("./{dir}");
+        let source = crate::untar::read(&spec, root, &[]).unwrap();
+        assert_eq!(source.refs["bin/tool"].mode, "100644");
+        assert_eq!(source.refs["lib/bin/tool"].mode, "100755");
+
+        std::fs::write(&file, r#"{"name":"demo","bin":[1]}"#).unwrap();
+        let Err(error) = crate::untar::read(&spec, root, &[]) else {
+            panic!("expected invalid bin array to fail manifest loading");
+        };
+        assert!(error.contains(r#"The "path" argument must be of type string"#));
+    }
+}
+
 #[test]
 fn installed_files_include_executable_bin() {
     let tmp = tempfile::tempdir().unwrap();
@@ -568,9 +643,74 @@ fn installed_files_include_executable_bin() {
         )
         .unwrap();
         std::fs::write(path.join("index.js"), "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(path.join("index.js"), permissions).unwrap();
+        }
         let source = crate::untar::read(&format!("./{dir}"), root, &[]).unwrap();
         assert_eq!(source.files, ["index.js", "package.json"]);
         assert_eq!(source.refs["index.js"].mode, "100755");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/test/tarball.js
+// "returns a tarball from node_modules", extended to generated files.
+#[test]
+fn installed_diff_lists_generated_files_in_tar_queue_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["node_modules/demo", "workspace"] {
+        let path = root.join(dir);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(
+            path.join("package.json"),
+            r#"{"name":"demo","version":"1.0.0","files":["index.js"]}"#,
+        )
+        .unwrap();
+        for file in [
+            "index.js",
+            "generated.js",
+            "lib/code.js",
+            "dist/final.js",
+            "dist/abc/f.js",
+            "node_modules/unrelated/index.js",
+        ] {
+            let target = path.join(file);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(target, "demo").unwrap();
+        }
+    }
+    let source = crate::untar::read("./node_modules/demo", root, &[]).unwrap();
+    assert_eq!(
+        source.files,
+        [
+            "generated.js",
+            "index.js",
+            "package.json",
+            "dist/final.js",
+            "lib/code.js",
+            "dist/abc/f.js",
+        ]
+    );
+    // "pkg not in a node_modules folder" is relative to opts.where.
+    let modules = root.join("node_modules");
+    let demo = modules.join("demo");
+    let sibling = modules.join("other");
+    std::fs::create_dir(&sibling).unwrap();
+    for (cwd, spec) in [(&demo, "./"), (&modules, "./demo"), (&sibling, "../demo")] {
+        let workspace = crate::untar::read(spec, cwd, &[]).unwrap();
+        assert_eq!(workspace.files, ["index.js", "package.json"]);
+    }
+    let mut workspace = crate::untar::read("./workspace", root, &[]).unwrap();
+    workspace.files.sort();
+    assert_eq!(workspace.files, ["index.js", "package.json"]);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../workspace", root.join("node_modules/link")).unwrap();
+        let linked = crate::untar::read("./node_modules/link", root, &[]).unwrap();
+        assert_eq!(linked.files, workspace.files);
     }
 }
 

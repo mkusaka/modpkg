@@ -81,9 +81,39 @@ impl Comparator {
         }
     }
     pub fn try_intersects(&self, other: Option<&Self>, options: Options) -> Result<bool, Error> {
-        Ok(self.intersects(other.ok_or(Error::MissingComparator)?, options))
+        let other = other.ok_or(Error::MissingComparator)?;
+        // Exact comparisons rebuild the opposite range from its normalized
+        // spelling. Loose input can keep a leading zero on a large numeric
+        // identifier, or gain a hyphen beyond the version length limit.
+        let loose = |c: &Self| {
+            c.semver
+                .as_ref()
+                .is_some_and(|v| v.options.loose && !v.prerelease.is_empty())
+        };
+        if loose(self) || loose(other) {
+            if self.operator.is_empty() && self.semver.is_some() {
+                let range = crate::Range::parse_with(&other.to_string(), options)?;
+                return Ok(range.test_str(&self.to_string()));
+            }
+            if other.operator.is_empty()
+                && let Some(version) = &other.semver
+                && self.semver.is_some()
+            {
+                let range = crate::Range::parse_with(&self.to_string(), options)?;
+                // On the right the version is passed as an object. Only
+                // a non-wildcard comparator calls cmp and reconstructs it.
+                if range.set[0][0].semver.is_some() {
+                    let _ = SemVer::from_version(version, options)?;
+                }
+                return Ok(range.test(version));
+            }
+        }
+        Ok(self.intersects_parsed(other, options))
     }
     pub fn intersects(&self, other: &Self, o: Options) -> bool {
+        self.try_intersects(Some(other), o).unwrap_or(false)
+    }
+    fn intersects_parsed(&self, other: &Self, o: Options) -> bool {
         let Some(a) = &self.semver else {
             return true;
         };
@@ -128,6 +158,42 @@ impl fmt::Display for Comparator {
         }
         Ok(())
     }
+}
+
+// npm/node-semver 10745038 test/ranges/intersects.js "intersect comparators"
+// extended to exact loose comparators tested with strict options.
+#[test]
+fn loose_exact_intersections_reparse_the_left_string_and_right_range() {
+    let loose = Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    let strict = Options {
+        loose: false,
+        ..loose
+    };
+    let parse = |s: &str| Comparator::parse_with(s, loose).unwrap();
+    let exact = parse("1.2.3-09007199254740991");
+    let lower = parse(">=1.2.3-0");
+    let any = parse("");
+    for other in [&any, &lower] {
+        assert_eq!(exact.try_intersects(Some(other), strict), Ok(false));
+        assert!(exact.intersects(other, loose));
+        assert!(other.intersects(&exact, loose));
+    }
+    assert!(any.intersects(&exact, strict));
+    assert_eq!(
+        lower.try_intersects(Some(&exact), strict),
+        Err(Error::InvalidVersion)
+    );
+    assert_eq!(
+        exact.try_intersects(Some(&exact), strict),
+        Err(Error::InvalidComparator(exact.to_string()))
+    );
+    let long = parse(&format!("1.2.3{}", "a".repeat(251)));
+    assert!(!long.intersects(&lower, loose));
+    assert!(any.intersects(&long, loose));
+    assert!(parse("1.2.3-00001").intersects(&lower, strict));
 }
 
 // npm/node-semver@10745038 test/ranges/intersects.js "intersect comparators".

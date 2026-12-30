@@ -57,16 +57,57 @@ fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
     matcher.is_match(units)
 }
 
+/// The literal alternatives in a +(...) or *(...) path component.
+/// Inventory queries and package publication both use minimatch groups.
+pub struct RepeatedGroup {
+    choices: Box<[Box<str>]>,
+    optional: bool,
+}
+
+impl RepeatedGroup {
+    pub fn new(body: &str, optional: bool) -> Option<Self> {
+        if body.split('|').any(str::is_empty) {
+            return None;
+        }
+        Some(Self {
+            choices: body.split('|').map(Box::from).collect(),
+            optional,
+        })
+    }
+
+    pub fn is_match(&self, name: &str) -> bool {
+        if name.is_empty() {
+            return self.optional;
+        }
+        // A lone literal has only one possible repetition width.
+        // Check complete byte chunks, including UTF-8 literals.
+        if let [word] = self.choices.as_ref() {
+            let mut chunks = name.as_bytes().chunks(word.len());
+            return chunks.all(|s| s == word.as_bytes());
+        }
+        // Track all possible word boundaries instead of committing
+        // to the first arm or backtracking through overlapping arms.
+        let mut reachable = vec![false; name.len() + 1];
+        reachable[0] = true;
+        for (start, _) in name.char_indices() {
+            if reachable[start] {
+                for choice in &self.choices {
+                    if name[start..].starts_with(choice.as_ref()) {
+                        reachable[start + choice.len()] = true;
+                    }
+                }
+            }
+        }
+        reachable[name.len()]
+    }
+}
+
 // A wildcard cannot stand in for a leading dot. Filter each alternative
 // independently, so {*,.hidden} cannot also select .cache.
 enum Segment {
     Literal(Box<str>),
-    Repeated {
-        choices: Box<[Box<str>]>,
-        suffix: Box<str>,
-        optional: bool,
-    },
-    Excluded(Box<[Segment]>, Box<str>),
+    Repeated(RepeatedGroup, Box<str>, Box<str>),
+    Excluded(Box<[Segment]>, Box<str>, Box<str>),
     Star,
     Globstar,
     Pattern {
@@ -110,49 +151,33 @@ impl Segment {
     }
 
     fn matches(&self, name: &str) -> bool {
+        self.match_at(name, true)
+    }
+
+    fn match_at(&self, name: &str, start: bool) -> bool {
+        let hidden = start && name.starts_with('.');
         match self {
             Self::Literal(text) => text.as_ref() == name,
-            Self::Excluded(choices, suffix) => {
-                let Some(prefix) = name.strip_suffix(suffix.as_ref()) else {
+            Self::Excluded(choices, stem, suffix) => {
+                if stem.is_empty() && hidden {
+                    return false;
+                }
+                let Some(body) = name
+                    .strip_prefix(stem.as_ref())
+                    .and_then(|s| s.strip_suffix(suffix.as_ref()))
+                else {
                     return false;
                 };
-                !name.starts_with('.') && !choices.iter().any(|choice| choice.matches(prefix))
+                // Dot guards apply only at the start of the component.
+                !choices.iter().any(|choice| choice.match_at(body, false))
             }
-            Self::Repeated {
-                choices,
-                suffix,
-                optional,
-            } => {
-                let Some(name) = name.strip_suffix(suffix.as_ref()) else {
-                    return false;
-                };
-                if name.is_empty() {
-                    return *optional;
-                }
-                // A lone literal has only one possible repetition width.
-                // Check complete byte chunks, including UTF-8 literals.
-                if let [word] = choices.as_ref() {
-                    let mut chunks = name.as_bytes().chunks(word.len());
-                    return chunks.all(|s| s == word.as_bytes());
-                }
-                // Track all possible word boundaries instead of committing
-                // to the first arm or backtracking through overlapping arms.
-                let mut reachable = vec![false; name.len() + 1];
-                reachable[0] = true;
-                for (start, _) in name.char_indices() {
-                    if reachable[start] {
-                        for choice in choices {
-                            if name[start..].starts_with(choice.as_ref()) {
-                                reachable[start + choice.len()] = true;
-                            }
-                        }
-                    }
-                }
-                reachable[name.len()]
-            }
-            Self::Star | Self::Globstar => !name.starts_with('.'),
+            Self::Repeated(group, stem, suffix) => name
+                .strip_prefix(stem.as_ref())
+                .and_then(|s| s.strip_suffix(suffix.as_ref()))
+                .is_some_and(|body| group.is_match(body)),
+            Self::Star | Self::Globstar => !hidden,
             Self::Pattern { matcher, dotted } => {
-                if name.starts_with('.') && !explicit_dot(matcher.glob().glob()) {
+                if hidden && !explicit_dot(matcher.glob().glob()) {
                     return dotted.iter().any(|p| glob_match(p, name));
                 }
                 glob_match(matcher, name)
@@ -558,20 +583,24 @@ impl PathPattern {
         // workspace discovery, directory traversal, or script selection.
         let mut extended = false;
         for (part, source) in compiled.parts.iter_mut().zip(pattern.split('/')) {
-            let Some((body, suffix)) = source
-                .strip_prefix(['+', '*', '?', '!'])
-                .and_then(|s| s.strip_prefix('('))
-                .and_then(|s| s.split_once(')'))
-            else {
+            let Some((prefix, rest)) = source.split_once('(') else {
                 continue;
             };
-            // For a leading repeated or negative group, anchor the
-            // literal suffix before matching the remaining prefix.
-            if !suffix.is_empty()
-                && (source.starts_with('?')
-                    || !suffix
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)))
+            let Some(stem) = prefix.strip_suffix(['+', '*', '?', '!']) else {
+                continue;
+            };
+            let Some((body, suffix)) = rest.split_once(')') else {
+                continue;
+            };
+            // Anchor literal ends without backtracking over adjacent globs.
+            // Inline ?() already passes through one_of_segments.
+            let literal = |s: &str| {
+                s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            };
+            if !literal(stem)
+                || !literal(suffix)
+                || prefix.ends_with('?') && (!stem.is_empty() || !suffix.is_empty())
             {
                 continue;
             }
@@ -580,12 +609,12 @@ impl PathPattern {
             {
                 continue;
             }
-            if source.starts_with('!') {
+            if prefix.ends_with('!') {
                 let choices = body
                     .split('|')
                     .map(Segment::new)
                     .collect::<Result<_, _>>()?;
-                *part = Segment::Excluded(choices, suffix.into());
+                *part = Segment::Excluded(choices, stem.into(), suffix.into());
                 extended = true;
                 continue;
             }
@@ -594,18 +623,17 @@ impl PathPattern {
             }
             // A standalone ?() accepts one arm in a nonempty path
             // component. *() can also leave only its literal suffix.
-            *part = if source.starts_with('?') {
+            *part = if prefix.ends_with('?') {
                 if body.contains('|') {
                     Segment::new(&format!("{{{}}}", body.replace('|', ",")))?
                 } else {
                     Segment::Literal(body.into())
                 }
             } else {
-                Segment::Repeated {
-                    choices: body.split('|').map(Box::from).collect(),
-                    suffix: suffix.into(),
-                    optional: source.starts_with('*'),
-                }
+                let Some(group) = RepeatedGroup::new(body, prefix.ends_with('*')) else {
+                    continue;
+                };
+                Segment::Repeated(group, stem.into(), suffix.into())
             };
             extended = true;
         }
@@ -2202,6 +2230,27 @@ mod tests {
         let dotted = super::PathPattern::new("x/*(x).hidden").unwrap();
         assert!(dotted.is_match("x/.hidden"));
         assert!(dotted.is_match("x/x.hidden"));
+    }
+
+    // npm/cli 7acc3775 minimatch applied to inventory and diff paths.
+    #[test]
+    fn inventory_extglobs_preserve_literal_stems_and_only_guard_leading_dots() {
+        let repeated = super::PathPattern::new("x/**/pkg-+(a|ab|bc)-cli").unwrap();
+        assert!(repeated.is_match("x/pkg-abc-cli"));
+        assert!(repeated.is_match("x/lib/pkg-abbc-cli"));
+        assert!(!repeated.is_match("x/pkg--cli"));
+        assert!(!repeated.is_match("x/.cache/pkg-abc-cli"));
+        let optional = super::PathPattern::new("x/pkg-*(ab)-cli").unwrap();
+        assert!(optional.is_match("x/pkg--cli"));
+        assert!(optional.is_match("x/pkg-abab-cli"));
+        assert!(!optional.is_match("x/pkg-abc-cli"));
+        let negated = super::PathPattern::new("x/pkg-!(*dev|test)-cli").unwrap();
+        assert!(negated.is_match("x/pkg-prod-cli"));
+        assert!(negated.is_match("x/pkg-.other-cli"));
+        assert!(!negated.is_match("x/pkg-.dev-cli"));
+        assert!(!negated.is_match("x/pkg-test-cli"));
+        let dotted = super::PathPattern::new("x/.pkg-!(dev|test)-cli").unwrap();
+        assert!(dotted.is_match("x/.pkg-prod-cli"));
     }
 
     #[test]

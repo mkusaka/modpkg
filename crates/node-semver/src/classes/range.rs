@@ -206,7 +206,7 @@ impl Range {
         wildcard.unwrap_or(matched)
     }
     pub fn try_intersects(&self, other: Option<&Self>) -> Result<bool, Error> {
-        Ok(self.intersects(other.ok_or(Error::MissingRange)?))
+        self.intersect_sets(other.ok_or(Error::MissingRange)?, self.options)
     }
     pub fn intersects(&self, other: &Self) -> bool {
         self.intersects_with(other, self.options)
@@ -215,18 +215,45 @@ impl Range {
     /// Compare existing bounds with explicit intersection options. Unlike
     /// ranges::intersects_with, this does not expand wildcard ranges again.
     pub fn intersects_with(&self, other: &Self, comparison: Options) -> bool {
-        let compatible = |a: &[Comparator], b: &[Comparator]| {
-            a.iter()
-                .all(|x| b.iter().all(|y| x.intersects(y, comparison)))
+        self.intersect_sets(other, comparison).unwrap_or(false)
+    }
+
+    fn intersect_sets(&self, other: &Self, options: Options) -> Result<bool, Error> {
+        let compatible = |left: &Comparator, right: &[Comparator]| -> Result<bool, Error> {
+            for bound in right {
+                if !left.try_intersects(Some(bound), options)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         };
-        let satisfiable = |a: &[Comparator]| {
-            a.iter()
-                .enumerate()
-                .all(|(i, x)| a[..i].iter().all(|y| x.intersects(y, comparison)))
+        // isSatisfiable pops the last comparator first. Preserve that order
+        // so a mismatch short-circuits before a later conversion error.
+        let satisfiable = |group: &[Comparator]| -> Result<bool, Error> {
+            for (i, bound) in group.iter().enumerate().rev() {
+                if !compatible(bound, &group[..i])? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         };
-        self.set
-            .iter()
-            .any(|a| satisfiable(a) && other.set.iter().any(|b| satisfiable(b) && compatible(a, b)))
+        for left in &self.set {
+            if !satisfiable(left)? {
+                continue;
+            }
+            'next: for right in &other.set {
+                if !satisfiable(right)? {
+                    continue;
+                }
+                for bound in left.iter() {
+                    if !compatible(bound, right)? {
+                        continue 'next;
+                    }
+                }
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 impl fmt::Display for Range {
@@ -693,6 +720,26 @@ impl Range {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/node-semver 10745038 test/ranges/intersects.js "ranges intersect".
+    // Direct Comparator inputs retain their original loose parsing mode.
+    #[test]
+    fn direct_comparator_intersections_preserve_conversion_errors() {
+        let loose = Options {
+            loose: true,
+            ..Options::default()
+        };
+        let exact = Comparator::parse_with("1.2.3-09007199254740991", loose).unwrap();
+        let lower = ">=1.2.3-0";
+        assert_eq!(crate::intersects(&exact, lower), Ok(false));
+        assert_eq!(crate::intersects(lower, &exact), Err(Error::InvalidVersion));
+        assert_eq!(
+            crate::intersects(&exact, &exact),
+            Err(Error::InvalidComparator(exact.to_string()))
+        );
+        assert_eq!(crate::intersects("*", &exact), Ok(true));
+        assert_eq!(crate::intersects_with(lower, &exact, loose), Ok(true));
+    }
 
     // npm/node-semver 10745038 test/classes/range.js "convert comparator
     // to range" and "range as argument to range ctor".

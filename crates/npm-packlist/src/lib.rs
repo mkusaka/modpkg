@@ -41,7 +41,56 @@ fn files_pattern(entry: &str) -> String {
 
 struct FilesMatcher {
     include: GlobMatcher,
-    exclude: Option<Box<GlobMatcher>>,
+    filter: NameFilter,
+}
+
+enum NameFilter {
+    All,
+    Exclude(Box<GlobMatcher>),
+    Repeat {
+        stem: usize,
+        suffix: usize,
+        group: modpkg_map_workspaces::RepeatedGroup,
+    },
+}
+
+fn literal(s: &str) -> bool {
+    s.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
+const NOCASE: bool = cfg!(any(windows, target_os = "macos"));
+
+// Use an ordinary glob to match the directories and fixed ends. Only
+// the intervening basename bytes can be consumed by the repeated group.
+fn repeated_basename(pattern: &str) -> Option<FilesMatcher> {
+    let (prefix, rest) = pattern.split_once('(')?;
+    let optional = prefix.ends_with('*');
+    let prefix = prefix.strip_suffix(['+', '*'])?;
+    let (directories, stem) = prefix.rsplit_once('/').unwrap_or(("", prefix));
+    let (body, suffix) = rest.split_once(')')?;
+    if !literal(stem)
+        || !directories.split('/').all(|dir| dir == "**" || literal(dir))
+        || !literal(suffix)
+        || !body.split('|').all(literal)
+    {
+        return None;
+    }
+    let folded;
+    let body = if NOCASE {
+        folded = body.to_ascii_lowercase();
+        &folded
+    } else {
+        body
+    };
+    Some(FilesMatcher {
+        include: compile_files_glob(&format!("{prefix}*{suffix}"), true)?,
+        filter: NameFilter::Repeat {
+            stem: stem.len(),
+            suffix: suffix.len(),
+            group: modpkg_map_workspaces::RepeatedGroup::new(body, optional)?,
+        },
+    })
 }
 
 // globSync evaluates a negative basename extglob within a single path
@@ -49,17 +98,14 @@ struct FilesMatcher {
 // Allow ordinary basename wildcards, never nested extglobs or separators.
 fn negative_basename(pattern: &str) -> Option<(String, String)> {
     let (prefix, rest) = pattern.split_once("!(")?;
-    if !prefix.is_empty() && !prefix.ends_with('/') {
-        return None;
-    }
+    let (directories, stem) = prefix.rsplit_once('/').unwrap_or(("", prefix));
     let (arms, suffix) = rest.split_once(')')?;
-    let literal = |s: &str| {
-        s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    };
     let simple = |s: &str| !s.contains("**") && s.split(['*', '?']).all(literal);
-    if !prefix.split('/').all(|dir| dir == "**" || literal(dir))
-        || !suffix.is_empty() && !suffix.starts_with('.')
+    // A literal stem fixes the start of the negative match. A wildcard
+    // stem could backtrack, so it cannot use this two-glob translation.
+    if !literal(stem)
+        || !directories.split('/').all(|dir| dir == "**" || literal(dir))
+        || suffix.starts_with('*')
         || !simple(suffix)
         || !arms.split('|').all(|arm| !arm.is_empty() && simple(arm))
     {
@@ -84,10 +130,13 @@ fn files_matcher(entry: &str) -> Option<FilesMatcher> {
     if pattern.is_empty() {
         return None;
     }
+    if let Some(matcher) = repeated_basename(&pattern) {
+        return Some(matcher);
+    }
     if let Some((include, exclude)) = negative_basename(&pattern) {
         return Some(FilesMatcher {
             include: compile_files_glob(&include, true)?,
-            exclude: Some(Box::new(compile_files_glob(&exclude, true)?)),
+            filter: NameFilter::Exclude(Box::new(compile_files_glob(&exclude, true)?)),
         });
     }
     // A literal brace without alternatives is not a one-item
@@ -107,14 +156,13 @@ fn files_matcher(entry: &str) -> Option<FilesMatcher> {
     let magic = pattern.contains(['*', '?', '[']);
     Some(FilesMatcher {
         include: compile_files_glob(&pattern, magic)?,
-        exclude: None,
+        filter: NameFilter::All,
     })
 }
 
 fn compile_files_glob(pattern: &str, magic: bool) -> Option<GlobMatcher> {
-    let nocase = cfg!(any(windows, target_os = "macos"));
     GlobBuilder::new(pattern)
-        .case_insensitive(nocase && magic)
+        .case_insensitive(NOCASE && magic)
         .backslash_escape(true)
         .literal_separator(true)
         .empty_alternates(true)
@@ -494,8 +542,30 @@ fn glob_match(path: &Path, matcher: &GlobMatcher) -> bool {
 
 impl FilesMatcher {
     fn matches(&self, path: &Path) -> bool {
-        glob_match(path, &self.include)
-            && self.exclude.as_ref().is_none_or(|g| !glob_match(path, g))
+        if !glob_match(path, &self.include) {
+            return false;
+        }
+        match &self.filter {
+            NameFilter::All => true,
+            NameFilter::Exclude(glob) => !glob_match(path, glob),
+            NameFilter::Repeat {
+                stem,
+                suffix,
+                group,
+            } => {
+                let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                    return false;
+                };
+                let Some(word) = name.get(*stem..name.len().saturating_sub(*suffix)) else {
+                    return false;
+                };
+                if NOCASE {
+                    group.is_match(&word.to_ascii_lowercase())
+                } else {
+                    group.is_match(word)
+                }
+            }
+        }
     }
 }
 

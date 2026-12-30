@@ -113,7 +113,9 @@ pub fn intersects_with<'a>(
     b: impl Into<RangeInput<'a>>,
     o: Options,
 ) -> Result<bool, crate::Error> {
-    Ok(Range::from_input(a, o)?.intersects(Range::from_input(b, o)?.as_ref()))
+    let left = Range::from_input(a, o)?;
+    let right = Range::from_input(b, o)?;
+    left.try_intersects(Some(right.as_ref()))
 }
 pub fn to_comparators<'a>(s: impl Into<RangeInput<'a>>) -> Result<Vec<Vec<String>>, crate::Error> {
     to_comparators_with(s, Options::default())

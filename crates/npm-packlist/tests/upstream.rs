@@ -715,6 +715,107 @@ fn basename_exclusions_match_wildcards_in_recursive_files_entries() {
     assert_eq!(list("*"), expected);
 }
 
+// npm/npm-packlist v11.3.0 lib/index.js processPackage expands files
+// with globSync({ dot: true }) before applying the rule sign.
+#[test]
+fn files_repeat_complete_literal_alternatives_before_exclusions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}",
+            "lib":{
+                "entry-abc.js":"", "entry-abab.js":"", "entry-abbc.js":"",
+                "entry-aa.js":"", "entry-a.js":"", "entry-.js":"",
+                "entry-ac.js":"", "entry-a.js.js":"", ".js":"", "ab.js":"",
+                "sub":{"entry-bc.js":""}
+            }
+        }),
+    );
+    let list = |files: &[&str]| {
+        let pkg = serde_json::json!({"files":files});
+        let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        paths.sort_unstable();
+        paths
+    };
+    let expected = [
+        "lib/entry-a.js",
+        "lib/entry-aa.js",
+        "lib/entry-abab.js",
+        "lib/entry-abbc.js",
+        "lib/entry-abc.js",
+        "lib/sub/entry-bc.js",
+        "package.json",
+    ];
+    assert_eq!(list(&["lib/**/entry-+(a|ab|bc).js"]), expected);
+    let expected = [
+        "lib/entry-.js",
+        "lib/entry-a.js",
+        "lib/entry-aa.js",
+        "lib/entry-abbc.js",
+        "lib/entry-abc.js",
+        "package.json",
+    ];
+    let files = ["lib/entry-*(a|ab|bc).js", "!lib/entry-+(ab).js"];
+    assert_eq!(list(&files), expected);
+    let expected = ["lib/.js", "lib/ab.js", "package.json"];
+    assert_eq!(list(&["lib/*(ab).js"]), expected);
+}
+
+// npm/cli 7acc3775 npm-packlist processPackage passes the complete
+// basename to globSync, including a literal stem before a negated group.
+#[test]
+fn negative_file_groups_start_after_the_literal_stem() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}",
+            "lib":{
+                "demo-dev.js":"", "demo-.js":"", "demo-prod.js":"",
+                "demo-dev.min.js":"", "demo-dev.js.js":"", "other.js":"",
+                "sub":{"demo-test.js":"", "demo-verbose.js":""}
+            }
+        }),
+    );
+    let list = |files: &[&str]| {
+        let pkg = serde_json::json!({"files":files});
+        let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        paths.sort_unstable();
+        paths
+    };
+    let expected = [
+        "lib/demo-.js",
+        "lib/demo-dev.js.js",
+        "lib/demo-dev.min.js",
+        "lib/demo-prod.js",
+        "lib/sub/demo-verbose.js",
+        "package.json",
+    ];
+    assert_eq!(list(&["lib/**/demo-!(dev|test).js"]), expected);
+    let expected = [
+        "lib/demo-dev.js",
+        "lib/demo-dev.js.js",
+        "lib/demo-dev.min.js",
+        "lib/other.js",
+        "lib/sub/demo-test.js",
+        "package.json",
+    ];
+    assert_eq!(list(&["lib", "!lib/**/demo-!(dev*|test).js"]), expected);
+    assert_eq!(list(&["lib/!(other|demo)-prod.js"]), ["package.json"]);
+    let expected = [
+        "lib/demo-.js",
+        "lib/demo-dev.js",
+        "lib/demo-dev.js.js",
+        "lib/demo-dev.min.js",
+        "lib/demo-prod.js",
+        "package.json",
+    ];
+    assert_eq!(list(&["lib/!(other|test)-*.js"]), expected);
+}
+
 // npm/cli 7acc3775 npm-packlist processPackage evaluates globSync with
 // dot:true before applying a files[] entry's own inclusion or exclusion.
 #[test]

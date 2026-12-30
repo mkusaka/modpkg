@@ -151,27 +151,28 @@ fn publication_time(date: &str) -> Option<i64> {
 // V8 accepts a one-digit month or day in a legacy date with an explicit
 // zone. Never pad an ISO timestamp with a T separator, or infer local time.
 fn legacy_day(date: &str) -> Option<String> {
-    let sep = match date.as_bytes().get(4)? {
-        b'/' => '/',
-        b'-' if date.as_bytes().get(10) != Some(&b'T') => '-',
-        _ => return None,
-    };
+    if matches!(date.as_bytes().get(10), Some(b'T' | b't'))
+        && date.as_bytes().get(7) == Some(&b'-')
+    {
+        return None;
+    }
     let end = date
         .bytes()
         .take(11)
         .position(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))?;
-    if !(8..=10).contains(&end) || (end == 10 && sep == '-') || date.starts_with("00") {
+    if !(8..=10).contains(&end) || date.starts_with("00") {
         return None;
     }
     let (day, tail) = date.split_at_checked(end)?;
-    let (year, rest) = day.split_once(sep)?;
-    let (month, day) = rest.split_once(sep)?;
+    if end == 10 && !day.contains('/') {
+        return None;
+    }
+    let (year, rest) = day.split_once(['/', '-'])?;
+    let (month, day) = rest.split_once(['/', '-'])?;
     if year.len() != 4
-        || !(1..=2).contains(&month.len())
-        || !(1..=2).contains(&day.len())
         || !year.bytes().all(|b| b.is_ascii_digit())
-        || !month.bytes().all(|b| b.is_ascii_digit())
-        || !day.bytes().all(|b| b.is_ascii_digit())
+        || !clock_field(month)
+        || !clock_field(day)
     {
         return None;
     }
@@ -411,6 +412,9 @@ fn legacy_clocks_accept_attached_zones_and_truncate_before_midnight_rollover() {
 fn legacy_slash_dates_keep_the_explicit_zone() {
     for (legacy, iso) in [
         ("2026/02/28 13:04 UTC", "2026-02-28T13:04:00Z"),
+        ("2024-2/3Z", "2024-02-03"),
+        ("2024/2/3 UTC", "2024-02-03"),
+        ("2024/02-03Z", "2024-02-03"),
         ("2026/2/8 13:04 UTC", "2026-02-08T13:04:00Z"),
         ("2026/02/8 13:04 UTC", "2026-02-08T13:04:00Z"),
         ("2026/2/08 GMT", "2026-02-08T00:00:00Z"),
