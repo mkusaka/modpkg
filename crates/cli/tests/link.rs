@@ -1787,3 +1787,196 @@ fn link_writes_the_edited_peer_policy_only_to_the_lock() {
         assert_eq!(root[meta]["lib"]["optional"], optional, "{flag}");
     }
 }
+
+// npm/cli 7acc3775 workspaces/arborist/lib/add-rm-pkg-deps.js
+// inferSaveType gives dev precedence over optional and peer declarations.
+#[test]
+fn link_uses_the_effective_dev_edge_for_omission_and_lock_flags() {
+    for class in ["optional", "peer"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let project = home.join("app");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(home.join("lib")).unwrap();
+        let field = format!("{class}Dependencies");
+        let mut owner = serde_json::json!({"name":"app","devDependencies":{"lib":"^1"}});
+        owner[&field] = serde_json::json!({"lib":"^1"});
+        fs::write(project.join("package.json"), owner.to_string()).unwrap();
+        fs::write(
+            home.join("lib/package.json"),
+            r#"{"name":"lib","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--ignore-scripts", "--save"])
+            .args(["--omit", class, "../lib"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(project.join("node_modules/lib").is_symlink());
+        for path in ["package-lock.json", "node_modules/.package-lock.json"] {
+            let raw = fs::read(project.join(path)).unwrap();
+            let lock: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+            let packages = &lock["packages"];
+            assert_eq!(packages["../lib"]["dev"], true);
+            assert!(packages["../lib"].get(class).is_none());
+            if path == "package-lock.json" {
+                let root = &packages[""];
+                assert_eq!(root["devDependencies"]["lib"], "file:../lib");
+                assert_eq!(root[&field]["lib"], "file:../lib");
+                assert!(root.get("dependencies").is_none());
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/add-rm-pkg-deps.js saveBundle
+// adds to the list already expanded by @npmcli/package-json normalize.
+#[test]
+fn link_expands_existing_bundle_declarations_before_saving_the_new_edge() {
+    use serde_json::json;
+    for (key, bundle, add, expected) in [
+        ("bundleDependencies", true, true, json!(["lib", "other"])),
+        ("bundleDependencies", false, true, json!(["lib"])),
+        ("bundleDependencies", true, false, json!(["other"])),
+        ("bundledDependencies", true, false, json!(["other"])),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let app = home.join("app");
+        let other = app.join("node_modules/other");
+        fs::create_dir_all(&other).unwrap();
+        fs::create_dir(home.join("lib")).unwrap();
+        let mut owner = json!({"name":"app","dependencies":{"other":"1.0.0"}});
+        owner[key] = bundle.into();
+        let path = app.join("package.json");
+        fs::write(&path, owner.to_string()).unwrap();
+        for (name, dir) in [("other", other), ("lib", home.join("lib"))] {
+            let pkg = json!({"name":name,"version":"1.0.0"});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        }
+        let mut link = Command::new(env!("CARGO_BIN_EXE_mod"));
+        link.current_dir(&app)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--ignore-scripts", "--save", "../lib"]);
+        if add {
+            link.arg("--save-bundle");
+        }
+        let out = link.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let pkg: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let raw = fs::read(app.join("package-lock.json")).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(pkg["bundleDependencies"], expected);
+        assert_eq!(lock["packages"][""]["bundleDependencies"], expected);
+        if key == "bundledDependencies" {
+            assert_eq!(pkg[key], bundle);
+            assert!(lock["packages"][""].get(key).is_none());
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js and
+// package-json/lib/update-dependencies.js restore original prod/peer mirrors.
+#[test]
+fn link_keeps_original_prod_peer_mirrors_only_on_disk() {
+    for (flag, expected) in [("--save-peer", "file:../lib"), ("--save-dev", "^1")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let app = home.join("app");
+        fs::create_dir(&app).unwrap();
+        fs::create_dir(home.join("lib")).unwrap();
+        let owner = serde_json::json!({
+            "name":"app","dependencies":{"lib":"^1"},"peerDependencies":{"lib":"^1"}
+        });
+        let path = app.join("package.json");
+        fs::write(&path, owner.to_string()).unwrap();
+        fs::write(
+            home.join("lib/package.json"),
+            r#"{"name":"lib","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--ignore-scripts", flag, "../lib"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let pkg: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let raw = fs::read(app.join("package-lock.json")).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let root = &lock["packages"][""];
+        assert_eq!(pkg["peerDependencies"]["lib"], expected);
+        assert_eq!(pkg["dependencies"]["lib"], expected);
+        assert_eq!(root["peerDependencies"]["lib"], expected);
+        assert!(root.get("dependencies").is_none());
+        if flag == "--save-dev" {
+            assert_eq!(root["devDependencies"]["lib"], "file:../lib");
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/shrinkwrap.js save() logs
+// an explicit conversion of the public lock and leaves the hidden lock v3.
+#[test]
+fn link_converts_a_consistent_v2_lock_and_preserves_unmatched_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let project = home.join("app");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(home.join("lib")).unwrap();
+    fs::write(project.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(
+        home.join("lib/package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let path = project.join("package-lock.json");
+    let run = |version: &str, level: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--ignore-scripts", "--save", "../lib"])
+            .args(["--lockfile-version", version, "--loglevel", level])
+            .output()
+            .unwrap()
+    };
+    let first = run("2", "warn");
+    assert!(first.status.success(), "{first:?}");
+    let raw = fs::read(&path).unwrap();
+    let mut old: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    old["dependencies"]["lib"]["custom"] = true.into();
+    let modified = old.to_string();
+    fs::write(&path, &modified).unwrap();
+    let out = run("3", "warn");
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EINVALIDLOCK"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), modified);
+    for level in ["warn", "error"] {
+        fs::write(&path, &raw).unwrap();
+        let out = run("3", level);
+        assert!(out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let warning = "Converting lock file (package-lock.json) from v2 -> v3";
+        assert_eq!(err.contains(warning), level == "warn", "{err}");
+        let lock: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(lock["lockfileVersion"], 3);
+        assert_eq!(lock["packages"], old["packages"]);
+        assert!(lock.get("dependencies").is_none());
+    }
+}

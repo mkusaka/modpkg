@@ -1128,19 +1128,40 @@ impl Tree {
                 && self.edge_valid(request))
             .then_some(request)
         };
-        let candidate = others.next()?;
+        let mut candidate = others.next()?;
         let first = nested(candidate)?;
         if let Some(second) = others.next() {
             // Independent branches can offer different releases.
             // Validate every private copy before considering dedupe.
             // #findHoistableNode follows the first unresolved peer's
-            // range. Only share that search when every unresolved peer
-            // would choose from the same pins, and a valid peer could
-            // accept any of them. Leave conflicting sets to placement.
+            // range. A direct stale peer is processed before any of
+            // its plugins. Pins it cannot choose remain private, even
+            // when another plugin could accept them.
+            let direct_peer = root.edges_out.get(name).filter(|edge| {
+                edge.kind == crate::EdgeType::PeerOptional
+                    && edge.to.as_deref() == Some(slot)
+                    && !self.edge_valid(edge)
+            });
+            // With exactly one match, that release also decides the
+            // conflict with already valid plugins. Do not compare them
+            // against the first unrelated pin in lock order.
+            let unique = direct_peer.and_then(|peer| {
+                let mut pins = self
+                    .inventory
+                    .query("name", Some(name))
+                    .filter(|node| node.location != slot && self.satisfied_by(peer, node));
+                let pin = pins.next()?;
+                pins.next().is_none().then_some(pin)
+            });
             let agrees = |node: &Node| {
-                if current.edges_in.len() == 1 {
+                if current.edges_in.len() == 1
+                    || unique.is_some()
+                    || direct_peer.is_some_and(|edge| !self.satisfied_by(edge, node))
+                {
                     return true;
                 }
+                // With no direct request to break ties, only reuse a
+                // search if every unresolved peer agrees on the pins.
                 let mut choice = None;
                 for (from, key) in &current.edges_in {
                     let edge = &self.inventory.nodes[from].edges_out[key];
@@ -1170,6 +1191,9 @@ impl Tree {
                 if !leaf(other, nested(other)?) {
                     return None;
                 }
+            }
+            if let Some(pin) = unique {
+                candidate = pin;
             }
         }
         let mut conflict = None;

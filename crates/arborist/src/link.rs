@@ -7,6 +7,7 @@ use std::path::Path;
 pub struct Link<'a> {
     node: &'a Node,
     target: &'a Node,
+    snapshot: bool,
 }
 
 impl<'a> Link<'a> {
@@ -19,7 +20,13 @@ impl<'a> Link<'a> {
     }
 
     pub fn package(&self) -> &'a serde_json::Value {
-        &self.target.package
+        // #resolveLinks assigns the package before refreshing the
+        // physical target. Only Link.version reads through that refresh.
+        if self.snapshot {
+            &self.node.package
+        } else {
+            &self.target.package
+        }
     }
 
     pub fn version(&self) -> &'a str {
@@ -43,7 +50,11 @@ impl Tree {
     pub fn link(&self, location: &str) -> Option<Link<'_>> {
         let node = self.inventory.get(location)?;
         let target = self.inventory.get(node.target.as_deref()?)?;
-        target.target.is_none().then_some(Link { node, target })
+        target.target.is_none().then_some(Link {
+            node,
+            target,
+            snapshot: self.inventory.virtual_inspection,
+        })
     }
 
     pub fn links_in(&self, location: &str) -> Vec<Link<'_>> {
@@ -53,7 +64,11 @@ impl Tree {
         self.inventory
             .query("realpath", Some(location))
             .filter(|node| node.target.as_deref() == Some(location))
-            .map(|node| Link { node, target })
+            .map(|node| Link {
+                node,
+                target,
+                snapshot: self.inventory.virtual_inspection,
+            })
             .collect()
     }
 }

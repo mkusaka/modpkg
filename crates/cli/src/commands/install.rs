@@ -457,7 +457,7 @@ fn save_updates(
 
 // reify.js updates just the dependency fields against the original manifest.
 // package-json uses that original to restore prod/peer mirrors on disk.
-fn update_manifest(
+pub(super) fn update_manifest(
     pkg: &mut modpkg_package_json::PackageJson,
     mut root: Value,
 ) -> Result<(), String> {
@@ -479,7 +479,7 @@ fn update_manifest(
 
 // npm normalizes bundle declarations while reading the tree, before
 // applying requests. A true flag expands to the original dependencies.
-fn normalize_bundles(root: &mut Value) -> Result<(), String> {
+pub(super) fn normalize_bundles(root: &mut Value) -> Result<(), String> {
     if root.get("bundleDependencies").is_some() || root.get("bundledDependencies").is_some() {
         let mut pkg = modpkg_package_json::PackageJson::default();
         std::mem::swap(&mut pkg.content, root);

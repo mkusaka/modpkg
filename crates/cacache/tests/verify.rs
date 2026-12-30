@@ -184,6 +184,34 @@ fn verification_time() {
         time.to_string()
     );
 }
+// npm/cacache v21.0.1 test/verify.js "writes a file with last verification
+// time" and lib/verify.js lastRun's conversion of the marker text.
+#[test]
+fn verification_marker_uses_javascript_date_coercion() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let marker = root.join("_lastverified");
+    for (text, expected) in [
+        ("", 0),
+        (" \t\r\n", 0),
+        ("\u{feff}42", 42),
+        ("1.7e12", 1_700_000_000_000),
+        ("100.75", 100),
+        ("-0.5", 0),
+        ("0x1234", 4660),
+        ("0o17", 15),
+        ("0b101", 5),
+    ] {
+        fs::write(&marker, text).unwrap();
+        assert_eq!(last_run(root).unwrap(), expected, "{text:?}");
+    }
+    for text in ["\u{85}42", "0x+1", "NaN", "8640000000000001", "-1"] {
+        fs::write(&marker, text).unwrap();
+        let error = last_run(root).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+}
+
 #[test]
 fn collisions() {
     for keep in [true, false] {

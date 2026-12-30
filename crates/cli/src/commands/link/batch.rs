@@ -115,7 +115,12 @@ fn record_link(
 
 // Keep unrelated resolutions, integrity hashes and custom fields. Only the
 // slots changed by link and their declared edges have been re-evaluated.
-fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Result<Value, String> {
+fn merge_lock(
+    raw: Option<&str>,
+    patch: &Value,
+    requested: Option<u64>,
+    warn: Option<&Path>,
+) -> Result<Value, String> {
     let invalid = "EINVALIDLOCK: incompatible package table";
     let entries = patch["packages"].as_object().ok_or(invalid)?;
     let mut lock = if let Some(raw) = raw {
@@ -152,6 +157,42 @@ fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Resul
             old["packages"] = Value::Object(migrated.packages);
             if target == 3 {
                 old.as_object_mut().unwrap().remove("dependencies");
+            }
+        } else if version == 2 && requested == Some(3) {
+            // v3 omits the redundant compatibility table. Do not discard
+            // unmatched resolutions or metadata unique to that table.
+            let packages = old["packages"].as_object().ok_or(invalid)?;
+            if let Some(legacy) = old.get("dependencies") {
+                for (name, entry) in legacy.as_object().ok_or(invalid)? {
+                    let slot = format!("node_modules/{name}");
+                    let record = packages.get(&slot).ok_or(invalid)?;
+                    if record["link"] == true {
+                        let path = record["resolved"].as_str().ok_or(invalid)?;
+                        if *entry != json!({"version":format!("file:{path}")})
+                            || !packages.contains_key(path)
+                        {
+                            return Err(invalid.into());
+                        }
+                    } else {
+                        for (key, value) in entry.as_object().ok_or(invalid)? {
+                            if record.get(key) != Some(value) {
+                                return Err(invalid.into());
+                            }
+                        }
+                    }
+                }
+            }
+            old.as_object_mut().unwrap().remove("dependencies");
+            old["lockfileVersion"] = 3.into();
+            if let Some(path) = warn {
+                let cwd = std::env::current_dir()
+                    .and_then(|d| d.canonicalize())
+                    .map_err(error)?;
+                let path = path.canonicalize().map_err(error)?;
+                let rel = modpkg_npm_package_arg::relative(&cwd, &path);
+                let text = rel.to_string_lossy();
+                let file = crate::utils::error_message::terminal(&text);
+                eprintln!("mod warn shrinkwrap Converting lock file ({file}) from v2 -> v3");
             }
         } else if !(1..=3).contains(&version) || requested.is_some_and(|v| v != version) {
             // Downgrading requires reconstructing unrelated legacy entries.
@@ -329,6 +370,7 @@ impl Changes {
         manifest: &[u8],
         compact: bool,
         version: Option<u64>,
+        warn: bool,
     ) -> Result<(), String> {
         let invalid = || format!("EINVALIDLOCK: {}", path.display());
         let before = match path.symlink_metadata() {
@@ -337,7 +379,8 @@ impl Changes {
             Err(err) if err.kind() == io::ErrorKind::NotFound => None,
             Err(err) => return Err(error(err)),
         };
-        let mut lock = merge_lock(before.as_deref(), lock, version)?;
+        let warning = warn.then_some(path.as_path());
+        let mut lock = merge_lock(before.as_deref(), lock, version, warning)?;
         if before.is_none()
             && lock["lockfileVersion"] == 3
             && let Some(installed) = &self.installed
@@ -408,7 +451,7 @@ impl Changes {
         &mut self,
         project: &Path,
         cfg: &Config,
-        owners: &[(&Path, Option<Value>)],
+        mut owners: Vec<(&Path, Option<Value>)>,
         sources: &[super::LinkInput],
         save: bool,
         isolated: bool,
@@ -469,23 +512,22 @@ impl Changes {
             Default::default()
         };
         let mut declared = Vec::new();
+        let root = owners
+            .iter_mut()
+            .find(|(dir, _)| *dir == project)
+            .and_then(|(_, edited)| edited.take())
+            .unwrap_or(root);
         lock["packages"][""] = metadata("", root, Flags::default())?;
-        for (dir, peers) in owners {
-            let dir = *dir;
+        for (dir, edited) in owners {
             let key = if dir == project {
                 String::new()
             } else {
-                let pkg = PackageJson::load(dir)?.content;
+                let pkg = match edited {
+                    Some(content) => content,
+                    None => PackageJson::load(dir)?.content,
+                };
                 record_link(&mut lock, project, dir, pkg, Flags::default())?
             };
-            if let Some(policy) = peers {
-                let owner = lock["packages"][&key].as_object_mut().unwrap();
-                if policy.is_null() {
-                    owner.remove("peerDependenciesMeta");
-                } else {
-                    owner.insert("peerDependenciesMeta".into(), policy.clone());
-                }
-            }
             declared.push(key);
         }
         let mut omitted = Vec::new();
@@ -500,14 +542,15 @@ impl Changes {
                 ..Flags::default()
             };
             for key in &declared {
+                use modpkg_arborist::add_rm_pkg_deps::{self as deps, SaveType::*};
                 let owner = &mut lock["packages"][key];
-                let optional = owner["optionalDependencies"][name].clone();
-                if !optional.is_null() {
-                    owner["dependencies"][name] = optional.clone();
+                let kind = deps::infer(owner, name);
+                if kind == Optional {
+                    owner["dependencies"][name] = owner["optionalDependencies"][name].clone();
                 }
-                flags.dev &= !owner["devDependencies"][name].is_null();
-                flags.optional &= !optional.is_null();
-                flags.peer &= !owner["peerDependencies"][name].is_null();
+                flags.dev &= kind == Dev;
+                flags.optional &= kind == Optional;
+                flags.peer &= matches!(kind, Peer | PeerOptional);
             }
             let omitted_slot = input.omitted.then(|| format!("node_modules/{name}"));
             let versionless = pkg.content["version"].as_str().is_none_or(str::is_empty);
@@ -542,7 +585,8 @@ impl Changes {
                 record_link(table, project, &path, pkg, Flags::default())?;
             }
             let table = all.as_ref().unwrap_or(&lock);
-            self.write_lock(path, table, &manifest, compact, version)?;
+            let warn = !matches!(cfg.get("loglevel"), Some("silent" | "error"));
+            self.write_lock(path, table, &manifest, compact, version, warn)?;
         }
         if !only && project.join("node_modules").is_dir() {
             // #saveLinkedHiddenLockfile creates a separate, reset
@@ -561,7 +605,7 @@ impl Changes {
             let hidden = project.join("node_modules/.package-lock.json");
             // Reify passes formatPackageLock only to saveIdealTree.
             // The hidden write uses meta.save() with its default format.
-            self.write_lock(hidden, &lock, &manifest, false, Some(3))?;
+            self.write_lock(hidden, &lock, &manifest, false, Some(3), false)?;
         }
         Ok(())
     }

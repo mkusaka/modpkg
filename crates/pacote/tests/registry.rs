@@ -205,6 +205,23 @@ fn registry_manifest_normalizes_a_copy_after_identity_checks() {
     f.server.join().unwrap();
 }
 
+// npm/cli 7acc3775 pacote/lib/registry.js manifest() applies
+// @npmcli/package-json/lib/normalize.js bin cleanup after pickManifest.
+#[test]
+fn registry_manifest_cleans_bin_targets_without_mutating_the_packument() {
+    let bins = json!({"cli":"./bin:cli.js","ignore":"::","regular":"./bin/main.js"});
+    let f = fixture(SCOPED, "1.2.3", ABBREV, false, &[], |pack| {
+        pack["versions"]["1.2.3"]["bin"] = bins.clone();
+    });
+    let mut source = RegistryFetcher::new(&f.config, SCOPED, "", None).unwrap();
+    let pkg = source.manifest().unwrap();
+    let expected = json!({"cli":"bin/cli.js","regular":"bin/main.js"});
+    assert_eq!(pkg["bin"], expected);
+    let pack = source.packument().unwrap();
+    assert_eq!(pack["versions"]["1.2.3"]["bin"], bins);
+    f.server.join().unwrap();
+}
+
 // npm/pacote v22.0.1 lib/registry.js manifest() checks the original
 // value's truthiness even when Date.parse coerced it during selection.
 #[test]

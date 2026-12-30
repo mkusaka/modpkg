@@ -553,8 +553,11 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                         return Err(format!("Invalid {key}"));
                     }
                 }
-                let peers = pkg.content.get("peerDependenciesMeta").cloned();
-                edits.push((dir, pkg, peers));
+                let mut edited = pkg.content.clone();
+                if save {
+                    super::install::normalize_bundles(&mut edited)?;
+                }
+                edits.push((dir, pkg, edited));
             }
         }
         let mut plan = Vec::new();
@@ -699,9 +702,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                         return Err("Package name mismatch".into());
                     }
                 }
-                for (dir, pkg, _) in &mut edits {
+                for (dir, _, edited) in &mut edits {
                     super::install::save_dep(
-                        &mut pkg.content,
+                        edited,
                         &name,
                         file_spec(dir, &source)?.into(),
                         section,
@@ -712,14 +715,14 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 // the declared edge even when no local link is requested.
                 let omitted = !edits.is_empty()
                     && !local.join(&name).is_symlink()
-                    && edits.iter().all(|(_, pkg, _)| {
-                        let owner = &pkg.content;
-                        (omit.contains(&"dev") && !owner["devDependencies"][&name].is_null())
-                            || (omit.contains(&"optional")
-                                && !owner["optionalDependencies"][&name].is_null())
-                            || (omit.contains(&"peer")
-                                && !owner["peerDependencies"][&name].is_null()
-                                && owner["dependencies"][&name].is_null())
+                    && edits.iter().all(|(_, _, edited)| {
+                        use modpkg_arborist::add_rm_pkg_deps::{self as deps, SaveType::*};
+                        match deps::infer(edited, &name) {
+                            Dev => omit.contains(&"dev"),
+                            Optional => omit.contains(&"optional"),
+                            Peer | PeerOptional => omit.contains(&"peer"),
+                            Prod => false,
+                        }
                     });
                 sources.push(LinkInput {
                     source,
@@ -752,15 +755,11 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             if write {
                 let mut owners = Vec::new();
                 if save {
-                    for (dir, mut pkg, original) in edits {
-                        // Arborist writes the updated peer policy to the
-                        // lock, but PackageJson keeps the original on disk.
-                        let peers = original.map(|value| {
-                            let edited = pkg.content["peerDependenciesMeta"].clone();
-                            pkg.content["peerDependenciesMeta"] = value;
-                            edited
-                        });
-                        owners.push((dir.as_path(), peers));
+                    for (dir, mut pkg, edited) in edits {
+                        // PackageJson.update restores original prod/peer
+                        // mirrors and policy only on disk, as in install.
+                        super::install::update_manifest(&mut pkg, edited.clone())?;
+                        owners.push((dir.as_path(), Some(edited)));
                         if fresh && dir == project {
                             changes.create_manifest(pkg)?;
                         } else {
@@ -772,7 +771,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                         owners.push((dir.as_path(), None));
                     }
                 }
-                changes.save_links(project, &cfg, &owners, &sources, save, isolated)?;
+                changes.save_links(project, &cfg, owners, &sources, save, isolated)?;
                 if existing && save && !dry && cfg.get("fund") != Some("false") {
                     tree_funding = saved_funding(project, &sources, &cfg);
                 }

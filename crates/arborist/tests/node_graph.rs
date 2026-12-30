@@ -676,3 +676,63 @@ fn registry_dependency_parses_each_spec_without_an_extra_package_name() {
         assert_eq!(tree.is_registry_dependency(node), expected, "{spec}");
     }
 }
+
+// npm/cli 7acc3775 node.js binPaths and load-virtual.js #resolveLinks.
+// In npm 11.21.3 Link.version follows the physical target, but binPaths
+// uses each Link's own package as it stood when the link was created.
+#[test]
+fn inspected_bin_paths_follow_each_links_manifest_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = json!({"name":"root","dependencies":{"a":"file:lib","b":"file:lib"}});
+    let bins = root.join("node_modules/.bin");
+    std::fs::create_dir(root.join("lib")).unwrap();
+    for (old, new) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut locked = json!({"name":"lib","version":"1.0.0"});
+        let mut live = json!({"name":"lib","version":"2.0.0"});
+        if old {
+            locked["bin"] = json!({"before":"old.js"});
+        }
+        if new {
+            live["bin"] = json!({"after":"new.js"});
+        }
+        std::fs::write(root.join("lib/package.json"), live.to_string()).unwrap();
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":project,"lib":locked,
+                "node_modules/a":{"link":true,"resolved":"lib"},
+                "node_modules/b":{"link":true,"resolved":"lib"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(root)
+            .load_inspection_tree(lock, Some(project.clone()))
+            .unwrap();
+        for (slot, present, command) in [
+            ("node_modules/a", old, "before"),
+            ("node_modules/b", new, "after"),
+        ] {
+            let node = tree.inventory.get(slot).unwrap();
+            assert_eq!(node.version(), "2.0.0");
+            let link = tree.link(slot).unwrap();
+            assert_eq!(link.version(), "2.0.0");
+            assert_eq!(link.package(), &node.package);
+            assert_eq!(link.target().package["version"], "2.0.0");
+            let snapshot = if slot == "node_modules/a" {
+                "1.0.0"
+            } else {
+                "2.0.0"
+            };
+            assert_eq!(link.package()["version"], snapshot);
+            let incoming = tree.links_in("lib");
+            let reverse = incoming.iter().find(|l| l.node().location == slot).unwrap();
+            assert_eq!(reverse.package(), link.package());
+            let actual = tree.bin_paths(node, root, false).unwrap();
+            if present {
+                assert_eq!(actual, paths(&bins, command));
+            } else {
+                assert!(actual.is_empty());
+            }
+        }
+    }
+}

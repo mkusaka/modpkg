@@ -211,6 +211,12 @@ fn unsigned_without_digest(dist: &Value) -> bool {
 // has no local directory from which to discover more executables.
 fn normalize_record(record: Value, pack: &Value) -> Result<Value, String> {
     let mut package = modpkg_package_json::PackageJson::from_content(record)?;
+    // RegistryFetcher runs PackageJson.normalize without _attributes.
+    // Its bin pass follows pick-manifest's npm-normalize-package-bin,
+    // which leaves colons in targets. A registry record has no binDir.
+    if package.content.get("bin").is_some() {
+        package.normalize_steps(&["bin"], None)?;
+    }
     package.sync_normalize()?;
     // Keep the original JSON value after pick-manifest has accepted the
     // publication date. Verification checks the registry record separately.

@@ -47,11 +47,39 @@ pub fn remove_all(cache: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Read the nonnegative epoch milliseconds exposed by verify.lastRun.
 pub fn last_run(cache: &Path) -> io::Result<u64> {
-    fs::read_to_string(cache.join("_lastverified"))?
-        .trim()
-        .parse()
-        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid verification timestamp"))
+    let raw = fs::read_to_string(cache.join("_lastverified"))?;
+    verification_millis(&raw)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid verification timestamp"))
+}
+
+// npm constructs new Date(+data). Apply Number's whitespace, radix
+// prefixes and fractional notation before Date clips the millisecond value.
+fn verification_millis(raw: &str) -> Option<u64> {
+    let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+    let raw = raw.trim_matches(space);
+    if raw.is_empty() {
+        return Some(0);
+    }
+    let radix = match raw.as_bytes() {
+        [b'0', b'x' | b'X', ..] => Some(16),
+        [b'0', b'o' | b'O', ..] => Some(8),
+        [b'0', b'b' | b'B', ..] => Some(2),
+        _ => None,
+    };
+    let millis = if let Some(radix) = radix {
+        let digits = &raw[2..];
+        if digits.starts_with('+') {
+            return None;
+        }
+        u64::from_str_radix(digits, radix).ok()? as f64
+    } else {
+        raw.parse::<f64>().ok()?.trunc()
+    };
+    (0.0..=8_640_000_000_000_000.0)
+        .contains(&millis)
+        .then_some(millis as u64)
 }
 
 fn buckets(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) -> io::Result<()> {

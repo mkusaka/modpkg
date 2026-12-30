@@ -1524,3 +1524,96 @@ fn optional_peers_can_share_a_search_across_several_pins() {
         }
     }
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode. The root's
+// narrower optional peer takes priority over the plugin's broader range.
+#[test]
+fn direct_optional_peer_selects_before_a_more_permissive_plugin() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({
+        "name":"root","dependencies":{"b":"1","c":"1","plugin":"1"},
+        "peerDependencies":{"util":"2"},"peerDependenciesMeta":{"util":{"optional":true}}
+    });
+    for spec in [">=2", "1 || 2", "1 || 2 || 3"] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":root,
+                "node_modules/c":{"version":"1.0.0","dependencies":{"util":"2 || 3"}},
+                "node_modules/c/node_modules/util":{"version":"3.0.0"},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2 || 3"}},
+                "node_modules/b/node_modules/util":{"version":"2.0.0"},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":spec},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for prefer in [false, true] {
+            let tree = Arborist::new(".")
+                .with_prefer_dedupe(prefer)
+                .build_ideal_tree_at(root.clone(), Some(&current), &[], |edge| {
+                    panic!("unexpected request for {}@{}", edge.name, edge.spec)
+                })
+                .unwrap();
+            let provider = tree.inventory.get("node_modules/util").unwrap();
+            assert_eq!(provider.version(), "2.0.0");
+            assert_eq!(provider.edges_in.len(), if prefer { 4 } else { 3 });
+            let private = "node_modules/c/node_modules/util";
+            assert_eq!(tree.inventory.get(private).is_none(), prefer);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode and place-dep.js peer conflicts.
+// The root wants 2. A plugin accepting 1 or 3 cannot use it, regardless
+// of which private branch happens to be indexed first.
+#[test]
+fn direct_peer_conflicts_compare_the_only_matching_private_pin() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({
+        "name":"root","dependencies":{"b":"1","c":"1","plugin":"1"},
+        "peerDependencies":{"util":"2"},"peerDependenciesMeta":{"util":{"optional":true}}
+    });
+    for reverse in [false, true] {
+        let mut packages = json!({
+            "":root,
+            "node_modules/plugin":{
+                "version":"1.0.0","peerDependencies":{"util":"1 || 3"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/util":{"version":"1.0.0"}
+        });
+        let mut branches = [("b", "2.0.0"), ("c", "3.0.0")];
+        if reverse {
+            branches.reverse();
+        }
+        for (owner, version) in branches {
+            packages[format!("node_modules/{owner}")] = json!({
+                "version":"1.0.0","dependencies":{"util":"2 || 3"}
+            });
+            packages[format!("node_modules/{owner}/node_modules/util")] =
+                json!({"version":version});
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let current = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        for force in [false, true] {
+            let arb = Arborist::new(".").with_force_peer_deps(force);
+            let result = arb.build_ideal_tree_at(root.clone(), Some(&current), &[], |edge| {
+                panic!("unexpected request for {}@{}", edge.name, edge.spec)
+            });
+            if force {
+                let tree = result.unwrap();
+                assert!(tree.inventory.get("node_modules/util").is_none());
+                assert_eq!(tree.inventory.query("name", Some("util")).count(), 2);
+            } else {
+                assert_eq!(result.unwrap_err().code, "ERESOLVE");
+            }
+        }
+        assert_eq!(current.inventory.query("name", Some("util")).count(), 3);
+    }
+}

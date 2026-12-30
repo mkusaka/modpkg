@@ -39,8 +39,12 @@ pub fn from_url(input: &str) -> Option<GitHost> {
     } else {
         base.split_once(':')
     };
+    // For explicit :// URLs the URL parser lowercases the protocol
+    // before the shortcut lookup. Keep opaque prefixes case-sensitive.
     if let Some((prefix, path)) = shortcut
-        && let Some(&(provider, domain)) = HOSTS.iter().find(|(key, _)| *key == prefix)
+        && let Some(&(provider, domain)) = HOSTS.iter().find(|(key, _)| {
+            *key == prefix || (path.starts_with("//") && prefix.eq_ignore_ascii_case(key))
+        })
     {
         return shortcut_host(path, hash, provider, domain);
     }
@@ -195,6 +199,7 @@ fn shortcut_host(
 // npm/hosted-git-info v10.1.1 lib/from-url.js, gitHostShortcut pathname.
 #[test]
 fn hierarchical_shortcuts_exclude_the_authority_and_normalize_dot_segments() {
+    assert!(from_url("UNKNOWN://host/org/thing").is_none());
     for (input, expected) in [
         ("github://owner/project", "github:null/project"),
         ("github://host/org/pkg.git?x#tag", "github:org/pkg#tag"),
@@ -203,6 +208,11 @@ fn hierarchical_shortcuts_exclude_the_authority_and_normalize_dot_segments() {
         ("github:///org/project", "github:org/project"),
         ("github:////org/project", "github:/org/project"),
         ("gitlab://host/org/pkg", "gitlab:org/pkg"),
+        // v10.1.1 test/github.js "valid urls parse properly", extended
+        // to the explicit-protocol branch of lib/parse-url.js.
+        ("GITHUB://host/org/thing", "github:org/thing"),
+        ("GitHub:///org/thing#v1", "github:org/thing#v1"),
+        ("GITLAB://host/nested/dir/repo", "gitlab:nested/dir/repo"),
         ("github:/org/a%3Fb.git?x#ref", "github:org/a?b#ref"),
     ] {
         let host = from_url(input).unwrap();

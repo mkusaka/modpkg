@@ -231,7 +231,8 @@ impl Tree {
             })
     }
 
-    /// Links expose the target's commands at the installed link location.
+    /// Virtual links retain the bin declaration seen at construction.
+    /// Install plans continue to expose the current target's commands.
     pub fn bin_paths(
         &self,
         node: &Node,
@@ -241,11 +242,14 @@ impl Tree {
         let Some(parent) = self.parent_of(&node.location) else {
             return Ok(vec![]);
         };
-        let source = node
-            .target
-            .as_deref()
-            .and_then(|t| self.inventory.get(t))
-            .unwrap_or(node);
+        let source = if self.inventory.virtual_inspection {
+            node
+        } else {
+            node.target
+                .as_deref()
+                .and_then(|t| self.inventory.get(t))
+                .unwrap_or(node)
+        };
         modpkg_bin_links::get_paths(
             &project.join(&node.location),
             &source.package,
