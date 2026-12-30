@@ -24,6 +24,16 @@ pub fn write_data(
     expected: Option<&Integrity>,
     size: Option<u64>,
 ) -> io::Result<StreamResult> {
+    // cacache checks bulk lengths before initializing any hash algorithm.
+    let found = data.len() as u64;
+    if let Some(expected) = size
+        && expected != found
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("EBADSIZE: expected {expected} bytes, got {found}"),
+        ));
+    }
     let default = ["sha512"];
     let algorithms = if algorithms.is_empty() {
         &default
@@ -35,7 +45,7 @@ pub fn write_data(
     // The integrity to check can use a different algorithm than the
     // content addresses requested for publication.
     let external = expected.filter(|s| !algorithms.contains(&s.preferred().algorithm.as_str()));
-    let mut result = stream.finish(if external.is_some() { None } else { expected }, size)?;
+    let mut result = stream.finish(if external.is_some() { None } else { expected }, None)?;
     if let Some(sri) = external {
         result.verified = Some(sri.check_data(data)?.clone());
     }

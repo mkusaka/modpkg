@@ -85,6 +85,23 @@ fn copy_by_key_returns_only_basic_metadata() {
     }
 }
 
+// npm/cacache v21.0.1 lib/content/write.js write(), bulk counterpart
+// of test/content/write.js "errors if input size does not match expected".
+#[test]
+fn bulk_length_is_checked_before_algorithm_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    for size in [1, 5] {
+        let error = write_data(cache, b"foo", &["unsupported"], None, Some(size)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert_eq!(
+            error.to_string(),
+            format!("EBADSIZE: expected {size} bytes, got 3")
+        );
+    }
+    assert_eq!(fs::read_dir(cache).unwrap().count(), 0);
+}
+
 #[test]
 fn failed_verification_never_inserts() {
     let tmp = tempfile::tempdir().unwrap();

@@ -1980,3 +1980,47 @@ fn link_converts_a_consistent_v2_lock_and_preserves_unmatched_metadata() {
         assert!(lock.get("dependencies").is_none());
     }
 }
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
+// sorts placeDeps by edge.name, lib/utils/reify-output.js walks in reverse.
+#[test]
+fn link_reports_multiple_additions_in_reverse_english_name_order() {
+    for flag in ["--json", "--long"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let app = home.join("app");
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        let mut link = Command::new(env!("CARGO_BIN_EXE_mod"));
+        link.current_dir(&app)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--ignore-scripts", "--save", flag])
+            .arg("--no-color");
+        for name in ["a-a", "z", "a_a", "a.b", "a1"] {
+            let dir = home.join(name);
+            fs::create_dir(&dir).unwrap();
+            let pkg = serde_json::json!({"name":name,"version":"1.0.0"});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+            link.arg(format!("../{name}"));
+        }
+        let out = link.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let expected = ["z", "a1", "a.b", "a-a", "a_a"];
+        if flag == "--json" {
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["added"], 5);
+            for (index, name) in expected.into_iter().enumerate() {
+                assert_eq!(report["add"][index]["name"], name);
+            }
+        } else {
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            let mut lines = stdout.lines();
+            for name in expected {
+                assert_eq!(lines.next().unwrap(), format!("add {name} 1.0.0"));
+            }
+        }
+    }
+}

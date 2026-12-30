@@ -139,6 +139,22 @@ fn pick_registry_scopes() {
         );
     }
 }
+// npm/npm-registry-fetch v20.0.1 test/index.js "query strings" and
+// lib/index.js Object.keys(q) with node:querystring.parse.
+#[test]
+fn string_queries_merge_array_values_before_setting_search_params() {
+    let c = settings(&[("registry", BASE)]);
+    let uri = "/hello?a=1&a=2&orig=1";
+    let query = "z=one+two&10=x&2=y&a=new&%7A=%2B&01=first&blank";
+    let url = request_url_with_query_string(uri, None, &c, query).unwrap();
+    let expected = "a=new&orig=1&2=y&10=x&z=one+two%2C%2B&01=first&blank=";
+    assert_eq!(url.query(), Some(expected));
+
+    let query = format!("{}last=ok&ignored=yes", "&".repeat(999));
+    let url = request_url_with_query_string(uri, None, &c, &query).unwrap();
+    assert_eq!(url.query(), Some("a=1&a=2&orig=1&last=ok"));
+}
+
 #[test]
 fn query_strings() {
     let c = settings(&[("registry", BASE)]);

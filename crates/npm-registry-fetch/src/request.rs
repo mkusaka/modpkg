@@ -13,6 +13,41 @@ pub fn pick_registry<'a>(spec: &str, config: &'a Config) -> &'a str {
     scoped.unwrap_or_else(|| config.registry_for(""))
 }
 
+fn query_index(key: &str) -> u32 {
+    if key.starts_with('+') || (key.len() > 1 && key.starts_with('0')) {
+        return u32::MAX;
+    }
+    key.parse().unwrap_or(u32::MAX)
+}
+
+/// String-valued opts.query goes through node:querystring.parse first.
+/// Its default limit counts empty pairs. Repeated fields become arrays
+/// which URLSearchParams.set converts to comma-separated strings.
+pub fn request_url_with_query_string(
+    uri: &str,
+    spec: Option<&str>,
+    config: &Config,
+    query: &str,
+) -> Result<Url, String> {
+    let mut params = Vec::<(String, String)>::new();
+    for pair in query.split('&').take(1000) {
+        let Some((key, value)) = url::form_urlencoded::parse(pair.as_bytes()).next() else {
+            continue;
+        };
+        if let Some((_, previous)) = params.iter_mut().find(|(k, _)| k == key.as_ref()) {
+            previous.push(',');
+            previous.push_str(&value);
+        } else {
+            params.push((key.into_owned(), value.into_owned()));
+        }
+    }
+    let fields: Vec<_> = params
+        .iter()
+        .map(|(k, v)| (k.as_str(), Some(v.as_str())))
+        .collect();
+    request_url(uri, spec, config, &fields)
+}
+
 /// Relative request paths are resolved under the registry directory. An
 /// absolute URL retains its own origin, including for credential lookup.
 pub fn request_url(
@@ -41,7 +76,13 @@ pub fn request_url(
     };
     if query.iter().any(|(_, v)| v.is_some()) {
         let mut pairs: Vec<_> = url.query_pairs().into_owned().collect();
-        for &(key, value) in query {
+        // Object.keys visits array indices first. Preserve the original
+        // position of existing URL parameters when replacing their values.
+        let mut fields = std::borrow::Cow::Borrowed(query);
+        if !query.is_sorted_by_key(|(key, _)| query_index(key)) {
+            fields.to_mut().sort_by_key(|(key, _)| query_index(key));
+        }
+        for &(key, value) in fields.iter() {
             let Some(value) = value else { continue };
             let mut found = false;
             pairs.retain_mut(|(k, v)| {

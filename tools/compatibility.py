@@ -4306,6 +4306,9 @@ def workspaces(root, command):
         member = root / "packages" / name
         member.mkdir(parents=True)
         (member / "package.json").write_text(json.dumps({"name": name, "version": "1.2.3"}))
+    # Compare permissions, symlink destinations and both lockfiles after
+    # every transition, including commands launched inside the member.
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
     results = []
     for args in (["install", "shared", "-w", "client", "-w", "server"],
                  ["clean-install"], ["remove", "shared", "--workspace=server"], ["ci"]):
@@ -4316,6 +4319,7 @@ def workspaces(root, command):
             assert (root / "node_modules" / name).resolve() == path.resolve()
             results.append(json.loads((path / "package.json").read_text()))
         results.append(json.loads((root / "package-lock.json").read_text()))
+        results.append(snapshot(root))
     member = root / "packages" / "server"
     for args in [["install", "shared"], ["uninstall", "shared"]]:
         subprocess.run(command + args + ["--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
@@ -4323,6 +4327,7 @@ def workspaces(root, command):
         assert not (member / "package-lock.json").exists()
         for path in [member / "package.json", root / "package.json", root / "package-lock.json"]:
             results.append(json.loads(path.read_text()))
+        results.append(snapshot(root))
     return results
 
 
@@ -4887,19 +4892,35 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     registry = url.rsplit("/", 1)[0] + "/"
     offline_cache_interop(Path(d) / "cache-replay", registry)
     print("Matched offline trees from independent cache copies with and without lockfiles")
-    expected = workspace_commands(Path(d) / "npm-workspace-urls", oracle)
-    found = workspace_commands(Path(d) / "mod-workspace-urls", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm workspace URL commands and exec directory selection")
-    expected = run_workspace_scripts(Path(d) / "npm-run", oracle, registry)
-    found = run_workspace_scripts(Path(d) / "mod-run", [binary], registry)
-    for actual, wanted in zip(found, expected, strict=True):
-        assert actual == wanted, (actual, wanted)
-    print("Matched npm run missing scripts, workspace order and forwarded arguments")
-    expected = offline_argv(Path(d) / "npm-argv", oracle, registry)
-    found = offline_argv(Path(d) / "mod-argv", [binary], registry)
-    compare_offline_argv(expected, found)
-    print("Matched offline run and exec command operands and forwarded arguments")
+    def compare_workspace_urls(root):
+        root.mkdir()
+        expected = workspace_commands(root / "npm-workspace-urls", oracle)
+        found = workspace_commands(root / "mod-workspace-urls", [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm workspace URL commands and exec directory selection")
+
+    def compare_workspace_scripts(root):
+        root.mkdir()
+        expected = run_workspace_scripts(root / "npm-run", oracle, registry)
+        found = run_workspace_scripts(root / "mod-run", [binary], registry)
+        for actual, wanted in zip(found, expected, strict=True):
+            assert actual == wanted, (actual, wanted)
+        print("Matched npm run missing scripts, workspace order and forwarded arguments")
+
+    def compare_child_argv(root):
+        root.mkdir()
+        expected = offline_argv(root / "npm-argv", oracle, registry)
+        found = offline_argv(root / "mod-argv", [binary], registry)
+        compare_offline_argv(expected, found)
+        print("Matched offline run and exec command operands and forwarded arguments")
+
+    # Only these isolated offline fixtures can overlap. Registry installs
+    # below observe shared request state and must remain ordered.
+    compare_group("Workspace commands", d, (
+        (compare_child_argv, "child-argv"),
+        (compare_workspace_urls, "workspace-urls"),
+        (compare_workspace_scripts, "workspace-scripts"),
+    ))
     registry_exec(Path(d) / "registry-exec", registry)
     registry_install_prefixes(Path(d) / "registry-install", registry)
     if os.name != "nt":

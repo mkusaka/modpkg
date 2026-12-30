@@ -99,6 +99,15 @@ fn ensure_map(value: &mut Value) {
     }
 }
 
+/// npm uses English collation for dependency names and placement paths.
+pub fn compare_names(a: &str, b: &str) -> std::cmp::Ordering {
+    static ENGLISH: LazyLock<icu_collator::CollatorBorrowed<'static>> = LazyLock::new(|| {
+        icu_collator::Collator::try_new(icu_locale_core::locale!("en").into(), Default::default())
+            .expect("compiled English collation data")
+    });
+    ENGLISH.compare(a, b)
+}
+
 /// Apply raw specs to normalized dependency maps. Reify later reconciles
 /// saved ranges and removes temporary production copies of optional deps.
 pub fn add(
@@ -107,10 +116,6 @@ pub fn add(
     requested: Option<SaveType>,
     bundle: bool,
 ) -> Vec<(&'static str, String)> {
-    static ENGLISH: LazyLock<icu_collator::CollatorBorrowed<'static>> = LazyLock::new(|| {
-        icu_collator::Collator::try_new(icu_locale_core::locale!("en").into(), Default::default())
-            .expect("compiled English collation data")
-    });
     let mut warnings = Vec::new();
     for &(name, raw) in specs {
         let kind = requested.unwrap_or_else(|| infer(pkg, name));
@@ -156,7 +161,7 @@ pub fn add(
                 .filter_map(Value::as_str)
                 .collect();
             names.insert(name);
-            names.sort_by(|a, b| ENGLISH.compare(a, b));
+            names.sort_by(|a, b| compare_names(a, b));
             let sorted: Vec<_> = names.into_iter().map(Value::from).collect();
             pkg["bundleDependencies"] = Value::Array(sorted);
         }

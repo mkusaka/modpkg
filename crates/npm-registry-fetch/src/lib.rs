@@ -12,7 +12,7 @@ pub use otp::{get_with_otp_prompt, post_profile_with_otp_prompt};
 pub mod errors;
 pub mod json_stream;
 mod request;
-pub use request::{get_verified, pick_registry, request_url};
+pub use request::{get_verified, pick_registry, request_url, request_url_with_query_string};
 pub mod metadata;
 mod pool;
 #[cfg(test)]

@@ -2036,3 +2036,33 @@ fn global_preview_colors_only_the_action_label() {
         assert!(!global_modules(&prefix).join("project").exists());
     }
 }
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
+// places requests by English edge name, with a single node for each slot.
+#[test]
+fn global_directory_preview_deduplicates_and_orders_the_same_diff_as_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    for name in ["a-a", "z", "a_a", "a.b"] {
+        manifest(&root.join(name), json!({"name":name,"version":"1.0.0"}));
+    }
+    for dry in [true, false] {
+        let path = prefix.to_str().unwrap();
+        let mut args = vec!["install", "-g", "--prefix", path, "--json"];
+        if dry {
+            args.push("--dry-run");
+        }
+        args.extend(["./a-a", "./z", "./a_a", "./a.b", "./z"]);
+        let out = run(root, &args, true);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], 4);
+        let expected = ["z", "a.b", "a-a", "a_a"];
+        for (index, name) in expected.into_iter().enumerate() {
+            assert_eq!(report["add"][index]["name"], name);
+            assert_eq!(modules.join(name).is_symlink(), !dry);
+        }
+    }
+}

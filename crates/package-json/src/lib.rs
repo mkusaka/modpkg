@@ -73,26 +73,41 @@ pub fn render_js_json<T: Serialize + ?Sized>(
     value: &T,
     indent: &str,
 ) -> serde_json::Result<String> {
+    render_numbers(value, indent, false)
+}
+
+fn render_numbers<T: Serialize + ?Sized>(
+    value: &T,
+    indent: &str,
+    exact_integers: bool,
+) -> serde_json::Result<String> {
     let mut output = Vec::new();
     if indent.is_empty() {
-        let format = JsNumbers(CompactFormatter);
+        let format = JsNumbers(CompactFormatter, exact_integers);
         value.serialize(&mut Serializer::with_formatter(&mut output, format))?;
     } else {
-        let format = JsNumbers(PrettyFormatter::with_indent(indent.as_bytes()));
+        let pretty = PrettyFormatter::with_indent(indent.as_bytes());
+        let format = JsNumbers(pretty, exact_integers);
         value.serialize(&mut Serializer::with_formatter(&mut output, format))?;
     }
     String::from_utf8(output).map_err(serde::ser::Error::custom)
 }
 
-struct JsNumbers<F>(F);
+struct JsNumbers<F>(F, bool);
 
 impl<F: Formatter> Formatter for JsNumbers<F> {
     // JSON.parse converts integer literals to binary64 too, including
     // values which serde_json can keep losslessly as i64 or u64.
     fn write_i64<W: Write + ?Sized>(&mut self, w: &mut W, value: i64) -> io::Result<()> {
+        if self.1 {
+            return self.0.write_i64(w, value);
+        }
         self.write_f64(w, value as f64)
     }
     fn write_u64<W: Write + ?Sized>(&mut self, w: &mut W, value: u64) -> io::Result<()> {
+        if self.1 {
+            return self.0.write_u64(w, value);
+        }
         self.write_f64(w, value as f64)
     }
     fn write_f64<W: Write + ?Sized>(&mut self, w: &mut W, value: f64) -> io::Result<()> {
@@ -306,18 +321,7 @@ impl PackageJson {
         });
         let indent = limited.as_deref().unwrap_or(indent);
         let content = JsonOrder(&self.content);
-        let data = if indent.is_empty() {
-            serde_json::to_string(&content).map_err(|e| e.to_string())?
-        } else {
-            let mut buffer = Vec::new();
-            content
-                .serialize(&mut Serializer::with_formatter(
-                    &mut buffer,
-                    PrettyFormatter::with_indent(indent.as_bytes()),
-                ))
-                .map_err(|e| e.to_string())?;
-            String::from_utf8(buffer).map_err(|e| e.to_string())?
-        };
+        let data = render_numbers(&content, indent, true).map_err(|e| e.to_string())?;
         Ok(format!("{data}\n").replace('\n', newline))
     }
 
@@ -373,6 +377,18 @@ mod tests {
         assert!(packed.contains("    9007199254740992\n"));
         let saved = pkg.render().unwrap();
         assert!(saved.contains("    9007199254740993\n"));
+    }
+
+    // @npmcli/package-json v8.0.0 lib/index.js save() uses JSON.stringify.
+    #[test]
+    fn save_formats_floats_as_js_numbers_and_keeps_exact_integer_literals() {
+        let source = r#"{"values":[-0.0,1.0,1e-7,1e-6,1e20,1e21,-9007199254740993]}"#;
+        let pkg = PackageJson::from_content(parse(source).unwrap()).unwrap();
+        assert_eq!(
+            pkg.render_with_format("", "").unwrap(),
+            r#"{"values":[0,1,1e-7,0.000001,100000000000000000000,1e+21,-9007199254740993]}"#
+        );
+        assert!(pkg.render().unwrap().contains("    0.000001,\n"));
     }
 
     // npm/cli 7acc3775 json-parse-even-better-errors EMPTY and FORMAT

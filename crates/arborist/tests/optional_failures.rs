@@ -153,3 +153,130 @@ fn failed_optional_branch_preserves_versioned_owner_and_sibling_pins() {
         assert_eq!(sibling.get("optional").is_some(), !shared);
     }
 }
+
+// Extends npm/cli 7acc3775 build-ideal-tree.js "unresolvable optional
+// dep drops its optional peer dependent". npm 11.21.3 keeps a hoisted
+// peer's own version when its sibling's private request failed.
+#[test]
+fn later_hoist_preserves_an_independent_private_optional_failure() {
+    for field in ["dependencies", "optionalDependencies", "peerDependencies"] {
+        let root = json!({"name":"root","dependencies":{"group":"1"}});
+        let tree = Arborist::build_ideal_tree(root, |edge| match edge.name.as_str() {
+            "group" => Ok(json!({
+                "name":"group","version":"1.0.0","dependencies":{"plugin":"1"},
+                "optionalDependencies":{"x":"99"}
+            })),
+            "plugin" => Ok(json!({"name":"plugin","version":"1.0.0",(field):{"x":"1"}})),
+            "x" if edge.spec == "99" => Err(Error::new("ETARGET", "missing x")),
+            "x" => Ok(json!({"name":"x","version":"1.0.0"})),
+            _ => panic!("unexpected request for {}", edge.name),
+        })
+        .unwrap();
+        let private = "node_modules/group/node_modules/x";
+        let failed = tree.inventory.get(private).unwrap();
+        assert!(failed.inert());
+        assert_eq!(failed.errors[0].code, "ETARGET");
+        let shared = tree.inventory.get("node_modules/x").unwrap();
+        assert!(!shared.inert());
+        assert_eq!(shared.version(), "1.0.0");
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        assert!(tree.edge_valid(&plugin.edges_out["x"]));
+        let flags = tree.calc_dep_flags(Default::default());
+        assert_eq!(flags["node_modules/x"].peer, field == "peerDependencies");
+        assert_eq!(
+            flags["node_modules/x"].optional,
+            field == "optionalDependencies"
+        );
+        assert!(tree.lockfile_v3().unwrap()["packages"].get(private).is_none());
+    }
+}
+
+// npm/cli 7acc3775 #pruneFailedOptional. A required failed child
+// makes its optional parent inert. An independent root request keeps
+// the plugin and its own copy of x alive, even if x was hoisted first.
+#[test]
+fn failed_private_request_keeps_only_independently_reachable_owners() {
+    for shared in [false, true] {
+        for field in ["dependencies", "optionalDependencies"] {
+            let mut root = json!({"name":"root","optionalDependencies":{"group":"1"}});
+            if shared {
+                root["dependencies"] = json!({"plugin":"1"});
+            }
+            let tree = Arborist::build_ideal_tree(root, |edge| match edge.name.as_str() {
+                "group" => Ok(json!({
+                    "name":"group","version":"1.0.0","dependencies":{"plugin":"1","x":"99"}
+                })),
+                "plugin" => Ok(json!({"name":"plugin","version":"1.0.0",(field):{"x":"1"}})),
+                "x" if edge.spec == "99" => Err(Error::new("ETARGET", "missing x")),
+                "x" => Ok(json!({"name":"x","version":"1.0.0"})),
+                _ => panic!("unexpected request for {}", edge.name),
+            })
+            .unwrap();
+            let private = "node_modules/group/node_modules/x";
+            let failed = tree.inventory.get(private).unwrap();
+            assert!(failed.inert());
+            assert_eq!(failed.errors[0].code, "ETARGET");
+            assert!(tree.inventory.get("node_modules/group").unwrap().inert());
+            for loc in ["node_modules/plugin", "node_modules/x"] {
+                assert_eq!(tree.inventory.get(loc).unwrap().inert(), !shared);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #9342, extended to registry
+// tags and aliases. npm 11.21.3 also rejects an empty version string.
+#[test]
+fn incomplete_registry_tags_and_aliases_use_the_optional_boundary() {
+    for (spec, name) in [("latest", "x"), ("npm:actual@1", "actual"), ("1", "x")] {
+        for version in [json!(null), json!("")] {
+            let root = json!({"optionalDependencies":{"x":spec}});
+            let tree = Arborist::build_ideal_tree(root, |_| {
+                Ok(json!({"name":name,"version":version}))
+            })
+            .unwrap();
+            let failed = tree.inventory.get("node_modules/x").unwrap();
+            assert!(failed.inert());
+            assert_eq!(failed.errors[0].code, "EINCOMPLETEMANIFEST");
+            let lock = tree.lockfile_v3().unwrap();
+            assert!(lock["packages"].get("node_modules/x").is_none());
+        }
+    }
+}
+
+// npm/cli 7acc3775 #pruneFailedOptional and #9342. npm 11.21.3
+// places a missing required peer beside the optional direct consumer
+// even when the project has no separate request for the provider.
+#[test]
+fn missing_required_peer_of_an_optional_consumer_is_an_inert_sibling() {
+    for code in ["ETARGET", "EINCOMPLETEMANIFEST"] {
+        for field in ["optionalDependencies", "dependencies"] {
+            let root = json!({"name":"root",(field):{"plugin":"1"}});
+            let result = Arborist::build_ideal_tree(root, |edge| match edge.name.as_str() {
+                "plugin" => Ok(json!({
+                    "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}
+                })),
+                "x" if code == "ETARGET" => Err(Error::new("ETARGET", "missing x")),
+                "x" => Ok(json!({"name":"x"})),
+                _ => panic!("unexpected request for {}", edge.name),
+            });
+            if field == "dependencies" {
+                assert_eq!(result.unwrap_err().code, code);
+                continue;
+            }
+            let tree = result.unwrap();
+            let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+            assert!(plugin.inert());
+            let loc = "node_modules/x";
+            assert_eq!(plugin.edges_out["x"].to.as_deref(), Some(loc));
+            let failed = tree.inventory.get(loc).unwrap();
+            assert!(failed.inert());
+            assert_eq!(failed.errors[0].code, code);
+            let flags = tree.calc_dep_flags(Default::default());
+            assert!(flags[loc].optional && flags[loc].peer);
+            let lock = tree.lockfile_v3().unwrap();
+            assert!(lock["packages"].get(loc).is_none());
+            assert_eq!(lock["packages"]["node_modules/plugin"]["optional"], true);
+        }
+    }
+}

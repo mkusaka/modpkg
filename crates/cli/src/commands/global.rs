@@ -148,10 +148,8 @@ fn install_tree(
             }
             if let Some(report) = report {
                 report.funding(&name, version, manifest);
-                if added {
-                    report.record(&path, &name, None, version);
-                } else if repair {
-                    report.repair(&path, &name, version);
+                if added || repair {
+                    report.directory(path, &name, version, repair);
                 }
             }
             return Ok((name, false));
@@ -196,6 +194,9 @@ fn install_tree(
         }
         _ => return Err("ENOTSUP: expected a registry package or a local tarball".into()),
     };
+    if let Some(report) = &mut report {
+        report.flush_directories();
+    }
     super::link::check(&name)?;
     let expected_name = alias.unwrap_or(&name);
     let modules = base.join("node_modules");

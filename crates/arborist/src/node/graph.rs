@@ -48,7 +48,14 @@ impl Node {
         if let Some(source) = self.identity_resolution() {
             return link.resolved().as_deref() == Some(source.as_ref());
         }
-        self.matches_release(link.target())
+        // Node.matches compares a link's own packageName with the
+        // version forwarded by Link.version. A virtual link can retain
+        // the previous name after a live directory was renamed.
+        if installed.inventory.virtual_inspection {
+            self.matches_release(current)
+        } else {
+            self.matches_release(link.target())
+        }
     }
 
     // Links in different inventories may share a location without sharing
@@ -391,6 +398,46 @@ mod tests {
                 let root = before.root().unwrap();
                 assert!(root.matches_in(&before, after.root().unwrap(), &after));
                 assert_eq!(root.matches_in(&before, b, &after), version == "1.0.0");
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 node.js matches and link.js version. On npm
+    // 11.21.3 only the first alias retains the name from the lock.
+    #[test]
+    fn installed_links_mix_their_own_name_with_the_live_target_version() {
+        use crate::{Arborist, Shrinkwrap};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path();
+        let root = json!({"name":"root","dependencies":{"a":"file:lib","b":"file:lib"}});
+        let live = json!({"name":"new-name","version":"2.0.0"});
+        std::fs::create_dir(path.join("lib")).unwrap();
+        std::fs::write(path.join("lib/package.json"), live.to_string()).unwrap();
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":root,
+                "lib":{"name":"lib","version":"1.0.0"},
+                "node_modules/a":{"link":true,"resolved":"lib"},
+                "node_modules/b":{"link":true,"resolved":"lib"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(path)
+            .load_inspection_tree(lock, Some(root))
+            .unwrap();
+        for (slot, expected) in [("node_modules/a", "lib"), ("node_modules/b", "new-name")] {
+            let link = tree.inventory.get(slot).unwrap();
+            for name in ["lib", "new-name"] {
+                for version in ["1.0.0", "2.0.0"] {
+                    let pkg = json!({"name":name,"version":version});
+                    let candidate = Node::new(slot, pkg).unwrap();
+                    assert_eq!(
+                        candidate.matches_installed(link, &tree),
+                        name == expected && version == "2.0.0"
+                    );
+                    assert!(!link.matches_installed(&candidate, &tree));
+                }
             }
         }
     }

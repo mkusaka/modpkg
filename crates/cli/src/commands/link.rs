@@ -807,6 +807,13 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let mut added = 0;
     let mut changed = 0;
     let mut funding = 0;
+    // build-ideal-tree.js sorts placement tasks by English package name.
+    // Both detailed output formats reverse that order during traversal.
+    let mut linked: Vec<_> = linked.into_iter().collect();
+    if json || long || dry {
+        use modpkg_arborist::add_rm_pkg_deps::compare_names;
+        linked.sort_by(|a, b| compare_names(&a.0, &b.0));
+    }
     for (name, (status, version, funded)) in linked {
         if funded && cfg.get("fund") != Some("false") {
             funding += 1;

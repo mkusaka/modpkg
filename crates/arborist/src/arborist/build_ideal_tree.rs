@@ -566,10 +566,19 @@ impl Arborist {
                     continue;
                 }
                 let fetched = peers.take(&edge).map_or_else(|| fetch(&edge), Ok);
+                // #nodeFromSpec checks spec.registry, including tags and
+                // aliases. Local packages may legitimately omit a version.
+                let registry = || {
+                    modpkg_npm_package_arg::resolve(
+                        Some(&edge.name),
+                        &edge.spec,
+                        std::path::Path::new("."),
+                    )
+                    .is_ok_and(|spec| spec.registry == Some(true))
+                };
                 let fetched = match fetched {
                     Ok(ref pkg)
-                        if !pkg["version"].is_string()
-                            && modpkg_node_semver::Range::parse(&edge.spec).is_ok() =>
+                        if pkg["version"].as_str().is_none_or(str::is_empty) && registry() =>
                     {
                         Err(Error::new("EINCOMPLETEMANIFEST", &name))
                     }
@@ -583,17 +592,16 @@ impl Arborist {
                 };
                 let manifest = match fetched {
                     Err(e)
-                        if edge.to.is_none()
-                            && (edge.kind == crate::EdgeType::Optional
-                                || edge.kind == crate::EdgeType::Prod
-                                    && tree.calc_dep_flags(Flags::default())[from.as_str()]
-                                        .optional)
+                        if (edge.to.is_none() || tree.shadowed_optional_failure(&edge, &edge))
+                            && tree.optional_failure_candidate(&edge)
                             && (matches!(e.code, "ETARGET" | "E404" | "EINCOMPLETEMANIFEST")
                                 || e.code == "EFETCH"
                                     && (e.message.starts_with("ETARGET:")
                                         || e.message.starts_with("E404:"))) =>
                     {
-                        failures.push((edge, e));
+                        // Record the unresolved private request. Recheck
+                        // any visible hoisted candidate at finalization.
+                        failures.push((Edge { to: None, ..edge }, e));
                         continue;
                     }
                     Err(e)
@@ -859,6 +867,69 @@ impl Tree {
         edge.to.is_none() && !owner.is_top() && owner.bundles(&edge.name)
     }
 
+    // #pruneFailedOptional also handles a required peer fetched solely
+    // for an optional consumer. For a direct consumer the missing peer
+    // belongs beside it at the root, unless the root owns that request.
+    fn optional_failure_candidate(&self, edge: &Edge) -> bool {
+        match edge.kind {
+            crate::EdgeType::Optional => return true,
+            crate::EdgeType::Prod => {}
+            crate::EdgeType::Peer => {
+                let owner = &self.inventory.nodes[&edge.from];
+                if owner.in_node_modules() != Some("")
+                    || owner.target.is_some()
+                    || self.inventory.nodes[""].edges_out.contains_key(&edge.name)
+                {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        self.calc_dep_flags(Flags::default())[edge.from.as_str()].optional
+    }
+
+    // A later peer or sibling can hoist an incompatible copy after an
+    // optional request failed. Keep that failure at its private path,
+    // provided no other consumer would resolve through the new slot.
+    fn shadowed_optional_failure(&self, edge: &Edge, current: &Edge) -> bool {
+        // Required children of an optional branch use the same error
+        // boundary. mark_optional_failures checks reachability again
+        // once the complete graph (including shared owners) is known.
+        if !matches!(edge.kind, crate::EdgeType::Optional | crate::EdgeType::Prod)
+            || edge.spec != edge.raw_spec
+            || crate::node::package_parent(&edge.from) != Some("")
+            || modpkg_node_semver::Range::parse(&edge.spec).is_err()
+            || self.edge_valid(current)
+        {
+            return false;
+        }
+        let Some(node) = current.to.as_deref().and_then(|to| self.inventory.get(to)) else {
+            return false;
+        };
+        let mut request = current.clone();
+        request.to.clone_from(&edge.to);
+        if request != *edge
+            || node.in_node_modules() != Some("")
+            || node.target.is_some()
+            || node.package_name() != edge.name
+            || node.edges_in.len() < 2
+            || node.inert()
+            || self.inventory.nodes[&edge.from].target.is_some()
+            || self.inventory.nodes[&edge.from].bundles(&edge.name)
+        {
+            return false;
+        }
+        node.edges_in.iter().all(|(from, key)| {
+            if from == &edge.from {
+                return true;
+            }
+            let owner = &self.inventory.nodes[from];
+            owner.in_node_modules() == Some("")
+                && owner.target.is_none()
+                && self.edge_valid(&owner.edges_out[key])
+        })
+    }
+
     // #pruneFailedOptional retains the error in the ideal inventory for
     // diagnostics. The entire branch stays off disk, but resolved members
     // still belong to the public lock.
@@ -869,10 +940,18 @@ impl Tree {
                 .inventory
                 .get(&edge.from)
                 .and_then(|n| n.edges_out.get(&edge.name));
-            if current != Some(&edge) {
+            let Some(current) = current else {
+                continue;
+            };
+            if current != &edge && !self.shadowed_optional_failure(&edge, current) {
                 continue;
             }
-            let loc = crate::can_place_dep::child_location(&edge.from, &edge.name);
+            let parent = if edge.kind == crate::EdgeType::Peer {
+                ""
+            } else {
+                edge.from.as_str()
+            };
+            let loc = crate::can_place_dep::child_location(parent, &edge.name);
             if self.inventory.get(&loc).is_some() {
                 continue;
             }
@@ -1067,5 +1146,37 @@ impl Tree {
             }
             self.resolve_edges();
         }
+    }
+}
+
+// npm/cli 7acc3775 #pruneFailedOptional. A later valid provider or
+// a changed request must not acquire an obsolete private load failure.
+#[cfg(test)]
+#[test]
+fn late_hoists_recheck_the_failed_optional_request() {
+    use crate::Shrinkwrap;
+    use serde_json::json;
+
+    for (requested, failed, shadow) in [("1", "1", false), ("2", "99", false), ("2", "2", true)] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"dependencies":{"group":"1","plugin":"1"}},
+                "node_modules/group":{"version":"1.0.0","optionalDependencies":{"x":requested}},
+                "node_modules/plugin":{"version":"1.0.0","dependencies":{"x":"1"}},
+                "node_modules/x":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let owner = tree.inventory.get("node_modules/group").unwrap();
+        let mut edge = owner.edges_out["x"].clone();
+        edge.to = None;
+        edge.spec = failed.to_owned();
+        edge.raw_spec = failed.to_owned();
+        tree.mark_optional_failures(vec![(edge, Error::new("ETARGET", "missing x"))])
+            .unwrap();
+        let private = tree.inventory.get("node_modules/group/node_modules/x");
+        assert_eq!(private.is_some_and(Node::inert), shadow);
+        assert!(!tree.inventory.get("node_modules/x").unwrap().inert());
     }
 }

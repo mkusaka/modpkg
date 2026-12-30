@@ -36,7 +36,14 @@ fn nested_scoped_locations_use_native_separators() {
     assert_eq!(native_path(&mixed).as_os_str(), expected.as_os_str());
 }
 
+struct DirectoryChange {
+    path: std::path::PathBuf,
+    version: Option<String>,
+    repair: bool,
+}
+
 pub(super) struct Report {
+    directories: std::collections::BTreeMap<String, DirectoryChange>,
     start: Instant,
     added: usize,
     changed: usize,
@@ -52,6 +59,7 @@ impl Report {
         let long = cfg.get("long") == Some("true");
         let json = cfg.get("json") == Some("true");
         Self {
+            directories: Default::default(),
             start: Instant::now(),
             added: 0,
             changed: 0,
@@ -80,6 +88,40 @@ impl Report {
         for (location, node) in tree.inventory.iter() {
             if !location.is_empty() && node.target.is_none() && !node.inert() {
                 self.funding(node.package_name(), node.version.as_deref(), &node.package);
+            }
+        }
+    }
+
+    // Resolve and validate requests in user order. A preview can encounter
+    // the same still-missing slot multiple times before the diff is printed.
+    pub fn directory(
+        &mut self,
+        path: std::path::PathBuf,
+        name: &str,
+        version: Option<&str>,
+        repair: bool,
+    ) {
+        self.directories
+            .entry(name.into())
+            .or_insert_with(|| DirectoryChange {
+                path,
+                version: version.map(str::to_owned),
+                repair,
+            });
+    }
+
+    pub fn flush_directories(&mut self) {
+        use modpkg_arborist::add_rm_pkg_deps::compare_names;
+
+        let pending = std::mem::take(&mut self.directories);
+        let mut ordered: Vec<_> = pending.into_iter().collect();
+        ordered.sort_by(|a, b| compare_names(&a.0, &b.0));
+        for (name, entry) in ordered {
+            let version = entry.version.as_deref();
+            if entry.repair {
+                self.repair(&entry.path, &name, version);
+            } else {
+                self.record(&entry.path, &name, None, version);
             }
         }
     }
@@ -126,10 +168,11 @@ impl Report {
         self.removed += count;
     }
 
-    pub fn print(self, cfg: &Config) {
+    pub fn print(mut self, cfg: &Config) {
         if cfg.get("loglevel") == Some("silent") {
             return;
         }
+        self.flush_directories();
         if self.json {
             let count = self.funded.map_or(0, |packages| packages.len() as u64);
             println!(
