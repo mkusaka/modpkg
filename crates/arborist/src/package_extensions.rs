@@ -53,45 +53,58 @@ fn matches_version(range: &Range, version: &str) -> bool {
     SemVer::parse_with(version, OPTIONS).is_ok_and(|version| range.test(&version))
 }
 
-pub fn canonical_stringify(value: &Value) -> String {
+// Append into one buffer so nested peer metadata does not allocate and
+// rejoin a separate string for each array item and object property.
+fn write_canonical(value: &Value, out: &mut Vec<u8>) {
     match value {
-        Value::Array(items) => format!(
-            "[{}]",
-            items
-                .iter()
-                .map(canonical_stringify)
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
+        Value::Array(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i != 0 {
+                    out.push(b',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(b']');
+        }
         Value::Object(map) => {
             let mut entries: Vec<_> = map.iter().collect();
             entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
-            format!(
-                "{{{}}}",
-                entries
-                    .into_iter()
-                    .map(|(key, val)| format!("{}:{}", json!(key), canonical_stringify(val)))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
+            out.push(b'{');
+            for (i, (key, item)) in entries.into_iter().enumerate() {
+                if i != 0 {
+                    out.push(b',');
+                }
+                serde_json::to_writer(&mut *out, key).expect("JSON key");
+                out.push(b':');
+                write_canonical(item, out);
+            }
+            out.push(b'}');
         }
-        Value::Number(n)
-            if n.is_f64()
-                && n.as_f64()
-                    .is_some_and(|n| n.fract() == 0.0 && n.abs() < 1e21) =>
-        {
-            let n = n.as_f64().unwrap();
-            if n == 0.0 {
-                "0".into()
+        Value::Number(n) => {
+            // JSON.parse converts even integer tokens to a JS Number before
+            // JSON.stringify applies its decimal and exponent thresholds.
+            let mut buffer = ryu_js::Buffer::new();
+            if let Some(number) = n.as_f64().filter(|n| n.is_finite()) {
+                out.extend_from_slice(buffer.format_finite(number).as_bytes());
             } else {
-                n.to_string()
+                out.extend_from_slice(b"null");
             }
         }
-        _ => value.to_string(),
+        _ => serde_json::to_writer(out, value).expect("JSON primitive"),
     }
 }
+
+pub fn canonical_stringify(value: &Value) -> String {
+    let mut bytes = Vec::new();
+    write_canonical(value, &mut bytes);
+    String::from_utf8(bytes).expect("UTF-8 JSON")
+}
+
 pub fn canonical_hash(value: &Value) -> Result<String, Error> {
-    modpkg_ssri::from_data(canonical_stringify(value).as_bytes(), "sha512")
+    let mut bytes = Vec::new();
+    write_canonical(value, &mut bytes);
+    modpkg_ssri::from_data(&bytes, "sha512")
         .map(|hash| hash.to_string())
         .map_err(|e| Error::new("EEXTENSIONVALUE", e.to_string()))
 }

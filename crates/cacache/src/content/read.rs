@@ -12,14 +12,23 @@ pub(crate) fn with_content_sri<T>(
     mut find: impl FnMut(&Hash) -> Result<T>,
 ) -> Result<T> {
     let mut error = None;
+    let mut tried = 0;
     for hash in sri.candidates() {
+        tried += 1;
         match find(hash) {
             Ok(data) => return Ok(data),
             Err(e) if error.is_none() || e.kind() == ErrorKind::NotFound => error = Some(e),
             Err(_) => {}
         }
     }
-    Err(error.expect("parsed integrity has at least one digest"))
+    let error = error.expect("parsed integrity has at least one digest");
+    if tried > 1 && error.kind() == ErrorKind::NotFound {
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            format!("No matching content found for {sri}"),
+        ));
+    }
+    Err(error)
 }
 
 pub fn has_content(cache: &Path, sri: &Integrity) -> Result<Option<(Hash, u64)>> {
@@ -149,6 +158,9 @@ fn probe_with(
 ) -> Result<Option<(Hash, u64)>> {
     match with_content_sri(sri, |h| size(h).map(|n| (h.clone(), n))) {
         Ok(found) => Ok(Some(found)),
+        // Node propagates EPERM on Unix, but EACCES is a miss. Rust maps
+        // both to PermissionDenied, so distinguish native errors here only.
+        Err(e) if cfg!(unix) && e.raw_os_error() == Some(13) => Ok(None),
         Err(e) if !cfg!(windows) && e.kind() == ErrorKind::PermissionDenied => Err(e),
         Err(_) => Ok(None),
     }
@@ -173,6 +185,49 @@ mod tests {
                 .is_none()
         );
     }
+    // npm/cacache v21.0.1 test/content/read.js, "hasContent: permission error"
+    // and "hasContent: generic error", with both native permission codes.
+    #[cfg(unix)]
+    #[test]
+    fn optional_probe_distinguishes_access_denied_from_operation_not_permitted() {
+        let hash = modpkg_ssri::from_data(b"data", "sha512").unwrap();
+        let sri = Integrity::parse(&hash.to_string()).unwrap();
+        let probe_error = |code| probe_with(&sri, |_| Err(Error::from_raw_os_error(code)));
+        assert_eq!(probe_error(1).unwrap_err().raw_os_error(), Some(1));
+        assert!(probe_error(13).unwrap().is_none());
+        let denied = || Error::from_raw_os_error(13);
+        let err = with_content_sri::<()>(&sri, |_| Err(denied())).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(13));
+    }
+
+    // npm/cacache v21.0.1 test/content/read.js, "read: returns only first result
+    // if other hashes fails" and "read: unknown error parsing nested integrity data".
+    #[test]
+    fn alternate_content_uses_first_success_then_missing_then_first_error() {
+        let a = modpkg_ssri::from_data(b"foo", "sha512").unwrap();
+        let b = modpkg_ssri::from_data(b"bar", "sha512").unwrap();
+        let sri = Integrity::parse(&format!("{a} {b}")).unwrap();
+        let attempt = |first: Result<u64>, second: Result<u64>| {
+            let mut outcomes = [first, second].into_iter();
+            with_content_sri(&sri, |_| outcomes.next().unwrap())
+        };
+        let missing = || Err(Error::new(ErrorKind::NotFound, "one missing"));
+        let other = || Err(Error::other("first"));
+        assert_eq!(attempt(Ok(1), Ok(2)).unwrap(), 1);
+        assert_eq!(attempt(missing(), Ok(2)).unwrap(), 2);
+        assert_eq!(attempt(other(), Ok(2)).unwrap(), 2);
+        for result in [attempt(other(), missing()), attempt(missing(), other())] {
+            let err = result.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound);
+            assert_eq!(err.to_string(), format!("No matching content found for {sri}"));
+        }
+        let err = attempt(other(), Err(Error::other("second"))).unwrap_err();
+        assert_eq!(err.to_string(), "first");
+        let one = Integrity::parse(&a.to_string()).unwrap();
+        let single = with_content_sri(&one, |_| missing()).unwrap_err();
+        assert_eq!(single.to_string(), "one missing");
+    }
+
     #[test]
     fn large_file_window() {
         let size = (1u64 << 53) - 1;

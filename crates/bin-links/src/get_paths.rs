@@ -142,19 +142,24 @@ impl Platform {
         {
             let mut pages = Vec::new();
             for value in man {
-                let Some(base) = value.as_str().and_then(|s| s.rsplit('/').next()) else {
+                let Some(page) = value.as_str() else {
                     return Ok(result);
                 };
-                let name = base.strip_suffix(".gz").unwrap_or(base);
+                // npm validates the complete path before extracting the basename.
+                let name = page.strip_suffix(".gz").unwrap_or(page);
                 let Some((stem, section)) = name.rsplit_once('.') else {
                     return Ok(result);
                 };
                 if stem.is_empty()
+                    || stem.ends_with(['\n', '\r', '\u{2028}', '\u{2029}'])
                     || section.is_empty()
                     || !section.bytes().all(|c| c.is_ascii_digit())
                 {
                     return Ok(result);
                 }
+                // extname(".3") is empty even though "docs/.3" passed the regexp.
+                let section = if stem.ends_with('/') { "" } else { section };
+                let base = page.rsplit('/').next().unwrap_or(page);
                 pages.push(root.join(format!("man{section}")).join(base));
             }
             result.extend(pages);

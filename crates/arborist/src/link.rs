@@ -111,7 +111,9 @@ impl PendingLink {
     /// Resolve the provisional target relative to its proposed install path.
     /// A pathless link cannot yet supply a relative file spec.
     pub fn resolved_at(&self, path: Option<&Path>) -> Option<String> {
-        resolved_link(path, Path::new(&self.realpath))
+        let parent = path?.parent()?;
+        let relative = crate::relpath::relpath(parent, Path::new(&self.realpath));
+        Some(format!("file:{relative}"))
     }
 
     pub fn realpath(&self) -> &str {
@@ -154,8 +156,11 @@ impl PendingLink {
             let target = Node::new(path, node.package)?;
             self.realpath.clone_from(&target.location);
             self.target = Some(target);
-        } else if self.target.take().is_some() {
-            self.fallback = json!({});
+        } else if let Some(previous) = self.target.take() {
+            // A temporary link has no indexed path. npm drops its target
+            // but leaves the last package available to the version getter.
+            // Detaching an installed link clears the package in set_link_target.
+            self.fallback = previous.package;
         }
         Ok(())
     }
@@ -224,11 +229,14 @@ impl PendingLink {
     }
 }
 
-fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
-    let mut link = Node::new(location, target.package.clone())?;
-    link.target = Some(target.location.clone());
-    link.edges_out.clear();
-    Ok(link)
+pub(crate) fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
+    // Link._loadDeps is a no-op. Validate declarations without building a
+    // second outgoing edge map whose capacity survives clear().
+    Node::with_target(
+        location,
+        target.package.clone(),
+        Some(target.location.clone()),
+    )
 }
 
 impl Tree {

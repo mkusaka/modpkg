@@ -43,6 +43,15 @@ pub fn script_command<'a>(opts: &'a RunOptions, pkg: &'a Value) -> Option<&'a st
         .or_else(|| package_script(&opts.path, &opts.event, pkg))
 }
 
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
 /// Resolve a manifest event without constructing a child environment.
 /// The implicit install command follows the same rules as execution.
 pub fn package_script<'a>(path: &std::path::Path, event: &str, pkg: &'a Value) -> Option<&'a str> {
@@ -51,12 +60,7 @@ pub fn package_script<'a>(path: &std::path::Path, event: &str, pkg: &'a Value) -
         return Some(cmd);
     }
     // npm checks the raw fields before defaulting to node-gyp.
-    let absent = |name: &str| match &scripts[name] {
-        Value::Null | Value::Bool(false) => true,
-        Value::Number(n) => n.as_f64() == Some(0.0),
-        Value::String(s) => s.is_empty(),
-        _ => false,
-    };
+    let absent = |name: &str| !truthy(&scripts[name]);
     if event == "install"
         && absent("install")
         && absent("preinstall")
@@ -123,9 +127,12 @@ pub fn script_banner(opts: &RunOptions, pkg: &Value) -> Option<[String; 2]> {
 pub fn command_banner(pkg: &Value, event: &str, cmd: &str, args: &[String]) -> [String; 2] {
     // A name alone is not a package ID. npm logs only the event when
     // normalization could not produce a name@version identifier.
-    let title = match pkg["_id"].as_str() {
-        Some(id) if !id.is_empty() => format!("{id} {event}"),
-        _ => event.to_owned(),
+    let title = if truthy(&pkg["_id"])
+        && let Ok(id) = super::validate_options::js_text(&pkg["_id"])
+    {
+        format!("{id} {event}")
+    } else {
+        event.to_owned()
     };
     // String.trim includes a byte-order mark and excludes NEXT LINE.
     let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
@@ -206,4 +213,39 @@ fn package_event_lookup_preserves_native_defaults_and_execution_overrides() {
     let pkg = json!({"scripts":{"install":"custom"}});
     assert_eq!(script_command(&opts, &pkg), Some("override"));
     assert_eq!(package_script(path, "install", &pkg), Some("custom"));
+}
+
+// npm/run-script v11.0.0 test/run-script-pkg.js, "stdio inherit no args and a pkgid",
+// "stdio inherit args and no pkgid" and "pkg has foo script, with stdio pipe".
+#[test]
+fn notice_lines_follow_manifest_id_truthiness_before_interpolation() {
+    use serde_json::json;
+
+    let mut opts = RunOptions::new(std::path::Path::new("."), "foo");
+    opts.cmd = Some("bar\nbaz\n".into());
+    opts.inherit = true;
+    let pkg = json!({"_id": "foo@1.2.3"});
+    assert_eq!(
+        script_banner(&opts, &pkg).unwrap(),
+        ["foo@1.2.3 foo", "bar\nbaz"]
+    );
+    opts.cmd = Some("bar".into());
+    opts.args = vec!["baz".into(), "buzz".into()];
+    for (pkg, title) in [
+        (json!({}), "foo"),
+        (json!({"_id": false}), "foo"),
+        (json!({"_id": 0}), "foo"),
+        (json!({"_id": ""}), "foo"),
+        (json!({"_id": 42}), "42 foo"),
+        (json!({"_id": true}), "true foo"),
+        (json!({"_id": []}), " foo"),
+        (json!({"_id": ["a", null, 2]}), "a,,2 foo"),
+        (json!({"_id": {}}), "[object Object] foo"),
+    ] {
+        assert_eq!(script_banner(&opts, &pkg).unwrap(), [title, "bar baz buzz"]);
+    }
+    opts.inherit = false;
+    opts.cmd = None;
+    let pkg = json!({"scripts": {"foo": "bar"}});
+    assert_eq!(script_banner(&opts, &pkg), None);
 }

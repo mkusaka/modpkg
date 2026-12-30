@@ -132,10 +132,23 @@ fn create(
 }
 
 fn workspace_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
+    // Resolve like init.js wPath, but keep every step inside this project.
+    // Check each component before allowing a later ".." to cancel it.
+    let input = Path::new(raw);
+    let relative = if input.is_absolute() {
+        input
+            .strip_prefix(root)
+            .map_err(|_| "Invalid workspace directory")?
+    } else {
+        input
+    };
     let mut path = root.to_owned();
-    for part in Path::new(raw).components() {
+    for part in relative.components() {
         match part {
             Component::CurDir => continue,
+            Component::ParentDir if path != root => {
+                path.pop();
+            }
             Component::Normal(name) if name != ".git" && name != "node_modules" => path.push(name),
             _ => return Err("Invalid workspace directory".into()),
         }
@@ -156,6 +169,8 @@ pub fn init(
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let mut values = BTreeMap::new();
     let mut workspaces = vec![];
+    let mut deprecated = Vec::new();
+    let mut typed = super::script_env::TypedOptions::default();
 
     let mut initializer = vec![];
     let mut iter = args.iter().peekable();
@@ -175,6 +190,7 @@ pub fn init(
             key,
             "yes"
                 | "force"
+                | "color"
                 | "json"
                 | "include-workspace-root"
                 | "workspaces"
@@ -190,16 +206,20 @@ pub fn init(
                 | "offline"
                 | "init-private"
         ) {
-            // nopt binds only literal booleans, then applies --no-*.
-            // Any other positional word belongs to the initializer.
+            // nopt also accepts explicit alternatives on mixed boolean types.
+            let alternate = match key {
+                "yes" => Some("null"),
+                "color" => Some("always"),
+                _ => None,
+            };
             let operand = value.or_else(|| {
                 iter.next_if(|next| {
-                    matches!(next.as_str(), "true" | "false") || (key == "yes" && *next == "null")
+                    matches!(next.as_str(), "true" | "false") || Some(next.as_str()) == alternate
                 })
                 .map(String::as_str)
             });
-            if key == "yes" && operand == Some("null") {
-                values.insert(key.into(), "null".into());
+            if let Some(value) = operand.filter(|value| Some(*value) == alternate) {
+                values.insert(key.into(), value.into());
                 continue;
             }
             let negative = flag.starts_with("--no-") || matches!(flag, "--no" | "-n");
@@ -212,6 +232,12 @@ pub fn init(
             continue;
         }
         match flag {
+            "--omit" | "--include" | "--install-strategy" => {
+                let kind = value
+                    .or_else(|| iter.next_if(|next| *next != "--").map(String::as_str))
+                    .map(str::trim);
+                typed.record(&flag[2..], kind);
+            }
             "--no-lockfile-version" if value.is_none() => {
                 values.insert("lockfile-version".into(), "null".into());
             }
@@ -239,6 +265,11 @@ pub fn init(
             | "--allow-git"
             | "--allow-scripts"
             | "--scope"
+            | "--init.author.name"
+            | "--init.author.email"
+            | "--init.author.url"
+            | "--init.license"
+            | "--init.version"
             | "--init-version"
             | "--init-author-name"
             | "--init-author-email"
@@ -253,7 +284,18 @@ pub fn init(
                 if matches!(flag, "-w" | "--workspace") {
                     workspaces.push(value)
                 } else {
-                    values.insert(flag[2..].into(), value.into());
+                    let key = &flag[2..];
+                    if key.starts_with("init.") && !deprecated.iter().any(|name| name == key) {
+                        deprecated.push(key.to_owned());
+                    }
+                    if matches!(
+                        key,
+                        "init-version" | "init.version" | "init-author-url" | "init.author.url"
+                    ) {
+                        typed.record(key, Some(value.trim()));
+                    } else {
+                        values.insert(key.into(), value.into());
+                    }
                 }
             }
             "--" => {
@@ -266,6 +308,7 @@ pub fn init(
     }
     // A new subdirectory inherits the nearest project's npmrc. The template
     // still writes to cwd, and explicit config paths are relative to cwd.
+    let invalid = typed.apply(&mut values);
     let explicit_prefix = values.contains_key("prefix");
     let cfg = if initializer.is_empty() || !workspaces.is_empty() || explicit_prefix {
         Config::discover_with_cli(&cwd, &values)
@@ -277,6 +320,7 @@ pub fn init(
     // settings as the template and initializer, including npmrc defaults.
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
+    super::config::report_deprecated(&cfg, &deprecated);
     crate::base_cmd::warn_force(&cfg);
     if !workspaces.is_empty() && cfg.get("workspaces") == Some("false") {
         return Err(super::workspaces::WORKSPACE_CONFLICT.into());
@@ -306,6 +350,9 @@ pub fn init(
         .collect::<Result<Vec<_>, _>>()?;
     let include_root = cfg.get("include-workspace-root") == Some("true");
     let quiet = matches!(cfg.get("loglevel"), Some("silent" | "error"));
+    if !quiet {
+        super::script_env::report_invalid(invalid);
+    }
     let yes = cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
     let update = !workspaces.is_empty()
         && initializer.is_empty()
@@ -350,16 +397,25 @@ pub fn init(
         // update-workspaces always disables audit and funding for this reify,
         // even when the caller enabled them for the outer init command.
         let mut flags = vec!["--no-audit".to_owned(), "--no-fund".to_owned()];
+        for key in ["omit", "include"] {
+            if let Some(kinds) = values.get(key) {
+                for kind in kinds.split("\n\n").filter(|kind| !kind.is_empty()) {
+                    flags.push(format!("--{key}={kind}"));
+                }
+            }
+        }
         for key in [
             "offline",
             "bin-links",
             "install-links",
+            "install-strategy",
             "package-lock",
             "package-lock-only",
             "lockfile-version",
             "userconfig",
             "globalconfig",
             "loglevel",
+            "color",
             "strict-allow-scripts",
             "ignore-scripts",
             "registry",

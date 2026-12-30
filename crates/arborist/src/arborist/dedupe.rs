@@ -25,7 +25,10 @@ impl Tree {
             return false;
         };
         let replacement = &self.inventory.nodes[&other];
-        if prefer_dedupe || explicit_request {
+        // Once every incoming edge accepts the ancestor, npm considers
+        // matching package identities before comparing semantic versions.
+        // An identical archive can carry different version metadata.
+        if prefer_dedupe || explicit_request || replacement.matches(node) {
             return true;
         }
         let overridden = self.overridden(node);

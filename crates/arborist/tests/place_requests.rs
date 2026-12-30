@@ -147,8 +147,12 @@ fn preserve_load_error() {
 
 #[test]
 fn place_link_from_inventory() {
-    let mut tree =
-        graph(json!({"":{"dependencies":{"x":"file:x"}},"x":{"name":"x","version":"1.2.3"}}));
+    // npm/cli 7acc3775 lib/link.js _loadDeps: the placed link must not
+    // duplicate requests belonging to its target.
+    let mut tree = graph(json!({
+        "":{"dependencies":{"x":"file:x"}},
+        "x":{"name":"x","version":"1.2.3","dependencies":{"leaf":"1"}}
+    }));
     let edge = tree.root().unwrap().edges_out["x"].clone();
     let mut dep = Node::new("node_modules/x", json!({"name":"x","version":"1.2.3"})).unwrap();
     dep.target = Some("missing".into());
@@ -161,6 +165,8 @@ fn place_link_from_inventory() {
     let loc = tree.place_dep(&edge, &dep).unwrap();
     let link = tree.inventory.get(&loc).unwrap();
     assert_eq!(link.target.as_deref(), Some("x"));
+    assert_eq!(link.edges_out.capacity(), 0);
+    assert_eq!(tree.inventory.get("x").unwrap().edges_out["leaf"].from, "x");
     assert_eq!(link.version.as_deref(), Some("1.2.3"));
     assert!(tree.edge_valid(&tree.root().unwrap().edges_out["x"]));
 }

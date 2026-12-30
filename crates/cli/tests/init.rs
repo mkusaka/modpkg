@@ -53,6 +53,97 @@ fn read(dir: &std::path::Path) -> serde_json::Value {
 }
 
 // npm/cli/test/lib/commands/init.js and init-package-json default-input cases.
+// npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js
+// getConfig checks non-default dotted values before dashed values.
+#[test]
+fn dotted_init_defaults_win_and_warn_once_per_key() {
+    for silent in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command
+            .current_dir(tmp.path())
+            .env("npm_config_loglevel", "warn")
+            .args([
+                "--init.author.name",
+                "First",
+                "init",
+                "-y",
+                "--init.author.name=Final",
+                "--init-author-name=Ignored",
+                "--init.author.email=dev@example.invalid",
+                "--init.author.url=https://example.invalid/profile",
+                "--init.license=MIT",
+                "--init-license=ISC",
+                "--init.version",
+                "2.0.0",
+            ]);
+        if silent {
+            command.arg("--silent");
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let pkg = read(tmp.path());
+        assert_eq!(pkg["version"], "2.0.0");
+        assert_eq!(pkg["license"], "MIT");
+        assert_eq!(
+            pkg["author"],
+            "Final <dev@example.invalid> (https://example.invalid/profile)"
+        );
+        let err = String::from_utf8(out.stderr).unwrap();
+        for key in [
+            "init.author.name",
+            "init.author.email",
+            "init.author.url",
+            "init.license",
+            "init.version",
+        ] {
+            let message = format!("mod warn config {key} ");
+            assert_eq!(err.matches(message.as_str()).count(), usize::from(!silent));
+        }
+        assert!(!err.contains("dev@example.invalid"));
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js:
+// init-version uses Semver, init-author-url accepts an empty string or URL.
+#[test]
+fn init_validates_the_last_template_value_before_writing_the_manifest() {
+    for dotted in [false, true] {
+        for corrected in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let (version, url) = if dotted {
+                ("--init.version", "--init.author.url")
+            } else {
+                ("--init-version", "--init-author-url")
+            };
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+            cmd.current_dir(root)
+                .env("npm_config_loglevel", "warn")
+                .args(["init", "-y", "--init-author-name=Example"])
+                .args([version, "bad-version", url, "bad-url"]);
+            if corrected {
+                cmd.args([version, "2.1.0", url, "https://example.invalid/home"]);
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let err = String::from_utf8(out.stderr).unwrap();
+            assert!(!err.contains("bad-version") && !err.contains("bad-url"));
+            let pkg = read(root);
+            if corrected {
+                assert!(!err.contains("invalid config"), "{err}");
+                assert_eq!(pkg["version"], "2.1.0");
+                assert_eq!(pkg["author"], "Example (https://example.invalid/home)");
+            } else {
+                assert!(err.contains("full valid SemVer string"), "{err}");
+                assert!(err.contains("full url"), "{err}");
+                assert_eq!(pkg["version"], "1.0.0");
+                assert_eq!(pkg["author"], "Example");
+            }
+        }
+    }
+}
+
 #[test]
 fn scoped_defaults_and_detected_files() {
     let tmp = tempfile::tempdir().unwrap();
@@ -185,6 +276,63 @@ fn init_workspaces_and_glob_matches() {
     assert_eq!(read(root)["workspaces"], serde_json::json!(["pkg/*"]));
     assert_eq!(read(&root.join("pkg/three"))["name"], "three");
     init(root, &["-y", "-w", "../outside"], false);
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "no args, existing folder".
+// wPath resolves against the local prefix before mkdir and setWorkspace.
+#[test]
+fn workspace_init_resolves_in_project_paths_before_creating_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir_all(root.join("packages/a")).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+    fs::write(
+        root.join("packages/a/package.json"),
+        r#"{"name":"a","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    let run = |path: &str, ok| {
+        init(&root, &["-y", "--no-workspaces-update", "-w", path], ok);
+    };
+    run("packages/unused/../a", true);
+    assert!(!root.join("packages/unused").exists());
+    assert_eq!(read(&root.join("packages/a"))["version"], "2.0.0");
+    assert_eq!(read(&root)["workspaces"], serde_json::json!(["packages/a"]));
+    let manifest = fs::read(root.join("package.json")).unwrap();
+    for path in [
+        "a/..",
+        "a/../../outside",
+        ".git/../bad",
+        "node_modules/../bad",
+    ] {
+        run(path, false);
+    }
+    assert_eq!(fs::read(root.join("package.json")).unwrap(), manifest);
+    assert!(!tmp.path().join("outside").exists());
+    assert!(!root.join("bad").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn absolute_workspace_init_accepts_only_in_project_targets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let root = base.join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+    let run = |path: &std::path::Path, ok| {
+        let target = path.to_str().unwrap();
+        init(&root, &["-y", "--no-workspaces-update", "-w", target], ok);
+    };
+    run(&root.join("packages/b"), true);
+    assert_eq!(read(&root)["workspaces"], serde_json::json!(["packages/b"]));
+    let outside = base.join("project-other");
+    run(&outside, false);
+    std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+    run(&root.join("link/../bad"), false);
+    assert!(!outside.exists());
+    assert!(!root.join("bad").exists());
 }
 
 // npm/cli 7acc3775 init.js: no args, existing folder, with object patterns.
@@ -336,6 +484,50 @@ fn local_initializer_only() {
     init(root, &["@demo/app@1", "--no-script-shell"], true);
     assert_eq!(fs::read_to_string(root.join("arguments")).unwrap(), "\n");
     init(root, &["@demo/app@2"], false);
+    assert!(!root.join("package.json").exists());
+}
+
+// npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js "color".
+// lib/npm.js exports COLOR to the initializer separately from child switches.
+#[cfg(unix)]
+#[test]
+fn init_sets_color_for_local_initializers_without_consuming_child_options() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let package = root.join("node_modules/create-demo");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"create-demo","version":"1.0.0","bin":{"create-demo":"cli.js"}}"#,
+    )
+    .unwrap();
+    let bin = root.join("node_modules/.bin/create-demo");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(
+        &bin,
+        "#!/bin/sh\nprintf '%s %s' \"$COLOR\" \"$1\" > result\n",
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    for (options, expected) in [
+        (&["--color", "always", "init"][..], "1"),
+        (&["init", "--color=always"], "1"),
+        (&["init", "--no-color"], "0"),
+        (&["create", "--color", "false"], "0"),
+        (&["init", "--color=always", "--color=true"], "0"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(options)
+            .args(["--offline", "demo", "--", "--color=always"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{options:?} {out:?}");
+        let result = fs::read_to_string(root.join("result")).unwrap();
+        assert_eq!(result, format!("{expected} --color=always"));
+        fs::remove_file(root.join("result")).unwrap();
+    }
     assert!(!root.join("package.json").exists());
 }
 
@@ -730,6 +922,97 @@ fn workspace_init_can_skip_install_links_without_resolving_a_missing_source() {
     assert!(root.join("member/package.json").is_file());
     assert!(!root.join("package-lock.json").exists());
     assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js "omit":
+// do not omit what is included. update-workspaces passes those options to reify.
+#[test]
+fn workspace_init_preserves_repeated_omit_and_include_precedence() {
+    for (args, dev, optional) in [
+        (&["--omit=dev", "--omit", "optional"][..], false, false),
+        (
+            &["--include=dev", "--omit=dev", "--omit=optional"],
+            true,
+            false,
+        ),
+        (&["--omit=dev", "--include", "dev"], true, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = serde_json::json!({
+            "name": "root",
+            "devDependencies": {"helper": "file:helper"},
+            "optionalDependencies": {"extra": "file:extra"}
+        });
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        for name in ["helper", "extra"] {
+            let source = root.join(name);
+            fs::create_dir(&source).unwrap();
+            let pkg = serde_json::json!({"name":name,"version":"1.0.0"});
+            fs::write(source.join("package.json"), pkg.to_string()).unwrap();
+        }
+        let mut flags = vec![
+            "-y",
+            "-w",
+            "member",
+            "--offline",
+            "--ignore-scripts",
+            "--install-links",
+        ];
+        flags.extend_from_slice(args);
+        init(root, &flags, true);
+        let modules = root.join("node_modules");
+        assert!(modules.join("member").exists());
+        assert_eq!(modules.join("helper").exists(), dev, "{args:?}");
+        assert_eq!(modules.join("extra").exists(), optional, "{args:?}");
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+        for name in ["helper", "extra"] {
+            assert!(data["packages"][format!("node_modules/{name}")].is_object());
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js and the install-strategy
+// definition. Validate the final scalar and every list entry before reify.
+#[test]
+fn workspace_init_validates_strategy_and_dependency_filters_once() {
+    for (args, warning) in [
+        (&["--install-strategy", "nested"][..], None),
+        (
+            &["--install-strategy=bad", "--install-strategy=hoisted"],
+            None,
+        ),
+        (
+            &["--install-strategy=private-value"],
+            Some("install-strategy"),
+        ),
+        (&["--omit=private-value", "--omit=dev"], Some("omit")),
+        (&["--include=private-value", "--silent"], None),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("npm_config_loglevel", "warn")
+            .args(["init", "-y", "-w", "member", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(!stderr.contains("private-value"), "{stderr}");
+        match warning {
+            Some(key) => {
+                let message = format!("invalid config {key}=(protected)");
+                assert_eq!(stderr.matches(message.as_str()).count(), 1, "{stderr}");
+            }
+            None => assert!(!stderr.contains("invalid config"), "{stderr}"),
+        }
+        assert!(root.join("node_modules/member").exists());
+        assert!(root.join("package-lock.json").is_file());
+    }
 }
 
 #[test]

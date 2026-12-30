@@ -539,6 +539,64 @@ fn forwarded_prefix_after_binary_is_not_an_exec_option() {
     }
 }
 
+// npm/cli 7acc3775 test/lib/commands/exec.js "--prefix": localPrefix
+// selects metadata, while callExec keeps runPath at the invocation directory.
+#[test]
+fn exec_resolves_explicit_config_files_before_prefix_and_keeps_child_flags() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let cwd = root.join("caller");
+    fs::create_dir(&cwd).unwrap();
+    fs::write(cwd.join("user settings"), "tag=from-user\n").unwrap();
+    fs::write(cwd.join("global settings"), "tag=from-global\n").unwrap();
+    fs::write(cwd.join("empty"), "").unwrap();
+    fs::write(
+        cwd.join("probe.cjs"),
+        "process.stdout.write(process.env.npm_config_tag || '')",
+    )
+    .unwrap();
+    for (args, expected) in [
+        (
+            &[
+                "--userconfig",
+                "user settings",
+                "exec",
+                "--globalconfig=global settings",
+            ][..],
+            "from-user",
+        ),
+        (
+            &[
+                "exec",
+                "--globalconfig",
+                "global settings",
+                "--userconfig=empty",
+            ],
+            "from-global",
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&cwd)
+            .env_remove("npm_config_tag")
+            .env_remove("NPM_CONFIG_TAG")
+            .args(args)
+            .args(["--prefix", "..", "--offline", "--call", "node probe.cjs"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    }
+    for flag in ["--userconfig", "--globalconfig"] {
+        let out = run(root, &[flag, "--", "tool"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty());
+        let out = run(root, &["--", "tool", flag, "child"]);
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, format!("app npx\n{flag}\nchild\n"));
+    }
+}
+
 #[test]
 fn local_bin_with_directory_policy() {
     let tmp = tempfile::tempdir().unwrap();

@@ -293,10 +293,7 @@ impl Tree {
                     .get(target)
                     .filter(|node| node.target.is_none() && node.location != location)
                     .ok_or_else(|| Error::new("EMISSINGTARGET", target))?;
-                let mut link = Node::new(&location, source.package.clone())?;
-                link.target = Some(target.to_owned());
-                link.edges_out.clear();
-                link
+                crate::link::link_node(&location, source)?
             } else {
                 Node::new(&location, dep.package.clone())?
             };

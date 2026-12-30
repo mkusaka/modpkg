@@ -7,6 +7,8 @@ fn value_option(flag: &str) -> bool {
         || matches!(
             flag,
             "--loglevel"
+                | "--userconfig"
+                | "--globalconfig"
                 | "--registry"
                 | "--cache"
                 | "--min-release-age"

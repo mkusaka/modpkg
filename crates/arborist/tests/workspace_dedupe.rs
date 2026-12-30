@@ -167,3 +167,42 @@ fn range_override_allows_a_newer_compatible_ancestor() {
     assert!(!tree.overridden(tree.inventory.get(nested).unwrap()));
     assert!(tree.can_dedupe(nested, false, false));
 }
+
+// npm/cli 7acc3775 test/node.js "canDedupe()", "detect that two nodes
+// are the same thing", and the explicitRequest case. Use the older ancestor
+// from canDedupe and vary only the metadata used by Node.matches.
+#[test]
+fn dedupe_checks_package_identity_before_version_preference() {
+    let url = "https://mirror.example/x.tgz";
+    let same = "sha512-YQ==";
+    let other = "sha512-Yg==";
+    for (ancestor, nested, matches) in [
+        (json!({"integrity":same}), json!({"integrity":same}), true),
+        (json!({"resolved":url}), json!({"resolved":url}), true),
+        (
+            json!({"integrity":same,"resolved":url}),
+            json!({"integrity":other,"resolved":url}),
+            false,
+        ),
+        (
+            json!({"resolved":url}),
+            json!({"resolved":"https://mirror.example/y.tgz"}),
+            false,
+        ),
+        (json!({}), json!({}), false),
+    ] {
+        let path = "node_modules/b/node_modules/a";
+        let mut packages = json!({
+            "":{"name":"project","dependencies":{"a":"1","b":"1"}},
+            "node_modules/a":ancestor,
+            "node_modules/b":{"version":"1.0.0","dependencies":{"a":"1"}},
+            (path):nested
+        });
+        packages["node_modules/a"]["version"] = json!("1.2.3");
+        packages[path]["version"] = json!("1.9.9");
+        let tree = graph(packages);
+        assert_eq!(tree.can_dedupe(path, false, false), matches);
+        assert!(tree.can_dedupe(path, true, false));
+        assert!(tree.can_dedupe(path, false, true));
+    }
+}

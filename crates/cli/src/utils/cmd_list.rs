@@ -231,6 +231,8 @@ fn exec_takes_value(arg: &str) -> bool {
         arg,
         "--registry"
             | "--reg"
+            | "--userconfig"
+            | "--globalconfig"
             | "--cache"
             | "--logs-dir"
             | "--logs-max"
@@ -614,6 +616,11 @@ fn init_operand(arg: &str) -> bool {
     matches!(
         arg,
         "--scope"
+            | "--init.author.name"
+            | "--init.author.email"
+            | "--init.author.url"
+            | "--init.license"
+            | "--init.version"
             | "--init-version"
             | "--init-author-name"
             | "--init-author-email"
@@ -1754,7 +1761,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_install
-        && !(run && args[index] == "--install-strategy")
+        && !((run || family == Some("init")) && args[index] == "--install-strategy")
         && (!read || args[index] != "--before")
         && family != Some("outdated")
         && !install
@@ -1769,7 +1776,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
     let inspect = inspect_tree || family == Some("outdated");
     if let Some(index) = leading_color
-        && family != Some("exec")
+        && !matches!(family, Some("exec" | "init"))
         && !install
         && !read
         && !inspect
@@ -1890,7 +1897,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     args[end].push('0');
                 }
             }
-            if local_config || run {
+            if local_config
+                || run
+                || (command == "exec"
+                    && matches!(
+                        args[end].split('=').next(),
+                        Some("--userconfig" | "--globalconfig")
+                    ))
+            {
                 bind_local_option(args, end, run)?;
             }
             // A package spec named "set" or "delete" must not become

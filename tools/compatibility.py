@@ -3336,6 +3336,34 @@ def all_alias_depth(root):
     print("Matched npm list depth for six all shorthand variants", flush=True)
 
 
+def installed_shallow_completion(root):
+    """npm/cli 7acc3775 test/lib/utils/installed-shallow.js via completion.js."""
+    (root / "node_modules/project").mkdir(parents=True)
+    prefix = root / "global"
+    (prefix / "lib/node_modules/@scope/tool").mkdir(parents=True)
+    combined = b"project\n@scope/tool -g\n"
+    for flags, wanted in (
+        ("", combined),
+        ("--global", b""),
+        ("--global false project", combined),
+        ("-g true project", b"@scope/tool\n"),
+        ("--no-global false", b"@scope/tool\n"),
+        ("--no-global=false", b""),
+        ("--no-global true", combined),
+        ("project other", b""),
+    ):
+        words = ["npm", "explore", *flags.split(), ""]
+        line = " ".join(words)
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false",
+                   npm_config_prefix=str(prefix), COMP_LINE=line,
+                   COMP_CWORD=str(len(words) - 1), COMP_POINT=str(len(line)))
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "completion", "--", *words], cwd=root, env=env,
+                                  capture_output=True, timeout=20)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, wanted, b""), (line, proc)
+
+
 def install_folder_completion(root):
     """npm/cli 7acc3775 install.js folder provider through completion.js wrap."""
     package = root / "vendor/arborist"
@@ -3532,11 +3560,16 @@ with tempfile.TemporaryDirectory() as alias_root:
 
     compare_group("Config", alias_root, [(check, check.__name__) for check in checks])
     command_aliases(Path(alias_root))
-    all_alias_depth(Path(alias_root) / "depth")
-    version_boundaries(Path(alias_root) / "version")
-    install_folder_completion(Path(alias_root) / "install-folders")
-    completion_unknown_actions(Path(alias_root) / "unknown-actions")
-    config_completion_order(Path(alias_root) / "config-completion")
+    # Finish the independent child projects before the script provider
+    # writes to their shared parent directory.
+    compare_group("Shell and aliases", alias_root, (
+        (all_alias_depth, "depth"),
+        (version_boundaries, "version"),
+        (install_folder_completion, "install-folders"),
+        (installed_shallow_completion, "installed-shallow"),
+        (completion_unknown_actions, "unknown-actions"),
+        (config_completion_order, "config-completion"),
+    ))
     script_alias_completion(Path(alias_root))
     # script_alias_completion must finish writing the parent package
     # before any child observes its inherited settings.

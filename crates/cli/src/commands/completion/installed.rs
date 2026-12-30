@@ -118,10 +118,19 @@ pub(super) fn complete(previous: &[String], prefix: &str) -> Result<bool, String
     }
     let root = base.as_deref().filter(|p| global || *p != local);
     let depth = deep.then_some(limit.unwrap_or(f64::INFINITY));
+    let shell = env::var_os("COMP_LINE").is_some() && env::var_os("COMP_POINT").is_some();
+    // completion.js isFlag finds no command-specific definition for these options.
+    if shell && !deep && previous.last().is_some_and(|arg| arg.starts_with('-')) {
+        return Ok(true);
+    }
     if let Some(mut list) = names(&local, root, global, depth, remain)? {
-        // The shell sorts completion words. Keep the inventory ordering
-        // intact in the helper for callers that use the list directly.
-        list.sort();
+        // installed-shallow.js emits locals first. completion.js wrap filters
+        // that sequence without sorting it, unlike the direct index interface.
+        if shell && !deep {
+            list.sort_by_key(|name| name.ends_with(" -g"));
+        } else {
+            list.sort();
+        }
         for name in list {
             if name.starts_with(prefix) {
                 println!("{name}");

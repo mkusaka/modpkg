@@ -7,7 +7,7 @@ use crate::{Node, Tree};
 use serde_json::{Map, Value};
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fmt::{self, Write},
     sync::LazyLock,
 };
@@ -257,14 +257,31 @@ impl YarnLock {
 
     pub fn from_tree_at(tree: &Tree, root: &std::path::Path) -> Self {
         let mut lock = Self::default();
-        let mut nodes: Vec<_> = tree.inventory.iter().map(|(_, node)| node).collect();
-        nodes.sort_by(|a, b| {
-            let depth = |n: &Node| n.location.matches("node_modules/").count();
-            depth(a)
-                .cmp(&depth(b))
-                .then_with(|| compare(&a.location, &b.location))
-        });
-        for node in nodes {
+        // npm visits physical children breadth-first. A workspace target
+        // is a filesystem child, so its packages are one level below the
+        // root's direct dependencies even with the same node_modules count.
+        let Some(project) = tree.root() else {
+            return lock;
+        };
+        let mut children: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
+        for (location, node) in tree.inventory.iter() {
+            if let Some(parent) = tree.ancestry(location).nth(1) {
+                children.entry(&parent.location).or_default().push(node);
+            }
+        }
+        let mut queue = VecDeque::from([project]);
+        while let Some(node) = queue.pop_front() {
+            if let Some(mut group) = children.remove(node.location.as_str()) {
+                // Filesystem tops have depth zero. All ordinary children
+                // of this parent have the same depth and sort by name.
+                group.sort_by(|a, b| {
+                    let nested = |child: &Node| child.in_node_modules().is_some();
+                    nested(a)
+                        .cmp(&nested(b))
+                        .then_with(|| compare(&a.name, &b.name))
+                });
+                queue.extend(group);
+            }
             let mut specs = Vec::new();
             for (from, name) in &node.edges_in {
                 if let Some(edge) = tree.inventory.get(from).and_then(|n| n.edges_out.get(name)) {

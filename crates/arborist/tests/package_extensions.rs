@@ -317,3 +317,30 @@ fn extension_initializes_falsy_maps_only_when_needed() {
         assert_eq!(input["dependencies"], value);
     }
 }
+
+// npm/cli 7acc3775 test/package-extensions.js "canonical hash is
+// order-independent and value-sensitive". Node JSON.stringify thresholds
+// and integer rounding also apply inside arbitrary peer metadata.
+#[test]
+fn canonical_numbers_match_javascript_in_lock_hashes() {
+    let numbers = json!([1e-7, 1e-6, 1e-5, 1e20, 1e21, -0.0, 9007199254740993u64]);
+    assert_eq!(
+        canonical_stringify(&numbers),
+        "[1e-7,0.000001,0.00001,100000000000000000000,1e+21,0,9007199254740992]"
+    );
+    let ext = rules(json!({"foo":{"peerDependenciesMeta":{
+        "bar":{"ratings":[1e-6,1e21,9007199254740993u64]}
+    }}}));
+    let expected = "sha512-1GhOQZpYrwpqLOy/10LjVLVZyj1g4qiEPvqBKO5sCiTeg3hS\
+                    7EXwDaVsZ9fVbOvucAkV79B8utmuaFSd1yR8Mg==";
+    assert_eq!(ext.hash.as_deref(), Some(expected));
+}
+
+#[test]
+fn canonical_metadata_preserves_array_order_and_sorts_utf16_keys() {
+    let input = json!({"\u{e000}":null,"😀":[true,false,{"z":"\n","a":"\""}]});
+    assert_eq!(
+        canonical_stringify(&input),
+        "{\"😀\":[true,false,{\"a\":\"\\\"\",\"z\":\"\\n\"}],\"\u{e000}\":null}"
+    );
+}

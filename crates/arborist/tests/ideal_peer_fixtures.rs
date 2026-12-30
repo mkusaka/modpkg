@@ -349,6 +349,9 @@ fn symlinked_project_reuses_ideal_tree() {
         .unwrap();
     check(first.tree(), false, false);
     let link = first.root_link().unwrap();
+    // npm/cli 7acc3775 lib/link.js _loadDeps, even for the project link.
+    assert_eq!(link.edges_out.capacity(), 0);
+    assert!(!first.tree().root().unwrap().edges_out.is_empty());
     assert_eq!(link.target.as_deref(), Some(""));
     assert_eq!(link.location, "../testing-peer-deps-link");
     assert_eq!(link.name, "testing-peer-deps-link");

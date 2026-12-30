@@ -171,3 +171,45 @@ fn even_backslashes_do_not_escape_the_closing_quote() {
     assert_eq!(fields["two"], r"myfolder\\");
     assert_eq!(fields["three"], r#"myfolder\"name"#);
 }
+
+// npm/cli 7acc3775 test/yarn-lock.js "load a yarn lock from an actual
+// tree" (links-all-over), "yarn lock with dedupes yarn wouldnt do", and
+// "more nesting tree complications". The first x@1.x seen wins.
+#[test]
+fn conflicting_selectors_follow_physical_breadth_first_order() {
+    use serde_json::json;
+    let winner = |packages| {
+        let value = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(value).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let yarn = YarnLock::from_tree(&tree);
+        yarn.get("x@1.x").unwrap().fields["version"].clone()
+    };
+    for folder in ["apps", "packages"] {
+        let member = format!("{folder}/app");
+        let packages = json!({
+            "":{
+                "name":"project","workspaces":[format!("{folder}/*")],
+                "dependencies":{"x":"1.x"}
+            },
+            "node_modules/app":{"link":true,"resolved":member},
+            "node_modules/x":{"version":"1.2.0"},
+            (member.clone()):{"name":"app","version":"1.0.0","dependencies":{"x":"1.x"}},
+            (format!("{member}/node_modules/x")):{"version":"1.1.0"}
+        });
+        assert_eq!(winner(packages), "1.2.0");
+    }
+
+    // Sibling workspaces sort by node name, independent of the paths of
+    // their containing folders and the insertion order of the lock entries.
+    let packages = json!({
+        "":{"name":"project","workspaces":["apps/*","packages/*"]},
+        "node_modules/z":{"link":true,"resolved":"apps/z"},
+        "node_modules/a":{"link":true,"resolved":"packages/a"},
+        "apps/z":{"name":"z","version":"1.0.0","dependencies":{"x":"1.x"}},
+        "apps/z/node_modules/x":{"version":"1.1.0"},
+        "packages/a":{"name":"a","version":"1.0.0","dependencies":{"x":"1.x"}},
+        "packages/a/node_modules/x":{"version":"1.2.0"}
+    });
+    assert_eq!(winner(packages), "1.2.0");
+}
