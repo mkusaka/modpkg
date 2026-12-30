@@ -186,8 +186,22 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             specs.extend(it.map(String::as_str));
             break;
         }
-        let save_flag = matches!(key, "-S" | "--save" | "--no-save");
-        if save_flag || super::install::save_type(key).is_some() {
+        let key = if key == "-f" { "--force" } else { key };
+        let flag = key.strip_prefix("--no-").or_else(|| key.strip_prefix("--"));
+        let boolean = matches!(
+            flag,
+            Some(
+                "bin-links"
+                    | "dry-run"
+                    | "offline"
+                    | "ignore-scripts"
+                    | "strict-allow-scripts"
+                    | "install-links"
+                    | "force"
+                    | "save"
+            )
+        );
+        if boolean || key == "-S" || super::install::save_type(key).is_some() {
             let value = arg.split_once('=').map(|(_, v)| v).or_else(|| {
                 it.next_if(|v| matches!(v.as_str(), "true" | "false"))
                     .map(String::as_str)
@@ -198,14 +212,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             flags.push(format!("{key}={}", value.unwrap_or("true")));
             continue;
         }
-        let flag = key.strip_prefix("--no-").or_else(|| key.strip_prefix("--"));
         let takes_value = matches!(
             key,
             "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
-        );
-        let boolean = matches!(
-            flag,
-            Some("bin-links" | "dry-run" | "offline" | "ignore-scripts" | "strict-allow-scripts")
         );
         match arg.as_str() {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
@@ -218,16 +227,16 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 allow_all = arg == "--dangerously-allow-all-scripts";
                 flags.push(arg.clone());
             }
-            _ if takes_value || boolean => flags.push(arg.clone()),
-            "-f" => flags.push("--force".into()),
+            _ if takes_value => flags.push(arg.clone()),
             "--no-audit" | "--no-fund" => flags.push(arg.clone()),
-            _ if flag == Some("force") => flags.push(arg.clone()),
             "--global" | "-g" | "--global=true" => return Err(global_error()),
             "--global=false" | "--location=user" | "--location=project" => flags.push(arg.clone()),
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported link option {s}")),
             s => specs.push(s),
         }
     }
+    // Link.exec overrides install-links, including an explicit true.
+    flags.push("--install-links=false".into());
     let cfg = super::ci::config(&flags)?;
     // Link.linkInstall only saves on explicit opt-in. A selected save
     // type also enables saving independently of the generic save flag.

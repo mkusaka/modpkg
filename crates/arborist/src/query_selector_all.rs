@@ -170,7 +170,14 @@ impl Tree {
             tree: self,
             warn: &|_| {},
             flags,
-            bundled: self.bundled_locations(),
+            // loadVirtual runs #assignBundles only before lockfile v2.
+            // Modern .bundled queries derive membership from declarations,
+            // not a stale inBundle bit on an isolated lock entry.
+            bundled: if virtual_tree && self.original.as_ref().is_some_and(|s| s.version >= 2) {
+                self.bundle_members(false)
+            } else {
+                self.bundled_locations()
+            },
         })
     }
 }
@@ -845,4 +852,52 @@ fn resolve_location(project: Option<&Path>, value: &str) -> String {
         }
     }
     parts.join("/")
+}
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #assignBundles and
+// lib/query-selector-all.js .bundled. The raw lock marker is still
+// available for install validation, independently of this query view.
+#[cfg(test)]
+#[test]
+fn modern_virtual_bundle_queries_follow_the_actual_declaration() {
+    use crate::{Arborist, Shrinkwrap};
+
+    let child = "node_modules/parent/node_modules/a";
+    let leaf = "node_modules/parent/node_modules/a/node_modules/leaf";
+    for version in [2, 3] {
+        for declared in [false, true] {
+            let mut parent = json!({"version":"1.0.0","dependencies":{"a":"1"}});
+            if declared {
+                parent["bundleDependencies"] = json!(["a"]);
+            }
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":version,"packages":{
+                    "":{"name":"root","dependencies":{"parent":"1"}},
+                    "node_modules/parent":parent,
+                    (child):{"version":"1.0.0","inBundle":true,"dependencies":{"leaf":"1"}},
+                    (leaf):{"version":"1.0.0"}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::new(".").load_inspection_tree(lock, None).unwrap();
+            let view = tree.query_view(true).unwrap();
+            let results = view
+                .query_with_providers_at(
+                    ".bundled",
+                    "",
+                    None,
+                    |n| Ok(Cow::Borrowed(&n.package)),
+                    |_, _| unreachable!(),
+                    |_| unreachable!(),
+                )
+                .unwrap();
+            let locations: Vec<_> = results.iter().map(|r| r.node.location.as_str()).collect();
+            if declared {
+                assert_eq!(locations, [child, leaf]);
+            } else {
+                assert!(locations.is_empty());
+            }
+            assert_eq!(tree.inventory.get(child).unwrap().package["inBundle"], true);
+        }
+    }
 }

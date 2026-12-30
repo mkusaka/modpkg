@@ -458,6 +458,27 @@ fn empty_loose_refs_fall_back_to_lowercase_packed_revisions() {
     assert_eq!(prepare(root, json!({}))["gitHead"], "abc");
 }
 
+// npm/package-json v8.0.0 test/prepare.js "HEAD with no ref",
+// "HEAD with valid packed ref" and "HEAD with unparseable packed ref".
+#[test]
+fn git_head_trims_each_field_after_parsing_the_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, ".git/HEAD", "\u{feff}abc\u{feff}");
+    assert_eq!(prepare(root, json!({}))["gitHead"], "abc");
+
+    let sha = "a".repeat(40);
+    write(root, ".git/HEAD", "ref:   testgitref\n");
+    let packed = format!("{sha} \u{feff}testgitref\u{feff}\n");
+    write(root, ".git/packed-refs", &packed);
+    assert_eq!(prepare(root, json!({}))["gitHead"], sha);
+    for ending in ['\r', '\u{2028}', '\u{2029}'] {
+        let packed = format!("{sha} testgitref{ending}\n");
+        write(root, ".git/packed-refs", &packed);
+        assert!(prepare(root, json!({})).get("gitHead").is_none());
+    }
+}
+
 #[test]
 fn git_head() {
     let dir = tempfile::tempdir().unwrap();

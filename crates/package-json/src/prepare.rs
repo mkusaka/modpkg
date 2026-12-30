@@ -95,7 +95,7 @@ fn comment(text: &str) -> Option<Value> {
 
 // Do not copy arbitrary file contents into metadata via a malformed HEAD.
 fn revision(raw: &str) -> Option<String> {
-    let value = raw.trim();
+    let value = raw.trim_matches(crate::normalize::js_space);
     (!value.is_empty() && value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric()))
         .then(|| value.into())
 }
@@ -106,9 +106,10 @@ fn head(root: &Path, boundary: &Path) -> Option<String> {
             continue;
         };
         let raw = read(&git, "HEAD")?;
-        let Some(reference) = raw.trim().strip_prefix("ref: ") else {
+        let Some(reference) = raw.strip_prefix("ref: ") else {
             return revision(&raw);
         };
+        let reference = reference.trim_matches(crate::normalize::js_space);
         if !reference.starts_with("refs/")
             && (reference.contains(['/', '\\', ':']) || reference.eq_ignore_ascii_case("config"))
         {
@@ -122,9 +123,14 @@ fn head(root: &Path, boundary: &Path) -> Option<String> {
                 return revision(target);
             }
         }
-        return read(&git, "packed-refs")?.lines().find_map(|line| {
+        // normalize.js splits only on LF. Its anchored (.+) cannot
+        // consume a CR or Unicode line terminator in a packed record.
+        let refs = read(&git, "packed-refs")?;
+        return refs.split('\n').find_map(|line| {
             let (sha, key) = line.split_once(' ')?;
-            (key.trim() == reference
+            (!key.is_empty()
+                && !key.contains(['\r', '\u{2028}', '\u{2029}'])
+                && key.trim_matches(crate::normalize::js_space) == reference
                 && sha.len() == 40
                 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
             .then(|| sha.into())

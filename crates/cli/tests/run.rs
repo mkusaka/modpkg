@@ -2758,3 +2758,62 @@ console.log(JSON.stringify([e.npm_lifecycle_event,e.npm_config_save_dev,
     assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), pkg);
     assert!(!root.join("package-lock.json").exists());
 }
+
+// npm/cli 7acc3775 lib/commands/run.js implicit restart and
+// workspaces/config/lib/definitions/definitions.js buildOmitList.
+#[test]
+fn restart_exports_nested_dependency_lists_only_to_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"scripts":{"stop":"node args.cjs","start":"node args.cjs"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    fs::write(
+        root.join("args.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_lifecycle_event,e.NODE_ENV,e.npm_config_omit,
+  e.npm_config_include,...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let check = |args: &[&str], expected: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for key in [
+            "npm_config_omit",
+            "npm_config_include",
+            "npm_config_production",
+        ] {
+            cmd.env_remove(key).env_remove(key.to_ascii_uppercase());
+        }
+        let out = cmd
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("NODE_ENV")
+            .args(["restart", "--silent", "--"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let lines = stdout.lines().collect::<Vec<_>>();
+        assert_eq!(lines, [r#"["stop",null,null,null]"#, expected]);
+    };
+    check(
+        &[
+            "--omit=dev",
+            "--omit",
+            "optional",
+            "--include=peer",
+            "--",
+            "--omit=dev",
+        ],
+        r#"["start","production","dev\n\noptional","peer","--omit=dev"]"#,
+    );
+    check(
+        &["--omit", "dev", "--include=dev", "--include", "peer"],
+        r#"["start",null,"dev","dev\n\npeer"]"#,
+    );
+    check(
+        &["--omit", "invalid", "tail"],
+        r#"["start",null,null,null,"tail"]"#,
+    );
+}

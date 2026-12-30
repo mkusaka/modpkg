@@ -223,3 +223,36 @@ fn duplicated_lock_spellings_do_not_invalidate_matching_root_flags() {
         assert_eq!(tree.virtual_flags().unwrap()["node_modules/a"].dev, !suspect);
     }
 }
+
+// npm/cli 7acc3775 load-virtual.js #checkRootEdges examines the original
+// workspace map before the case-insensitive live edges can hide a member.
+#[test]
+fn case_colliding_workspace_slots_invalidate_cached_flags() {
+    use serde_json::json;
+
+    for (first, last, suspect) in [("a", "b", false), ("a", "A", true), ("foo", "ＦＯＯ", true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = json!({"name":"root","workspaces":["packages/*"]});
+        fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+        let mut packages = json!({"":root});
+        for (i, name) in [first, last].into_iter().enumerate() {
+            let location = format!("packages/{i}");
+            let path = tmp.path().join(&location);
+            fs::create_dir_all(&path).unwrap();
+            let pkg = json!({"name":name,"version":"1.0.0"});
+            fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+            packages[&location] = pkg;
+            packages[&location]["dev"] = json!(true);
+            packages[format!("node_modules/{name}")] = json!({"link":true,"resolved":location});
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let tree = Arborist::new(tmp.path())
+            .load_inspection_tree(lock.unwrap(), Some(root))
+            .unwrap();
+        assert_eq!(tree.flags_suspect(true).unwrap(), suspect, "{last}");
+        let flags = tree.virtual_flags().unwrap();
+        assert_eq!(flags["packages/0"].extraneous, suspect);
+        assert_eq!(flags["packages/1"].dev, !suspect);
+        assert!(!flags["packages/1"].extraneous);
+    }
+}

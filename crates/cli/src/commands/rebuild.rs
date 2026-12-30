@@ -30,9 +30,13 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
                 let level = value.or_else(|| iter.next().map(String::as_str));
                 (key, level.ok_or("EUSAGE: missing loglevel")?)
             }
+            "color" | "no-color" if value == Some("always") => ("color", "always"),
+            "no-color" if matches!(value, None | Some("true")) => ("color", "false"),
+            "no-color" if value == Some("false") => ("color", "true"),
             "no-bin-links" if matches!(value, None | Some("true")) => ("bin-links", "false"),
             "no-bin-links" if value == Some("false") => ("bin-links", "true"),
             "bin-links"
+            | "color"
             | "offline"
             | "force"
             | "ignore-scripts"
@@ -81,7 +85,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     let mut flags = Vec::new();
     let mut requests = Vec::new();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let mut iter = normalized.iter();
+    let mut iter = normalized.iter().peekable();
     while let Some(arg) = iter.next() {
         if matches!(arg.as_str(), "-g" | "--global" | "--location=global") {
             continue;
@@ -89,6 +93,12 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
         if arg == "--" {
             requests.extend(iter);
             break;
+        }
+        if matches!(arg.as_str(), "--color" | "--no-color")
+            && let Some(v) = iter.next_if(|s| matches!(s.as_str(), "true" | "false" | "always"))
+        {
+            flags.push(format!("{arg}={v}"));
+            continue;
         }
         let level = match arg.as_str() {
             "-s" | "--silent" => Some("silent"),
@@ -227,8 +237,11 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
         } else {
             "Run `mod install-scripts ls` to review.".into()
         };
+        use std::io::IsTerminal;
+        let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+        let prefix = modpkg_cli::display::log_prefix("mod", "warn", "rebuild", color);
         eprintln!(
-            "mod warn rebuild {count} {noun} had install scripts blocked because they are not covered by allowScripts. {advice}"
+            "{prefix} {count} {noun} had install scripts blocked because they are not covered by allowScripts. {advice}"
         );
     }
     println!("rebuilt dependencies successfully");

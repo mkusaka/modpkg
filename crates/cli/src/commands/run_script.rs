@@ -788,11 +788,45 @@ fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
     diagnostic::render(&shell.to_string_lossy(), script, &opts.args)
 }
 
+// Preserve nopt's repeated dependency filters in the nested child's
+// environment. Including dev cancels a new production default, but never
+// clears NODE_ENV inherited from the outer invocation.
+fn restart_kinds(flags: &mut Flags<'_>, options: &[(&str, Option<String>)]) {
+    if options.is_empty() {
+        return;
+    }
+    let mut typed = super::script_env::TypedOptions::default();
+    for (key, value) in options {
+        typed.record(key, value.as_deref().map(str::trim));
+    }
+    let mut cli = std::collections::BTreeMap::new();
+    let invalid = typed.apply(&mut cli);
+    let level = flags.env.get("npm_config_loglevel").map(String::as_str);
+    if !flags.silent && level.or_else(|| flags.config.get("loglevel")) != Some("error") {
+        super::script_env::report_invalid(invalid);
+    }
+    for (key, value) in cli {
+        if !value.is_empty() {
+            flags.env.insert(format!("npm_config_{key}"), value);
+        }
+    }
+    let has_dev = |key: &str| {
+        flags
+            .env
+            .get(key)
+            .is_some_and(|s| s.split("\n\n").any(|item| item == "dev"))
+    };
+    if has_dev("npm_config_omit") && !has_dev("npm_config_include") {
+        flags.env.insert("NODE_ENV".into(), "production".into());
+    }
+}
+
 // The implicit restart runs a second npm CLI for start. Interpret only
 // explicit boolean and display settings, keeping the validated shell and paths intact.
 fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<bool, String> {
     let mut color = None;
     let mut save_type = None;
+    let mut kinds = Vec::new();
     let mut it = std::mem::take(args).into_iter().peekable();
     let mut ignore = false;
     let mut exported = std::collections::BTreeMap::new();
@@ -804,6 +838,14 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
         let (flag, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        if matches!(flag, "--omit" | "--include") {
+            let value = inline
+                .map(str::to_owned)
+                .or_else(|| it.next_if(|arg| arg != "--"));
+            let key = if flag == "--omit" { "omit" } else { "include" };
+            kinds.push((key, value));
+            continue;
+        }
         let valid = |level: &str| {
             matches!(
                 level,
@@ -921,6 +963,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
     if save_type.is_some() {
         super::install::validate_save_types(flags.config, save_type)?;
     }
+    restart_kinds(flags, &kinds);
     for (key, enabled) in exported {
         // npm's default-on switches export false as an empty string.
         // Returning to true only needs an override for a lower config

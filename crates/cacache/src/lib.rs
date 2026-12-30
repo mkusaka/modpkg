@@ -26,6 +26,14 @@ use std::{
 use tempfile::NamedTempFile;
 pub use verified::{VerifiedContent, read_verified, read_verified_archive};
 pub use verify::{VerifyStats, verify};
+
+/// npm/cacache get.copy.byDigest returns the caller's original key after
+/// the verified copy, including metadata options not used for lookup.
+pub fn copy_by_digest<'a>(cache: &Path, key: &'a str, dest: &Path) -> Result<&'a str> {
+    copy(cache, &Integrity::parse(key)?, dest)?;
+    Ok(key)
+}
+
 fn content_path(cache: &Path, hash: &Hash) -> PathBuf {
     let hex = hash.hex_digest();
     let mut path = PathBuf::with_capacity(
@@ -132,6 +140,25 @@ mod tests {
         fs::write(content_path(cache, hash), b"bad").unwrap();
         write(cache, &pin, data).unwrap();
         assert_eq!(read(cache, &pin).unwrap(), data);
+    }
+
+    // npm/cacache v21.0.1 test/get.js "get.copy with fs.copyfile".
+    #[test]
+    fn copy_by_digest_returns_the_input_key_after_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let dest = cache.join("copymehere");
+        let data = b"sample";
+        let digest = modpkg_ssri::from_data(data, "sha512").unwrap();
+        let key = format!("{digest}?extra");
+        let pin = Integrity::parse(&key).unwrap();
+        write(cache, &pin, data).unwrap();
+        assert_eq!(copy_by_digest(cache, &key, &dest).unwrap(), key);
+        assert_eq!(fs::read(&dest).unwrap(), data);
+
+        fs::write(content_path(cache, &digest), b"broken").unwrap();
+        assert!(copy_by_digest(cache, &key, &dest).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), data);
     }
 
     #[test]

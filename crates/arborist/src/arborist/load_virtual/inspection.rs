@@ -66,7 +66,16 @@ impl Arborist {
         } else {
             Default::default()
         };
+        let no_members = mode == VirtualLoad::Inspection
+            && members.is_empty()
+            && pkg.get("workspaces").is_some();
         let mut tree = self.read_virtual_nodes(lock, manifest, mode, folder)?;
+        // An empty filesystem match is also a live selection. Drop stale
+        // workspace requests before considering direct file declarations.
+        // A lock-only input without a manifest returned above.
+        if no_members {
+            tree.set_workspaces(Default::default(), &self.path)?;
+        }
         let mut updates = IndexMap::new();
         if !members.is_empty() {
             let targets: HashSet<_> = tree
@@ -695,4 +704,39 @@ fn inspection_resolves_link_collisions_after_physical_children() {
             assert_eq!(link.target.as_deref(), Some(target));
         }
     }
+}
+
+// npm/cli 7acc3775 load-virtual.js setWorkspaces and #checkRootEdges.
+// npm 11.21.3 leaves the former target in inventory but marks it and
+// its unrequested link extraneous when the final member disappears.
+#[cfg(test)]
+#[test]
+fn inspection_discards_the_last_missing_workspace_request() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = json!({"name":"root","workspaces":["packages/*"]});
+    let link = "node_modules/member";
+    let target = "packages/member";
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":root,
+            (target):{"name":"member","version":"1.0.0"},
+            (link):{"link":true,"resolved":target}
+        }
+    }))
+    .unwrap();
+    let arb = Arborist::new(tmp.path());
+    let tree = arb.load_inspection_tree(lock.clone(), Some(root)).unwrap();
+    assert!(tree.root().unwrap().edges_out.is_empty());
+    assert!(tree.flags_suspect(true).unwrap());
+    let flags = tree.virtual_flags().unwrap();
+    assert!(flags[link].extraneous && flags[target].extraneous);
+    // Without a supplied manifest, modpkg keeps its snapshot and does
+    // not authorize a workspace scan using lock metadata alone.
+    let pinned = arb.load_inspection_tree(lock, None).unwrap();
+    assert!(pinned.root().unwrap().edges_out["member"].workspace());
+    assert!(!pinned.flags_suspect(true).unwrap());
 }

@@ -1646,9 +1646,12 @@ pub(super) fn warn_update_depth(cmd: &str, cfg: &modpkg_config::Config) {
         })
         && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
     {
-        eprintln!(
-            "mod warn update The --depth option no longer has any effect. See RFC0019.\nmod warn update https://github.com/npm/rfcs/blob/latest/implemented/0019-remove-update-depth-option.md"
-        );
+        use std::io::IsTerminal;
+        let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+        let prefix = modpkg_cli::display::log_prefix("mod", "warn", "update", color);
+        eprintln!("{prefix} The --depth option no longer has any effect. See RFC0019.");
+        let base = "https://github.com/npm/rfcs/blob/latest/implemented";
+        eprintln!("{prefix} {base}/0019-remove-update-depth-option.md");
     }
 }
 

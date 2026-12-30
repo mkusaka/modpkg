@@ -1275,6 +1275,7 @@ dependencies = [
 name = "modpkg-cacache"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "modpkg-ssri",
  "rustix",
  "serde_json",

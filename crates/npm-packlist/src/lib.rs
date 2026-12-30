@@ -140,9 +140,23 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
         // ignore-walk trims each rule with String.trim before checking
         // comments and negations. A BOM can also precede a later rule.
         let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
-        let line = raw.trim_matches(space);
+        let mut line = raw.trim_matches(space);
         if line.is_empty() || line.starts_with('#') {
             continue;
+        }
+        // Minimatch toggles negation on every leading '!'. Gitignore
+        // understands one marker, so remove pairs before adding either rule.
+        while let Some(rest) = line.strip_prefix("!!") {
+            line = rest;
+        }
+        if matches!(line, "" | "!") {
+            continue;
+        }
+        // A comment marker behind a pair of bangs is a literal filename.
+        let escaped;
+        if line.starts_with('#') {
+            escaped = format!("\\{line}");
+            line = &escaped;
         }
         builder.add_line(None, line).map_err(io::Error::other)?;
         let (negate, pattern) = line.strip_prefix('!').map_or(("", line), |p| ("!", p));

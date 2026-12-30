@@ -30,7 +30,20 @@ fn scoped_registration_and_local_link() {
     run(&lib, &["--dry-run"], true);
     assert!(!prefix.exists());
     run(&lib, &[], true);
-    run(&app, &["@org/tool"], true);
+    // npm/cli 7acc3775 test/lib/commands/link.js "link global linked pkg
+    // to local nm when using args". Consume nopt operands before lookup.
+    run(&app, &["--dry-run", "true", "@org/tool"], true);
+    assert!(!app.join("node_modules").exists());
+    let args = [
+        "--dry-run",
+        "false",
+        "--install-links",
+        "true",
+        "--ignore-scripts",
+        "true",
+        "@org/tool",
+    ];
+    run(&app, &args, true);
     run(&app, &["@org/tool"], true);
     assert_eq!(
         app.join("node_modules/@org/tool").canonicalize().unwrap(),
@@ -429,4 +442,28 @@ fn link_checks_developer_engines_before_placing_or_saving_links() {
     assert!(err.contains("EBADDEVENGINES"), "{err}");
     assert!(!prefix.join("node_modules").exists());
     assert!(!prefix.join("lib/node_modules").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/update.js "update --depth=<number>".
+// proc-log applies the update heading to both lines of the RFC notice.
+#[test]
+fn update_depth_colors_each_warning_line_when_forced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["update", "--dry-run", "--offline", "--ignore-scripts"])
+        .args(["--depth=1", "--color=always", "--loglevel=warn"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let prefix = "\x1b[1mmod\x1b[22m \x1b[33mwarn\x1b[39m \x1b[94mupdate\x1b[39m";
+    assert_eq!(err.matches(prefix).count(), 2, "{err}");
+    let lines = format!("See RFC0019.\n{prefix} https://github.com/npm/rfcs/");
+    assert!(err.contains(&lines), "{err}");
+    assert!(!root.join("package-lock.json").exists());
 }

@@ -169,6 +169,25 @@ fn ignore_file_matches_and_negations_ignore_case() {
     }
 }
 
+// npm/cli 7acc3775 ignore-walk onReadIgnoreFile and Minimatch.parseNegate.
+#[test]
+fn ignore_rule_negation_toggles_for_each_leading_bang() {
+    for name in [".npmignore", ".gitignore"] {
+        let tmp = tempfile::tempdir().unwrap();
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":"{}", "keep.log":"", "other.log":"", "#literal":"",
+                "skip.txt":"", "visible.txt":"", "tmp":{"inside.txt":""}
+            }),
+        );
+        let rules = "*.log\n!!!keep.log\n!!skip.txt\n!!!!tmp\n!!#literal\n";
+        fs::write(tmp.path().join(name), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(tmp.path(), &serde_json::json!({})).unwrap();
+        assert_eq!(files, ["package.json", "keep.log", "visible.txt"]);
+    }
+}
+
 // npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
 // uses JavaScript whitespace before Minimatch compilation.
 #[test]

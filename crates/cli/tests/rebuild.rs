@@ -362,6 +362,7 @@ fn rebuild_log_level_controls_warnings_without_authorizing_scripts() {
         canvas(&base);
         for (args, warn) in [
             (&["--quiet"][..], true),
+            (&["--color", "always"], true),
             (&["--loglevel=error"], false),
             (&["--silent"], false),
             (&["-s", "--loglevel", "warn"], true),
@@ -377,8 +378,13 @@ fn rebuild_log_level_controls_warnings_without_authorizing_scripts() {
             let out = cmd.args(args).output().unwrap();
             assert!(out.status.success(), "{args:?} {out:?}");
             let err = String::from_utf8_lossy(&out.stderr);
-            let message = "warn rebuild 1 package had install scripts blocked";
-            assert_eq!(err.contains(message), warn, "{global} {args:?} {err}");
+            let prefix = if args.contains(&"always") {
+                "\x1b[1mmod\x1b[22m \x1b[33mwarn\x1b[39m \x1b[94mrebuild\x1b[39m"
+            } else {
+                "mod warn rebuild"
+            };
+            let message = format!("{prefix} 1 package had install scripts blocked");
+            assert_eq!(err.contains(&message), warn, "{global} {args:?} {err}");
             assert_eq!(out.stdout, b"rebuilt dependencies successfully\n");
             assert!(!base.join("node_modules/canvas/ran").exists());
         }

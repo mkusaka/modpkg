@@ -374,6 +374,12 @@ impl Tree {
                 base,
             )
             .map_err(|e| Error::new(e.code, e.message))?;
+            // checkRootEdges visits every spelling in the lock's virtual
+            // map. A later case variant can replace the live slot, but
+            // cannot satisfy the first member's distinct directory too.
+            changed |= members.iter().any(|(name, path)| {
+                !path.as_os_str().is_empty() && !root.edges_out.contains_key(name)
+            });
             // Retain workspace-specific normalization, including "." and
             // duplicate names, without cloning unrelated manifest fields.
             let projection = json!({"name":pkg["name"],"workspaces":pkg["workspaces"]});
