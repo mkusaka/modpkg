@@ -587,7 +587,7 @@ impl Node {
                 &rendered
             }
         };
-        let package = self.package_name();
+        let package = self.identity_name().unwrap_or_default();
         if self.location.is_empty() && !package.is_empty() {
             format!("{package}@{version}")
         } else if !package.is_empty() && self.name != package {

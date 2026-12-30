@@ -51,7 +51,7 @@ fn virtual_root_folder(path: &std::path::Path) -> Option<String> {
 
 impl Arborist {
     pub fn load_virtual(&self) -> Result<Tree, Error> {
-        let lock = Shrinkwrap::load(&self.path)?;
+        let lock = Shrinkwrap::load_virtual_metadata(&self.path)?;
         // PackageJson.normalize rejects a scalar before constructing
         // the root. Inspection falls back to the lock in that case.
         let manifest = super::reify::read_manifest(&self.path)
@@ -84,7 +84,7 @@ impl Arborist {
         let supplied_virtual_root = metadata.is_none();
         let lock = match metadata {
             Some(lock) => lock,
-            None => match Shrinkwrap::load(&self.path) {
+            None => match Shrinkwrap::load_virtual_metadata(&self.path) {
                 Ok(lock) => lock,
                 Err(error) if error.code == "ENOLOCK" => {
                     Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{}}))?

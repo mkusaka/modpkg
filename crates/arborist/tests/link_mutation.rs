@@ -281,3 +281,94 @@ fn only_targets_allocate_outgoing_edges_during_link_mutation() {
     assert!(tree.links_in("packages/foo").is_empty());
     assert_eq!(tree.links_in("other/foo").len(), 1);
 }
+
+// npm/cli@7acc3775 test/link.js target setter and lib/node.js pkgid.
+// A physical slot can have an install name without a package name.
+#[test]
+fn retargeting_a_link_does_not_turn_folder_names_into_aliases() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+    let a = "node_modules/a";
+    let b = "node_modules/b";
+    let alias = "node_modules/alias";
+    for path in [a, b] {
+        fs::create_dir_all(root.join(path)).unwrap();
+    }
+    let named = json!({"name":"real","version":"2.0.0"});
+    fs::write(root.join(b).join("package.json"), named.to_string()).unwrap();
+    for pkg in [
+        json!({"version":"1.0.0"}),
+        json!({"name":null,"version":"1.0.0"}),
+        json!({"name":"","version":"1.0.0"}),
+    ] {
+        fs::write(root.join(a).join("package.json"), pkg.to_string()).unwrap();
+        let mut tree = Arborist::new(root).load_actual().unwrap();
+        let target = tree.inventory.get(a).unwrap();
+        let (link, _) = tree.link_from_target(alias, target).unwrap();
+        tree.inventory.add(link);
+        for path in [a, b, a] {
+            tree.set_link_target(alias, Some(path)).unwrap();
+            let link = tree.inventory.get(alias).unwrap();
+            if path == a {
+                assert_eq!(link.pkgid(), "alias@1.0.0");
+                assert_eq!(link.inspection_manifest(root, false).unwrap(), pkg);
+            } else {
+                assert_eq!(link.pkgid(), "alias@npm:real@2.0.0");
+            }
+        }
+    }
+}
+
+// npm/cli@7acc3775 test/link.js pending targets. Rebuilding a target's
+// edges must not invent an explicit name for an unnamed actual package.
+#[test]
+fn pending_links_keep_the_live_targets_manifest_identity() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let dest = "node_modules/a";
+    fs::create_dir_all(root.join(dest)).unwrap();
+    let pkg = json!({"version":"1.0.0"});
+    fs::write(root.join(dest).join("package.json"), pkg.to_string()).unwrap();
+    let mut tree = Arborist::new(root).load_actual().unwrap();
+    let target = tree.inventory.get(dest).unwrap().clone();
+    let mut pending = PendingLink::new("first", dest, json!({})).unwrap();
+    pending.set_target(Some(target.clone())).unwrap();
+    assert_eq!(pending.target().unwrap().declared_name(), None);
+    let second = PendingLink::new("second", dest, target.package).unwrap();
+    for link in [pending, second] {
+        link.attach(&mut tree, LinkParent::Parent("")).unwrap();
+    }
+    for slot in ["first", "second"] {
+        let node = tree.inventory.get(&format!("node_modules/{slot}")).unwrap();
+        assert_eq!(node.pkgid(), format!("{slot}@1.0.0"));
+        assert_eq!(node.inspection_manifest(root, false).unwrap(), pkg);
+    }
+}
+
+// npm/cli@7acc3775 lib/link.js constructor and test/link.js pending links.
+// The supplied slot names the temporary target even when its folder differs.
+#[test]
+fn pending_realpaths_do_not_supply_package_names() {
+    for pkg in [
+        json!({"version":"1.0.0"}),
+        json!({"name":null,"version":"1.0.0"}),
+        json!({"name":"","version":"1.0.0"}),
+    ] {
+        let pending = PendingLink::new("alias", "lib", pkg.clone()).unwrap();
+        assert_eq!(pending.package(), &pkg);
+        assert_eq!(pending.target().unwrap().name, "alias");
+        let mut tree = project();
+        pending.attach(&mut tree, LinkParent::Parent("")).unwrap();
+        let link = tree.link("node_modules/alias").unwrap();
+        assert_eq!(link.node().pkgid(), "alias@1.0.0");
+        assert_eq!(link.package(), &pkg);
+        assert_eq!(link.target().name, "alias");
+        assert_eq!(link.target().package, pkg);
+    }
+}

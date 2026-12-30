@@ -286,7 +286,9 @@ impl Inventory {
         if self.has(&node) {
             return;
         }
-        self.delete(&node.location);
+        if self.delete(&node.location).is_some() && node.target.is_none() {
+            self.refresh_link_versions(&node);
+        }
         // Intern strings within this node's secondary indexes. No process-wide
         // pool retains paths or names once their last index entry is gone.
         let location = Arc::<str>::from(node.location.as_str());
@@ -321,6 +323,23 @@ impl Inventory {
             index.insert(owned, Locations::One(location.clone()));
         }
         self.nodes.insert(node.location.clone(), node);
+    }
+
+    // Link.version follows its physical target immediately. The old
+    // target has left the index, so only links remain under its realpath.
+    // No secondary index depends on the forwarded version.
+    fn refresh_link_versions(&mut self, target: &Node) {
+        let key = Lookup(Some(&target.location));
+        let Some(links) = self.indexes.get("realpath").and_then(|map| map.get(&key)) else {
+            return;
+        };
+        let version = target.package["version"].as_str();
+        for location in links.iter() {
+            let link = &mut self.nodes[location.as_ref()];
+            if link.version.as_deref() != version {
+                link.version = version.map(str::to_owned);
+            }
+        }
     }
 
     pub fn delete(&mut self, location: &str) -> Option<Node> {

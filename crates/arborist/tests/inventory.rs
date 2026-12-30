@@ -302,3 +302,33 @@ fn actual_package_name_index_preserves_missing_manifest_names() {
     }
     assert_eq!(inv.query("packageName", Some("ignored")).count(), 0);
 }
+
+// npm/cli@7acc3775 lib/link.js version and lib/node.js pkgid.
+// npm 11.21.3 forwards target edits to every attached link immediately,
+// while keeping the original package object for each link's identity.
+#[test]
+fn replaced_target_updates_live_versions_without_reindexing_link_snapshots() {
+    let mut inv = Inventory::default();
+    let original = json!({"name":"lib","version":"1.0.0"});
+    inv.add(Node::new("lib", original.clone()).unwrap());
+    for slot in ["a", "b"] {
+        let path = format!("node_modules/{slot}");
+        let mut link = Node::new(&path, original.clone()).unwrap();
+        link.target = Some("lib".into());
+        inv.add(link);
+    }
+    for (pkg, version) in [
+        (json!({"name":"new","version":"2.0.0"}), "2.0.0"),
+        (json!({"name":"new"}), ""),
+        (json!({"name":"lib","version":"3.0.0"}), "3.0.0"),
+    ] {
+        inv.add(Node::new("lib", pkg).unwrap());
+        for slot in ["a", "b"] {
+            let link = inv.get(&format!("node_modules/{slot}")).unwrap();
+            assert_eq!(link.version(), version);
+            assert_eq!(link.pkgid(), format!("{slot}@npm:lib@1.0.0"));
+            assert_eq!(link.package, original);
+        }
+        assert_eq!(inv.query("realpath", Some("lib")).count(), 3);
+    }
+}

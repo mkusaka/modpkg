@@ -116,10 +116,21 @@ impl PendingLink {
         if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages {
             return Err(Error::new("EINVALIDPACKAGENAME", name));
         }
+        // Link constructs its temporary target with the supplied name.
+        // A realpath is not a declaration of the package's name.
+        let declared = match package.get("name") {
+            None => crate::node::ManifestName::Absent,
+            Some(Value::Null) => crate::node::ManifestName::Null,
+            Some(_) => crate::node::ManifestName::Declared,
+        };
+        let mut target = Node::new(realpath, package)?;
+        target.name = name.to_owned();
+        target.manifest_name = declared;
+        restore_package_name(&mut target);
         Ok(Self {
             name: name.into(),
             realpath: realpath.into(),
-            target: Some(Node::new(realpath, package)?),
+            target: Some(target),
             fallback: json!({}),
         })
     }
@@ -167,7 +178,16 @@ impl PendingLink {
                 &node.location
             };
             check_path(path)?;
-            let target = Node::for_install(path, node.package, node.legacy_peer_deps)?;
+            let restore_name = node.package["name"].is_null();
+            let mut target = Node::for_install(path, node.package, node.legacy_peer_deps)?;
+            if !node.name.is_empty() {
+                target.name = node.name;
+            }
+            target.manifest_name = node.manifest_name;
+            target.manifest_resolution = node.manifest_resolution;
+            if restore_name {
+                restore_package_name(&mut target);
+            }
             self.realpath.clone_from(&target.location);
             self.target = Some(target);
         } else if let Some(previous) = self.target.take() {
@@ -227,7 +247,9 @@ impl PendingLink {
                 ancestor = prefix;
             }
         }
-        let link = link_node(&location, &target)?;
+        // Prefer provenance from the live target when the pending
+        // snapshot has the same package but came from another reader.
+        let link = link_node(&location, existing.unwrap_or(&target))?;
         let inserted = existing.is_none();
         if inserted {
             tree.inventory.add(target);
@@ -243,15 +265,32 @@ impl PendingLink {
     }
 }
 
+fn restore_package_name(node: &mut Node) {
+    use crate::node::ManifestName;
+    match node.manifest_name {
+        ManifestName::Absent => {
+            node.package.as_object_mut().unwrap().shift_remove("name");
+        }
+        ManifestName::Null => node.package["name"] = Value::Null,
+        ManifestName::Declared => {}
+    }
+}
+
 pub(crate) fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
     // Link._loadDeps is a no-op. Validate declarations without building a
     // second outgoing edge map whose capacity survives clear().
-    Node::with_target_mode(
+    let mut link = Node::with_target_mode(
         location,
         target.package.clone(),
         Some(target.location.clone()),
         target.legacy_peer_deps,
-    )
+    )?;
+    // The package object belongs to the target. Its inferred folder
+    // name and lock resolution are not declared manifest attributes.
+    link.manifest_name = target.manifest_name;
+    link.manifest_resolution = target.manifest_resolution;
+    restore_package_name(&mut link);
+    Ok(link)
 }
 
 impl Tree {

@@ -1,4 +1,5 @@
 //! Request selection from npm/cli workspaces/arborist/lib/spec-from-lock.js.
+use crate::node::truthy;
 use modpkg_npm_package_arg::{resolve, Kind, PackageSpec};
 use serde_json::Value;
 use std::path::Path;
@@ -9,11 +10,14 @@ pub fn spec_from_lock(name: &str, lock: &Value, base: &Path) -> Option<PackageSp
     let version = match field("version") {
         Some(raw) => {
             let spec = parse(raw)?;
-            if field("integrity").is_some() || spec.kind == Kind::Git {
+            if truthy(&lock["integrity"]) || spec.kind == Kind::Git {
                 return Some(spec);
             }
             Some(spec)
         }
+        // A truthy non-string fails both npa.resolve attempts. Do not
+        // fall through to a different origin from the same record.
+        None if truthy(&lock["version"]) => return None,
         None => None,
     };
     // npm's final npa.resolve(name, lock.version, where) still produces
@@ -23,6 +27,8 @@ pub fn spec_from_lock(name: &str, lock: &Value, base: &Path) -> Option<PackageSp
         let raw = match lock.get("version") {
             None => "undefined",
             Some(Value::Null) => "null",
+            Some(Value::Bool(false)) => "false",
+            Some(Value::Number(n)) if n.as_f64() == Some(0.0) => "0",
             Some(Value::String(s)) if s.is_empty() => "",
             _ => return None,
         };
@@ -31,14 +37,14 @@ pub fn spec_from_lock(name: &str, lock: &Value, base: &Path) -> Option<PackageSp
         Some(spec)
     };
     let resolved = field("resolved");
-    if let Some(raw) = field("from") {
-        let Some(from) = parse(raw) else {
+    if truthy(&lock["from"]) {
+        let Some(from) = field("from").and_then(parse) else {
             return version.or_else(fallback);
         };
         if from.registry == Some(true) && version.is_some() {
             return version;
         }
-        if resolved.is_none() {
+        if !truthy(&lock["resolved"]) {
             return Some(from);
         }
     }
@@ -92,6 +98,8 @@ mod tests {
         for (metadata, raw) in [
             (json!({}), "x@undefined"),
             (json!({"version":null}), "x@null"),
+            (json!({"version":false}), "x@false"),
+            (json!({"version":0}), "x@0"),
             (json!({"version":""}), "x@"),
             (json!({"from":"bad:request"}), "x@undefined"),
             (json!({"resolved":"bad:request"}), "x@undefined"),
@@ -107,6 +115,32 @@ mod tests {
         let from = spec_from_lock("x", &json!({"from":"^1"}), cwd).unwrap();
         assert_eq!(from.raw_spec, "^1");
         assert!(spec_from_lock("x", &json!({"version":"bad:request"}), cwd).is_none());
+    }
+
+    // npm/cli@7acc3775 test/spec-from-lock.js "version and integrity"
+    // and lib/spec-from-lock.js. Malformed fields exercise its two tries.
+    #[test]
+    fn non_string_legacy_fields_observe_npa_fallback_order() {
+        let cwd = Path::new(".");
+        let url = "https://example.test/x.tgz";
+        for value in [json!(true), json!(1), json!([]), json!({})] {
+            let invalid = json!({"version":value,"resolved":url});
+            assert!(spec_from_lock("x", &invalid, cwd).is_none());
+            for field in ["from", "integrity"] {
+                let data = json!({"version":"1.0.0","resolved":url,(field):value});
+                let chosen = spec_from_lock("x", &data, cwd).unwrap();
+                assert_eq!(chosen.kind, Kind::Version);
+            }
+            let data = json!({"version":"1.0.0","from":"file:other","resolved":value});
+            let chosen = spec_from_lock("x", &data, cwd).unwrap();
+            assert_eq!(chosen.kind, Kind::Version);
+        }
+        for field in ["version", "from", "integrity"] {
+            let mut data = json!({"version":"1.0.0","resolved":url});
+            data[field] = json!(false);
+            let chosen = spec_from_lock("x", &data, cwd).unwrap();
+            assert_eq!(chosen.kind, Kind::Remote);
+        }
     }
 
     #[test]
