@@ -1,5 +1,6 @@
 //! Workspace selection from npm/cli lib/utils/get-workspaces.js.
 mod dispatch;
+use modpkg_config::typed_field::js_space;
 use modpkg_map_workspaces::{WorkspaceParent, Workspaces, map_workspaces};
 use modpkg_package_json::PackageJson;
 use std::path::{Path, PathBuf};
@@ -111,11 +112,11 @@ fn parse_options(args: &[String], global: bool, scripts: bool) -> Result<Options
                     filters.push("true");
                     return Err(no_matches(&filters));
                 }
-                Some(value) => filters.push(value),
+                Some(value) => filters.push(value.trim_matches(js_space)),
                 None => return Err("EUSAGE: missing workspace".into()),
             },
             s if s.starts_with("--workspace=") || s.starts_with("-w=") => {
-                filters.push(s.split_once('=').unwrap().1)
+                filters.push(s.split_once('=').unwrap().1.trim_matches(js_space))
             }
             _ => rest.push(arg.clone()),
         }
@@ -467,6 +468,24 @@ pub(super) fn report_ignored_config(cfg: &modpkg_config::Config, message: Option
 }
 
 impl Selection {
+    /// install.js and ci.js use npm.prefix for the tree, including when
+    /// invoked below a package with no workspaces. Preserve the caller for
+    /// relative package requests and INIT_CWD just as with explicit --prefix.
+    pub(super) fn enter_install_root(&self) -> Result<(), String> {
+        let root = if let Some(root) = &self.workspace_prefix {
+            root
+        } else {
+            let [(None, root)] = self.targets.as_slice() else {
+                return Err("No workspaces found!".into());
+            };
+            if root == &std::env::current_dir().map_err(|e| e.to_string())? {
+                return Ok(());
+            }
+            root
+        };
+        crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())
+    }
+
     /// Config.loadLocalPrefix ignores the invoking member's npmrc even
     /// when the filter targets a sibling. Capture it before install and ci
     /// change into the project root. An explicit prefix skips discovery.

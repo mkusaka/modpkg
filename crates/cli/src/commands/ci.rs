@@ -533,8 +533,8 @@ pub(super) fn ci_with_config(
         arg.starts_with('-') && arg != "-"
     });
     let ignored_config = selection.ignored_config();
-    if let Some(root) = &selection.workspace_prefix {
-        crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())?;
+    if missing.is_none() {
+        selection.enter_install_root()?;
     }
     let cfg = if let Some(root) = missing {
         config_at(&selection.args, root)?

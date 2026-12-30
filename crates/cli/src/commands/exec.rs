@@ -1,4 +1,5 @@
 //! Local and opt-in registry and Git npm exec, from npm/cli lib/commands/exec.js.
+use modpkg_config::typed_field::js_space;
 use std::borrow::Cow;
 
 fn value_option(flag: &str) -> bool {
@@ -345,12 +346,14 @@ pub fn exec(
                     .ok_or_else(|| format!("EUSAGE: missing value for {arg}"))?;
                 rest = tail;
                 if arg == "--package" {
-                    packages.push(value.trim().to_owned())
+                    packages.push(value.trim_matches(js_space).to_owned())
                 } else {
                     call = Some(value.as_str())
                 }
             }
-            s if s.starts_with("--package=") => packages.push(s[10..].trim().to_owned()),
+            s if s.starts_with("--package=") => {
+                packages.push(s[10..].trim_matches(js_space).to_owned())
+            }
             s if s.starts_with("--call=") => call = Some(&s[7..]),
             s if s.starts_with("-c=") => call = Some(&s[3..]),
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported exec option {s}")),
@@ -362,7 +365,9 @@ pub fn exec(
     }
     // @npmcli/config parseField trims CLI strings and list elements.
     // Keep positional arguments byte-for-byte, including after --.
-    let call = call.map(str::trim).filter(|value| !value.is_empty());
+    let call = call
+        .map(|s| s.trim_matches(js_space))
+        .filter(|value| !value.is_empty());
     // A failed explicit chdir must never execute against the caller's tree.
     if let Some(path) = crate::utils::cmd_list::missing_project_prefix() {
         return Err(super::prefix::missing_lstat(path));

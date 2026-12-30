@@ -641,7 +641,7 @@ fn bind_local_option(args: &mut Vec<String>, index: usize, run: bool) -> Result<
     }
     // Resolve relative file and directory options before --prefix can change cwd.
     // Home and environment expansion belong to the typed config parser.
-    let value = value.trim();
+    let value = value.trim_matches(modpkg_config::typed_field::js_space);
     let path = if flag == "--registry"
         || flag == "--extension-file" && matches!(value, "false" | "null")
         || value.starts_with("~/")
@@ -2388,7 +2388,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 // Config parses prefix with path.resolve, before chdir or
                 // mkdir. Canceled segments need not exist on disk.
                 let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-                // nopt validates path options before npm selects the project.
+                // nopt cleans each string before validatePath, including a
+                // BOM that would otherwise become part of a directory name.
+                let path = path.trim_matches(modpkg_config::typed_field::js_space);
                 let home_path = path
                     .strip_prefix("~/")
                     .or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows)));

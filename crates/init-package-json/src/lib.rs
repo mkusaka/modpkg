@@ -276,7 +276,6 @@ pub fn prepare_with_feedback(
     let mut pkg = load(dir)?;
     let old = interactive.then(|| pkg.content.clone());
     let data = &mut pkg.content;
-    let named = !missing_default(&data["name"]);
     default_input(dir, cfg, data)?;
     if let Some(old) = old {
         for (key, label) in [
@@ -376,9 +375,9 @@ pub fn prepare_with_feedback(
         {
             return Err("Invalid package name".into());
         }
-    } else if named || cfg.get("scope").is_some_and(|s| !s.is_empty()) {
-        // normalizeData checks an existing or explicitly scoped name after
-        // getName transforms it, even when --yes bypasses the prompt.
+    } else {
+        // normalizeData also validates a name inferred from the directory
+        // after getName transforms it, even when --yes skips the prompt.
         pkg.normalize_steps(&["fixNameField"], None)?;
     }
     finalize(dir, pkg)

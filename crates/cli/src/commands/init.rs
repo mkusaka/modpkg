@@ -1,5 +1,5 @@
 //! npm/cli lib/commands/init.js. Registry downloads require an explicit --yes.
-use modpkg_config::Config;
+use modpkg_config::{Config, typed_field::js_space};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -479,7 +479,7 @@ pub fn init(
                 } else if matches!(flag, "--min-release-age-exclude" | "--allow-scripts") {
                     super::script_env::push_kind(&mut values, key, value.trim());
                 } else if matches!(flag, "-w" | "--workspace") {
-                    workspaces.push(value)
+                    workspaces.push(value.trim_matches(js_space))
                 } else {
                     let key = &flag[2..];
                     if matches!(

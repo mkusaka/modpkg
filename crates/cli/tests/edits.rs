@@ -3526,3 +3526,63 @@ fn global_named_update_includes_retained_funding_without_resolving_missing_names
         assert!(!modules.join("missing").exists());
     }
 }
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js loadLocalPrefix and
+// lib/commands/{install,uninstall,update,ci}.js use npm.prefix for the tree.
+// The caller remains the base for local arguments and the hooks' INIT_CWD.
+#[test]
+fn nested_edits_use_the_discovered_owner_without_rebasing_the_invocation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let sub = root.join("sub");
+    let app = json!({
+        "name":"app","version":"1.0.0","scripts":{"preinstall":"node pre.cjs"}
+    });
+    manifest(root, app);
+    manifest(&sub.join("pkg"), json!({"name":"lib","version":"1.0.0"}));
+    let hook = r#"const path = require('node:path')
+const cwd = path.basename(process.env.INIT_CWD)
+require('node:fs').appendFileSync('events', cwd + '\n')"#;
+    fs::write(root.join("pre.cjs"), hook).unwrap();
+    run(&sub, &["install", "./pkg", "--package-lock-only"], true);
+    let pkg = read(root, "package.json");
+    assert_eq!(pkg["dependencies"]["lib"], "file:sub/pkg");
+    let lock = read(root, "package-lock.json");
+    assert_eq!(lock["packages"][""]["dependencies"]["lib"], "file:sub/pkg");
+    run(&sub, &["uninstall", "lib", "--package-lock-only"], true);
+    assert!(read(root, "package.json")["dependencies"]["lib"].is_null());
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    run(&sub, &["update", "--package-lock-only"], true);
+    let lock = read(root, "package-lock.json");
+    assert_eq!(lock["packages"][""]["name"], "app");
+    assert!(!root.join("events").exists());
+    run(&sub, &["install", ".."], true);
+    run(&sub, &["ci"], true);
+    let events = fs::read_to_string(root.join("events")).unwrap();
+    assert_eq!(events, "sub\nsub\n");
+    for entry in ["package.json", "package-lock.json", "node_modules"] {
+        assert!(!sub.join(entry).exists(), "{entry}");
+    }
+}
+
+#[test]
+fn explicit_child_prefix_does_not_fall_back_to_the_discovered_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("child");
+    fs::create_dir(&child).unwrap();
+    manifest(root, json!({"name":"app","version":"1.0.0"}));
+    run(root, &["install", "--package-lock-only"], true);
+    let before = fs::read(root.join("package-lock.json")).unwrap();
+    let marker = root.join("node_modules/marker");
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, "kept").unwrap();
+    for cmd in ["install", "ci"] {
+        let out = run(root, &[cmd, "--prefix", "child"], false);
+        assert!(!out.stderr.is_empty());
+        assert!(!child.join("package-lock.json").exists());
+        assert!(!child.join("node_modules").exists());
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "kept");
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), before);
+    }
+}

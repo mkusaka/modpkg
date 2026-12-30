@@ -1790,6 +1790,10 @@ console.log(JSON.stringify([e.npm_config_package,e.npm_config_call,e.npm_config_
         &["--package", " @npmcli/foo ", "-c", " node child.cjs "][..],
         &["--package= @npmcli/foo ", "--call= node child.cjs "],
         &["--package= @npmcli/foo ", "-c= node child.cjs "],
+        &[
+            "--package=\u{feff}@npmcli/foo\u{feff}",
+            "--call=\u{feff}node child.cjs\u{feff}",
+        ],
     ] {
         let out = run(dir.path(), args);
         assert!(out.status.success(), "{args:?} {out:?}");

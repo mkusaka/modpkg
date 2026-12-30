@@ -207,7 +207,11 @@ fn prefix_changes_project_without_consuming_child_options_or_init_cwd() {
     .unwrap();
     fs::write(dir.join("show.cjs"),r#"console.log(JSON.stringify([process.cwd(), process.env.INIT_CWD, process.env.npm_config_local_prefix, process.argv.slice(2)]))"#).unwrap();
     for args in [
+        // npm/cli 7acc3775 nopt clean() trims CLI paths before the
+        // invocation directory changes. Child arguments remain untouched.
         vec!["--prefix", "project", "t", "-s", "--"],
+        vec!["--prefix", "  \u{feff}project\t", "t", "-s", "--"],
+        vec!["run", "test", "--prefix= project ", "-s", "--"],
         vec!["run", "test", "--prefix=project", "-s", "--"],
         vec!["--prefix=project", "exec", "--", "show"],
         vec!["exec", "--prefix", "project", "--", "show"],
@@ -387,7 +391,11 @@ fn relative_node_gyp_is_bound_before_run_prefix_and_child_arguments() {
         "console.log(process.env.npm_config_node_gyp); console.log(process.argv[2])",
     )
     .unwrap();
-    for flags in [&["--node-gyp", "custom.js"][..], &["--node-gyp=custom.js"]] {
+    for flags in [
+        &["--node-gyp", "custom.js"][..],
+        &["--node-gyp=custom.js"],
+        &["--node-gyp=\u{feff}custom.js\u{feff}"],
+    ] {
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
             .args(["--prefix", "app", "run", "--silent"])
@@ -601,6 +609,8 @@ fn missing_workspace_arguments_report_nopt_selectors_before_running_scripts() {
         (&["-w"][..], "true"),
         (&["-w", "--if-present"][..], "--if-present"),
         (&["--workspace="][..], ""),
+        (&["--workspace=\u{feff} app \t"][..], "app"),
+        (&["-w", "  app  "][..], "app"),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
@@ -3489,4 +3499,41 @@ fn workspace_restart_reports_each_failed_lifecycle_at_its_own_log_level() {
     assert!(err.contains(outer), "{err}");
     assert!(err.contains(&format!("{script} --silent")), "{err}");
     assert!(run(&["--silent", "--json"], 5).is_empty());
+}
+
+// npm/cli 7acc3775 nopt clean() processes workspace filters, but the
+// arguments after the separator are forwarded verbatim by run.js.
+#[test]
+fn run_trims_workspace_options_without_trimming_script_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"owner","workspaces":["a","b"]}"#,
+    )
+    .unwrap();
+    for name in ["a", "b"] {
+        let child = root.join(name);
+        fs::create_dir(&child).unwrap();
+        let pkg = serde_json::json!({"name":name,"scripts":{"probe":"node probe.cjs"}});
+        fs::write(child.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(
+            child.join("probe.cjs"),
+            "console.log(JSON.stringify([process.env.npm_package_name,...process.argv.slice(2)]))",
+        )
+        .unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["run", "probe", "--silent"])
+        .args(["-w", "  a  ", "--workspace=\u{feff}b\t"])
+        .args(["--", "-w", "  b  "])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        text.lines().collect::<Vec<_>>(),
+        [r#"["a","-w","  b  "]"#, r#"["b","-w","  b  "]"#]
+    );
 }

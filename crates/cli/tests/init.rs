@@ -1,4 +1,11 @@
 use std::{fs, process::Command};
+
+// The default tempfile prefix starts with a dot, which is invalid when
+// npm init -y derives the package name from the directory itself.
+fn unnamed_project() -> tempfile::TempDir {
+    tempfile::Builder::new().prefix("app-").tempdir().unwrap()
+}
+
 #[test]
 fn init_prefix_root() {
     let tmp = tempfile::tempdir().unwrap();
@@ -62,7 +69,7 @@ fn read(dir: &std::path::Path) -> serde_json::Value {
 // conflict" before test/lib/commands/init.js workspace creation.
 #[test]
 fn init_validates_save_types_before_creating_workspaces() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = unnamed_project();
     let root = tmp.path();
     for flags in [
         &["-D", "--save-peer=false"][..],
@@ -106,7 +113,7 @@ fn bare_template_strings_leave_following_switches_intact() {
             "--init.license",
         ),
     ] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = unnamed_project();
         let root = tmp.path();
         init(root, &[name, "-y", "--init-private", license], true);
         let pkg = read(root);
@@ -298,7 +305,7 @@ fn init_reports_legacy_settings_once_per_source_before_workspace_update() {
 #[test]
 fn dotted_init_defaults_win_and_warn_once_per_key() {
     for silent in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = unnamed_project();
         let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
         command
             .current_dir(tmp.path())
@@ -350,7 +357,7 @@ fn dotted_init_defaults_win_and_warn_once_per_key() {
 fn init_validates_the_last_template_value_before_writing_the_manifest() {
     for dotted in [false, true] {
         for corrected in [false, true] {
-            let tmp = tempfile::tempdir().unwrap();
+            let tmp = unnamed_project();
             let root = tmp.path();
             let (version, url) = if dotted {
                 ("--init.version", "--init.author.url")
@@ -1157,7 +1164,7 @@ fn global_prefix_and_root_are_read_only() {
 #[test]
 fn init_aliases_with_leading_flags() {
     for alias in ["create", "innit"] {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = unnamed_project();
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(dir.path())
             .args(["-y", alias, "--init-private", "--json"])
@@ -2378,7 +2385,7 @@ fn init_checks_owner_developer_engines_before_writing() {
 // String definitions in workspaces/config/lib/definitions/definitions.js.
 #[test]
 fn negated_init_text_options_are_saved_as_strings() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = unnamed_project();
     let root = tmp.path();
     fs::write(
         root.join(".npmrc"),
@@ -2733,5 +2740,42 @@ fn init_strings_read_true_before_a_separator() {
         fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
         init(root, &["-y", "--offline", flag, "--"], true);
         assert_eq!(read(root)[field], "true", "{flag}");
+    }
+}
+
+// npm/cli 7acc3775 init-package-json/lib/default-input.js getName and
+// @npmcli/package-json/lib/normalize.js fixNameField in normalizeData.
+#[test]
+fn init_yes_validates_inferred_names_before_writing_the_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (folder, name) in [
+        (".demo", ".demo"),
+        ("node-.Demo.js", ".demo"),
+        ("favicon.ico", "favicon.ico"),
+        ("app@1", "app@1"),
+    ] {
+        let root = tmp.path().join(folder);
+        fs::create_dir(&root).unwrap();
+        let file = root.join("package.json");
+        for original in [None, Some(r#"{"private":true}"#)] {
+            if let Some(text) = original {
+                fs::write(&file, text).unwrap();
+            }
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(&root)
+                .env("HOME", &root)
+                .env("USERPROFILE", &root)
+                .args(["init", "-y", "--offline", "--json", "--silent"])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let expected = format!("Invalid name: \"{name}\"");
+            assert_eq!(result["error"]["summary"], expected);
+            assert_eq!(fs::read_to_string(&file).ok().as_deref(), original);
+        }
+        fs::write(&file, r#"{"name":"valid"}"#).unwrap();
+        init(&root, &["-y", "--offline"], true);
+        assert_eq!(read(&root)["name"], "valid");
     }
 }

@@ -136,18 +136,16 @@ fn select(
                 data.insert(k.clone(), v.clone());
             }
         }
-        let mut expanded = queryable::Expanded::new();
-        let mut result = queryable::view(&Value::Object(data), fields, &mut expanded)?;
-        if let Some(obj) = result.as_object_mut() {
-            if obj.is_empty() {
-                continue;
+        let Some((mut result, expanded)) = queryable::view(&Value::Object(data), fields)? else {
+            continue;
+        };
+        if !pretty
+            && let Some(obj) = result.as_object_mut()
+        {
+            for item in obj.values_mut() {
+                cleanup(item)?;
             }
-            if !pretty {
-                for item in obj.values_mut() {
-                    cleanup(item)?;
-                }
-                super::pkg::normalize_projection(&mut result);
-            }
+            super::pkg::normalize_projection(&mut result);
         }
         // showFields keys each result by the manifest version, even
         // when its spelling differs from the packument lookup key.

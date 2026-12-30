@@ -338,6 +338,8 @@ fn view_array_expansion_keeps_undefined_labels_and_nested_arrays() {
         check(nested, false).unwrap().0,
         ["things[0].name = [ 'a' ]", "things[1].name = []"]
     );
+    assert_eq!(check(json!([]), true).unwrap().1, Some(json!([{}])));
+    assert_eq!(check(json!({}), true).unwrap().1, None);
     assert_eq!(check(json!([{}]), false).unwrap().0, ["undefined"]);
     assert_eq!(check(json!([{}]), true).unwrap().1, Some(json!([null])));
     for json in [true, false] {
@@ -352,13 +354,12 @@ fn view_array_expansion_keeps_undefined_labels_and_nested_arrays() {
 fn view_distinguishes_array_length_and_indexed_null_properties() {
     use serde_json::json;
     let data = json!({"things":[[1,2],[],"😀",{"length":3},null]});
-    let mut keys = queryable::Expanded::new();
     let fields = ["things[4].name".to_owned()];
-    let error = queryable::view(&data, &fields, &mut keys).unwrap_err();
+    let error = queryable::view(&data, &fields).unwrap_err();
     assert_eq!(error, "Cannot convert undefined or null to object");
     let fields = ["things.length".to_owned()];
     let data = json!({"things":[[1,2],[],"😀",{"length":3}]});
-    let result = queryable::view(&data, &fields, &mut keys).unwrap();
+    let (result, keys) = queryable::view(&data, &fields).unwrap().unwrap();
     let expected = json!({
         "things[0].length":2,"things[1].length":0,
         "things[2].length":2,"things[3].length":3

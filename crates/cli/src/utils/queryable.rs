@@ -116,7 +116,7 @@ pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
 }
 
 pub fn query_fields(data: &Value, fields: &[String]) -> Result<Value, String> {
-    project(data, fields, None)
+    project(data, fields, None).map(|(result, _)| result)
 }
 
 // Queryable.getter returns early when expanding an array, without
@@ -124,22 +124,25 @@ pub fn query_fields(data: &Value, fields: &[String]) -> Result<Value, String> {
 // in view's field selection before JSON serialization omits their values.
 pub type Expanded = std::collections::BTreeMap<String, bool>;
 
-pub fn view(data: &Value, fields: &[String], expanded: &mut Expanded) -> Result<Value, String> {
+pub fn view(data: &Value, fields: &[String]) -> Result<Option<(Value, Expanded)>, String> {
+    let mut expanded = Expanded::new();
     if fields.is_empty() || matches!(fields, [field] if field.is_empty()) {
-        return query(data, fields);
+        return Ok(Some((query(data, fields)?, expanded)));
     }
-    project(data, fields, Some(expanded))
+    let (result, matched) = project(data, fields, Some(&mut expanded))?;
+    Ok(matched.then_some((result, expanded)))
 }
 
 fn project(
     data: &Value,
     fields: &[String],
     mut expanded: Option<&mut Expanded>,
-) -> Result<Value, String> {
+) -> Result<(Value, bool), String> {
     validate(data)?;
     if fields.is_empty() {
-        return Ok(data.clone());
+        return Ok((data.clone(), true));
     }
+    let mut expanded_array = false;
     let mut result = Map::new();
     'query: for field in fields {
         let mut cur = data;
@@ -158,6 +161,9 @@ fn project(
                 if numeric_key(k).is_some_and(|n| n.fract() == 0.0) {
                     property_index(k).and_then(|index| items.get(index))
                 } else {
+                    // An empty expansion returns a truthy {} from getter.
+                    // A missing property returns undefined instead.
+                    expanded_array = true;
                     for (idx, item) in items.iter().enumerate() {
                         let value = item
                             .get(k)
@@ -202,7 +208,8 @@ fn project(
         }
         result.insert(field.clone(), cur.clone());
     }
-    Ok(Value::Object(result))
+    let matched = expanded_array || !result.is_empty();
+    Ok((Value::Object(result), matched))
 }
 
 /// A missing value represents the upstream delete symbol.

@@ -25,6 +25,12 @@ fn read(root: &Path, name: &str) -> Value {
     serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap()
 }
 
+// The default tempfile prefix starts with a dot, which is invalid when
+// npm init -y derives the package name from the directory itself.
+fn unnamed_project() -> tempfile::TempDir {
+    tempfile::Builder::new().prefix("app-").tempdir().unwrap()
+}
+
 #[test]
 fn interactive_help_and_cancel() {
     let tmp = tempfile::tempdir().unwrap();
@@ -50,7 +56,7 @@ fn interactive_help_and_cancel() {
 #[test]
 fn defaults_and_explicit_private() {
     for flag in [None, Some(true), Some(false)] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = unnamed_project();
         let mut args = vec!["-y"];
         if let Some(value) = flag {
             args.push(if value {
@@ -70,7 +76,7 @@ fn defaults_and_explicit_private() {
 #[test]
 fn workspace_root_and_member_defaults() {
     for private in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = unnamed_project();
         let root = tmp.path();
         let mut args = vec!["-y", "--include-workspace-root", "-w", "packages/a"];
         if private {
@@ -495,4 +501,27 @@ fn init_reads_manifest_readme_only_when_deriving_a_description() {
         assert_eq!(pkg.get("description").cloned(), expected.map(Value::from));
         assert!(pkg.get("readme").is_none());
     }
+}
+
+// npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js clean() and
+// lib/commands/init.js execWorkspaces resolve each trimmed selector.
+#[test]
+fn init_trims_repeated_workspace_operands_before_resolving_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"owner"}"#).unwrap();
+    let args = [
+        "-y",
+        "--no-workspaces-update",
+        "-w",
+        "  packages/a  ",
+        "--workspace=\u{feff}packages/b\t",
+    ];
+    invoke(root, &args, true);
+    let owner = read(root, "package.json");
+    assert_eq!(owner["workspaces"], json!(["packages/a", "packages/b"]));
+    assert_eq!(read(root, "packages/a/package.json")["name"], "a");
+    assert_eq!(read(root, "packages/b/package.json")["name"], "b");
+    assert!(!root.join("  packages").exists());
+    assert!(!root.join("\u{feff}packages").exists());
 }
