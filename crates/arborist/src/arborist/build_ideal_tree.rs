@@ -961,18 +961,30 @@ impl Tree {
         if parent.is_empty() {
             return Some("");
         }
-        let host = self.inventory.get(parent)?;
-        (host.in_node_modules() == Some("")
-            && host.target.is_none()
-            && host.edges_out.get(&owner.name).is_some_and(|request| {
-                matches!(request.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
-                    && request.to.as_deref() == Some(owner.location.as_str())
-                    && self.edge_valid(request)
-            })
-            && host.placement_edge(&edge.name).is_none()
-            && !host.bundles(&edge.name)
-            && !self.inventory.nodes[""].has_overrides())
-        .then_some(parent)
+        if self.inventory.nodes[""].has_overrides() {
+            return None;
+        }
+        // A deeper nested install has the same first target. Check
+        // every physical ancestor so an intervening request, bundle
+        // or link cannot turn a shared provider into a private failure.
+        let mut child = owner;
+        let mut at = parent;
+        while !at.is_empty() {
+            let host = self.inventory.get(at)?;
+            let request = host.edges_out.get(&child.name)?;
+            if host.target.is_some()
+                || !matches!(request.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+                || request.to.as_deref() != Some(child.location.as_str())
+                || !self.edge_valid(request)
+                || host.placement_edge(&edge.name).is_some()
+                || host.bundles(&edge.name)
+            {
+                return None;
+            }
+            child = host;
+            at = host.in_node_modules()?;
+        }
+        Some(parent)
     }
 
     pub(super) fn optional_failure_candidate(&self, edge: &Edge) -> bool {

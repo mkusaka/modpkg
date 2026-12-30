@@ -2311,6 +2311,8 @@ fn link_workspace_config_is_checked_before_registration_and_used_by_hooks() {
     assert!(!project.join("node_modules").exists());
     assert!(!project.join("agent").exists());
 
+    // The npm oracle needs an existing global prefix for the successful pass.
+    fs::create_dir_all(prefix.join("lib")).unwrap();
     fs::write(&config, "").unwrap();
     let out = run();
     assert!(out.status.success(), "{out:?}");

@@ -2113,6 +2113,19 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             {
                 bind_local_option(args, end, run)?;
             }
+            // Keep exec configuration out of both the dependency request
+            // list and the arguments passed to lifecycle scripts.
+            if (install || run) && matches!(args[end].as_str(), "--package" | "--call" | "-c") {
+                let value = if args.get(end + 1).is_some_and(|arg| !arg.starts_with('-')) {
+                    args.remove(end + 1)
+                } else if args[end] == "--package" {
+                    "true".into()
+                } else {
+                    String::new()
+                };
+                args[end].push('=');
+                args[end].push_str(&value);
+            }
             // A package spec named "set" or "delete" must not become
             // the pkg action. Bind it before normalize_pkg and selection.
             if pkg && args[end] == "--package" && args.get(end + 1).is_some_and(|arg| arg != "--") {
@@ -3456,4 +3469,13 @@ fn exec_strict_flags_stop_at_the_separator() {
         normalize(&mut args).unwrap();
         assert_eq!(args, ["exec", "--", "tool", flag, "true"]);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn install_exec_config_stops_at_literal_operands() {
+    let input = ["uninstall", "--package", "a", "--", "--call", "b"];
+    let mut args = Vec::from(input.map(String::from));
+    normalize(&mut args).unwrap();
+    assert_eq!(args, ["uninstall", "--package=a", "--", "--call", "b"]);
 }

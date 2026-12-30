@@ -5,13 +5,43 @@ use modpkg_libnpmversion::Options;
 use modpkg_package_json::PackageJson;
 use serde_json::json;
 
+// File choices affect workspace discovery and every release default.
+// Keep option values literal, including a message named "--userconfig".
+fn config_files(args: &[String]) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut paths = std::collections::BTreeMap::new();
+    let mut iter = args.iter().peekable();
+    while let Some(arg) = iter.next() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        match flag {
+            "--" => break,
+            "--userconfig" | "--globalconfig" => {
+                let value = inline
+                    .or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str))
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| format!("EUSAGE: expected value for {flag}"))?;
+                paths.insert(flag[2..].to_owned(), value.to_owned());
+            }
+            _ if inline.is_some() => {}
+            "--message" | "-m" | "--allow-scripts" | "--preid" | "--script-shell"
+            | "--tag-version-prefix" => {
+                iter.next();
+            }
+            _ => {}
+        }
+    }
+    Ok(paths)
+}
+
 pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
     let prefix = selection
         .workspace_prefix
         .as_deref()
         .unwrap_or(&selection.targets[0].1);
-    let cfg = modpkg_config::Config::load(prefix).map_err(|e| e.to_string())?;
+    let mut cli_flags = config_files(&selection.args)?;
+    let cfg = modpkg_config::Config::load_with_cli(prefix, &cli_flags).map_err(|e| e.to_string())?;
     let selection = selection
         .configured_targets(args, &cfg)?
         .unwrap_or(selection);
@@ -43,13 +73,12 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     let mut json = json || cfg.get("json") == Some("true");
     let mut requested = None;
     let mut typed = super::script_env::TypedOptions::default();
-    let mut cli_flags = std::collections::BTreeMap::new();
     let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
         if arg == "--" {
             for positional in iter {
                 if requested.replace(positional.as_str()).is_some() {
-                    return Err("EUSAGE: Usage: mod version [<newversion>]".into());
+                    return Err(super::help::usage_error("version", ""));
                 }
             }
             break;
@@ -82,7 +111,16 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             cli_flags.insert("save-prefix".into(), prefix.to_owned());
             continue;
         }
-        if matches!(flag, "--cache" | "--registry" | "--fetch-retries") {
+        if matches!(flag, "--userconfig" | "--globalconfig") {
+            if inline.is_none() {
+                iter.next();
+            }
+            continue;
+        }
+        if matches!(
+            flag,
+            "--cache" | "--registry" | "--fetch-retries" | "--user-agent"
+        ) {
             let value = inline
                 .or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str))
                 .filter(|s| !s.is_empty())
@@ -95,6 +133,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             matches!(
                 *key,
                 "offline"
+                    | "strict-npmrc"
                     | "save-exact"
                     | "legacy-peer-deps"
                     | "strict-peer-deps"
@@ -195,7 +234,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                 return Err(format!("EUSAGE: unsupported version option {s}"));
             }
             s if requested.is_none() => requested = Some(s),
-            _ => return Err("EUSAGE: Usage: mod version [<newversion>]".into()),
+            _ => return Err(super::help::usage_error("version", "")),
         }
     }
     // npm.js checks the project before listing versions or invoking the
@@ -236,13 +275,23 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             }
             options.git_tag_version = false;
         }
+        let env = if options.ignore_scripts {
+            std::collections::BTreeMap::new()
+        } else {
+            super::script_env::script_env_for_selection(
+                diagnostics,
+                root,
+                "version",
+                workspace.is_some(),
+            )
+        };
         let mut changed = vec![];
         let mut ranges = std::collections::BTreeMap::new();
         for (name, path) in &selection.targets {
             if let Some(name) = name {
                 println!("{name}")
             }
-            let new = modpkg_libnpmversion::version(path, requested, &options)?;
+            let new = modpkg_libnpmversion::version_with_env(path, requested, &options, &env)?;
             println!("{}{new}", options.tag_version_prefix);
             // reify.js saves a requested update even when save=false.
             // A workspace release supplies update: workspaces.
@@ -647,6 +696,12 @@ fn format_versions(versions: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn version_config_scan_respects_literal_operands() {
+        let args = ["-m", "--userconfig", "--", "--globalconfig=literal"];
+        assert!(config_files(&args.map(String::from)).unwrap().is_empty());
+    }
+
     // npm/cli test/lib/cli/entry.js, using the observed runtime string.
     #[test]
     fn unsupported_node_version() {

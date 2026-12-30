@@ -1015,3 +1015,130 @@ fn lock_only_release_validates_engines_before_publishing_locks() {
         assert!(!root.join("node_modules").exists());
     }
 }
+
+// npm/cli test/lib/commands/version.js "too many args" under both exec
+// and execWorkspaces. Reject before a valid first operand can run hooks.
+#[test]
+fn excess_version_arguments_print_command_usage_before_mutating_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let child = root.join("child");
+    fs::create_dir(&child).unwrap();
+    let pkg = json!({
+        "name": "root",
+        "version": "1.0.0",
+        "workspaces": ["child"],
+        "scripts": { "preversion": "echo changed > marker" }
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut member = pkg.clone();
+    member["name"] = "child".into();
+    member.as_object_mut().unwrap().remove("workspaces");
+    fs::write(child.join("package.json"), member.to_string()).unwrap();
+    for args in [
+        &["patch", "minor"][..],
+        &["--workspace=child", "--", "patch", "minor"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .arg("version")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains("EUSAGE"), "{error}");
+        assert!(error.contains("mod version"), "{error}");
+        assert!(error.contains("--allow-same-version"), "{error}");
+        assert_eq!(read(root, "package.json"), pkg);
+        assert_eq!(read(&child, "package.json"), member);
+        assert!(!root.join("marker").exists());
+        assert!(!child.join("marker").exists());
+    }
+}
+
+// npm/cli workspaces/libnpmversion/lib/version.js and
+// workspaces/libnpmversion/test/version.js "explicit version": per-event
+// version variables coexist with the invoking command's environment.
+#[test]
+fn release_hooks_receive_the_owner_prefix_and_workspace_user_agent() {
+    for selected in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let target = if selected {
+            let owner = json!({"name":"root","workspaces":["child"]});
+            fs::write(root.join("package.json"), owner.to_string()).unwrap();
+            fs::create_dir(root.join("child")).unwrap();
+            root.join("child")
+        } else {
+            root.to_owned()
+        };
+        let pkg = json!({
+            "name": "demo",
+            "version": "1.0.0",
+            "scripts": {
+                "preversion": "node check.cjs",
+                "version": "node check.cjs",
+                "postversion": "node check.cjs"
+            }
+        });
+        fs::write(target.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(
+            target.join("check.cjs"),
+            r#"const fs = require('fs')
+const e = process.env
+const values = [
+  e.npm_command, e.npm_old_version, e.npm_new_version, e.npm_config_user_agent,
+  fs.realpathSync(e.npm_config_local_prefix) === fs.realpathSync(e.INIT_CWD)
+]
+fs.writeFileSync(e.npm_lifecycle_event + '.json', JSON.stringify(values))
+"#,
+        )
+        .unwrap();
+        let mut args = vec!["--no-git-tag-version", "--user-agent", "scope/{workspaces}"];
+        if selected {
+            args.extend(["--workspace=demo", "--no-workspaces-update"]);
+        }
+        args.push("2.0.0");
+        run(root, &args, true);
+        for file in ["preversion.json", "version.json", "postversion.json"] {
+            assert_eq!(
+                read(&target, file),
+                json!(["version", "1.0.0", "2.0.0", format!("scope/{selected}"), true])
+            );
+        }
+    }
+}
+
+// npm/cli lib/commands/version.js skips BaseCommand's unknown-key check
+// while retaining the effective user and global release defaults.
+#[test]
+fn explicit_version_config_paths_control_release_defaults() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let user = root.join("user.conf");
+    let global = root.join("global.conf");
+    fs::write(&global, "tag-version-prefix=release-\npreid=alpha\n").unwrap();
+    let settings = "preid=beta\nignore-scripts=true\nunknown-demo=true\n";
+    fs::write(&user, settings).unwrap();
+    let pkg = json!({
+        "name": "demo",
+        "version": "1.0.0",
+        "scripts": { "preversion": "echo changed > marker" }
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["version", "preminor", "--strict-npmrc", "--userconfig"])
+        .arg(&user)
+        .arg(format!("--globalconfig={}", global.display()))
+        .arg("--no-git-tag-version")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.trim(), "release-1.1.0-beta.0");
+    assert_eq!(read(root, "package.json")["version"], "1.1.0-beta.0");
+    assert!(!root.join("marker").exists());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("unknown-demo"));
+}

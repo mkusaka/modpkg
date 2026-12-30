@@ -4,6 +4,7 @@ use git::Git;
 use modpkg_node_semver::{Options as SemverOptions, SemVer, clean, inc_with};
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub struct Options {
@@ -78,10 +79,22 @@ fn next_version(
 }
 
 pub fn version(root: &Path, requested: &str, opts: &Options) -> Result<String, String> {
+    version_with_env(root, requested, opts, &BTreeMap::new())
+}
+
+/// Pass the CLI's lifecycle environment to release hooks without changing
+/// process globals. Version-specific keys take precedence over the caller.
+pub fn version_with_env(
+    root: &Path,
+    requested: &str,
+    opts: &Options,
+    env: &BTreeMap<String, String>,
+) -> Result<String, String> {
     if root.join("package.json").is_symlink() {
         return Err("Refusing to update a symlinked manifest".into());
     }
-    version_with_package(&mut PackageJson::load(root)?, requested, opts)
+    let mut pkg = PackageJson::load(root)?;
+    version_with_package_env(&mut pkg, requested, opts, env)
 }
 
 /// Use an already loaded manifest, preserving its original path and formatting.
@@ -89,6 +102,15 @@ pub fn version_with_package(
     pkg: &mut PackageJson,
     requested: &str,
     opts: &Options,
+) -> Result<String, String> {
+    version_with_package_env(pkg, requested, opts, &BTreeMap::new())
+}
+
+fn version_with_package_env(
+    pkg: &mut PackageJson,
+    requested: &str,
+    opts: &Options,
+    env: &BTreeMap<String, String>,
 ) -> Result<String, String> {
     let root = pkg
         .filename
@@ -101,7 +123,8 @@ pub fn version_with_package(
     {
         return Err("Expected an ordinary package manifest".into());
     }
-    update(&root, pkg, requested, opts, &|args| git::spawn(&root, args))
+    let git = |args: &[&str]| git::spawn(&root, args);
+    update(&root, pkg, requested, opts, env, &git)
 }
 
 fn update(
@@ -109,6 +132,7 @@ fn update(
     pkg: &mut PackageJson,
     requested: &str,
     opts: &Options,
+    env: &BTreeMap<String, String>,
     git: &Git<'_>,
 ) -> Result<String, String> {
     let old = pkg.content["version"]
@@ -124,6 +148,7 @@ fn update(
         }
         let mut options = RunOptions::new(root, event);
         options.inherit = true;
+        options.env.clone_from(env);
         if opts.silent {
             options
                 .env

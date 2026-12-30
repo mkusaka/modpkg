@@ -3220,3 +3220,42 @@ fn global_install_scripts_receive_invocation_settings() {
     let expected = json!(["install", "global/false", prefix, prefix]);
     assert_eq!(actual, expected);
 }
+
+// npm/cli test/lib/commands/uninstall.js "remove single installed lib":
+// nopt consumes --package and --call before Uninstall.exec sees rm.
+#[test]
+fn exec_options_never_supply_extra_uninstall_targets() {
+    for flag in ["--package", "--call", "-c"] {
+        let tmp = removal(true);
+        let root = tmp.path();
+        run(root, &["uninstall", flag, "a", "b"], true);
+        assert!(root.join("node_modules/a/package.json").exists());
+        assert!(!root.join("node_modules/b").exists());
+        assert_eq!(read(root, "package.json")["dependencies"], json!({"a":"*"}));
+    }
+}
+
+// npm/cli test/lib/commands/install.js "without args runs lifecycle scripts".
+// An exec configuration value does not turn a bare install into an add.
+#[test]
+fn install_keeps_owner_hooks_when_only_exec_options_are_present() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"app","version":"1.0.0",
+        "scripts":{"preinstall":"echo started > marker"}
+    });
+    manifest(root, pkg.clone());
+    let marker = root.join("marker");
+    let args = ["install", "--dry-run", "--package", "a", "--call", "b"];
+    run(root, &args, true);
+    assert!(marker.is_file());
+    fs::remove_file(&marker).unwrap();
+    // Keep the native script guard even with no package value. npm 11
+    // consumes the next switch as data in this ambiguous form.
+    let args = ["install", "--dry-run", "--package", "--ignore-scripts"];
+    run(root, &args, true);
+    assert!(!marker.exists());
+    assert_eq!(read(root, "package.json"), pkg);
+    assert!(!root.join("node_modules").exists());
+}

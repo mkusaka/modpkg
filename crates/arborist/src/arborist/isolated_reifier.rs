@@ -140,11 +140,11 @@ impl Node {
 }
 
 fn resolved(node: &Node, base: &Path) -> String {
-    match node.package["resolved"].as_str() {
-        Some(raw) if raw.starts_with("file:") => format!("file:{}", base.join(&raw[5..]).display()),
-        Some(raw) if !raw.is_empty() => raw.into(),
-        _ => "null".into(),
-    }
+    // load-virtual.js #loadNode canonicalizes lock URLs before getKey
+    // reads node.resolved. Do not rewrite the public lock entry itself.
+    crate::consistent_resolve::consistent_resolve(node.package.get("resolved"), base, None, false)
+        .or_else(|| node.resolved_from(base))
+        .unwrap_or_else(|| "null".into())
 }
 
 type Graph<'a> = IndexMap<&'a str, Proxy<'a>>;
@@ -175,7 +175,7 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
         branch.push_str(if next.is_top() && !optional_local {
             "undefined"
         } else {
-            next.version.as_deref().unwrap_or("")
+            next.version()
         });
         let mut record = format!("{branch}::{}", proxy.resolved);
         if let Some(integrity) = next.package["patched"]["integrity"].as_str() {
@@ -203,7 +203,7 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
         if node.is_top() {
             "undefined"
         } else {
-            node.version.as_deref().unwrap_or("")
+            node.version()
         },
         URL_SAFE_NO_PAD.encode(digest)
     )
@@ -499,7 +499,7 @@ impl Tree {
                     messages.push(error);
                     package_name = folder_name(package_name)?;
                 }
-                check_version(node.version.as_deref().unwrap_or(""))?;
+                check_version(node.version())?;
             }
             let bundled = super::bundles::names(&node.package)?;
             let mut required = Vec::new();
@@ -507,7 +507,16 @@ impl Tree {
             let mut optional = Vec::new();
             let mut names = HashSet::new();
             let mut unlinked = Vec::new();
-            let mut add = |to: &str, is_optional: bool, meta_only: bool| -> Result<(), Error> {
+            // #assignCommonProperties uses the declared edge names
+            // for legacy peers, but the resolved target names for
+            // metadata-only peers. A local link can change the name.
+            let peer_meta = &node.package["peerDependenciesMeta"];
+            let has_meta = peer_meta.is_object() || peer_meta.is_array();
+            let mut resolved_names = HashSet::new();
+            let mut add = |to: &str, is_optional: bool, meta: Option<&str>| -> Result<(), Error> {
+                if meta.is_some_and(|name| resolved_names.contains(name)) {
+                    return Ok(());
+                }
                 let Some(link) = self.inventory.get(to) else {
                     return Ok(());
                 };
@@ -520,6 +529,9 @@ impl Tree {
                 let Some(dep) = self.inventory.get(target) else {
                     return Err(Error::new("EMISSINGTARGET", target));
                 };
+                if has_meta && meta.is_none() {
+                    resolved_names.insert(dep.name.as_str());
+                }
                 // An omitted store node still counts already planned workspaces
                 // in its key, even when one closes a cycle. Never discover a
                 // new local directory while walking identities alone.
@@ -527,7 +539,7 @@ impl Tree {
                     || (!materialize && dep.is_top() && !plan.workspaces.contains(target))
                     || (!omitted && inert.contains(target))
                     || self.is_archive_member(dep)
-                    || (meta_only && dep.is_top())
+                    || (meta.is_some() && dep.is_top())
                 {
                     return Ok(());
                 }
@@ -601,7 +613,9 @@ impl Tree {
                 {
                     // npm still counts this automatic edge in the legacy peer
                     // fallback. It must not restore a suppressed root link.
-                    names.insert(edge.name.as_str());
+                    if self.legacy_peer_deps {
+                        names.insert(edge.name.as_str());
+                    }
                     continue;
                 }
                 if bundled.contains(&edge.name) {
@@ -610,22 +624,35 @@ impl Tree {
                     }
                     continue;
                 }
-                add(to, edge.optional(), false)?;
-                names.insert(edge.name.as_str());
+                add(to, edge.optional(), None)?;
+                if self.legacy_peer_deps {
+                    names.insert(edge.name.as_str());
+                }
             }
             for field in ["peerDependencies", "peerDependenciesMeta"] {
                 if field == "peerDependencies" && !self.legacy_peer_deps {
                     continue;
                 }
+                // Both for-in loops in #assignCommonProperties enumerate
+                // integer keys first. The first path to a shared dependency
+                // is part of the store key, even after the records are sorted.
+                let meta = field == "peerDependenciesMeta";
+                let mut replay = |name: &str, entry: &serde_json::Value| -> Result<(), Error> {
+                    if meta && !optional_peer(entry) || !meta && names.contains(name) {
+                        return Ok(());
+                    }
+                    if let Some(to) = self.resolve(loc, name).filter(|to| to != loc) {
+                        add(&to, meta, meta.then_some(name))?;
+                    }
+                    Ok(())
+                };
                 if let Some(entries) = node.package[field].as_object() {
-                    let meta = field == "peerDependenciesMeta";
-                    for (name, entry) in entries {
-                        if meta && !optional_peer(entry) || !names.insert(name.as_str()) {
-                            continue;
-                        }
-                        if let Some(to) = self.resolve(loc, name).filter(|to| to != loc) {
-                            add(&to, meta, meta)?;
-                        }
+                    for (name, entry) in crate::node::declaration_entries(entries) {
+                        replay(name, entry)?;
+                    }
+                } else if let Some(entries) = node.package[field].as_array() {
+                    for (i, entry) in entries.iter().enumerate() {
+                        replay(&i.to_string(), entry)?;
                     }
                 }
             }
@@ -745,4 +772,47 @@ impl Tree {
         }
         Ok((plan, graph))
     }
+}
+
+// npm/cli 7acc3775 isolated-reifier.js #externalProxy and getKey read
+// Node.version from the current manifest. Replacing a transitive version
+// changes both its own store path and the consuming package's key.
+#[cfg(test)]
+#[test]
+fn isolated_keys_follow_live_package_versions() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    fn project(tree: &Tree) -> IsolatedTree {
+        tree.isolated_tree(Flags::default(), &IndexSet::new())
+            .unwrap()
+    }
+
+    let build = |version: &str| {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"dependencies":{"a":"1"}},
+                "node_modules/a":{"version":"1.0.0","dependencies":{"b":"*"}},
+                "node_modules/b":{"version":version}
+            }
+        }))
+        .unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    };
+    let mut edited = build("1.0.0");
+    let original = project(&edited);
+    edited.inventory.nodes["node_modules/b"].package["version"] = json!("2.0.0");
+    let actual = project(&edited);
+    let expected = project(&build("2.0.0"));
+    // npm 11.21.3 createIsolatedTree() before and after editing b.
+    assert_eq!(
+        original.links["node_modules/a"],
+        "node_modules/.store/a@1.0.0-8-RQu0SAuIp2iPQp6bklfQ/node_modules/a"
+    );
+    assert_eq!(
+        actual.links["node_modules/a"],
+        "node_modules/.store/a@1.0.0-Ik1EsnZypHyOTRCuFZ-SmQ/node_modules/a"
+    );
+    assert_eq!(actual.links, expected.links);
+    assert_eq!(actual.packages, expected.packages);
 }

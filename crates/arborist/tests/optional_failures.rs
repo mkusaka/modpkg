@@ -490,3 +490,46 @@ fn failed_nested_peer_is_not_exposed_at_the_project_root() {
         assert!(tree.lockfile_v3().unwrap()["packages"].get(slot).is_none());
     }
 }
+
+// npm/cli 7acc3775 PlaceDep.getStartNode and #pruneFailedOptional.
+// Verified with npm 11.21.3 buildIdealTree and a stubbed ETARGET for x.
+// A required peer load failure stays beside its consumer at any nested
+// depth. Only the chain up to the first optional boundary becomes inert.
+#[test]
+fn deeply_nested_peer_failures_stop_at_the_optional_boundary() {
+    use modpkg_arborist::InstallStrategy::Nested;
+
+    for (outer, inner, inert_host) in [
+        ("dependencies", "optionalDependencies", false),
+        ("optionalDependencies", "dependencies", true),
+    ] {
+        let root = json!({"dependencies":{"group":"1"}});
+        let tree = Arborist::new(".")
+            .with_install_strategy(Nested)
+            .build_ideal_tree_at(root, None, &[], |edge| match edge.name.as_str() {
+                "group" => Ok(json!({"name":"group","version":"1.0.0",(outer):{"host":"1"}})),
+                "host" => Ok(json!({"name":"host","version":"1.0.0",(inner):{"plugin":"1"}})),
+                "plugin" => Ok(json!({
+                    "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}
+                })),
+                "x" => Err(Error::new("ETARGET", "missing x")),
+                _ => panic!("unexpected request for {}", edge.name),
+            })
+            .unwrap();
+        let host = "node_modules/group/node_modules/host";
+        let slot = format!("{host}/node_modules/x");
+        let plugin = format!("{host}/node_modules/plugin");
+        let inventory = &tree.inventory;
+        assert!(inventory.get("node_modules/x").is_none());
+        assert!(inventory.get("node_modules/group/node_modules/x").is_none());
+        assert!(!inventory.get("node_modules/group").unwrap().inert());
+        assert_eq!(inventory.get(host).unwrap().inert(), inert_host);
+        assert!(inventory.get(&plugin).unwrap().inert());
+        let peer = inventory.get(&slot).unwrap();
+        assert!(peer.inert());
+        assert_eq!(peer.errors[0].code, "ETARGET");
+        let lock = tree.lockfile_v3().unwrap();
+        assert!(lock["packages"].get(&slot).is_none());
+        assert_eq!(lock["packages"][&plugin]["version"], "1.0.0");
+    }
+}

@@ -97,6 +97,25 @@ fn omit_and_optional_missing() {
         assert_eq!(items.len(), 2);
         assert!(items.iter().all(|i| i["name"] != name));
     }
+    // npm/cli config buildOmitList: include wins even over a later
+    // omission, and unrecognized list values are dropped with a warning.
+    let format = "--sbom-format=cyclonedx";
+    let include = "--include=optional";
+    let args = [format, include, "--omit=dev", "--omit=optional"];
+    let data = report(root, &args);
+    let items = data["components"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().any(|item| item["name"] == "a"));
+    assert!(items.iter().all(|item| item["name"] != "test"));
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["sbom", format, "--omit=unknown", "--omit=dev"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("invalid config omit"));
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["components"].as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -233,4 +252,47 @@ fn explicit_lock_only_values_select_the_expected_tree() {
         fs::read_to_string(root.join("package-lock.json")).unwrap(),
         lock.to_string()
     );
+}
+
+// npm/cli test/lib/commands/sbom.js "lock file only - missing lock file"
+// and lib/commands/sbom.js SBOM.exec's loadVirtual rejection handler.
+#[test]
+fn sbom_lock_read_errors_share_the_missing_lock_usage_error() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let args = ["--sbom-format=spdx", "--package-lock-only"];
+    let missing = invoke(root, &args, false);
+    assert!(missing.contains("EUSAGE"), "{missing}");
+    assert!(missing.contains("package-lock.json file is required"));
+    assert!(missing.contains("--sbom-format"));
+    let path = root.join("package-lock.json");
+    fs::write(&path, "{").unwrap();
+    let invalid = invoke(root, &args, false);
+    assert!(invalid.contains("EUSAGE"), "{invalid}");
+    assert!(invalid.contains("package-lock.json file is required"));
+    assert!(invalid.contains("--sbom-format"));
+    assert!(!invalid.contains("EJSONPARSE"));
+    assert_eq!(fs::read_to_string(path).unwrap(), "{");
+}
+
+// npm/cli test/lib/base-cmd.js strict-npmrc validation runs before
+// lib/commands/sbom.js can reject a missing --sbom-format.
+#[test]
+fn sbom_validates_config_before_selecting_a_format() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let file = root.join("user.conf");
+    fs::write(&file, "unknown-cli-demo=nonpublic-value\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["sbom", "--strict-npmrc", "--userconfig"])
+        .arg(file)
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(error.contains("EUNKNOWNCONFIG"), "{error}");
+    assert!(!error.contains("nonpublic-value"));
+    assert!(!error.contains("--sbom-format"));
+    assert!(out.stdout.is_empty());
 }

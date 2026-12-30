@@ -2971,3 +2971,43 @@ fn strict_npmrc_rejects_unknown_settings_before_project_actions() {
     assert!(!err.contains("opaque"));
     assert!(root.join("marker").is_file());
 }
+
+// npm/cli test/lib/commands/run.js "run pre/post hooks" with npm's exec
+// configuration before the separator and identically named script args.
+#[test]
+fn exec_config_operands_do_not_select_a_script_or_reach_its_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = serde_json::json!({"name":"app","scripts":{
+        "pretest":"node args.cjs","test":"node args.cjs","posttest":"node args.cjs"
+    }});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    let script = r#"const file = process.env.npm_lifecycle_event + '.json'
+require('fs').writeFileSync(file, JSON.stringify(process.argv.slice(2)))"#;
+    fs::write(root.join("args.cjs"), script).unwrap();
+    for command in ["run", "test"] {
+        let mut args = vec![command, "--package", "first", "--call", "ignored"];
+        if command == "run" {
+            args.push("test");
+        }
+        args.extend(["-c", "second", "--", "--package", "literal", "--call"]);
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        for event in ["pretest", "test", "posttest"] {
+            let path = root.join(format!("{event}.json"));
+            let observed = fs::read_to_string(&path).unwrap();
+            fs::remove_file(path).unwrap();
+            let expected = if event == "test" {
+                r#"["--package","literal","--call"]"#
+            } else {
+                "[]"
+            };
+            assert_eq!(observed, expected, "{args:?}: {event}");
+        }
+    }
+    assert!(!root.join("node_modules").exists());
+}

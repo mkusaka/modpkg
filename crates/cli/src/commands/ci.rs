@@ -140,6 +140,7 @@ pub(super) fn config_from_flags(
         }
         let key = match key {
             "-p" => "--parseable",
+            "-c" => "--call",
             "-l" => "--long",
             "-y" => "--yes",
             "-n" | "--no" => "--no-yes",
@@ -148,6 +149,18 @@ pub(super) fn config_from_flags(
             "-B" => "--save-bundle",
             _ => key,
         };
+        if key == "--package" {
+            let list = cli.entry("package".into()).or_default();
+            if !list.is_empty() {
+                list.push_str("\n\n");
+            }
+            list.push_str(value.unwrap_or("true"));
+            continue;
+        }
+        if key == "--call" {
+            cli.insert("call".into(), value.unwrap_or_default().into());
+            continue;
+        }
         if key == "--depth" {
             let raw = value.or_else(|| iter.next().map(String::as_str));
             let depth = match raw.map(str::trim) {

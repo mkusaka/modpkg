@@ -254,50 +254,60 @@ fn collect<'a>(
 
 // Keep repeated omit/include lists in the CLI layer so config can apply
 // source precedence and resolve include over omit before tree traversal.
-fn dependency_settings(args: &mut Vec<String>) -> Result<BTreeMap<String, String>, String> {
-    let mut cli = BTreeMap::<String, String>::new();
-    let mut iter = std::mem::take(args).into_iter();
+fn dependency_settings(
+    args: &mut Vec<String>,
+    options: &mut super::ls::InspectionOptions,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut cli = BTreeMap::new();
+    let input = std::mem::take(args);
+    let mut iter = input.iter().peekable();
     while let Some(arg) = iter.next() {
-        let (key, inline) = arg
-            .split_once('=')
-            .map_or((arg.as_str(), None), |(key, value)| (key, Some(value)));
-        if key == "--" {
-            args.push(arg);
-            args.extend(iter);
+        if arg == "--" {
+            args.push(arg.clone());
+            args.extend(iter.cloned());
             break;
         }
-        if !matches!(key, "--omit" | "--include") {
-            args.push(arg);
+        let flag = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
+        if super::ls::inspection_option(arg, &mut iter, &mut cli) {
             continue;
         }
-        let value = inline
-            .map(str::to_owned)
-            .or_else(|| iter.next())
-            .ok_or_else(|| format!("EUSAGE: missing value for {arg}"))?;
-        if !matches!(
-            (key, value.as_str()),
-            (_, "dev" | "optional" | "peer") | ("--include", "prod")
-        ) {
-            return Err(format!("EUSAGE: unsupported sbom option {arg}"));
+        let Some(key) = flag.strip_prefix("--") else {
+            args.push(arg.clone());
+            continue;
+        };
+        match modpkg_cli::npx::npm_negation(key).0 {
+            "userconfig" | "globalconfig" => {
+                if options.transport(arg, &mut iter, &mut cli, true) {
+                    continue;
+                }
+                args.push(arg.clone());
+            }
+            "strict-npmrc" => {
+                let extra = |arg: &str| args.push(arg.to_owned());
+                super::ls::listing_option(arg, &mut iter, &mut cli, extra)?;
+            }
+            "omit" | "include" | "production" | "optional" | "dev" | "only" | "also" => {
+                let extra = |arg: &str| args.push(arg.to_owned());
+                options.dependency(arg, &mut iter, &mut cli, extra)?;
+            }
+            _ => args.push(arg.clone()),
         }
-        let list = cli.entry(key[2..].to_owned()).or_default();
-        if !list.is_empty() {
-            list.push(',');
-        }
-        list.push_str(&value);
     }
     Ok(cli)
 }
 
 pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
     let mut selection = super::workspaces::select(args)?;
-    let cli = dependency_settings(&mut selection.args)?;
+    let mut options = super::ls::InspectionOptions::default();
+    let cli = dependency_settings(&mut selection.args, &mut options)?;
     let root = selection
         .workspace_prefix
         .as_ref()
         .or_else(|| selection.targets.first().map(|(_, path)| path))
         .ok_or("No project root")?;
     let cfg = modpkg_config::Config::load_with_cli(root, &cli).map_err(|e| e.to_string())?;
+    crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
+    options.report(&cfg, args)?;
     let selection = selection
         .configured_targets(args, &cfg)?
         .unwrap_or(selection);
@@ -361,21 +371,20 @@ fn emit(
         return Err(format!("EUSAGE: unsupported sbom option {arg}"));
     }
     let Some(format @ ("spdx" | "cyclonedx")) = format else {
-        return Err("EUSAGE: Must specify --sbom-format flag with one of: cyclonedx, spdx.".into());
+        return Err(super::help::usage_error(
+            "sbom",
+            "Must specify --sbom-format flag with one of: cyclonedx, spdx.",
+        ));
     };
-    if frozen
-        && ["package-lock.json", "npm-shrinkwrap.json"]
-            .iter()
-            .all(|f| matches!(root.join(f).try_exists(), Ok(false)))
-    {
-        return Err(
-            "EUSAGE: A package-lock.json file is required in package-lock-only mode".into(),
-        );
-    }
     let arb = Arborist::new(root);
     let tree = if frozen {
-        arb.load_virtual().map_err(|e| {
-            format!("A package-lock.json file is required in package-lock-only mode: {e}")
+        // SBOM.exec converts every loadVirtual rejection to the same
+        // usage error, including parse failures and missing lock targets.
+        arb.load_virtual().map_err(|_| {
+            super::help::usage_error(
+                "sbom",
+                "A package-lock.json file is required in package-lock-only mode",
+            )
         })?
     } else {
         arb.load_actual().map_err(|e| e.to_string())?

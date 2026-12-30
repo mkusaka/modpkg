@@ -314,7 +314,8 @@ impl Release {
                 _ => panic!("unrecognized Git command: {args:?}"),
             }
         };
-        let actual = update(dir, &mut pkg, request, &opts, &runner);
+        let env = BTreeMap::new();
+        let actual = update(dir, &mut pkg, request, &opts, &env, &runner);
         assert_eq!(
             actual,
             want.map(str::to_owned).map_err(str::to_owned),

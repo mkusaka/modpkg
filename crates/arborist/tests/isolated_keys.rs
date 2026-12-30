@@ -789,3 +789,141 @@ fn check_omitted_local_owner(prefix: &str) {
         }
     }
 }
+
+// npm/cli 7acc3775 isolated-reifier.js #assignCommonProperties builds
+// resolvedNames from each dependency's target. An alias already supplies
+// the local dep, so the root's registry dep cannot claim the same slot.
+#[test]
+fn metadata_only_peers_respect_a_local_alias_target_name() {
+    for kind in ["dependencies", "optionalDependencies"] {
+        let tree = load(json!({
+            "":{"workspaces":["ws/*"],"dependencies":{"dep":"1","extra":"1"}},
+            "node_modules/app":{"link":true,"resolved":"ws/app"},
+            "ws/app":{
+                "name":"app","version":"1.0.0",(kind):{"alias":"file:../../lib/dep"},
+                "peerDependenciesMeta":{"dep":{"optional":true},"extra":{"optional":true}}
+            },
+            "node_modules/alias":{"link":true,"resolved":"lib/dep"},
+            "lib/dep":{"name":"dep","version":"2.0.0"},
+            "node_modules/dep":reg("dep",json!({})),
+            "node_modules/extra":reg("extra",json!({}))
+        }));
+        let plan = tree
+            .isolated_tree(Flags::default(), &Default::default())
+            .unwrap();
+        let slot = "ws/app/node_modules/dep";
+        let linked = plan.links.get(slot).map(String::as_str);
+        assert_eq!(linked, (kind == "dependencies").then_some("lib/dep"));
+        assert_eq!(
+            plan.links["ws/app/node_modules/extra"],
+            plan.links["node_modules/extra"]
+        );
+        assert!(!plan.links.contains_key("ws/app/node_modules/alias"));
+        assert_ne!(plan.links["node_modules/dep"], "lib/dep");
+    }
+}
+
+// npm/cli 7acc3775 isolated-reifier.js #assignCommonProperties uses
+// for-in for metadata-only peers. Array indices resolve by canonical name.
+#[test]
+fn metadata_only_array_peers_resolve_canonical_provider_names() {
+    let tree = load(json!({
+        "":{"dependencies":{"dep":"1","0":"1","1":"1","00":"1"}},
+        "node_modules/dep":{
+            "version":"1.0.0","peerDependenciesMeta":[{"optional":true},{"optional":false}]
+        },
+        "node_modules/0":reg("0",json!({})),
+        "node_modules/1":reg("1",json!({})),
+        "node_modules/00":reg("00",json!({}))
+    }));
+    let plan = tree
+        .isolated_tree(Flags::default(), &Default::default())
+        .unwrap();
+    let folder = plan.links["node_modules/dep"].strip_suffix("/dep").unwrap();
+    // Captured from npm 11.21.3 createIsolatedTree().
+    assert_eq!(
+        folder,
+        "node_modules/.store/dep@1.0.0-wJD7X_zmfKZ7cfFgsVjchA/node_modules"
+    );
+    assert_eq!(
+        plan.links[&format!("{folder}/0")],
+        plan.links["node_modules/0"]
+    );
+    for name in ["1", "00"] {
+        assert!(!plan.links.contains_key(&format!("{folder}/{name}")));
+    }
+}
+
+// npm/cli 7acc3775 isolated-reifier.js getKey walks each proxy only
+// once. Shared must be visited through 2 even when 10 appears first.
+#[test]
+fn metadata_only_peer_order_is_numeric_for_shared_store_dependencies() {
+    let project = |first: &str, second: &str| {
+        let tree = load(json!({
+            "":{"dependencies":{"dep":"1","2":"1","10":"1"}},
+            "node_modules/dep":{
+                "version":"1.0.0",
+                "peerDependenciesMeta":{(first):{"optional":true},(second):{"optional":true}}
+            },
+            "node_modules/2":reg("2",json!({"shared":"1"})),
+            "node_modules/10":reg("10",json!({"shared":"1"})),
+            "node_modules/shared":reg("shared",json!({}))
+        }));
+        tree.isolated_tree(Flags::default(), &Default::default())
+            .unwrap()
+    };
+    let plan = project("2", "10");
+    assert_eq!(plan.links, project("10", "2").links);
+    let folder = plan.links["node_modules/dep"].strip_suffix("/dep").unwrap();
+    // Captured from npm 11.21.3 createIsolatedTree().
+    assert_eq!(
+        folder,
+        "node_modules/.store/dep@1.0.0-qW_lqrG_D1LdZJpB79jdMw/node_modules"
+    );
+    for name in ["2", "10"] {
+        assert!(plan.links.contains_key(&format!("{folder}/{name}")));
+    }
+}
+
+// npm/cli 7acc3775 load-virtual.js #loadNode, lib/node.js and
+// isolated-reifier.js getKey. A path spelling cannot split the store
+// for either the archive itself or a consumer that visits it.
+#[test]
+fn linked_store_keys_use_normalized_virtual_resolutions() {
+    let base = std::path::absolute("project").unwrap();
+    let project = |meta: Value| {
+        let mut dep = meta;
+        dep["version"] = json!("1.0.0");
+        let tree = load(json!({
+            "":{"dependencies":{"a":"1"}},
+            "node_modules/a":reg("a",json!({"b":"1"})),
+            "node_modules/b":dep
+        }));
+        let before = tree.lockfile_v3().unwrap();
+        let plan = tree
+            .isolated_tree_at(&base, Flags::default(), &Default::default())
+            .unwrap();
+        assert_eq!(tree.lockfile_v3().unwrap(), before);
+        (plan.links, plan.packages)
+    };
+    let expected = project(json!({"resolved":"file:b.tgz"}));
+    for raw in ["file:./b.tgz", "file:archives/../b.tgz", "./b.tgz"] {
+        assert_eq!(project(json!({"resolved":raw})), expected, "{raw}");
+    }
+    let ssh = "git+ssh://git@github.com/a/b.git";
+    let hosted = project(json!({"resolved":ssh}));
+    assert_eq!(project(json!({"resolved":"github:a/b"})), hosted);
+    assert_eq!(
+        hosted.0["node_modules/a"],
+        "node_modules/.store/a@1.0.0-hEpfCMR4fA8l83pUoeWa3A/node_modules/a"
+    );
+    let tar = "https://registry.npmjs.org/b/-/b-1.0.0.tgz";
+    assert_eq!(
+        project(json!({"_resolved":tar})),
+        project(json!({"resolved":tar}))
+    );
+    assert_eq!(
+        project(json!({"_resolved":"file:b.tgz","_where":"elsewhere"})),
+        project(json!({}))
+    );
+}

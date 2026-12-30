@@ -1,5 +1,5 @@
 //! v1 loadAll/fixDependencies and v2 buildLegacyLockfile from lib/shrinkwrap.js.
-use super::MAX_LOCKFILE_VERSION;
+use super::{PackageTable, MAX_LOCKFILE_VERSION};
 use crate::arborist::local::{archive_request, is_tarball};
 use crate::{can_place_dep::child_location, Error, Tree};
 use modpkg_npm_package_arg::{resolve, Kind};
@@ -651,7 +651,11 @@ impl Tree {
                 "Expected lockfile version 1, 2 or 3",
             ));
         }
-        let mut lock = self.package_table()?;
+        // Reuse the same graph flags in both tables. A modern link
+        // row has no flags and its shared target cannot stand in for it.
+        let flags = self.calc_dep_flags(crate::Flags::default());
+        let table = PackageTable::Public;
+        let mut lock = self.package_table_with_flags(table, flags.len(), |loc| Some(flags[loc]))?;
         // Linked installs unpack child packages with the parent. Keep
         // explicit archive members from an existing hoisted lock, but do
         // not introduce new records for freshly inspected bundled children.
@@ -687,7 +691,7 @@ impl Tree {
         if version < 3 {
             // A legacy entry may need the original URL as its version,
             // even if the modern table omits that same resolution.
-            let deps = self.legacy_dependencies(&lock["packages"], omit_registry_resolved)?;
+            let deps = self.legacy_dependencies(&lock["packages"], omit_registry_resolved, &flags)?;
             if !deps.is_empty() {
                 lock["dependencies"] = Value::Object(deps);
             }
@@ -732,7 +736,7 @@ impl Tree {
         &self,
         packages: &Value,
     ) -> Result<Map<String, Value>, Error> {
-        self.walk_legacy_dependencies(packages, false, false)
+        self.walk_legacy_dependencies(packages, false, false, None)
     }
 
     fn walk_legacy_dependencies(
@@ -740,6 +744,7 @@ impl Tree {
         packages: &Value,
         strict: bool,
         omit_resolved: bool,
+        flags: Option<&indexmap::IndexMap<&str, crate::Flags>>,
     ) -> Result<Map<String, Value>, Error> {
         struct Frame<'a> {
             target: &'a str,
@@ -789,7 +794,7 @@ impl Tree {
                 stack.push(Frame {
                     target,
                     name: &node.name,
-                    entry: self.legacy_entry(packages, node, depender, omit_resolved)?,
+                    entry: self.legacy_entry(packages, node, depender, omit_resolved, flags)?,
                     dependencies: Map::new(),
                     children: installed(target).iter(),
                 });
@@ -820,16 +825,21 @@ impl Tree {
         node: &crate::Node,
         depender: &crate::Node,
         omit_resolved: bool,
+        flags: Option<&indexmap::IndexMap<&str, crate::Flags>>,
     ) -> Result<Value, Error> {
         let location = node.location.as_str();
         let meta = &packages[location];
         let mut legacy = json!({});
         if let Some(target) = &node.target {
             legacy["version"] = format!("file:{target}").into();
-            // The v2 link row has no flags. loadVirtual copies the
-            // physical target's flags and #buildLegacyLockfile preserves
-            // extraneous even though links exclude dev/peer/optional.
-            if packages[target]["extraneous"] == true {
+            // #buildLegacyLockfile reads node.extraneous, not
+            // node.target.extraneous. Only an externally supplied
+            // package table needs the loadVirtual target fallback.
+            let extraneous = match flags {
+                Some(flags) => flags[location].extraneous,
+                None => packages[target]["extraneous"] == true,
+            };
+            if extraneous {
                 legacy["extraneous"] = true.into();
             }
         } else {
@@ -947,6 +957,7 @@ impl Tree {
         &self,
         packages: &Value,
         omit_resolved: bool,
+        flags: &indexmap::IndexMap<&str, crate::Flags>,
     ) -> Result<Map<String, Value>, Error> {
         let mut children = Map::new();
         let mut locations: Vec<_> = self
@@ -967,7 +978,7 @@ impl Tree {
                     || !targets.insert(target)
             })
         }) {
-            return self.walk_legacy_dependencies(packages, true, omit_resolved);
+            return self.walk_legacy_dependencies(packages, true, omit_resolved, Some(flags));
         }
         // Descendants of a workspace are physically under its target, but
         // serialized as children of the link in v1.
@@ -987,7 +998,8 @@ impl Tree {
                 .as_ref()
                 .and_then(|t| self.inventory.get(t))
                 .unwrap_or(node);
-            let mut legacy = self.legacy_entry(packages, node, depender, omit_resolved)?;
+            let mut legacy =
+                self.legacy_entry(packages, node, depender, omit_resolved, Some(flags))?;
             if let Some(mut nested) = (!depender.location.is_empty())
                 .then(|| children.shift_remove(&depender.location))
                 .flatten()
@@ -1459,6 +1471,43 @@ mod tests {
             assert!(alias.get("dev").is_none());
             let row = &data["packages"]["node_modules/a"];
             assert_eq!(row, &json!({"link":true,"resolved":"lib"}));
+        }
+    }
+
+    // npm/cli 7acc3775 calc-dep-flags.js link propagation and
+    // shrinkwrap.js #buildLegacyLockfile. Dropping one alias does not
+    // make its target or another alias to that target extraneous.
+    #[test]
+    fn legacy_links_use_individual_flags_after_root_edits() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        for removed in ["a", "b"] {
+            let kept = if removed == "a" { "b" } else { "a" };
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":{"name":"root","dependencies":{"a":"file:lib","b":"file:lib"}},
+                    "lib":{"name":"lib","version":"1.0.0"},
+                    "node_modules/a":{"link":true,"resolved":"lib"},
+                    "node_modules/b":{"link":true,"resolved":"lib"}
+                }
+            }))
+            .unwrap();
+            let live = json!({"name":"root","dependencies":{(kept):"file:lib"}});
+            let tree = Arborist::load_from_shrinkwrap(lock, Some(live)).unwrap();
+            for version in [1, 2] {
+                let lock = tree.lockfile_with_version(Some(version)).unwrap();
+                let deps = &lock["dependencies"];
+                assert_eq!(deps[removed], json!({"version":"file:lib","extraneous":true}));
+                assert_eq!(deps[kept], json!({"version":"file:lib"}));
+                if version == 2 {
+                    let table = &lock["packages"];
+                    assert!(table["lib"].get("extraneous").is_none());
+                    for link in ["node_modules/a", "node_modules/b"] {
+                        assert_eq!(table[link], json!({"link":true,"resolved":"lib"}));
+                    }
+                }
+            }
         }
     }
 

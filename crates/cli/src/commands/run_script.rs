@@ -342,6 +342,14 @@ pub fn run(
                     };
                     long.trim_start_matches('-')
                 };
+                if flag == "package" {
+                    super::script_env::push_kind(&mut cli, flag, inline.unwrap_or("true"));
+                    continue;
+                }
+                if flag == "call" {
+                    cli.insert(flag.into(), inline.unwrap_or_default().into());
+                    continue;
+                }
                 let flag = if flag == "no" { "no-yes" } else { flag };
                 if modpkg_config::Config::script_number(flag) {
                     typed.record(flag, inline);
