@@ -205,6 +205,17 @@ impl SemVer {
         base: Option<bool>,
         options: Options,
     ) -> Result<(), Error> {
+        self.inc_inner(release, id, base, options, None)
+    }
+
+    pub(super) fn inc_inner(
+        &mut self,
+        release: &str,
+        id: &str,
+        base: Option<bool>,
+        options: Options,
+        group_id: Option<&mut usize>,
+    ) -> Result<(), Error> {
         if release.starts_with("pre") {
             if id.is_empty() && base.is_none() {
                 return Err(InvalidVersion);
@@ -217,13 +228,13 @@ impl SemVer {
             "premajor" | "preminor" | "prepatch" => {
                 self.prerelease.clear();
                 self.inc(&release[3..], id, base, options)?;
-                self.inc("pre", id, base, options)?;
+                self.inc_inner("pre", id, base, options, group_id)?;
             }
             "prerelease" => {
                 if self.prerelease.is_empty() {
                     self.inc("patch", id, base, options)?;
                 }
-                self.inc("pre", id, base, options)?;
+                self.inc_inner("pre", id, base, options, group_id)?;
             }
             "release" if !self.prerelease.is_empty() => self.prerelease.clear(),
             "major" | "minor" | "patch" => {
@@ -246,7 +257,15 @@ impl SemVer {
             "pre" => {
                 let start = if base == Some(true) { "1" } else { "0" };
                 let pre = &mut self.prerelease;
-                if let Some((item, value)) = pre.iter_mut().rev().find_map(|s| {
+                // An identifier just assigned by SemVer.inc is one string,
+                // even if numeric or dotted. Only bump subsequent numbers.
+                let skip = if pre.is_empty() {
+                    0
+                } else {
+                    group_id.as_deref().copied().unwrap_or_default()
+                };
+                let mut suffix = pre.iter_mut().skip(skip).rev();
+                if let Some((item, value)) = suffix.find_map(|s| {
                     number(s, true)
                         .ok()
                         .filter(|n| *n < MAX_SAFE_INTEGER)
@@ -259,6 +278,7 @@ impl SemVer {
                     }
                     pre.push(start.into());
                 }
+                let mut grouped = skip;
                 if !id.is_empty() {
                     let parts: Vec<String> = id.split('.').map(String::from).collect();
                     // node-semver's isPrereleaseIdentifier compares each
@@ -268,12 +288,16 @@ impl SemVer {
                         .get(..parts.len())
                         .is_some_and(|prefix| cmp_ids(prefix, &parts).is_eq());
                     let numeric = pre.get(parts.len()).is_some_and(|s| numeric_base(s));
-                    if !matches || !numeric {
+                    if skip > 1 || !matches || !numeric {
+                        grouped = parts.len();
                         *pre = parts;
                         if base.is_some() {
                             pre.push(start.into());
                         }
                     }
+                }
+                if let Some(count) = group_id {
+                    *count = grouped;
                 }
             }
             _ => return Err(InvalidVersion),

@@ -175,18 +175,25 @@ fn global_error() -> String {
 
 pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let mut flags = Vec::new();
-    let selected = super::workspaces::select_implicit(args)?;
+    let mut selected = super::workspaces::select_implicit(args)?;
     let mut allow_all = false;
     let mut prefix = None;
     let mut specs = vec![];
-    let mut it = selected.args.iter().peekable();
+    let operands = std::mem::take(&mut selected.args);
+    let mut it = operands.iter().peekable();
     while let Some(arg) = it.next() {
         let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
         if arg == "--" {
             specs.extend(it.map(String::as_str));
             break;
         }
-        let key = if key == "-f" { "--force" } else { key };
+        let key = match key {
+            "-f" => "--force",
+            "-E" => "--save-exact",
+            "-B" => "--save-bundle",
+            "-S" => "--save",
+            _ => key,
+        };
         let flag = key.strip_prefix("--no-").or_else(|| key.strip_prefix("--"));
         let boolean = matches!(
             flag,
@@ -197,19 +204,31 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     | "ignore-scripts"
                     | "strict-allow-scripts"
                     | "install-links"
+                    | "package-lock"
+                    | "package-lock-only"
                     | "force"
                     | "save"
+                    | "save-exact"
+                    | "save-bundle"
             )
         );
-        if boolean || key == "-S" || super::install::save_type(key).is_some() {
+        let save_type = super::install::save_type(key).is_some();
+        if boolean || save_type {
+            let save = save_type || matches!(flag, Some("save" | "save-exact" | "save-bundle"));
             let value = arg.split_once('=').map(|(_, v)| v).or_else(|| {
                 it.next_if(|v| matches!(v.as_str(), "true" | "false"))
                     .map(String::as_str)
             });
-            if !matches!(value, None | Some("true" | "false")) {
-                return Err(format!("EUSAGE: expected a boolean for {key}"));
-            }
-            flags.push(format!("{key}={}", value.unwrap_or("true")));
+            let enabled = match value {
+                None | Some("true" | "") => true,
+                Some("false") => false,
+                Some(raw) if save && !raw.starts_with('-') => {
+                    specs.push(raw);
+                    true
+                }
+                _ => return Err(format!("EUSAGE: expected a boolean for {key}")),
+            };
+            flags.push(format!("{key}={enabled}"));
             continue;
         }
         let takes_value = matches!(
@@ -237,7 +256,14 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     }
     // Link.exec overrides install-links, including an explicit true.
     flags.push("--install-links=false".into());
-    let cfg = super::ci::config(&flags)?;
+    let owner = selected
+        .workspace_prefix
+        .as_ref()
+        .or_else(|| selected.targets.first().map(|(_, path)| path))
+        .ok_or("No workspaces found!")?
+        .clone();
+    let project = owner.as_path();
+    let cfg = super::ci::config_at(&flags, project)?;
     // Link.linkInstall only saves on explicit opt-in. A selected save
     // type also enables saving independently of the generic save flag.
     let types = super::install::SAVE_TYPES;
@@ -253,7 +279,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let save = section.is_some()
         || (cfg.source("save") != Some(Source::Default) && cfg.get("save") == Some("true"));
     let bins = cfg.get("bin-links") != Some("false");
-    let dry = cfg.get("dry-run") == Some("true");
+    let lock_only = cfg.get("package-lock-only") == Some("true");
+    let dry = cfg.get("dry-run") == Some("true") || lock_only;
     let strict = cfg.get("strict-allow-scripts") == Some("true");
     let ignore = cfg.get("ignore-scripts") == Some("true");
     if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
@@ -283,17 +310,26 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     }
     let base = global_base(&prefix);
     let global = base.join("node_modules");
-    let project = selected
-        .workspace_prefix
-        .as_deref()
-        .unwrap_or(&selected.targets[0].1);
+    let mut selected = selected.script_targets(args, &cfg)?;
     let local = project.join("node_modules");
     let path_arg =
         |s: &str| Path::new(s).is_absolute() || s.starts_with('.') || s.starts_with("file:");
     specs.retain(|s| {
         !path_arg(s) || Path::new(s).canonicalize().ok() != project.canonicalize().ok()
     });
+    // BaseCommand.setWorkspaces excludes the owner for Arborist commands.
+    // Link.linkPkg registers only workspacePaths, even with root inclusion.
+    if specs.is_empty() && selected.workspace_prefix.is_some() {
+        selected.targets.retain(|(_, path)| path != project);
+        selected.require_targets(args)?;
+    }
     let register = specs.is_empty() || specs.iter().any(|s| path_arg(s));
+    // Link.linkPkg always reifies globally. Link.linkInstall does so
+    // only for missing requests, before any local links can be made.
+    let global_lock_error = "ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages";
+    if lock_only && register {
+        return Err(global_lock_error.into());
+    }
     if register && (prefix.is_symlink() || base.is_symlink()) {
         return Err("EINVALIDLOCATION: symlink prefix".into());
     }
@@ -379,6 +415,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     .symlink_metadata()
                     .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
                 {
+                    if lock_only {
+                        return Err(global_lock_error.into());
+                    }
                     if prefix.is_symlink() || base.is_symlink() {
                         return Err("EINVALIDLOCATION: symlink prefix".into());
                     }
@@ -417,6 +456,10 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 }
             }
             plan.push((name, source, is_path));
+        }
+
+        if lock_only && save && cfg.get("dry-run") != Some("true") {
+            return Err("EUSAGE: link cannot save a lockfile without placing links".into());
         }
 
         // Arborist #add queues named ranges and versions synchronously.
@@ -466,7 +509,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                         &name,
                         file_spec(dir, &source)?.into(),
                         section,
-                        false,
+                        cfg.get("save-bundle") == Some("true"),
                     );
                 }
                 sources.push((source, is_path));

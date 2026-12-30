@@ -558,6 +558,13 @@ fn refreshed_target_and_later_alias_keep_an_absent_manifest_name() {
         assert_eq!(tree.is_workspace(first), workspace);
         assert!(!tree.is_workspace(owner));
         assert!(!tree.is_workspace(alias));
+        // npm/cli 7acc3775 lib/query-selector-all.js .workspace checks
+        // each node's own package name, not just the link destination.
+        let matches = tree.query_selector_all(".workspace", "").unwrap();
+        assert_eq!(matches.len(), usize::from(workspace));
+        if workspace {
+            assert_eq!(matches[0].node.location, "node_modules/owner");
+        }
         assert_eq!(first.declared_name(), Some("owner"));
         assert_eq!(first.pkgid(), "owner@1.0.0");
         for node in [owner, alias] {
@@ -655,6 +662,10 @@ fn new_workspace_requests_do_not_require_an_existing_link_target() {
         assert_eq!(edges.len(), 1);
         assert!(edges["new"].workspace() && edges["new"].missing());
         assert!(tree.inventory.get("packages/new").is_none());
+        assert!(tree
+            .query_selector_all(":missing.workspace", "")
+            .unwrap()
+            .is_empty());
         assert!(tree.flags_suspect(true).unwrap());
         if old {
             assert!(tree.virtual_flags().unwrap()["node_modules/old"].extraneous);

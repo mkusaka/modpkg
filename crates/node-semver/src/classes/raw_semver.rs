@@ -9,6 +9,7 @@ pub struct RawSemVer {
     parsed: SemVer,
     version: String,
     raw: String,
+    grouped_parts: usize,
 }
 
 impl RawSemVer {
@@ -22,6 +23,7 @@ impl RawSemVer {
             version: parsed.to_string(),
             parsed,
             raw: input.to_owned(),
+            grouped_parts: 0,
         })
     }
 
@@ -42,7 +44,15 @@ impl RawSemVer {
     /// Update the parsed and textual forms together, preserving build identifiers.
     pub fn inc(&mut self, release: &str, id: &str, base: Option<bool>) -> Result<(), Error> {
         let mut next = self.parsed.clone();
-        next.inc(release, id, base, self.parsed.options)?;
+        // Preserve the class identifier boundary separately from the
+        // parsed fields so comparison and formatting stay canonical.
+        let mut grouped = self.grouped_parts;
+        next.inc_inner(release, id, base, self.parsed.options, Some(&mut grouped))?;
+        self.grouped_parts = if next.prerelease.is_empty() {
+            0
+        } else {
+            grouped
+        };
         self.version = next.to_string();
         self.raw.clone_from(&self.version);
         if !next.build.is_empty() {
@@ -64,6 +74,41 @@ impl fmt::Display for RawSemVer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.version())
     }
+}
+
+// npm/node-semver@10745038 classes/semver.js "pre" checks typeof before
+// bumping a number. The constructor and inc assign different JS types.
+#[test]
+fn a_new_numeric_identifier_is_a_string_until_reparsed() {
+    let mut v = RawSemVer::parse("1.2.3").unwrap();
+    v.inc("prerelease", "12", None).unwrap();
+    assert_eq!(v.version(), "1.2.4-12");
+    assert!(v.inc("prerelease", "12", None).is_err());
+    assert_eq!(v.raw(), "1.2.4-12");
+    v.inc("prerelease", "", Some(false)).unwrap();
+    assert_eq!(v.version(), "1.2.4-12.0");
+    v.inc("preminor", "", Some(false)).unwrap();
+    v.inc("pre", "", Some(false)).unwrap();
+    assert_eq!(v.version(), "1.3.0-1");
+}
+
+// npm/node-semver@10745038 test/classes/semver.js "increment side-effects"
+// and test/fixtures/increments.js, applied twice to the same instance.
+#[test]
+fn repeated_dotted_prereleases_differ_from_reparsed_increments() {
+    let mut v = RawSemVer::parse("1.2.3+build.4").unwrap();
+    let options = Options::default();
+    for _ in 0..2 {
+        v.inc("prerelease", "alpha.beta", Some(false)).unwrap();
+        assert_eq!(v.raw(), "1.2.4-alpha.beta.0+build.4");
+        let parsed = SemVer::parse(v.version()).unwrap();
+        assert_eq!(v.parsed(), &parsed);
+        let next = crate::inc_input(&v, "prerelease", options, "alpha.beta", Some(false));
+        assert_eq!(next.as_deref(), Some("1.2.4-alpha.beta.1"));
+    }
+    v.inc("prerelease", "rc", Some(false)).unwrap();
+    v.inc("prerelease", "rc", Some(false)).unwrap();
+    assert_eq!(v.version(), "1.2.4-rc.1");
 }
 
 // npm/node-semver@10745038 test/classes/semver.js "increment side-effects"

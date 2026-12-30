@@ -64,10 +64,10 @@ struct Query<'a> {
     inventory_len: usize,
     children: Vec<Set>,
     parents: Vec<Set>,
+    fs_children: HashMap<usize, Vec<usize>>,
     root: usize,
     project_folder: Option<String>,
     project: Option<PathBuf>,
-    workspace: Set,
 }
 
 impl Tree {
@@ -233,14 +233,13 @@ impl<'a> QueryView<'a> {
                 bundled: bundled.contains(node.target.as_deref().unwrap_or(loc)),
                 advisories: None,
                 logical_bundle: bundled.contains(loc),
-                logical_top: node.is_top()
-                    || (global && node.in_node_modules() == Some(""))
-                    || !self.virtual_tree
-                        && node.store_slot().is_some_and(|slot| {
-                            node.in_node_modules() == Some(slot)
-                                && !self.store_parents.contains(slot)
-                                && !tree.inventory.nodes.contains_key(slot)
-                        }),
+                // Node.isTop depends on an actual parent, not the presence
+                // of a node_modules component anywhere in the path.
+                logical_top: node.in_node_modules().is_none_or(|parent| {
+                    global && parent.is_empty()
+                        || !tree.inventory.nodes.contains_key(parent)
+                            && !self.store_parents.contains(parent)
+                }),
                 overridden: tree.overridden(node),
             });
         }
@@ -290,7 +289,6 @@ impl<'a> QueryView<'a> {
         let inventory_len = items.len();
         let mut children = vec![Set::new(); inventory_len];
         let mut parents = children.clone();
-        let mut workspace = Set::new();
         for (loc, node) in tree.inventory.iter() {
             let from = index[loc];
             for edge in node.edges_out.values() {
@@ -325,31 +323,31 @@ impl<'a> QueryView<'a> {
                 } else {
                     continue;
                 };
-                if edge.kind == EdgeType::Workspace {
-                    workspace.insert(to);
-                }
                 children[from].insert(to);
                 parents[to].insert(from);
             }
         }
+        let mut fs_children = HashMap::<usize, Vec<usize>>::new();
         for (loc, node) in tree.inventory.iter() {
+            if !loc.is_empty() && items[index[loc]].logical_top {
+                if let Some(parent) = tree.resolve_parent_of(loc) {
+                    let owner = index[parent.location.as_str()];
+                    fs_children.entry(owner).or_default().push(index[loc]);
+                }
+            }
             if let Some(target) = &node.target {
-                let link = index[loc];
                 let target = index[target.as_str()];
                 // hasParent only treats a top-level target as a direct
                 // child when its resolving parent owns a physical link.
                 // Other consumers of a hoisted link see just the link.
                 let actual = &items[target].node;
-                if actual.is_top() {
+                if items[target].logical_top && (self.virtual_tree || !actual.is_in_store()) {
                     if let Some(parent) = tree.parent_of(loc).filter(|p| {
                         tree.resolve_parent_of(&actual.location)
                             .is_some_and(|owner| owner.location == p.location)
                     }) {
                         children[index[parent.location.as_str()]].insert(target);
                     }
-                }
-                if workspace.contains(&link) {
-                    workspace.insert(target);
                 }
             }
         }
@@ -375,7 +373,7 @@ impl<'a> QueryView<'a> {
             root,
             project: project.map(Path::to_owned),
             project_folder: project.and_then(crate::node::detached::folder_name),
-            workspace,
+            fs_children,
         };
         let mut advisories = advisories::Advisories {
             fetch: &mut fetch,
@@ -443,19 +441,22 @@ impl Query<'_> {
                 .copied()
                 .collect(),
             ' ' => {
+                // hasAscendant follows resolveParent for top nodes only
+                // after matching a logical child. A filesystem relationship
+                // alone does not satisfy the initial hasParent check.
                 let mut result = Set::new();
-                let mut stack: Vec<_> = input.iter().copied().collect();
+                let mut stack: Vec<_> = input
+                    .iter()
+                    .flat_map(|i| self.direct_children(*i).iter().copied())
+                    .collect();
                 while let Some(i) = stack.pop() {
-                    for &child in self.direct_children(i) {
-                        if result.insert(child) {
-                            // hasAscendant also follows linksIn, including
-                            // the backing package of each store link. Visit
-                            // outgoing edges through the logical link.
-                            if let Some(target) = self.link_target(child) {
-                                result.insert(target);
-                            }
-                            stack.push(child);
-                        }
+                    if !result.insert(i) {
+                        continue;
+                    }
+                    stack.extend(self.link_target(i));
+                    stack.extend(self.children[i].iter().copied());
+                    if let Some(children) = self.fs_children.get(&i) {
+                        stack.extend(children.iter().copied());
                     }
                 }
                 result
@@ -737,7 +738,9 @@ impl Query<'_> {
                                         .as_deref()
                                         .is_some_and(|root| n.inspection_root_tarball(root, edge))
                             }),
-                            Predicate::Workspace => self.workspace.contains(&i),
+                            // A refreshed link and target can have different
+                            // package names. A missing node is detached.
+                            Predicate::Workspace => self.tree.is_workspace(n),
                             Predicate::Bundled => item.logical_bundle,
                             Predicate::Prod => !item.flags.dev,
                             Predicate::EdgeType => self.edge_type(i, key),
@@ -898,6 +901,124 @@ fn modern_virtual_bundle_queries_follow_the_actual_declaration() {
                 assert!(locations.is_empty());
             }
             assert_eq!(tree.inventory.get(child).unwrap().package["inBundle"], true);
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/query-selector-all.js hasParent and hasAscendant.
+// npm 11.21.3 reaches the nested filesystem top via a matched ancestor
+// without treating it as a direct child of the project or the outer link.
+#[cfg(test)]
+#[test]
+fn descendant_queries_follow_nested_filesystem_tops_after_a_logical_edge() {
+    use crate::{Arborist, Shrinkwrap};
+
+    let outer = "packages/outer";
+    let inner = "packages/outer/inner";
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":{"name":"root","dependencies":{"outer":"file:packages/outer"}},
+            (outer):{"name":"outer","version":"1.0.0"},
+            "node_modules/outer":{"link":true,"resolved":outer},
+            (inner):{"name":"inner","version":"1.0.0","dependencies":{"x":"1"}},
+            "node_modules/x":{"version":"1.0.0"}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for (selector, count) in [
+        (":root > *", 2),
+        (":root *", 4),
+        ("#outer > *", 0),
+        ("#outer *", 0),
+        (":root > #inner", 0),
+        (":root #inner", 1),
+        (":root #x", 1),
+    ] {
+        let result = tree.query_selector_all(selector, "").unwrap();
+        assert_eq!(result.len(), count, "{selector}");
+    }
+}
+
+// npm/cli 7acc3775 query-selector-all.js linkPseudo and hasAscendant.
+// npm 11.21.3 loadVirtual treats an orphaned node_modules entry and a
+// plain subdirectory below an installed package as filesystem tops.
+#[cfg(test)]
+#[test]
+fn query_tops_use_installed_parents_instead_of_path_components() {
+    use crate::{Arborist, Shrinkwrap};
+
+    for inner in [
+        "node_modules/outer/inner",
+        "node_modules/outer/missing/node_modules/inner",
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"outer":"1"}},
+                "node_modules/outer":{"version":"1.0.0"},
+                (inner):{"name":"inner","version":"1.0.0","dependencies":{"x":"1"}},
+                "node_modules/x":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let tops = tree.query_selector_all(":link", "").unwrap();
+        assert_eq!(tops.len(), 1);
+        assert_eq!(tops[0].node.location, inner);
+        for (selector, count) in [
+            (":root > *", 1),
+            (":root *", 3),
+            ("#outer *", 0),
+            (":root #inner", 1),
+            (":root #x", 1),
+        ] {
+            let result = tree.query_selector_all(selector, "").unwrap();
+            assert_eq!(result.len(), count, "{selector}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 load-virtual.js #loadNode does not set the filesystem
+// scan's isInStore marker. A virtual store package loses its top status
+// only when the lock actually supplies the structural parent.
+#[cfg(test)]
+#[test]
+fn virtual_store_parent_changes_link_and_direct_child_queries() {
+    use crate::{Arborist, Shrinkwrap};
+
+    let slot = "node_modules/.store/outer@1";
+    let target = "node_modules/.store/outer@1/node_modules/outer";
+    let link = "node_modules/outer";
+    for present in [false, true] {
+        let mut packages = json!({"":{"name":"root","dependencies":{"outer":"1"}}});
+        if present {
+            packages[slot] = json!({});
+        }
+        packages[target] = json!({"name":"outer","version":"1.0.0"});
+        packages[link] = json!({"link":true,"resolved":target});
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let tree = Arborist::new(".")
+            .load_inspection_tree(lock.unwrap(), None)
+            .unwrap();
+        let view = tree.query_view(true).unwrap();
+        for selector in [":link", ":root > *", ":root *"] {
+            let result = view
+                .query_with_providers_at(
+                    selector,
+                    "",
+                    None,
+                    |n| Ok(Cow::Borrowed(&n.package)),
+                    |_, _| unreachable!(),
+                    |_| unreachable!(),
+                )
+                .unwrap();
+            let matched: BTreeSet<_> = result
+                .iter()
+                .map(|item| item.node.location.as_str())
+                .collect();
+            assert!(matched.contains(link));
+            assert_eq!(matched.contains(slot), present && selector == ":link");
+            assert_eq!(matched.contains(target), !present || selector == ":root *");
         }
     }
 }

@@ -601,21 +601,31 @@ pub(super) fn install_with_config(
         let (flag, value) = a
             .split_once('=')
             .map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
-        let save_boolean = |it: &mut std::iter::Peekable<std::slice::Iter<'_, String>>| {
+        // nopt splits --save-dev=./dir into a boolean and a request.
+        // Dropping the request would run owner hooks as a bare install.
+        let mut save_boolean = || {
             let enabled = match value {
-                Some(v) => v != "false",
+                Some("false") => false,
+                Some("true" | "") => true,
+                Some(raw) if raw.starts_with('-') && raw != "-" => {
+                    return Err(format!("EUSAGE: invalid boolean for {flag}"));
+                }
+                Some(raw) => {
+                    specs.push(raw.to_owned());
+                    true
+                }
                 None => it
                     .next_if(|arg| matches!(arg.as_str(), "true" | "false"))
                     .is_none_or(|v| v == "true"),
             };
-            enabled != flag.starts_with("--no-")
+            Ok(enabled != flag.starts_with("--no-"))
         };
         if matches!(flag, "--save-bundle" | "--no-save-bundle" | "-B") {
-            bundle = Some(save_boolean(&mut it));
+            bundle = Some(save_boolean()?);
             continue;
         }
         if let Some((key, section)) = checked_save_type(flag, &mut save_flag)? {
-            let enabled = save_boolean(&mut it);
+            let enabled = save_boolean()?;
             flags.push(format!("--{key}={enabled}"));
             requested = enabled.then_some(section);
             continue;
@@ -628,10 +638,7 @@ pub(super) fn install_with_config(
             _ => None,
         };
         if let Some(option) = target {
-            if !matches!(value, None | Some("true" | "false")) {
-                return Err(format!("EUSAGE: invalid boolean for {flag}"));
-            }
-            *option = Some(save_boolean(&mut it));
+            *option = Some(save_boolean()?);
             continue;
         }
         match a.as_str() {

@@ -269,16 +269,19 @@ impl Partial {
             _ => format!("{a}.{b}.{}", c + 1),
         }
     }
-    fn lower(&self, o: Options) -> String {
-        format!(
-            ">={}{}",
-            self.version,
-            if o.include_prerelease && self.version.prerelease.is_empty() {
-                "-0"
-            } else {
-                ""
-            }
-        )
+    fn lower(&self, raw: &str, o: Options) -> String {
+        // replaceGTE0 compares the expanded spelling before Comparator
+        // normalizes leading zeros in loose mode. Keep captured digits.
+        let raw = raw.trim_start_matches(['v', '=', ' ']);
+        let z = if o.include_prerelease { "-0" } else { "" };
+        let mut fields = raw.split('.');
+        let major = fields.next().unwrap();
+        if self.precision == 1 {
+            format!(">={major}.0.0{z}")
+        } else {
+            let minor = fields.next().unwrap();
+            format!(">={major}.{minor}.0{z}")
+        }
     }
 }
 fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
@@ -295,7 +298,7 @@ fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
         };
         out.push(format!(">={a}{suffix}"));
     } else if lo.precision > 0 {
-        out.push(lo.lower(o));
+        out.push(lo.lower(a, o));
     }
     if hi.precision > 0 {
         if hi.precision < 3 || (o.include_prerelease && hi.version.prerelease.is_empty()) {
@@ -402,9 +405,9 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
         }
         .min(p.precision);
         let lo = if p.precision < 3 {
-            p.lower(o)
+            p.lower(s, o)
         } else {
-            format!(">={v}")
+            format!(">={s}")
         };
         return Ok(vec![lo, format!("<{}-0", p.next(idx))]);
     }
@@ -417,7 +420,7 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
         ">" => format!(">={}{z}", p.next(p.precision)),
         "<=" => format!("<{}-0", p.next(p.precision)),
         "<" => format!("<{v}-0"),
-        _ => p.lower(o),
+        _ => p.lower(s, o),
     }])
 }
 // node-semver classes/range.js removes every BUILD match, even adjacent ones.
@@ -669,6 +672,33 @@ mod tests {
             assert!(Range::parse(spec).is_err(), "{spec}");
         }
         assert!(SemVer::parse_with("1.2.3+build+local", Options::default()).is_err());
+    }
+
+    // npm/node-semver@10745038 classes/range.js replaceGTE0, extending
+    // test/fixtures/range-parse.js across loose zero-prefixed bounds.
+    #[test]
+    fn expanded_bounds_keep_leading_zeros_until_wildcard_removal() {
+        for include_prerelease in [false, true] {
+            let options = Options {
+                loose: true,
+                include_prerelease,
+            };
+            let z = if include_prerelease { "-0" } else { "" };
+            for (spec, upper) in [
+                ("00.*", "1.0.0"),
+                ("^00", "1.0.0"),
+                ("~v0.00", "0.1.0"),
+                ("0.00 - 1", "2.0.0"),
+            ] {
+                let range = Range::parse_with(spec, options).unwrap();
+                let expected = format!(">=0.0.0{z} <{upper}-0");
+                assert_eq!(range.format(), expected, "{spec}");
+            }
+            let parse = |spec| Range::parse_with(spec, options).unwrap().to_string();
+            assert_eq!(parse(">=00"), format!(">=0.0.0{z}"));
+            assert_eq!(parse("0.x"), "<1.0.0-0");
+            assert_eq!(parse("^0.0.0-00"), ">=0.0.0-0 <0.0.1-0");
+        }
     }
 
     #[test]

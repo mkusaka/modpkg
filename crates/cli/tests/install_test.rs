@@ -1948,3 +1948,45 @@ fn composite_commands_check_developer_engines_at_each_dispatch() {
     }
     assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), 2);
 }
+
+// npm/cli 7acc3775 test/lib/commands/install.js "with args does not run
+// lifecycle scripts". nopt splits non-boolean save values into requests.
+#[test]
+fn inline_save_operands_are_installed_without_running_owner_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = tmp.path().join("lib");
+    fs::create_dir(&lib).unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for (flag, section) in [
+        ("--save-dev", "devDependencies"),
+        ("-D", "devDependencies"),
+        ("--no-save-dev", "dependencies"),
+        ("--save-exact", "dependencies"),
+        ("--save-bundle", "dependencies"),
+        ("--save", "dependencies"),
+    ] {
+        let app = tmp.path().join(flag);
+        fs::create_dir(&app).unwrap();
+        let pkg = serde_json::json!({
+            "name":"app","version":"1.0.0",
+            "scripts":{"preinstall":"echo ran > marker"}
+        });
+        fs::write(app.join("package.json"), pkg.to_string()).unwrap();
+        let arg = format!("{flag}=../lib");
+        let out = run(&app, "install", &["--no-audit", "--no-fund", &arg]);
+        assert!(out.status.success(), "{arg} {out:?}");
+        assert!(!app.join("marker").exists(), "{arg}");
+        let raw = fs::read(app.join("package.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(saved[section]["lib"], "file:../lib", "{arg} {saved}");
+        if flag == "--save-bundle" {
+            assert_eq!(saved["bundleDependencies"], serde_json::json!(["lib"]));
+        }
+        let linked = app.join("node_modules/lib").canonicalize().unwrap();
+        assert_eq!(linked, lib.canonicalize().unwrap());
+    }
+}

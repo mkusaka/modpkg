@@ -336,6 +336,10 @@ fn link_saves_only_on_explicit_opt_in_or_a_selected_save_type() {
         ("save=true", &["--no-save"], None),
         ("save-peer=true", &[], Some("peerDependencies")),
         ("save-dev=true", &["--save-dev=false"], None),
+        ("", &["-E", "-B"], None),
+        ("", &["--save-exact", "--save"], Some("dependencies")),
+        ("", &["--save-bundle", "-S"], Some("dependencies")),
+        ("", &["--save-dev=../lib"], Some("devDependencies")),
     ];
     for (i, &(rc, args, section)) in cases.iter().enumerate() {
         let app = root.join(format!("app{i}"));
@@ -343,16 +347,17 @@ fn link_saves_only_on_explicit_opt_in_or_a_selected_save_type() {
         let manifest = r#"{"name":"app","version":"1.0.0"}"#;
         fs::write(app.join("package.json"), manifest).unwrap();
         fs::write(app.join(".npmrc"), rc).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-            .current_dir(&app)
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(&app)
             .env("HOME", root)
             .env("USERPROFILE", root)
             .args(["link", "--offline", "--prefix"])
             .arg(root.join(format!("prefix{i}")))
-            .args(args)
-            .args(["--", "../lib"])
-            .output()
-            .unwrap();
+            .args(args);
+        if !args.contains(&"--save-dev=../lib") {
+            cmd.args(["--", "../lib"]);
+        }
+        let out = cmd.output().unwrap();
         assert!(out.status.success(), "{rc} {args:?} {out:?}");
         assert_eq!(
             app.join("node_modules/lib").canonicalize().unwrap(),
@@ -362,6 +367,9 @@ fn link_saves_only_on_explicit_opt_in_or_a_selected_save_type() {
         if let Some(section) = section {
             let pkg: serde_json::Value = serde_json::from_str(&raw).unwrap();
             assert_eq!(pkg[section]["lib"], "file:../lib", "{args:?} {pkg}");
+            if args.contains(&"--save-bundle") {
+                assert_eq!(pkg["bundleDependencies"], serde_json::json!(["lib"]));
+            }
         } else {
             assert_eq!(raw, manifest, "{rc} {args:?}");
         }
@@ -465,5 +473,121 @@ fn update_depth_colors_each_warning_line_when_forced() {
     assert_eq!(err.matches(prefix).count(), 2, "{err}");
     let lines = format!("See RFC0019.\n{prefix} https://github.com/npm/rfcs/");
     assert!(err.contains(&lines), "{err}");
+    assert!(!root.join("package-lock.json").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/link.js "link ws to globalDir when
+// workspace specified and no args", extended to configured filters.
+#[test]
+fn link_registers_configured_workspace_paths_without_the_owner() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = home.join("project");
+    fs::create_dir(&root).unwrap();
+    let manifest = r#"{"name":"app","workspaces":["a","b"]}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    for name in ["a", "b"] {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        let pkg = serde_json::json!({"name":name,"version":"1.0.0"});
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let check = |id: &str, rc: &str, args: &[&str], expected: &[&str]| {
+        fs::write(root.join(".npmrc"), rc).unwrap();
+        let prefix = home.join(id);
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&root)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap();
+        if expected.is_empty() {
+            assert!(!out.status.success(), "{id} {out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("No workspaces found"), "{err}");
+            assert!(!prefix.exists());
+            return;
+        }
+        assert!(out.status.success(), "{id} {out:?}");
+        let modules = if cfg!(windows) {
+            prefix.join("node_modules")
+        } else {
+            prefix.join("lib/node_modules")
+        };
+        for name in ["a", "b", "app"] {
+            let link = modules.join(name);
+            assert_eq!(link.exists(), expected.contains(&name), "{id} {name}");
+            if expected.contains(&name) {
+                let target = root.join(name).canonicalize().unwrap();
+                assert_eq!(link.canonicalize().unwrap(), target);
+            }
+        }
+    };
+    check("filter", "workspace[]=b", &[], &["b"]);
+    check("cli", "workspace[]=b", &["-w", "a"], &["a"]);
+    check("all", "workspaces=true", &[], &["a", "b"]);
+    check("missing", "workspace[]=missing", &[], &[]);
+    check(
+        "include",
+        "workspace[]=b",
+        &["--include-workspace-root", "--dry-run=false"],
+        &["b"],
+    );
+    let saved = fs::read_to_string(root.join("package.json")).unwrap();
+    assert_eq!(saved, manifest);
+}
+
+// npm/cli 7acc3775 lib/commands/link.js linkInstall reifies the global
+// tree only for missing requests. Only that branch hits ESHRINKWRAPGLOBAL.
+#[test]
+fn link_lock_only_never_registers_or_places_a_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let root = home.join("app");
+    let lib = home.join("lib");
+    let prefix = home.join("global");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&lib).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(lib.join("package.json"), r#"{"name":"lib"}"#).unwrap();
+    let link = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&root)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for target in [&[][..], &["missing"], &["../lib"]] {
+        let mut args = vec!["--package-lock-only"];
+        args.extend_from_slice(target);
+        let out = link(&args);
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("ESHRINKWRAPGLOBAL"), "{err}");
+        assert!(!prefix.exists());
+    }
+    let modules = if cfg!(windows) {
+        prefix.join("node_modules")
+    } else {
+        prefix.join("lib/node_modules")
+    };
+    fs::create_dir_all(modules.join("lib")).unwrap();
+    fs::copy(lib.join("package.json"), modules.join("lib/package.json")).unwrap();
+    let out = link(&["--package-lock-only", "true", "lib"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+    let out = link(&["--no-package-lock", "--save", "lib"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(root.join("node_modules/lib/package.json").is_file());
     assert!(!root.join("package-lock.json").exists());
 }

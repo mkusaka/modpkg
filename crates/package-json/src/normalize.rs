@@ -490,8 +490,14 @@ fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<Stri
                 let split = s
                     .char_indices()
                     .find(|&(i, c)| i > 0 && (js_space(c) || matches!(c, '@' | '<' | '>' | '=')))
-                    .map_or(s.len(), |(i, _)| i);
+                    // normalize.js captures an optional colon with the
+                    // separator, so it belongs to the version text.
+                    .map_or(s.len(), |(i, _)| i - usize::from(s[..i].ends_with(':')));
                 let (name, spec) = s.split_at(split);
+                // Assignment of a string to {}.__proto__ adds no own key.
+                if name == "__proto__" {
+                    continue;
+                }
                 let spec = spec.strip_prefix('@').unwrap_or(spec);
                 out.insert(name.into(), spec.trim_matches(js_space).into());
             }
@@ -1111,6 +1117,27 @@ fn empty_dependency_strings_follow_the_falsy_field_rules() {
             r#"Removed invalid "devDependencies""#,
         ]
     );
+}
+
+// npm/package-json v8.0.0 test/fix.js, "string dependencies" and "array dependencies".
+#[test]
+fn legacy_dependency_colons_and_ordinary_object_keys() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": "x:@1,y:>=2,z::>=3,a:b@1",
+        "devDependencies": ["__proto__@1", "ok@2", "constructor@3"],
+        "optionalDependencies": ["left: >=4"]
+    }))
+    .unwrap();
+    pkg.normalize_steps(&["fixDependencies"], None).unwrap();
+    assert_eq!(
+        pkg.content["dependencies"],
+        json!({"x":":@1","y":":>=2","z:":":>=3","a:b":"1"})
+    );
+    assert_eq!(
+        pkg.content["devDependencies"],
+        json!({"ok":"2","constructor":"3"})
+    );
+    assert_eq!(pkg.content["optionalDependencies"], json!({"left":": >=4"}));
 }
 
 // npm/package-json v8.0.0 test/fix.js, "string dependencies" and "array dependencies".
