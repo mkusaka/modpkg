@@ -913,7 +913,11 @@ fn virtual_git_pins_compare_named_refs_across_transports() {
             });
             let tree = Arborist::load_from_shrinkwrap(lock, Some(live)).unwrap();
             let edge = &tree.root().unwrap().edges_out["example"];
-            assert_eq!(tree.edge_valid(edge), branch == "first", "{origin}#{branch}");
+            assert_eq!(
+                tree.edge_valid(edge),
+                branch == "first",
+                "{origin}#{branch}"
+            );
         }
     }
 }

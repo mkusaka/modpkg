@@ -438,7 +438,12 @@ fn version_checks_developer_engines_before_running_release_hooks() {
         assert!(!root.join("marker").exists());
         assert_eq!(fs::read_to_string(&manifest).unwrap(), owner.to_string());
     }
-    let flags = ["patch", "--force", "--ignore-scripts", "--no-git-tag-version"];
+    let flags = [
+        "patch",
+        "--force",
+        "--ignore-scripts",
+        "--no-git-tag-version",
+    ];
     assert_eq!(run(root, &flags, true), "v1.0.1");
     assert_eq!(read(root, "package.json")["version"], "1.0.1");
     assert!(!root.join("marker").exists());

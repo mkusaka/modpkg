@@ -131,7 +131,9 @@ fn merge_lock(
         // Migrate the entire dependency graph before applying our edits.
         if version == 1 && requested != Some(1) {
             if !old["packages"].is_null()
-                && old["dependencies"].as_object().is_some_and(|d| !d.is_empty())
+                && old["dependencies"]
+                    .as_object()
+                    .is_some_and(|d| !d.is_empty())
             {
                 return Err(invalid.into());
             }
@@ -294,9 +296,7 @@ fn merge_lock(
             }
         }
         for (field, value) in entry.as_object().ok_or(invalid)? {
-            if SAVE_TYPES
-                .iter()
-                .any(|(_, group)| *group == field.as_str())
+            if SAVE_TYPES.iter().any(|(_, group)| *group == field.as_str())
                 && let Some(old) = fields.get_mut(field)
             {
                 old.as_object_mut()

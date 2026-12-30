@@ -355,3 +355,66 @@ fn optional_peer_reuses_a_concrete_provider_with_other_requests_pending() {
     let duplicate = "node_modules/b/node_modules/util";
     assert!(tree.inventory.get(duplicate).is_none());
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #9249. With no earlier
+// incompatible request, npm 11.21.3 keeps the ordinary provider
+// even when update.names includes the optional peer.
+#[test]
+fn named_optional_peer_update_does_not_displace_the_first_compatible_owner() {
+    for plugin in ["a-plugin", "z-plugin"] {
+        // An optional first owner can also establish the stable pin.
+        // A later production range then makes it non-optional.
+        for (field, later) in [
+            ("dependencies", None),
+            ("dependencies", Some("^28")),
+            ("optionalDependencies", Some("^28 || ^29")),
+        ] {
+            let mut root = json!({"dependencies":{"jest":"29",(plugin):"29"}});
+            if later.is_some() {
+                root["dependencies"]["z-owner"] = "28".into();
+            }
+            let tree = Arborist::build_ideal_tree_with_updates(
+                root,
+                None,
+                &["jest-util".into()],
+                |edge| {
+                    Ok(match edge.name.as_str() {
+                        "jest" => json!({
+                            "name":"jest","version":"29.0.0",(field):{"jest-util":"^29"}
+                        }),
+                        "z-owner" => json!({
+                            "name":"z-owner","version":"28.0.0","dependencies":{"jest-util":later}
+                        }),
+                        "jest-util" => {
+                            let version = match edge.spec.as_str() {
+                                "^28" => "28.0.0",
+                                "^29" | "^28 || ^29" => "29.0.0",
+                                "^29 || ^30" => "30.0.0",
+                                _ => panic!("unexpected request {edge:?}"),
+                            };
+                            json!({"name":"jest-util","version":version})
+                        }
+                        _ if edge.name == plugin => json!({
+                            "name":plugin,"version":"29.0.0",
+                            "peerDependencies":{"jest":"29","jest-util":"^29 || ^30"},
+                            "peerDependenciesMeta":{"jest-util":{"optional":true}}
+                        }),
+                        _ => panic!("unexpected request {edge:?}"),
+                    })
+                },
+            )
+            .unwrap();
+            let slot = "node_modules/jest-util";
+            let provider = tree.inventory.get(slot).unwrap();
+            assert_eq!(provider.version(), "29.0.0");
+            let consumer = tree.inventory.get(&format!("node_modules/{plugin}")).unwrap();
+            assert_eq!(consumer.edges_out["jest-util"].to.as_deref(), Some(slot));
+            let private = "node_modules/jest/node_modules/jest-util";
+            assert!(tree.inventory.get(private).is_none());
+            let nested = "node_modules/z-owner/node_modules/jest-util";
+            assert_eq!(tree.inventory.get(nested).is_some(), later == Some("^28"));
+            let flags = tree.calc_dep_flags(Default::default());
+            assert!(!flags[slot].peer && !flags[slot].optional);
+        }
+    }
+}

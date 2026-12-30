@@ -18,8 +18,8 @@ use std::{
 
 /// npm's first sixteen hexadecimal SHA-512 digits over sorted requests.
 pub fn cache_key(packages: &[String]) -> String {
-    let mut sorted = packages.to_vec();
-    sorted.sort_by_cached_key(|s| s.to_ascii_lowercase());
+    let mut sorted: Vec<_> = packages.iter().map(String::as_str).collect();
+    sorted.sort_by(|a, b| modpkg_arborist::add_rm_pkg_deps::compare_names(a, b));
     let digest = Sha512::digest(sorted.join("\n").as_bytes());
     format!("{digest:x}")[..16].to_owned()
 }
@@ -84,26 +84,72 @@ pub struct RegistryCache<'a> {
 }
 // Publish the cache lock under the same lease as the installed modules.
 // An untrusted cache entry must never redirect this write through a link.
-fn save_lock(dir: &Path, tree: &modpkg_arborist::Tree, manifest: &Value) -> io::Result<()> {
-    let mut lock = tree.lockfile_v3().map_err(io::Error::other)?;
-    lock["packages"][""] = json!({"dependencies": manifest["dependencies"]});
-    write_lock(dir, "package-lock.json", &lock)
+fn save_lock(
+    dir: &Path,
+    tree: &modpkg_arborist::Tree,
+    manifest: &Value,
+    options: CommandOptions,
+) -> io::Result<()> {
+    if options.skip_lock {
+        return Ok(());
+    }
+    let mut lock = tree
+        .lockfile_for_install(options.lockfile_version, false)
+        .map_err(io::Error::other)?;
+    if let Some(packages) = lock.get_mut("packages") {
+        packages[""] = json!({"dependencies": manifest["dependencies"]});
+    }
+    write_formatted(dir, "package-lock.json", &lock, options.compact)
 }
 
 pub(super) fn write_lock(dir: &Path, name: &str, lock: &Value) -> io::Result<()> {
+    write_formatted(dir, name, lock, false)
+}
+
+fn write_formatted(dir: &Path, name: &str, lock: &Value, compact: bool) -> io::Result<()> {
     let path = dir.join(name);
     let original = match path.symlink_metadata() {
         Ok(meta) if meta.is_file() => fs::read(&path)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         _ => return Err(io::Error::other("Expected ordinary cache lockfile")),
     };
-    let text = modpkg_arborist::Shrinkwrap::render(lock, &original).map_err(io::Error::other)?;
+    let text = if compact {
+        modpkg_arborist::Shrinkwrap::render_compact(lock)
+    } else {
+        modpkg_arborist::Shrinkwrap::render(lock, &original)
+    }
+    .map_err(io::Error::other)?;
     if text.as_bytes() != original {
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(text.as_bytes())?;
         file.persist(path).map_err(|error| error.error)?;
     }
     Ok(())
+}
+
+/// npm/cli passes the caller's peer settings into its isolated Arborist.
+#[derive(Clone, Copy, Default)]
+pub struct PeerOptions {
+    pub strict: bool,
+    pub force: bool,
+    pub legacy: bool,
+}
+
+impl PeerOptions {
+    pub fn apply(self, arb: Arborist) -> Arborist {
+        arb.with_strict_peer_deps(self.strict)
+            .with_force_peer_deps(self.force)
+            .with_legacy_peer_deps(self.legacy)
+    }
+}
+
+/// libnpmexec forces a real install but forwards the caller's lock options.
+#[derive(Clone, Copy, Default)]
+pub struct CommandOptions {
+    pub peers: PeerOptions,
+    pub skip_lock: bool,
+    pub compact: bool,
+    pub lockfile_version: Option<u64>,
 }
 
 impl RegistryCache<'_> {
@@ -173,6 +219,29 @@ impl RegistryCache<'_> {
         &self,
         (packages, save_prefix): (&[String], &str),
         fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        materialize: (
+            impl FnMut(&Node, &Path) -> Result<(), Error>,
+            impl Fn(&Node, &Path) -> bool,
+        ),
+        ask: impl FnOnce(&str, &str) -> Result<String, String>,
+        warn: impl FnOnce(&str, &str),
+        consume: impl FnOnce(&Path, &[String], Option<String>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.with_verified_command_options(
+            (packages, save_prefix, CommandOptions::default()),
+            fetch,
+            materialize,
+            ask,
+            warn,
+            consume,
+        )
+    }
+
+    /// Apply peer resolution settings before script preflight and cache reuse.
+    pub fn with_verified_command_options<T>(
+        &self,
+        (packages, save_prefix, options): (&[String], &str, CommandOptions),
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
         (mut extract, verify): (
             impl FnMut(&Node, &Path) -> Result<(), Error>,
             impl Fn(&Node, &Path) -> bool,
@@ -197,14 +266,23 @@ impl RegistryCache<'_> {
                 .name
                 .filter(|_| matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag))
                 .ok_or("Expected a registry package")?;
-            if names.contains(&name) || raw.chars().any(char::is_control) {
+            // libnpmexec keeps repeated requests in the cache key, prompt
+            // and _npx.packages. Identical specs share one dependency edge.
+            // Never silently choose between different selectors for a slot.
+            let conflict = names
+                .iter()
+                .zip(packages)
+                .any(|(slot, prev)| slot == &name && prev != raw);
+            if conflict || raw.chars().any(char::is_control) {
                 return Err("Invalid registry package request".into());
             }
             refresh_range |= spec.kind == Kind::Range && spec.raw_spec != "*";
             root["dependencies"][&name] = spec.raw_spec.into();
             names.push(name);
         }
-        let install = cache.join(cache_key(packages));
+        let key = cache_key(packages);
+        let install = cache.join(&key);
+        root["name"] = key.into();
         fs::create_dir_all(cache).map_err(|e| e.to_string())?;
         if !cache.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return Err("Expected an ordinary npm exec cache directory".into());
@@ -219,10 +297,14 @@ impl RegistryCache<'_> {
         let install = std::path::absolute(&install).map_err(|e| e.to_string())?;
         // Exec uses the invoking configuration for both preflight and
         // rebuild. The persistent cache manifest is never an approval source.
-        let arb = Arborist::new(&install).with_script_policy(self.policy.allow_scripts.clone());
+        let arb = options.peers.apply(Arborist::new(&install));
+        let arb = arb.with_script_policy(self.policy.allow_scripts.clone());
         let mut tree = arb
             .build_ideal_tree_with_bundles(root, None, &[], fetch, &mut extract)
             .map_err(|e| e.to_string())?;
+        if options.skip_lock {
+            tree.retain_unsaved_header(None);
+        }
         // npm saves ranges for the selected versions. The original specs
         // remain in _npx.packages and determine the cache directory.
         let mut saved = json!({"dependencies":{},"_npx":{"packages":packages}});
@@ -351,9 +433,21 @@ impl RegistryCache<'_> {
             if lost.load(Ordering::Acquire) {
                 return Err(io::Error::other("ECOMPROMISED"));
             }
-            save_lock(&install, &installed, &manifest.content)?;
+            save_lock(&install, &installed, &manifest.content, options)?;
             consume(&install, &names, cached_alias).map_err(io::Error::other)
         })
         .map_err(|e| e.to_string())
     }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js sorts requests
+// with localeCompare('en') before selecting the installation and lease.
+#[test]
+fn cache_keys_follow_english_punctuation_and_case_order() {
+    let mut names = ["demo.x", "demo-x", "demo_x", "demo", "@org/demo"].map(String::from);
+    assert_eq!(cache_key(&names), "58f8e23cb602753f");
+    names.reverse();
+    assert_eq!(cache_key(&names), "58f8e23cb602753f");
+    let cases = ["Alpha", "alpha", "A", "a"].map(String::from);
+    assert_eq!(cache_key(&cases), "4cee6700ae4865de");
 }

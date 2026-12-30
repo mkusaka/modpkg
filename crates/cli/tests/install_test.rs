@@ -1935,7 +1935,11 @@ fn composite_commands_check_developer_engines_at_each_dispatch() {
         let out = run(root, cmd, &["--ignore-scripts", "--loglevel=warn"]);
         assert!(out.status.success(), "{cmd} {out:?}");
         let err = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(err.matches("Invalid devEngines.cpu").count(), count, "{err}");
+        assert_eq!(
+            err.matches("Invalid devEngines.cpu").count(),
+            count,
+            "{err}"
+        );
     }
     assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), 2);
     pkg["devEngines"]["cpu"]["onFail"] = "error".into();

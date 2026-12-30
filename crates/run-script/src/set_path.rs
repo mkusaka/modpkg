@@ -47,7 +47,9 @@ fn set_path_with(
     let mut paths = Vec::new();
     // npm resolves each ancestor independently. Resolving the project once
     // before walking it would drop entries around a parent component.
-    let parents = cwd.components().any(|c| c == std::path::Component::ParentDir);
+    let parents = cwd
+        .components()
+        .any(|c| c == std::path::Component::ParentDir);
     for dir in cwd.ancestors() {
         let mut base = if parents {
             modpkg_npm_package_arg::node_resolve(dir)?

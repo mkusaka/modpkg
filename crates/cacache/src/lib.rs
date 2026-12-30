@@ -7,8 +7,8 @@ pub mod entry_index;
 pub use entry_index::copy_by_key;
 mod get;
 pub use get::{
-    CacheRead, get, get_by_digest, get_by_digest_with_size, get_with_size, stream, stream_by_digest,
-    stream_by_digest_with_size, stream_with_size,
+    CacheRead, get, get_by_digest, get_by_digest_with_size, get_with_size, stream,
+    stream_by_digest, stream_by_digest_with_size, stream_with_size,
 };
 pub mod memoization;
 mod put;

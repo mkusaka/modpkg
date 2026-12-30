@@ -546,9 +546,8 @@ fn warn_builtin(data: &Value, id: &str, mut warn: impl FnMut(&str, String)) {
     if let Some(name) = data["name"].as_str()
         && modpkg_validate_npm_package_name::is_builtin_module(name)
     {
-        let message = format!(
-            r#"Package name "{name}" conflicts with a Node.js built-in module name"#
-        );
+        let message =
+            format!(r#"Package name "{name}" conflicts with a Node.js built-in module name"#);
         warn(id, message);
     }
 }
@@ -643,7 +642,7 @@ fn fix_version(
                 ..Default::default()
             },
         )
-        .map_err(|_| format!("Invalid version: {s:?}"))?
+        .map_err(|_| format!(r#"Invalid version: "{s}""#))?
         .to_string(),
         v => return Err(format!("Invalid version: \"{}\"", field_label(v)?)),
     };
@@ -652,6 +651,19 @@ fn fix_version(
     }
     next["version"] = version.into();
     Ok(())
+}
+
+// npm/package-json v8.0.0 test/fix.js fixVersionField "strict" and
+// lib/normalize.js interpolate invalid versions directly into the message.
+#[test]
+fn invalid_version_text_keeps_quotes_and_backslashes() {
+    for version in [r#"1.0.0 "preview""#, r"bad\spec", "bad\u{a0}spec"] {
+        let mut pkg = PackageJson::from_content(json!({"name":"demo","version":version})).unwrap();
+        let expected = format!(r#"Invalid version: "{version}""#);
+        let error = pkg.normalize_steps(&["fixVersionField"], None).unwrap_err();
+        assert_eq!(error, expected);
+        assert_eq!(pkg.fix_with(true, false).unwrap_err(), expected);
+    }
 }
 
 impl PackageJson {
@@ -959,7 +971,9 @@ fn name_trimming_precedes_validation_errors() {
             let data = json!({"name":format!(" {name} ")});
             let mut pkg = PackageJson::from_content(data).unwrap();
             let mut changes = Vec::new();
-            let error = pkg.normalize_steps(&[step], Some(&mut changes)).unwrap_err();
+            let error = pkg
+                .normalize_steps(&[step], Some(&mut changes))
+                .unwrap_err();
             assert_eq!(error, format!(r#"Invalid name: "{name}""#));
             assert_eq!(pkg.content["name"], name);
             assert_eq!(changes, [r#"Whitespace was trimmed from "name""#]);
@@ -1053,7 +1067,9 @@ fn id_conversion_errors_precede_selected_steps_and_bin_changes() {
             for step in ["fixName", "fixVersionField", "bin", "_attributes"] {
                 let mut pkg = PackageJson::from_content(data.clone()).unwrap();
                 let mut changes = Vec::new();
-                let error = pkg.normalize_steps(&[step], Some(&mut changes)).unwrap_err();
+                let error = pkg
+                    .normalize_steps(&[step], Some(&mut changes))
+                    .unwrap_err();
                 assert_eq!(error, "Cannot convert object to primitive value");
                 assert_eq!(pkg.content, data);
                 assert!(changes.is_empty());

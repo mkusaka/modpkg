@@ -250,6 +250,42 @@ fn numeric_roots_need_a_delimiter_even_when_chunked() {
     }
 }
 
+// npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onToken resets
+// the root and counter after each document, even within the same write.
+#[test]
+fn successive_documents_restart_the_selector_path() {
+    let raw = b"{\"items\":[1,2]}\n{\"items\":[3]}{\"items\":{\"x\":4}}";
+    for size in [1, 7, raw.len()] {
+        let chunks = || raw.chunks(size).map(Chunk::Buffer);
+        let mut roots = Vec::new();
+        select_chunks(chunks(), &[], |_, v| roots.push(v)).unwrap();
+        let expected = json!([{"items":[1,2]}, {"items":[3]}, {"items":{"x":4}}]);
+        assert_eq!(json!(roots), expected);
+
+        let path = [Selector::Key("items"), Selector::EmitKey];
+        let mut items = Vec::new();
+        select_chunks(chunks(), &path, |_, v| items.push(v)).unwrap();
+        assert_eq!(
+            json!(items),
+            json!([
+                {"key":0,"value":1},
+                {"key":1,"value":2},
+                {"key":0,"value":3},
+                {"key":"x","value":4}
+            ])
+        );
+    }
+}
+
+#[test]
+fn malformed_later_document_fails_without_replaying_values() {
+    let chunks = [Chunk::Buffer(b"[1]\n[2]\n[3,")];
+    let mut items = Vec::new();
+    let err = select_chunks(chunks, &[Selector::Any], |_, v| items.push(v)).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(items, [json!(1), json!(2), json!(3)]);
+}
+
 // npm/cli 7acc3775 jsonparse.js NUMBER3, via npm-registry-fetch/lib/json-stream.js.
 #[test]
 fn integer_ids_keep_their_digits_in_roots_and_keyed_items() {

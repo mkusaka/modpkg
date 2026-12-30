@@ -1103,7 +1103,10 @@ fn registry_reads_check_developer_engines_before_lookup() {
     for flag in ["--force", "-f", "--global"] {
         let out = invoke(d, &["search", flag, "--offline"]);
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("search must be called with arguments"), "{err}");
+        assert!(
+            err.contains("search must be called with arguments"),
+            "{err}"
+        );
         assert_eq!(err.contains("warn EBADDEVENGINES"), flag != "--global");
     }
 }

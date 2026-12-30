@@ -406,7 +406,13 @@ fn dry_run_resolves_the_registry_before_reporting_a_missing_global_manifest() {
             .env("HOME", root)
             .env("USERPROFILE", root)
             .env("NO_PROXY", "*")
-            .args(["link", "--dry-run", "--save", "--ignore-scripts", "--prefix"])
+            .args([
+                "link",
+                "--dry-run",
+                "--save",
+                "--ignore-scripts",
+                "--prefix",
+            ])
             .arg(&prefix)
             .args(["--fetch-retries=0", "--registry", &server.url, "--cache"])
             .arg(root.join("cache"))

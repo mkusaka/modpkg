@@ -73,7 +73,10 @@ fn truthy_files_fields_cannot_fall_back_to_packing_everything() {
         modpkg_npm_packlist::packlist(tmp.path(), &pkg)
     };
     for field in ["xy", "xyxy"] {
-        assert_eq!(list(Value::from(field)).unwrap(), ["x", "y", "package.json"]);
+        assert_eq!(
+            list(Value::from(field)).unwrap(),
+            ["x", "y", "package.json"]
+        );
     }
     for field in [Value::Null, false.into(), 0.into(), "".into()] {
         let files = list(field).unwrap();
@@ -91,7 +94,10 @@ fn truthy_files_fields_cannot_fall_back_to_packing_everything() {
 fn invalid_file_entries_fail_before_glob_expansion() {
     let tmp = tempfile::tempdir().unwrap();
     for (entry, expected) in [
-        (Value::Null, "Cannot read properties of null (reading 'startsWith')"),
+        (
+            Value::Null,
+            "Cannot read properties of null (reading 'startsWith')",
+        ),
         (false.into(), "entry.startsWith is not a function"),
         (0.into(), "entry.startsWith is not a function"),
         (serde_json::json!({}), "entry.startsWith is not a function"),

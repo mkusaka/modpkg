@@ -19,6 +19,9 @@ type Set = BTreeSet<usize>;
 #[derive(Default)]
 struct Selection {
     nodes: Set,
+    // Separate selector branches allocate distinct missing nodes, even
+    // when they describe the very same unresolved dependency.
+    missing_order: Vec<usize>,
     // Each nested :missing constructs fresh objects. Track generation rather
     // than cloning the graph so :not can subtract by identity.
     targetless: Set,
@@ -55,6 +58,7 @@ fn undefined_property(key: &str) -> Error {
     )
 }
 
+#[derive(Clone)]
 pub struct QueryItem<'a> {
     pub node: Cow<'a, Node>,
     pub flags: Flags,
@@ -66,6 +70,16 @@ pub struct QueryItem<'a> {
     // The selector itself tests the logical node, which may be a link.
     logical_bundle: bool,
     logical_top: bool,
+}
+
+impl QueryItem<'_> {
+    fn sort_location(&self) -> &str {
+        if self.missing {
+            "undefined"
+        } else {
+            &self.node.location
+        }
+    }
 }
 
 struct Query<'a> {
@@ -450,20 +464,28 @@ impl<'a> QueryView<'a> {
                 "Cannot destructure property 'location' of 'node.target' as it is undefined.",
             ));
         }
+        let mut detached = Vec::with_capacity(selected.missing_order.len());
+        for i in selected.missing_order {
+            detached.push(q.items[i].clone());
+        }
         let mut result: Vec<_> = q
             .items
             .into_iter()
             .enumerate()
             .filter_map(|(i, mut item)| {
-                if !selected.nodes.contains(&i) {
+                if !selected.nodes.contains(&i) || item.missing && !detached.is_empty() {
                     return None;
                 }
                 item.advisories = advisories.context.remove(&i);
                 Some(item)
             })
             .collect();
-        result
-            .sort_by(|a, b| crate::printable::compare_english(&a.node.location, &b.node.location));
+        result.extend(detached);
+        // Detached nodes have no location. localeCompare coerces it to
+        // "undefined", preserving branch order for equal sort keys.
+        result.sort_by(|a, b| {
+            crate::printable::compare_english(a.sort_location(), b.sort_location())
+        });
         Ok(result)
     }
 }
@@ -535,6 +557,7 @@ impl Query<'_> {
         if branches.len() > 1 && branches.last() == Some(&"") {
             branches.pop();
         }
+        let multiple = branches.len() > 1 && matches!(scope, Scope::Node(_));
         for branch in branches {
             let mut current = initial.nodes.clone();
             let mut targetless = initial.targetless.clone();
@@ -615,6 +638,7 @@ impl Query<'_> {
                             nodes: current,
                             targetless,
                             null,
+                            missing_order: Vec::new(),
                         };
                         let inner = self.select(
                             args,
@@ -658,6 +682,12 @@ impl Query<'_> {
                             }
                             if !targetless.is_empty() {
                                 return Err(undefined_property("replace"));
+                            }
+                            // Detached nodes have a null realpath. They
+                            // follow the inventory in the index, including
+                            // when earlier filters narrowed the selection.
+                            if current.last().is_some_and(|i| *i >= self.inventory_len) {
+                                return Err(null_property("replace"));
                             }
                             // fixupPaths stringifies the selector, preserving
                             // literal quotes and only unescaping slash tokens.
@@ -750,9 +780,8 @@ impl Query<'_> {
                             Predicate::Scope => scope == Scope::Placeholder,
                             Predicate::Has => {
                                 let input = Selection {
-                                    nodes: Set::new(),
                                     targetless: targetless.clone(),
-                                    null: false,
+                                    ..Selection::default()
                                 };
                                 !self
                                     .select(
@@ -913,6 +942,11 @@ impl Query<'_> {
                     }
                     current = filtered;
                 }
+            }
+            if multiple {
+                result
+                    .missing_order
+                    .extend(current.range(self.inventory_len..).copied());
             }
             result.nodes.extend(current);
             result.targetless.extend(targetless);
@@ -1262,5 +1296,58 @@ fn missing_attributes_include_nonempty_requested_ids() {
         let hits = tree.query_selector_all(&selector, "").unwrap();
         assert_eq!(hits.len(), 1, "{selector}");
         assert_eq!(hits[0].node.package["_id"], id);
+    }
+}
+
+// npm/cli 7acc3775 missingPseudo, collect and querySelectorAll sorting.
+// Installed nodes share identity across selectors. Each :missing produces
+// fresh detached nodes with an undefined location.
+#[cfg(test)]
+#[test]
+fn selector_unions_keep_independent_missing_results_in_branch_order() {
+    use crate::{Arborist, Shrinkwrap};
+
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":{"name":"app","dependencies":{"a":"1","b":"2","c":"3"}},
+            "node_modules/a":{"version":"1.0.0"},
+            "zzz":{"version":"1.0.0"}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let selector = ":missing#c, #a, :missing#b, *, :root > :missing#c";
+    let hits = tree.query_selector_all(selector, "").unwrap();
+    let names: Vec<_> = hits.iter().map(|item| item.node.name.as_str()).collect();
+    assert_eq!(names, ["app", "a", "c", "b", "c", "zzz"]);
+    assert_eq!(hits.iter().filter(|item| item.missing).count(), 3);
+}
+
+// npm/cli 7acc3775 lib/query-selector-all.js pathPseudo. A missing
+// package has no realpath, but :path() skips the path lookup entirely.
+#[cfg(test)]
+#[test]
+fn missing_path_filters_read_null_only_for_selected_items() {
+    use crate::{Arborist, Shrinkwrap};
+
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{"":{"dependencies":{"missing":"1"}}}
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for selector in [
+        ":missing:path",
+        ":missing:path(.)",
+        ":root > :missing:path(*)",
+        ":missing:not(:path(*))",
+        ":missing:has(:path(*))",
+    ] {
+        let Err(err) = tree.query_selector_all(selector, "") else {
+            panic!("expected null realpath for {selector}");
+        };
+        assert_eq!(err, null_property("replace"), "{selector}");
+    }
+    for (selector, count) in [(":missing:path()", 1), (":missing#absent:path(.)", 0)] {
+        assert_eq!(tree.query_selector_all(selector, "").unwrap().len(), count);
     }
 }

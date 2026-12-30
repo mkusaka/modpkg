@@ -862,7 +862,11 @@ fn frozen_workspace_peer_edits_reclassify_shared_registry_pins() {
             let provider = &hidden["packages"]["node_modules/peer"];
             assert_eq!(provider["version"], "1.2.3");
             for key in ["dev", "optional", "devOptional", "peer", "extraneous"] {
-                assert_eq!(provider[key] == true, key == expected, "{field} {live} {key}");
+                assert_eq!(
+                    provider[key] == true,
+                    key == expected,
+                    "{field} {live} {key}"
+                );
             }
             assert_eq!(tree.loaded_lock_snapshot().unwrap().packages["owner"], *old);
         }
@@ -1087,7 +1091,11 @@ fn peer_only_root_pin_is_checked_against_every_direct_plugin() {
 fn root_peer_promotions_follow_the_remaining_owner_kind() {
     use modpkg_arborist::Shrinkwrap;
 
-    for kind in ["devDependencies", "optionalDependencies", "peerDependencies"] {
+    for kind in [
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
         for field in ["dependencies", "optionalDependencies"] {
             let root = json!({
                 "name":"root","dependencies":{"plugin":"1","second":"1"},(kind):{"b":"1"}
@@ -1209,7 +1217,10 @@ fn peer_only_promotion_preserves_an_independent_private_version() {
             assert_eq!(slot.version(), if third { "3.0.0" } else { "2.0.0" });
             assert_eq!(tree.inventory.query("name", Some("util")).count(), 2);
             for (owner, version) in branches {
-                let node = tree.inventory.get(&format!("node_modules/{owner}")).unwrap();
+                let node = tree
+                    .inventory
+                    .get(&format!("node_modules/{owner}"))
+                    .unwrap();
                 let edge = &node.edges_out["util"];
                 assert!(tree.edge_valid(edge));
                 let hoisted = edge.to.as_deref() == Some(slot.location.as_str());
@@ -1615,5 +1626,59 @@ fn direct_peer_conflicts_compare_the_only_matching_private_pin() {
             }
         }
         assert_eq!(current.inventory.query("name", Some("util")).count(), 3);
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode and #pruneFailedOptional.
+// npm 11.21.3 reuses the nested provider before resolving its missing
+// optional child. The child can be installed or fail at the new slot.
+#[test]
+fn optional_peer_promotion_queues_missing_optional_children_at_the_new_slot() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for field in ["dependencies", "optionalDependencies"] {
+        for available in [false, true] {
+            let root = json!({"name":"root","dependencies":{"b":"1","plugin":"1"}});
+            let nested = "node_modules/b/node_modules/util";
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":root,
+                    "node_modules/b":{"version":"1.0.0",(field):{"util":"2"}},
+                    "node_modules/plugin":{
+                        "version":"1.0.0","peerDependencies":{"util":"2"},
+                        "peerDependenciesMeta":{"util":{"optional":true}}
+                    },
+                    "node_modules/util":{"version":"1.0.0"},
+                    (nested):{"version":"2.0.0","optionalDependencies":{"ch":"1"}}
+                }
+            }))
+            .unwrap();
+            let prior = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let slot = "node_modules/util";
+            let tree = Arborist::build_ideal_tree_with_lock(root, Some(&prior), |edge| {
+                assert_eq!(edge.name, "ch");
+                assert_eq!(edge.from, slot);
+                if available {
+                    Ok(json!({"name":"ch","version":"1.0.0"}))
+                } else {
+                    Err(modpkg_arborist::Error::new("ENOTCACHED", "offline"))
+                }
+            })
+            .unwrap();
+            let provider = tree.inventory.get(slot).unwrap();
+            assert_eq!(provider.version(), "2.0.0");
+            assert!(!provider.inert());
+            assert!(tree.inventory.get(nested).is_none());
+            let target = if available {
+                "node_modules/ch"
+            } else {
+                "node_modules/util/node_modules/ch"
+            };
+            assert_eq!(provider.edges_out["ch"].to.as_deref(), Some(target));
+            assert_eq!(tree.inventory.get(target).unwrap().inert(), !available);
+            let flags = tree.calc_dep_flags(Default::default());
+            assert_eq!(flags[slot].optional, field == "optionalDependencies");
+            assert!(flags[target].optional);
+        }
     }
 }

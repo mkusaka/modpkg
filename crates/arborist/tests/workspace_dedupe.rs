@@ -415,7 +415,10 @@ fn dedupe_query_rechecks_the_owner_of_marked_payloads() {
             }
             let mut tree = graph(packages);
             for prefer in [true, false] {
-                assert_eq!(tree.can_dedupe(slot, prefer, false), root_bundle || !declared);
+                assert_eq!(
+                    tree.can_dedupe(slot, prefer, false),
+                    root_bundle || !declared
+                );
             }
             assert_eq!(tree.dedupe().unwrap(), 0);
             assert!(tree.inventory.get(slot).is_some());

@@ -240,6 +240,21 @@ impl PackageJson {
         if !self.content.is_object() {
             return Err("Can not update without content. Please load or create".into());
         }
+        // orderDeps uses Object.keys even for legacy arrays. Unlike
+        // fixDependencies, update retains the indices and values rather
+        // than interpreting each string as a package specifier.
+        let mut ordered = std::borrow::Cow::Borrowed(changes);
+        for key in update_dependencies::TYPES {
+            if let Some(items) = changes[key].as_array() {
+                let entries = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (i.to_string(), item.clone()))
+                    .collect();
+                ordered.to_mut()[key] = Value::Object(entries);
+            }
+        }
+        let changes = ordered.as_ref();
         let mut next = self.content.clone();
         let fields = changes
             .as_object()
@@ -377,6 +392,28 @@ mod tests {
         assert!(packed.contains("    9007199254740992\n"));
         let saved = pkg.render().unwrap();
         assert!(saved.contains("    9007199254740993\n"));
+    }
+
+    // npm/package-json v8.0.0 test/update-dependencies.js "existing
+    // package.json with optionalDependencies", extended to indexed inputs.
+    #[test]
+    fn update_enumerates_array_entries_before_optional_dedupe() {
+        use serde_json::json;
+
+        let mut pkg = PackageJson::from_content(json!({"peerDependencies":{"x":"*"}})).unwrap();
+        let edits = json!({
+            "dependencies": ["a", "b"],
+            "optionalDependencies": ["c"],
+            "devDependencies": [null, true, "1.2.3"],
+            "peerDependencies": []
+        });
+        pkg.update(&edits).unwrap();
+        assert_eq!(pkg.content["dependencies"], json!({"1":"b"}));
+        assert_eq!(pkg.content["optionalDependencies"], json!({"0":"c"}));
+        let dev = json!({"0":null,"1":true,"2":"1.2.3"});
+        assert_eq!(pkg.content["devDependencies"], dev);
+        assert!(pkg.content.get("peerDependencies").is_none());
+        assert_eq!(edits["dependencies"], json!(["a", "b"]));
     }
 
     // @npmcli/package-json v8.0.0 lib/index.js save() uses JSON.stringify.

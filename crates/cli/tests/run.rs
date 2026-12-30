@@ -2638,7 +2638,11 @@ fn lifecycle_wrappers_repeat_the_warning_but_run_the_script_once() {
                 .unwrap();
             assert!(out.status.success(), "{args:?} {out:?}");
             let err = String::from_utf8_lossy(&out.stderr);
-            assert_eq!(err.matches("Invalid devEngines.cpu").count(), count, "{err}");
+            assert_eq!(
+                err.matches("Invalid devEngines.cpu").count(),
+                count,
+                "{err}"
+            );
             assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ran");
         }
     }
@@ -2668,7 +2672,11 @@ fs.writeFileSync('package.json', JSON.stringify(pkg))"#,
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         let err = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(err.matches("Invalid devEngines.cpu").count(), count, "{err}");
+        assert_eq!(
+            err.matches("Invalid devEngines.cpu").count(),
+            count,
+            "{err}"
+        );
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "started");
     }
 }

@@ -545,8 +545,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     // Link.linkInstall calls reifyFinish for the local Arborist only.
     // Registering a source globally must not count as a second addition.
     let registration = specs.is_empty();
-    let isolated = !registration
-        && super::ci::strategy(&cfg)? == modpkg_arborist::InstallStrategy::Linked;
+    let isolated =
+        !registration && super::ci::strategy(&cfg)? == modpkg_arborist::InstallStrategy::Linked;
     let json = json || cfg.get("json") == Some("true");
     let long = cfg.get("long") == Some("true");
     let show_keys = isolated && !json && (long || dry);

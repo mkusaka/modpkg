@@ -717,7 +717,11 @@ fn synthesized_link_keeps_the_members_declared_name_state() {
         if let Some(value) = name {
             member["name"] = value;
         }
-        package(root, "", json!({"name":"root","workspaces":["packages/lib"]}));
+        package(
+            root,
+            "",
+            json!({"name":"root","workspaces":["packages/lib"]}),
+        );
         package(root, "packages/lib", member.clone());
         let mut tree = Arborist::new(root).load_actual().unwrap();
         tree.synthesize_workspace_links().unwrap();

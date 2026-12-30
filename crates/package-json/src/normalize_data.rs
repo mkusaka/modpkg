@@ -348,7 +348,9 @@ pub(super) fn normalize_data(
         && let Some(readme) = data.get("readme").filter(|v| present(v))
         && readme != MISSING
     {
-        let text = readme.as_str().ok_or("description.trim is not a function")?;
+        let text = readme
+            .as_str()
+            .ok_or("description.trim is not a function")?;
         data.insert("description".into(), description(text).into());
     }
     if !data.get("description").is_some_and(present) {
@@ -490,7 +492,10 @@ fn bugs_url_coercion_keeps_the_original_field_value() {
     let mut changes = Vec::new();
     bugs(data.as_object_mut().unwrap(), None, Some(&mut changes)).unwrap();
     assert_eq!(data["bugs"], json!({"url":["https://example.org"]}));
-    assert_eq!(changes, ["bugs.email field must be a string email. Deleted."]);
+    assert_eq!(
+        changes,
+        ["bugs.email field must be a string email. Deleted."]
+    );
     let mut pkg = crate::PackageJson::from_content(json!({
         "name":"demo","version":"1.0.0","bugs":{"url":{"toString":1}}
     }))
@@ -516,7 +521,10 @@ fn bundle_diagnostics_use_own_properties_of_the_dependency_container() {
         normalize_list(fields, "bundleDependencies", Some(&mut changes)).unwrap();
         let names: Vec<_> = changes
             .iter()
-            .map(|s| s.strip_prefix("Non-dependency in bundleDependencies: ").unwrap())
+            .map(|s| {
+                s.strip_prefix("Non-dependency in bundleDependencies: ")
+                    .unwrap()
+            })
             .collect();
         assert_eq!(names, expected);
         assert_eq!(fields["dependencies"], deps);

@@ -1051,6 +1051,39 @@ impl Tree {
     }
 
     fn has_pending_request(&self, peer: &Edge) -> bool {
+        // #9249 bypasses reuse for named updates, but a missing optional
+        // peer alone cannot claim the root slot. When the first pending
+        // direct owner already requests a subset of the peer range, let
+        // that ordinary request place the provider before the peer pass.
+        if self.original.is_none() && crate::node::package_parent(&peer.from) == Some("") {
+            let first = self
+                .inventory
+                .iter()
+                .map(|(_, node)| node)
+                .filter(|node| {
+                    node.in_node_modules() == Some("")
+                        && node
+                            .edges_out
+                            .values()
+                            .any(|edge| !edge.peer() && edge.to.is_none())
+                })
+                .min_by(|a, b| super::deps_queue::compare_paths(&a.location, &b.location));
+            if first
+                .and_then(|node| node.edges_out.get(&peer.name))
+                .is_some_and(|edge| {
+                    matches!(edge.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+                        && edge.to.is_none()
+                        && modpkg_node_semver::subset_with(
+                            &edge.spec,
+                            &peer.spec,
+                            Default::default(),
+                        )
+                        .unwrap_or(false)
+                })
+            {
+                return false;
+            }
+        }
         self.inventory.iter().any(|(_, node)| {
             node.edges_out.get(&peer.name).is_some_and(|other| {
                 !other.peer()

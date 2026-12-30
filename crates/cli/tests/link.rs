@@ -823,7 +823,10 @@ fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(public.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+        assert_eq!(
+            public.metadata().unwrap().permissions().mode() & 0o777,
+            0o640
+        );
     }
     assert!(hidden.is_dir());
     assert!(local.join("lib").symlink_metadata().is_err());
@@ -842,7 +845,10 @@ fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(public.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+        assert_eq!(
+            public.metadata().unwrap().permissions().mode() & 0o777,
+            0o640
+        );
     }
     for path in [&public, &hidden] {
         let after: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
@@ -984,7 +990,11 @@ fn link_only_saves_selected_workspaces_but_keeps_all_public_members() {
     };
     let saved = read("packages/x/package.json");
     assert_eq!(saved["dependencies"]["lib"], "file:../../../lib");
-    assert!(read("packages/y/package.json").get("dependencies").is_none());
+    assert!(
+        read("packages/y/package.json")
+            .get("dependencies")
+            .is_none()
+    );
     assert!(read("package.json").get("dependencies").is_none());
     let public = read("package-lock.json");
     let hidden = read("node_modules/.package-lock.json");
@@ -992,7 +1002,10 @@ fn link_only_saves_selected_workspaces_but_keeps_all_public_members() {
         let packages = &lock["packages"];
         assert_eq!(packages["node_modules/lib"]["resolved"], "../lib");
         assert_eq!(packages["node_modules/x"]["resolved"], "packages/x");
-        assert_eq!(packages["packages/x"]["dependencies"], saved["dependencies"]);
+        assert_eq!(
+            packages["packages/x"]["dependencies"],
+            saved["dependencies"]
+        );
     }
     assert_eq!(public["packages"]["packages/y"]["version"], "1.0.0");
     assert_eq!(
@@ -1368,7 +1381,10 @@ fn link_upgrades_legacy_resolutions_before_recording_the_new_source() {
     assert!(lock.get("dependencies").is_none());
     let packages = &lock["packages"];
     let other = &packages["node_modules/other"];
-    assert_eq!(other["resolved"], legacy["dependencies"]["other"]["resolved"]);
+    assert_eq!(
+        other["resolved"],
+        legacy["dependencies"]["other"]["resolved"]
+    );
     assert_eq!(other["integrity"], "sha512-value");
     assert_eq!(packages[""]["dependencies"]["other"], "^1");
     assert_eq!(packages["node_modules/lib"]["resolved"], "../lib");
@@ -1490,8 +1506,7 @@ fn link_creates_an_absent_owner_only_on_save_and_reverts_it_on_failure() {
         assert_eq!(public.is_file(), save);
         assert!(hidden.is_file());
         if save {
-            let pkg: serde_json::Value =
-                serde_json::from_slice(&fs::read(owner).unwrap()).unwrap();
+            let pkg: serde_json::Value = serde_json::from_slice(&fs::read(owner).unwrap()).unwrap();
             let expected = serde_json::json!({"dependencies":{"lib":"file:../lib"}});
             assert_eq!(pkg, expected);
             let lock: serde_json::Value =

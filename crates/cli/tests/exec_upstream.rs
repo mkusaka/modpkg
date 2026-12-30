@@ -1018,3 +1018,83 @@ fn configured_no_declines_missing_exec_packages_before_the_child_runs() {
     assert!(root.join("npm-exec-test-success").is_file());
     assert!(!root.join("node_modules").exists());
 }
+
+#[test]
+fn repeated_exec_requests_share_one_edge_and_keep_the_original_cache_key() {
+    // npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js hashes the full
+    // request list and stores that list in _npx after reifying the cache.
+    let tmp = fixture("create-demo");
+    let root = tmp.path();
+    let args = [
+        "exec",
+        "--yes",
+        "--ignore-scripts",
+        "--package=create-demo@next",
+        "--package=create-demo@next",
+        "--call",
+        "echo invoked > marker",
+    ];
+    let install = root.join("cache/_npx/4bc3f01dde140e38");
+    for _ in 0..2 {
+        run(root, &args, true);
+        assert!(root.join("marker").is_file());
+        fs::remove_file(root.join("marker")).unwrap();
+        let data = fs::read(install.join("package.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        let requests = json!(["create-demo@next", "create-demo@next"]);
+        assert_eq!(saved["_npx"]["packages"], requests);
+        assert_eq!(saved["dependencies"], json!({"create-demo":"^1.0.0"}));
+        assert!(install.join("node_modules/create-demo/index.js").is_file());
+    }
+    assert!(!root.join("cache/_npx/0f988b02c716464a").exists());
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}
+
+#[test]
+fn exec_forwards_public_lock_options_while_keeping_the_hidden_lock() {
+    // npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js overrides dryRun
+    // and packageLockOnly. Other lock options pass through to Arborist.
+    for (flag, version) in [
+        ("--no-package-lock", 0),
+        ("--lockfile-version=1", 1),
+        ("--lockfile-version=2", 2),
+        ("--no-format-package-lock", 3),
+    ] {
+        let tmp = fixture("create-demo");
+        let root = tmp.path();
+        let args = [
+            "exec",
+            "--yes",
+            "--ignore-scripts",
+            flag,
+            "--package=create-demo@next",
+            "--call",
+            "echo invoked > marker",
+        ];
+        run(root, &args, true);
+        assert!(root.join("marker").is_file());
+        assert!(!root.join("package-lock.json").exists());
+        let install = root.join("cache/_npx/0f988b02c716464a");
+        let path = install.join("package-lock.json");
+        let hidden_path = install.join("node_modules/.package-lock.json");
+        let raw = fs::read_to_string(hidden_path).unwrap();
+        assert!(raw.contains("\n  \"packages\""));
+        let hidden: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(hidden["lockfileVersion"], 3);
+        assert!(hidden["packages"]["node_modules/create-demo"].is_object());
+        if version == 0 {
+            assert!(!path.exists());
+            assert!(hidden.get("name").is_none());
+            continue;
+        }
+        let raw = fs::read_to_string(path).unwrap();
+        assert_eq!(raw.lines().count() == 1, version == 3);
+        let public: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(public["name"], "0f988b02c716464a");
+        assert_eq!(public["lockfileVersion"], version);
+        assert_eq!(public.get("dependencies").is_some(), version < 3);
+        assert_eq!(public.get("packages").is_some(), version > 1);
+        assert_eq!(hidden["name"], public["name"]);
+    }
+}

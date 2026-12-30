@@ -298,7 +298,10 @@ fn compare_build_reconstructs_only_when_options_change() {
     ] {
         // new SemVer(parsed, changedOptions) reparses .version, which omits build.
         assert_eq!(compare_build_input(&a, &b, o).unwrap(), Ordering::Equal);
-        assert_eq!(compare_build_input(&a, "1.0.0+0", o).unwrap(), Ordering::Less);
+        assert_eq!(
+            compare_build_input(&a, "1.0.0+0", o).unwrap(),
+            Ordering::Less
+        );
         let mixed = compare_build_input("1.0.0+1", &b, o).unwrap();
         assert_eq!(mixed, Ordering::Greater);
     }

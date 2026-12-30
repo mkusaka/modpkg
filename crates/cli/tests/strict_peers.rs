@@ -81,12 +81,7 @@ fn locked_transitive_peer_conflict_warns_or_fails_before_reification() {
 // passes strictPeerDeps to PlaceDep even in the shallow global tree.
 #[test]
 fn global_preview_reports_a_transitive_peer_conflict_before_publication() {
-    let graph = json!({"registry":[
-        {"name":"a","version":"1.0.0","dependencies":{"x":"1","j":"1"}},
-        {"name":"x","version":"1.0.0","peerDependencies":{"j":"2"}},
-        {"name":"j","version":"1.0.0"},
-        {"name":"j","version":"2.0.0"}
-    ]});
+    let graph = conflicting_peer_graph();
     let server = isolated_registry::Registry::start(&graph, false);
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -157,4 +152,83 @@ fn global_preview_reports_a_transitive_peer_conflict_before_publication() {
         let saved = fs::read_to_string(root.join("package.json")).unwrap();
         assert_eq!(saved, manifest);
     }
+}
+
+fn conflicting_peer_graph() -> serde_json::Value {
+    json!({"registry":[
+        {"name":"a","version":"1.0.0","dependencies":{"x":"1","j":"1"}},
+        {"name":"x","version":"1.0.0","peerDependencies":{"j":"2"}},
+        {"name":"j","version":"1.0.0"},
+        {"name":"j","version":"2.0.0"}
+    ]})
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js passes flatOptions
+// to the cache Arborist. Conflicts must fail before starting --call.
+#[test]
+fn exec_checks_peer_settings_before_running_the_command() {
+    let server = isolated_registry::Registry::start(&conflicting_peer_graph(), false);
+    let cases: &[(&[&str], bool)] = &[
+        (&[], false),
+        (&["--legacy-peer-deps"], true),
+        (&["--force"], true),
+    ];
+    for &(flags, ok) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("NO_PROXY", "*")
+            .args(["exec", "--yes", "--ignore-scripts", "--strict-peer-deps"])
+            .args(["--fetch-retries=0", "--registry", &server.url, "--cache"])
+            .arg(root.join("cache"))
+            .args(flags)
+            .args(["--package=a", "--call", "echo invoked > marker"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{flags:?}: {out:?}");
+        assert_eq!(root.join("marker").is_file(), ok);
+        if !ok {
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("ERESOLVE"), "{err}");
+        }
+        assert!(!root.join("node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
+// npm/cli 7acc3775 init.js execCreate forwards flatOptions to libnpmexec
+// after translating the initializer to its create-* registry request.
+#[test]
+fn initializer_rejects_a_strict_peer_conflict_before_running_the_creator() {
+    let mut graph = conflicting_peer_graph();
+    graph["registry"][0]["name"] = "create-demo".into();
+    graph["registry"][0]["bin"] = json!({"create-demo":"bin.js"});
+    let server = isolated_registry::Registry::start(&graph, false);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = r#"{"name":"app"}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("NO_PROXY", "*")
+        .args(["init", "--yes", "--ignore-scripts", "--strict-peer-deps"])
+        .args(["--registry", &server.url, "--cache"])
+        .arg(root.join("cache"))
+        .arg("demo")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("ERESOLVE"), "{err}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("bin"));
+    let saved = fs::read_to_string(root.join("package.json")).unwrap();
+    assert_eq!(saved, manifest);
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
 }

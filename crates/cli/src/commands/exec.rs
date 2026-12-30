@@ -571,6 +571,14 @@ pub(super) fn exec_registry(
     })
 }
 
+fn peer_options(cfg: &modpkg_config::Config) -> modpkg_libnpmexec::cache::PeerOptions {
+    modpkg_libnpmexec::cache::PeerOptions {
+        strict: super::ci::strict_peers(cfg),
+        force: cfg.get("force") == Some("true"),
+        legacy: cfg.get("legacy-peer-deps") == Some("true"),
+    }
+}
+
 fn cached(
     cfg: &modpkg_config::Config,
     specs: &[String],
@@ -579,7 +587,7 @@ fn cached(
 ) -> Result<i32, String> {
     use modpkg_arborist::Error;
     use modpkg_libnpmexec::{
-        cache::{Prompt, RegistryCache},
+        cache::{CommandOptions, Prompt, RegistryCache},
         strict_allow_scripts_preflight::Policy,
     };
     let dir = cfg.cache().with_file_name("_npx");
@@ -615,8 +623,14 @@ fn cached(
     } else {
         None
     };
-    cache.with_verified_command(
-        (specs, cfg.flat_save_prefix()),
+    let options = CommandOptions {
+        peers: peer_options(cfg),
+        skip_lock: cfg.get("package-lock") == Some("false"),
+        compact: cfg.get("format-package-lock") == Some("false"),
+        lockfile_version: super::ci::lockfile_version(cfg)?,
+    };
+    cache.with_verified_command_options(
+        (specs, cfg.flat_save_prefix(), options),
         |edge| {
             if edge.from.is_empty()
                 && let Some((_, _, pkg)) =
@@ -705,7 +719,7 @@ pub(super) fn install(
     }
     std::fs::write(temp.path().join("package.json"), root.to_string())
         .map_err(|e| e.to_string())?;
-    let arb = Arborist::new(temp.path());
+    let arb = peer_options(cfg).apply(Arborist::new(temp.path()));
     let extract = |node: &modpkg_arborist::Node, dest: &Path| {
         let url = node.package["resolved"]
             .as_str()

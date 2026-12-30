@@ -392,42 +392,54 @@ fn map_reader<R: io::Read>(
         has_more: false,
     };
     let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(&mut input));
-    let parse = if path.is_empty() {
-        Value::deserialize(&mut de).map(|mut v| {
-            // jsonparse finishes a number on its next delimiter. end()
-            // does not synthesize one for a bare numeric document.
-            if v.is_number() && eof.get() {
-                return;
-            }
-            preserve_integer_ids(&mut v);
-            // JSONStream's onToken only publishes a truthy document root.
-            // A selected child, in contrast, can be false, zero or empty.
-            match &v {
-                Value::Null | Value::Bool(false) => {}
-                Value::Number(n) if n.as_f64() == Some(0.0) => {}
-                Value::String(s) if s.is_empty() => {}
-                _ => emit(&[], v),
-            }
-        })
-    } else {
-        (&mut de).deserialize_any(Selection {
-            path,
-            keys: &mut Keys::default(),
-            emit: &mut |keys, mut value, key| {
-                preserve_integer_ids(&mut value);
-                let mut mapped = map(value, keys);
-                if mapped.is_null() {
+    let result = loop {
+        let parse = if path.is_empty() {
+            Value::deserialize(&mut de).map(|mut v| {
+                // jsonparse finishes a number on its next delimiter. end()
+                // does not synthesize one for a bare numeric document.
+                if v.is_number() && eof.get() {
                     return;
                 }
-                if let Some(key) = key {
-                    mapped = json!({"value":mapped,"key":key});
+                preserve_integer_ids(&mut v);
+                // JSONStream's onToken only publishes a truthy document root.
+                // A selected child, in contrast, can be false, zero or empty.
+                match &v {
+                    Value::Null | Value::Bool(false) => {}
+                    Value::Number(n) if n.as_f64() == Some(0.0) => {}
+                    Value::String(s) if s.is_empty() => {}
+                    _ => emit(&[], v),
                 }
-                emit(&keys.names, mapped);
-            },
-            emit_key: false,
-        })
+            })
+        } else {
+            (&mut de).deserialize_any(Selection {
+                path,
+                keys: &mut Keys::default(),
+                emit: &mut |keys, mut value, key| {
+                    preserve_integer_ids(&mut value);
+                    let mut mapped = map(value, keys);
+                    if mapped.is_null() {
+                        return;
+                    }
+                    if let Some(key) = key {
+                        mapped = json!({"value":mapped,"key":key});
+                    }
+                    emit(&keys.names, mapped);
+                },
+                emit_key: false,
+            })
+        };
+        if parse.is_err() {
+            break parse;
+        }
+        // JSONStream starts a new document at each root boundary. In
+        // serde_json, end() skips whitespace and peeks at the next byte.
+        // Its only syntax error is trailing input, still available to
+        // deserialize. A malformed next document fails the parse above.
+        match de.end() {
+            Err(err) if err.is_syntax() => continue,
+            result => break result,
+        }
     };
-    let result = parse.and_then(|_| de.end());
     // A selector stream with no tokens or only a container opener has no items.
     // Whole documents, partially read members and I/O failures stay strict.
     if !path.is_empty()

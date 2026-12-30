@@ -220,7 +220,10 @@ fn duplicated_lock_spellings_do_not_invalidate_matching_root_flags() {
         fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
         let tree = arb.load_virtual().unwrap();
         assert_eq!(tree.flags_suspect(true).unwrap(), suspect, "{deps}");
-        assert_eq!(tree.virtual_flags().unwrap()["node_modules/a"].dev, !suspect);
+        assert_eq!(
+            tree.virtual_flags().unwrap()["node_modules/a"].dev,
+            !suspect
+        );
     }
 }
 
@@ -230,7 +233,8 @@ fn duplicated_lock_spellings_do_not_invalidate_matching_root_flags() {
 fn case_colliding_workspace_slots_invalidate_cached_flags() {
     use serde_json::json;
 
-    for (first, last, suspect) in [("a", "b", false), ("a", "A", true), ("foo", "ＦＯＯ", true)] {
+    for (first, last, suspect) in [("a", "b", false), ("a", "A", true), ("foo", "ＦＯＯ", true)]
+    {
         let tmp = tempfile::tempdir().unwrap();
         let root = json!({"name":"root","workspaces":["packages/*"]});
         fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
@@ -330,7 +334,11 @@ fn virtual_bundle_keys_precede_optional_dependency_normalization() {
 
     for (deps, bundled, remaining) in [
         (json!({"a":"1"}), json!(["a"]), Value::Null),
-        (json!({"a":"1","b":"2"}), json!(["a","b"]), json!({"b":"2"})),
+        (
+            json!({"a":"1","b":"2"}),
+            json!(["a", "b"]),
+            json!({"b":"2"}),
+        ),
         (json!({}), json!([]), Value::Null),
     ] {
         let package = json!({

@@ -1147,7 +1147,10 @@ impl Tree {
             (usable(candidate)
                 && request.to.as_deref() == Some(candidate.location.as_str())
                 && !owner.bundles(name)
-                && matches!(request.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+                && matches!(
+                    request.kind,
+                    crate::EdgeType::Prod | crate::EdgeType::Optional
+                )
                 && self.edge_valid(request))
             .then_some(request)
         };
@@ -1389,9 +1392,22 @@ impl Tree {
                     if edge.spec != edge.raw_spec || Range::parse(&edge.spec).is_err() {
                         return false;
                     }
-                    let root_peer = edge.peer()
-                        && (owner.location == node.location || top(&owner.location));
+                    let root_peer =
+                        edge.peer() && (owner.location == node.location || top(&owner.location));
                     let Some(dep) = target else {
+                        // Pre-prune promotion precedes the ordinary queue.
+                        // A missing optional child of the winner has no
+                        // binding to preserve. Resolve it at the new slot.
+                        if anchored
+                            && node.location != slot
+                            && owner.location == node.location
+                            && edge.kind == Optional
+                            && edge.name != peer.name
+                            && !owner.bundles(&edge.name)
+                            && self.resolve("", &edge.name).is_none()
+                        {
+                            continue;
+                        }
                         // A missing optional peer remains missing when
                         // moved to the root. Never synthesize a provider.
                         if root_peer && edge.optional() && edge.name != peer.name {
@@ -1437,9 +1453,8 @@ impl Tree {
                 sibling.edges_out.get(&peer.name)
             })?;
             let node = self.inventory.get(request.to.as_deref()?)?;
-            let shared = node.edges_in.len() > 1
-                || !node.edges_out.is_empty()
-                || !old.edges_out.is_empty();
+            let shared =
+                node.edges_in.len() > 1 || !node.edges_out.is_empty() || !old.edges_out.is_empty();
             if !matches!(request.kind, Prod | Optional)
                 || node.in_node_modules() != Some(from)
                 || !provider(node)
@@ -2599,7 +2614,11 @@ fn promoted_optional_peer_reclassifies_a_retained_root_chain() {
     use serde_json::json;
 
     let nested = "node_modules/b/node_modules/util";
-    for field in ["devDependencies", "optionalDependencies", "peerDependencies"] {
+    for field in [
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
         let lock = Shrinkwrap::from_json(json!({
             "lockfileVersion":3,"packages":{
                 "":{"dependencies":{"a":"1","b":"1","plugin":"1"},(field):{"ch":"1"}},
@@ -2725,7 +2744,10 @@ fn stale_direct_optional_peer_can_promote_a_shared_nested_provider() {
             if promote {
                 assert!(tree.edge_valid(&tree.root().unwrap().edges_out["util"]));
                 let flags = tree.calc_dep_flags(Default::default())[slot];
-                assert_eq!(flags.optional, owner.is_none() && field == "optionalDependencies");
+                assert_eq!(
+                    flags.optional,
+                    owner.is_none() && field == "optionalDependencies"
+                );
                 assert!(!flags.dev && !flags.peer && !flags.extraneous);
             }
         }
