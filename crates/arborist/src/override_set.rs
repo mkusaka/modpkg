@@ -315,7 +315,9 @@ impl Context {
         let Some(raw) = package.get("overrides") else {
             return Ok(None);
         };
-        if raw.as_object().is_some_and(|map| map.is_empty()) {
+        // PackageJson.syncNormalize ignores non-object and empty root
+        // overrides. Child rules still go through OverrideSet::new.
+        if raw.as_object().is_none_or(serde_json::Map::is_empty) {
             return Ok(None);
         }
         Ok(Some(Self {
@@ -575,6 +577,10 @@ impl Tree {
     }
 
     pub(crate) fn apply_overrides(&mut self) -> Result<(), Error> {
+        self.propagate_overrides(true)
+    }
+
+    pub(crate) fn propagate_overrides(&mut self, assert_root: bool) -> Result<(), Error> {
         let Some(root) = self.root() else {
             return Ok(());
         };
@@ -624,7 +630,7 @@ impl Tree {
             for edge in source.edges_out.values_mut() {
                 let child = rules.get_edge_rule(context, &edge.name, &edge.raw_spec);
                 rules.rule(child).apply(edge, &pkg, &source.package)?;
-                if location.is_empty() {
+                if assert_root && location.is_empty() {
                     assert_direct(edge)?;
                 }
                 if let Some(to) = &edge.to {

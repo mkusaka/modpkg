@@ -243,13 +243,15 @@ impl Package {
     ) -> io::Result<Archive> {
         modpkg_npm_packlist::check_bundle_overrides(&self.root, &self.manifest)?;
         self.lifecycle("prepack", &self.manifest, options, None, &reporter)?;
-        self.lifecycle(
-            "prepare",
-            &read_manifest(&self.root)?.content,
-            options,
-            None,
-            &reporter,
-        )?;
+        // pacote's DirFetcher caches the manifest used to run prepare.
+        // The later packlist walk and package.json payload see hook edits,
+        // but tarCreateOptions still marks the original bins executable.
+        let mut prepared = read_manifest(&self.root)?;
+        prepared
+            .normalize_steps(&["bin"], None)
+            .map_err(io::Error::other)?;
+        let bins = modpkg_npm_packlist::bins(&prepared.content);
+        self.lifecycle("prepare", &prepared.content, options, None, &reporter)?;
         let mut current = read_manifest(&self.root)?;
         // A mixed pack request can add independent directory arguments
         // after the workspace expansion. Only selected members inherit
@@ -262,13 +264,18 @@ impl Package {
         // explicit bin fields change archive modes. Preserve the on-disk
         // manifest for both payload bytes and lifecycle metadata.
         let mut expanded;
-        let packlist_manifest = if current.content["bin"].is_null()
-            && current.content["directories"]["bin"].is_string()
+        let packlist_manifest = if !current.content["bin"].is_null()
+            || current.content["directories"]["bin"].is_string()
         {
             expanded = PackageJson::create(&self.root);
             expanded.content = current.content.clone();
+            let step = if current.content["directories"]["bin"].is_string() {
+                "binDir"
+            } else {
+                "bin"
+            };
             expanded
-                .normalize_steps(&["binDir"], None)
+                .normalize_steps(&[step], None)
                 .map_err(io::Error::other)?;
             &expanded.content
         } else {
@@ -297,7 +304,6 @@ impl Package {
             }
         }
         let list = std::mem::take(&mut report.files);
-        let bins = modpkg_npm_packlist::bins(&current.content);
         let strip = current
             .content
             .as_object_mut()

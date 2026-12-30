@@ -352,3 +352,85 @@ fn virtual_bundle_keys_precede_optional_dependency_normalization() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/dep-valid.js linkValid and accept fallback.
+// npm 11.21.3 loadVirtual tests the alternate after a directory mismatch.
+#[test]
+fn inspected_directory_requests_allow_a_separate_accepted_provider() {
+    use serde_json::json;
+
+    for linked in [false, true] {
+        for (spec, accept, valid) in [
+            ("file:other", "1", true),
+            ("file:other", "file:lib", linked),
+            ("file:other", "2", false),
+            ("file:other", "file:other", false),
+            ("2", "file:lib", linked),
+            ("file:lib", "2", linked),
+        ] {
+            let provider = if linked {
+                json!({"link":true,"resolved":"lib"})
+            } else {
+                json!({"version":"1.0.0","resolved":"file:lib"})
+            };
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":{
+                        "name":"root","dependencies":{"lib":spec},
+                        "acceptDependencies":{"lib":accept}
+                    },
+                    "lib":{"name":"lib","version":"1.0.0"},
+                    "node_modules/lib":provider
+                }
+            }))
+            .unwrap();
+            let arb = Arborist::new(".");
+            let tree = arb.load_inspection_tree(lock, None).unwrap();
+            let edge = &tree.root().unwrap().edges_out["lib"];
+            assert_eq!(tree.edge_valid(edge), valid, "{spec} {accept} {linked}");
+            assert_eq!(tree.edge_error(edge), (!valid).then_some("INVALID"));
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/from-path.js: a local archive changes the base
+// for a directory request. Registry archives use the installed path.
+#[test]
+fn inspected_links_use_the_requesting_archive_directory() {
+    use serde_json::json;
+
+    let arb = Arborist::new(".");
+    let owner = "node_modules/owner";
+    for resolved in [
+        None,
+        Some("file:archives/owner.tgz"),
+        Some("https://registry.npmjs.org/owner/-/owner-1.0.0.tgz"),
+    ] {
+        let local = resolved == Some("file:archives/owner.tgz");
+        for (spec, path, valid) in [
+            ("file:lib", "lib", false),
+            ("file:lib", "archives/lib", local),
+            ("file:lib", "node_modules/owner/lib", !local),
+            ("file:../lib", "lib", local),
+            ("file:../../lib", "lib", !local),
+        ] {
+            let mut package = json!({"name":"owner","version":"1.0.0","dependencies":{"lib":spec}});
+            if let Some(url) = resolved {
+                package["resolved"] = json!(url);
+            }
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":{"name":"root","dependencies":{"owner":"1"}},
+                    (owner):package,
+                    (path):{"name":"lib","version":"1.0.0"},
+                    "node_modules/lib":{"link":true,"resolved":path}
+                }
+            }))
+            .unwrap();
+            let tree = arb.load_inspection_tree(lock, None).unwrap();
+            let node = tree.inventory.get(owner).unwrap();
+            let edge = &node.edges_out["lib"];
+            assert_eq!(tree.edge_valid(edge), valid, "{resolved:?} {spec} {path}");
+        }
+    }
+}

@@ -19,6 +19,7 @@ fn error(err: io::Error) -> String {
 pub(super) struct Changes {
     links: Vec<Registration>,
     saved: Vec<Saved>,
+    installed: Option<Value>,
 }
 
 struct Registration {
@@ -110,19 +111,47 @@ fn record_link(
 
 // Keep unrelated resolutions, integrity hashes and custom fields. Only the
 // slots changed by link and their declared edges have been re-evaluated.
-fn merge_lock(raw: &str, patch: &Value) -> Result<Value, String> {
-    let invalid = "EINVALIDLOCK: expected a v3 package table";
-    let text = raw.trim_start_matches('\u{feff}');
-    let mut lock: Value = serde_json::from_str(text).map_err(|e| format!("EJSONPARSE: {e}"))?;
-    if lock["lockfileVersion"] != 3 {
-        return Err(invalid.into());
-    }
+fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Result<Value, String> {
+    let invalid = "EINVALIDLOCK: incompatible package table";
+    let mut lock = if let Some(raw) = raw {
+        let text = raw.trim_start_matches('\u{feff}');
+        let old: Value = serde_json::from_str(text).map_err(|e| format!("EJSONPARSE: {e}"))?;
+        let version = old["lockfileVersion"].as_u64().ok_or(invalid)?;
+        // A partial link patch cannot reconstruct unrelated dependencies
+        // when converting an existing lock between legacy and modern forms.
+        if !(1..=3).contains(&version) || requested.is_some_and(|v| v != version) {
+            return Err(invalid.into());
+        }
+        old
+    } else {
+        json!({"lockfileVersion":requested.unwrap_or(3),"packages":{}})
+    };
     for key in ["name", "version", "requires"] {
         if let Some(value) = patch.get(key) {
             lock[key] = value.clone();
         }
     }
     let entries = patch["packages"].as_object().unwrap();
+    if lock["lockfileVersion"] != 3 {
+        // npm's legacy table stores the file spec for the link itself.
+        // The target's dev/optional/peer flags belong only to packages.
+        if lock["dependencies"].is_null() {
+            lock["dependencies"] = json!({});
+        }
+        let deps = lock["dependencies"].as_object_mut().ok_or(invalid)?;
+        for (slot, entry) in entries {
+            if entry["link"] == true
+                && let Some(name) = slot.strip_prefix("node_modules/")
+            {
+                let path = entry["resolved"].as_str().ok_or(invalid)?;
+                deps.insert(name.into(), json!({"version":format!("file:{path}")}));
+            }
+        }
+        if lock["lockfileVersion"] == 1 {
+            lock.as_object_mut().unwrap().remove("packages");
+            return Ok(lock);
+        }
+    }
     let packages = lock["packages"].as_object_mut().ok_or(invalid)?;
     let names = entries.iter().filter_map(|(key, value)| {
         key.strip_prefix("node_modules/")
@@ -203,6 +232,21 @@ impl Changes {
         Ok(())
     }
 
+    // A fresh lock should also describe packages present before the
+    // registrations. Use Arborist's normal traversal policy. In particular,
+    // do not grant access to arbitrary external links to complete a scan.
+    pub(super) fn snapshot_installed(&mut self, project: &Path) {
+        let public = project.join("package-lock.json").is_file()
+            || project.join("npm-shrinkwrap.json").is_file();
+        if public && project.join("node_modules/.package-lock.json").is_file() {
+            return;
+        }
+        self.installed = modpkg_arborist::Arborist::new(project)
+            .load_actual()
+            .and_then(|tree| tree.hidden_lockfile())
+            .ok();
+    }
+
     // Journal both lockfiles alongside package.json. A failed hidden lock
     // must undo the matching public lock, owner saves and new registrations.
     fn write_lock(
@@ -211,6 +255,7 @@ impl Changes {
         lock: &Value,
         manifest: &[u8],
         compact: bool,
+        version: Option<u64>,
     ) -> Result<(), String> {
         use io::Write;
         let invalid = || format!("EINVALIDLOCK: {}", path.display());
@@ -220,18 +265,24 @@ impl Changes {
             Err(err) if err.kind() == io::ErrorKind::NotFound => None,
             Err(err) => return Err(error(err)),
         };
-        let merged;
-        let lock = if let Some(raw) = &before {
-            merged = merge_lock(raw, lock)?;
-            &merged
-        } else {
-            lock
-        };
+        let mut lock = merge_lock(before.as_deref(), lock, version)?;
+        if before.is_none()
+            && lock["lockfileVersion"] == 3
+            && let Some(installed) = &self.installed
+            && let Some(entries) = installed["packages"].as_object()
+        {
+            let packages = lock["packages"].as_object_mut().unwrap();
+            for (location, value) in entries {
+                if !location.is_empty() && !packages.contains_key(location) {
+                    packages.insert(location.clone(), value.clone());
+                }
+            }
+        }
         let previous = before.as_deref().unwrap_or_default();
         let written = if compact {
-            Shrinkwrap::render_compact(lock)
+            Shrinkwrap::render_compact(&lock)
         } else {
-            Shrinkwrap::render_formatted(lock, manifest, previous.as_bytes())
+            Shrinkwrap::render_formatted(&lock, manifest, previous.as_bytes())
         }
         .map_err(|e| e.to_string())?;
         if previous == written {
@@ -272,25 +323,62 @@ impl Changes {
         cfg: &Config,
         owners: &[&Path],
         sources: &[(PathBuf, bool)],
+        save: bool,
     ) -> Result<(), String> {
         let path = project.join("package.json");
+        if !save && !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+            return Ok(());
+        }
         if path.is_symlink() {
             return Err("Refusing symlinked package.json".into());
         }
         let manifest = fs::read(path).map_err(error)?;
         let root = PackageJson::load(project)?.content;
         let only = cfg.get("package-lock-only") == Some("true");
-        let public = only || cfg.get("package-lock") != Some("false");
+        let enabled = only || cfg.get("package-lock") != Some("false");
+        let public = save && enabled;
         let compact = cfg.get("format-package-lock") == Some("false");
         let mut lock = json!({"lockfileVersion":3,"requires":true,"packages":{}});
-        if public {
+        let shrink = project.join("npm-shrinkwrap.json");
+        let path = match shrink.symlink_metadata() {
+            Ok(_) => shrink,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => project.join("package-lock.json"),
+            Err(err) => return Err(error(err)),
+        };
+        // Without --save, npm derives the hidden header from the previous
+        // public lock, even when the manifest declares a different version.
+        let previous = if enabled && !save && path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            fs::read(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        } else {
+            None
+        };
+        let header = if public {
+            Some(&root)
+        } else {
+            previous.as_ref()
+        };
+        if let Some(header) = header {
             for field in ["name", "version"] {
-                if root[field].as_str().is_some_and(|s| !s.is_empty()) {
-                    lock[field] = root[field].clone();
+                if header[field].as_str().is_some_and(|s| !s.is_empty()) {
+                    lock[field] = header[field].clone();
                 }
             }
         }
 
+        if public
+            && lock.get("name").is_none()
+            && let Some(name) = project.file_name().and_then(|s| s.to_str())
+        {
+            lock["name"] = name.into();
+        }
+        let members = if public && root.get("workspaces").is_some() {
+            modpkg_map_workspaces::map_workspaces(&root, project, &[])
+                .map_err(|e| format!("{}: {}", e.code, e))?
+        } else {
+            Default::default()
+        };
         let mut declared = Vec::new();
         lock["packages"][""] = metadata("", root, Flags::default())?;
         for &dir in owners {
@@ -323,20 +411,31 @@ impl Changes {
             record_link(&mut lock, project, source, flags)?;
         }
         if public {
-            let shrink = project.join("npm-shrinkwrap.json");
-            let path = match shrink.symlink_metadata() {
-                Ok(_) => shrink,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                    project.join("package-lock.json")
+            let version = super::super::ci::lockfile_version(cfg)?;
+            // The public table also records unselected workspaces. Those
+            // links are not placed, so exclude them from the hidden lock.
+            let mut all = None;
+            for (name, dir) in &members {
+                let slot = format!("node_modules/{name}");
+                if lock["packages"].get(&slot).is_some() {
+                    continue;
                 }
-                Err(err) => return Err(error(err)),
-            };
-            self.write_lock(path, &lock, &manifest, compact)?;
+                let path = dir.canonicalize().map_err(error)?;
+                if !path.starts_with(project.canonicalize().map_err(error)?)
+                    || path.join("package.json").is_symlink()
+                {
+                    return Err("EINVALIDLOCATION: invalid workspace path".into());
+                }
+                let table = all.get_or_insert_with(|| lock.clone());
+                record_link(table, project, &path, Flags::default())?;
+            }
+            let table = all.as_ref().unwrap_or(&lock);
+            self.write_lock(path, table, &manifest, compact, version)?;
         }
         if !only {
             lock["packages"].as_object_mut().unwrap().remove("");
             let hidden = project.join("node_modules/.package-lock.json");
-            self.write_lock(hidden, &lock, &manifest, compact)?;
+            self.write_lock(hidden, &lock, &manifest, compact, Some(3))?;
         }
         Ok(())
     }

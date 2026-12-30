@@ -9,13 +9,18 @@ mod inspection;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VirtualLoad {
     Strict,
+    SuppliedMetadata,
     Disk,
     Inspection,
 }
 
 impl VirtualLoad {
+    fn reads_disk(self) -> bool {
+        matches!(self, Self::Inspection | Self::Disk)
+    }
+
     fn package(self, package: Value) -> Result<Value, Error> {
-        if self == Self::Strict
+        if !self.reads_disk()
             || !package.is_object()
             || (package.get("bundleDependencies").is_none()
                 && package.get("bundledDependencies").is_none()
@@ -40,7 +45,7 @@ impl VirtualLoad {
         // #loadFromShrinkwrap tests truthiness. Install validation and
         // the in-memory resolver still require a literal boolean.
         match self {
-            Self::Strict => meta["link"] == true,
+            Self::Strict | Self::SuppliedMetadata => meta["link"] == true,
             Self::Disk | Self::Inspection => crate::node::truthy(&meta["link"]),
         }
     }
@@ -101,7 +106,15 @@ impl Arborist {
                 Err(error) => return Err(error),
             },
         };
-        let hydrated = self.read_virtual(lock, Some(package.package.clone()))?;
+        // loadVirtual({root}) returns from #loadFromShrinkwrap before
+        // assertRootOverrides only when the caller supplies root.meta.
+        let mode = if supplied_virtual_root {
+            VirtualLoad::Strict
+        } else {
+            VirtualLoad::SuppliedMetadata
+        };
+        let manifest = Some(package.package.clone());
+        let hydrated = self.read_virtual_nodes(std::sync::Arc::new(lock), manifest, mode, None)?;
         *root = hydrated;
         root.supplied_virtual_root = supplied_virtual_root;
         Ok(root)
@@ -238,13 +251,13 @@ impl Arborist {
                 // #loadNode fills a falsy name from the package folder
                 // before inventory indexing or the creation of aliases.
                 // Keep the original lock and strict install inputs intact.
-                if mode != VirtualLoad::Strict && !crate::node::truthy(&node.package["name"]) {
+                if mode.reads_disk() && !crate::node::truthy(&node.package["name"]) {
                     node.package["name"] = node.name.clone().into();
                 }
                 // npm constructs non-links in lock order. A later parent
                 // changes isTop but does not undo the initial dev edges.
                 // Install paths never trust dev specs from nested records.
-                if mode != VirtualLoad::Strict
+                if mode.reads_disk()
                     && meta["devDependencies"].is_object()
                     && node
                         .in_node_modules()
@@ -305,11 +318,11 @@ impl Arborist {
                 }
             }
         }
-        inventory.virtual_inspection = mode != VirtualLoad::Strict;
+        inventory.virtual_inspection = mode.reads_disk();
         let mut tree = Tree::from_inventory(inventory, self.legacy_peer_deps);
         tree.original = Some(lock);
         tree.resolve_edges();
-        tree.apply_overrides()?;
+        tree.propagate_overrides(mode != VirtualLoad::SuppliedMetadata)?;
         Ok(tree)
     }
 }

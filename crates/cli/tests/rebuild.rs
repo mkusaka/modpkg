@@ -307,7 +307,14 @@ fn rebuild_validates_literal_filters_before_running_install_scripts() {
         "name":"app","dependencies":{"a":"*","b":"*"},"allowScripts":{"a":true,"b":true}
     });
     fs::write(root.join("package.json"), project.to_string()).unwrap();
+    // A name-only approval cannot authorize a lockless installation.
+    // Match the reviewed registry identities in the no_args fixture.
+    let mut packages = serde_json::json!({"":project});
     for name in ["a", "b"] {
+        packages[format!("node_modules/{name}")] = serde_json::json!({
+            "version":"1.0.0","hasInstallScript":true,
+            "resolved":format!("https://registry.npmjs.org/{name}/-/{name}-1.0.0.tgz")
+        });
         let dir = root.join("node_modules").join(name);
         fs::create_dir_all(&dir).unwrap();
         let pkg = serde_json::json!({
@@ -315,6 +322,8 @@ fn rebuild_validates_literal_filters_before_running_install_scripts() {
         });
         fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
     }
+    let lock = serde_json::json!({"lockfileVersion":3,"packages":packages});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
     let rebuild = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
@@ -337,8 +346,8 @@ fn rebuild_validates_literal_filters_before_running_install_scripts() {
     }
     let out = rebuild(&["--", "a"]);
     assert!(out.status.success(), "{out:?}");
-    assert!(a.is_file());
-    assert!(!b.exists());
+    assert!(a.is_file(), "{out:?}");
+    assert!(!b.exists(), "{out:?}");
 }
 
 // npm/cli 7acc3775 test/lib/commands/rebuild.js "emits blocked warning

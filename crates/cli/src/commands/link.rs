@@ -234,7 +234,12 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         }
         let takes_value = matches!(
             key,
-            "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout" | "--allow-directory"
+            "--registry"
+                | "--cache"
+                | "--fetch-retries"
+                | "--fetch-timeout"
+                | "--allow-directory"
+                | "--lockfile-version"
         );
         match arg.as_str() {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
@@ -265,6 +270,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         .clone();
     let project = owner.as_path();
     let cfg = super::ci::config_at(&flags, project)?;
+    super::ci::lockfile_version(&cfg)?;
     // Link.linkInstall only saves on explicit opt-in. A selected save
     // type also enables saving independently of the generic save flag.
     let types = super::install::SAVE_TYPES;
@@ -529,6 +535,10 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 }
                 sources.push((source, is_path));
             }
+            let write = (save || !lock_only) && cfg.get("dry-run") != Some("true");
+            if write && local.is_dir() {
+                changes.snapshot_installed(project);
+            }
             for (_, dir) in &selected.targets {
                 if dir != project {
                     place_tracked(dir, &local, false, bins, dry, changes)?;
@@ -541,13 +551,16 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 let (name, _) = place_tracked(source, &local, false, bins, dry, changes)?;
                 linked.push(name);
             }
-            if save && cfg.get("dry-run") != Some("true") {
-                let mut owners = Vec::new();
-                for (dir, pkg) in edits {
+            if write {
+                for (_, pkg) in edits {
                     changes.save(pkg)?;
-                    owners.push(dir.as_path());
                 }
-                changes.save_links(project, &cfg, &owners, &sources)?;
+                let owners = selected
+                    .targets
+                    .iter()
+                    .map(|(_, dir)| dir.as_path())
+                    .collect::<Vec<_>>();
+                changes.save_links(project, &cfg, &owners, &sources, save)?;
             }
             Ok(())
         })?;

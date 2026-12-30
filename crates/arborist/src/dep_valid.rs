@@ -440,6 +440,12 @@ impl Tree {
             if install_links && !edge.workspace() && !self.is_workspace(target) {
                 return target.target.is_none();
             }
+            // Virtual inspection applies dep-valid.js to both requests.
+            // A copied directory's resolved field alone does not make it
+            // a link. Install-time directory grants are checked separately.
+            if self.inventory.virtual_inspection && !edge.workspace() {
+                return self.satisfied_by(edge, target);
+            }
             // loadActual synthesizes absolute file: edges for global links.
             // Compare the physical target without authorizing a new directory.
             if let (true, Some(base), Some(real), Some(spec)) = (
@@ -498,6 +504,21 @@ impl Tree {
             // npm resolves directory requests from the requesting package.
             // The candidate can belong to a virtual placement group, so it
             // need not occupy the edge's currently installed location.
+            if let (true, Some(location)) = (self.inventory.virtual_inspection, &target.target) {
+                let matches = |request: &str| {
+                    use crate::arborist::local::{inspected_directory_matches, is_tarball};
+
+                    if !is_tarball(request)
+                        && (request.starts_with("file:")
+                            || request.starts_with("./")
+                            || request.starts_with("../"))
+                    {
+                        return inspected_directory_matches(source, edge, request, location);
+                    }
+                    target.dep_valid(request)
+                };
+                return matches(spec) || accept.is_some_and(matches);
+            }
             if source.is_top() && target.target.is_some() {
                 let base = if edge.override_key.is_some() && spec == edge.spec {
                     ""

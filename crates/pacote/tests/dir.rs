@@ -211,6 +211,59 @@ fn stripping_patches_uses_the_parsed_newline_and_indent() {
     }
 }
 
+// npm/cli 7acc3775 pacote/lib/dir.js loads the tree after prepare.
+// workspaces/arborist/lib/arborist/load-actual.js calls PackageJson.normalize.
+#[test]
+fn packlist_sees_normalized_hook_edits_without_rewriting_the_tar_manifest() {
+    let tmp = package(r#"{"name":"pkg","scripts":{"prepare":"build"}}"#);
+    let edited = json!({
+        "name": "pkg", "version": "1.0.0",
+        "bin": {"a/run": "old.js", "b/run": "new.js"},
+        "bundledDependencies": ["dep"]
+    });
+    let run = |dir: &Path, _: &Value, _: Option<&str>, _: bool| {
+        fs::write(dir.join("package.json"), edited.to_string())
+    };
+    let list = |dir: &Path, pkg: &Value, ignore: Option<&Path>| {
+        assert_eq!(pkg["bin"], json!({"run": "new.js"}));
+        assert_eq!(pkg["bundleDependencies"], json!(["dep"]));
+        assert!(pkg.get("bundledDependencies").is_none());
+        files(dir, pkg, ignore)
+    };
+    let options = Options {
+        prepare: Some(&run),
+        packlist: Some(&list),
+        ..Default::default()
+    };
+    let source = DirFetcher::open(tmp.path(), "file:pkg", options).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    source.extract(out.path()).unwrap();
+    let packed = fs::read_to_string(out.path().join("package.json")).unwrap();
+    assert_eq!(packed, edited.to_string());
+    assert!(source.manifest().get("bin").is_none());
+}
+
+// npm/pacote v22.0.1 lib/dir.js #tarOptions stringifies the generated
+// manifest only when patchedDependencies is present.
+#[test]
+fn directory_tarball_uses_javascript_numbers_only_when_stripping_patches() {
+    let raw = r#"{"name":"demo","n":[9007199254740993,1e-6,1e+21,-0]}"#;
+    let patched = concat!(
+        r#"{"name":"demo","n":[9007199254740993,1e-6,1e+21,-0],"#,
+        r#""patchedDependencies":null}"#,
+    );
+    let js = r#"{"name":"demo","n":[9007199254740992,0.000001,1e+21,0]}"#;
+    for (source, expected) in [(raw, raw), (patched, js)] {
+        let tmp = package(source);
+        let fetcher = DirFetcher::open(tmp.path(), "file:demo", opts()).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        fetcher.extract(dest.path()).unwrap();
+        let read = |dir: &Path| fs::read_to_string(dir.join("package.json")).unwrap();
+        assert_eq!(read(dest.path()), expected);
+        assert_eq!(read(tmp.path()), source);
+    }
+}
+
 // npm/pacote v22.0.1 lib/dir.js #tarOptions uses JSON.stringify after
 // removing patchedDependencies. Array index names end at 2^32 - 2.
 #[test]

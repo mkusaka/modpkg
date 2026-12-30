@@ -44,6 +44,14 @@ fn scoped_registration_and_local_link() {
         "@org/tool",
     ];
     run(&app, &args, true);
+    let hidden = app.join("node_modules/.package-lock.json");
+    let first: serde_json::Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+    assert_eq!(
+        first["packages"]["node_modules/@org/tool"]["resolved"],
+        "../lib"
+    );
+    assert_eq!(first["packages"]["../lib"]["name"], "@org/tool");
+    assert!(first["packages"].get("").is_none());
     run(&app, &["@org/tool"], true);
     assert_eq!(
         app.join("node_modules/@org/tool").canonicalize().unwrap(),
@@ -312,6 +320,10 @@ fn link_resolves_final_destination() {
     let bytes = fs::read(project.join("package.json")).unwrap();
     let root: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(root["dependencies"]["a"], "file:../linked-pkg");
+    let public = project.join("package-lock.json");
+    let lock: serde_json::Value = serde_json::from_slice(&fs::read(public).unwrap()).unwrap();
+    assert_eq!(lock["name"], "my-project");
+    assert!(lock["packages"][""].get("name").is_none());
 }
 
 // npm/cli 7acc3775 test/lib/commands/link.js "should not save link to
@@ -410,6 +422,22 @@ fn link_saves_only_on_explicit_opt_in_or_a_selected_save_type() {
             }
         } else {
             assert_eq!(raw, manifest, "{rc} {args:?}");
+            let hidden = app.join("node_modules/.package-lock.json");
+            let lock: serde_json::Value =
+                serde_json::from_slice(&fs::read(hidden).unwrap()).unwrap();
+            assert!(lock.get("name").is_none());
+            assert!(lock.get("version").is_none());
+            assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], "../lib");
+            let prior = r#"{"name":"prior","version":"2.0.0","lockfileVersion":3,"packages":{}}"#;
+            fs::write(&public, prior).unwrap();
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{rc} {args:?} {out:?}");
+            assert_eq!(fs::read_to_string(public).unwrap(), prior);
+            let hidden = app.join("node_modules/.package-lock.json");
+            let lock: serde_json::Value =
+                serde_json::from_slice(&fs::read(hidden).unwrap()).unwrap();
+            assert_eq!(lock["name"], "prior");
+            assert_eq!(lock["version"], "2.0.0");
         }
     }
 }
@@ -799,5 +827,169 @@ fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
         } else {
             assert!(packages.get("").is_none());
         }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/shrinkwrap.js commit and
+// #buildLegacyLockfile. The hidden lock always uses the modern table.
+#[test]
+fn link_legacy_public_versions_keep_the_hidden_package_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let source = home.join("lib");
+    fs::create_dir(&source).unwrap();
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for version in [1, 2] {
+        let project = home.join(format!("app{version}"));
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        let public = project.join("package-lock.json");
+        let mut link = Command::new(env!("CARGO_BIN_EXE_mod"));
+        link.current_dir(&project)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join(format!("global{version}")))
+            .args(["link", "--offline", "--ignore-scripts", "-D", "../lib"]);
+        if version == 1 {
+            link.args(["--lockfile-version", "1"]);
+        } else {
+            let lock = r#"{"lockfileVersion":2,"packages":{},
+                "dependencies":{"other":{"version":"1.2.0"}}}"#;
+            fs::write(&public, lock).unwrap();
+        }
+        let out = link.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let lock: serde_json::Value = serde_json::from_slice(&fs::read(public).unwrap()).unwrap();
+        assert_eq!(lock["lockfileVersion"], version);
+        assert_eq!(
+            lock["dependencies"]["lib"],
+            serde_json::json!({"version":"file:../lib"})
+        );
+        if version == 1 {
+            assert!(lock.get("packages").is_none());
+        } else {
+            assert_eq!(lock["dependencies"]["other"]["version"], "1.2.0");
+            assert_eq!(lock["packages"]["../lib"]["dev"], true);
+        }
+        let hidden = project.join("node_modules/.package-lock.json");
+        let lock: serde_json::Value = serde_json::from_slice(&fs::read(hidden).unwrap()).unwrap();
+        assert_eq!(lock["lockfileVersion"], 3);
+        assert!(lock.get("dependencies").is_none());
+        assert_eq!(lock["packages"]["../lib"]["dev"], true);
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/link.js "link --workspace --save
+// targets the workspace manifest, not the root". Check both lock views.
+#[test]
+fn link_only_saves_selected_workspaces_but_keeps_all_public_members() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let project = home.join("project");
+    let root = r#"{"name":"project","workspaces":["packages/*"]}"#;
+    for name in ["x", "y"] {
+        let member = project.join("packages").join(name);
+        fs::create_dir_all(&member).unwrap();
+        let pkg = serde_json::json!({"name":name,"version":"1.0.0"});
+        fs::write(member.join("package.json"), pkg.to_string()).unwrap();
+    }
+    fs::write(project.join("package.json"), root).unwrap();
+    fs::create_dir(home.join("lib")).unwrap();
+    fs::write(
+        home.join("lib/package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&project)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", home.join("store"))
+        .args(["link", "--offline", "--save", "-w", "x", "../lib"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let read = |path: &str| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(project.join(path)).unwrap()).unwrap()
+    };
+    let saved = read("packages/x/package.json");
+    assert_eq!(saved["dependencies"]["lib"], "file:../../../lib");
+    assert!(read("packages/y/package.json").get("dependencies").is_none());
+    assert!(read("package.json").get("dependencies").is_none());
+    let public = read("package-lock.json");
+    let hidden = read("node_modules/.package-lock.json");
+    for lock in [&public, &hidden] {
+        let packages = &lock["packages"];
+        assert_eq!(packages["node_modules/lib"]["resolved"], "../lib");
+        assert_eq!(packages["node_modules/x"]["resolved"], "packages/x");
+        assert_eq!(packages["packages/x"]["dependencies"], saved["dependencies"]);
+    }
+    assert_eq!(public["packages"]["packages/y"]["version"], "1.0.0");
+    assert_eq!(
+        public["packages"]["node_modules/y"]["resolved"],
+        "packages/y"
+    );
+    assert!(hidden["packages"].get("packages/y").is_none());
+    assert!(hidden["packages"].get("node_modules/y").is_none());
+    assert!(!project.join("node_modules/y").exists());
+}
+
+// npm/cli 7acc3775 lib/commands/link.js reifies with prune:false. With
+// no existing lock, both views must retain even extraneous installations.
+#[test]
+fn link_new_locks_retain_installed_and_extraneous_packages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let project = home.join("app");
+    let local = project.join("node_modules");
+    let source = home.join("lib");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir_all(local.join("other")).unwrap();
+    fs::create_dir_all(local.join("untracked")).unwrap();
+    fs::write(
+        project.join("package.json"),
+        r#"{"name":"app","dependencies":{"other":"^1"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        local.join("other/package.json"),
+        r#"{"name":"other","version":"1.0.0","license":"ISC"}"#,
+    )
+    .unwrap();
+    fs::write(
+        local.join("untracked/package.json"),
+        r#"{"name":"untracked","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&project)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", home.join("store"))
+        .args(["link", "--offline", "--save", "../lib"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    for path in ["package-lock.json", "node_modules/.package-lock.json"] {
+        let bytes = fs::read(project.join(path)).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let packages = &lock["packages"];
+        assert_eq!(packages["node_modules/lib"]["resolved"], "../lib");
+        assert_eq!(packages["node_modules/other"]["license"], "ISC");
+        assert!(packages["node_modules/other"].get("extraneous").is_none());
+        assert_eq!(packages["node_modules/untracked"]["version"], "2.0.0");
+        assert_eq!(packages["node_modules/untracked"]["extraneous"], true);
     }
 }

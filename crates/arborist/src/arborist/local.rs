@@ -889,6 +889,27 @@ pub(crate) fn directory_request(from: &str, spec: &str) -> Option<String> {
     })
 }
 
+// lib/from-path.js and dep-valid.js linkValid. This is only a comparison
+// of inventory identities. Never return a path that could authorize I/O.
+pub(crate) fn inspected_directory_matches(
+    source: &Node,
+    edge: &crate::Edge,
+    request: &str,
+    target: &str,
+) -> bool {
+    let archive = source.package["resolved"]
+        .as_str()
+        .filter(|spec| is_tarball(spec))
+        .and_then(|spec| spec.strip_prefix("file:"))
+        .and_then(|file| Path::new(file).parent());
+    let base = if edge.override_key.is_some() {
+        Path::new("")
+    } else {
+        archive.unwrap_or_else(|| Path::new(&source.location))
+    };
+    relative_request(base, request).as_deref() == Some(target)
+}
+
 fn relative_request(base: &Path, raw: &str) -> Option<String> {
     if !base.components().all(|c| matches!(c, Component::Normal(_))) {
         return None;

@@ -173,12 +173,11 @@ impl<'a> DirFetcher<'a> {
                 opts.foreground_scripts,
             )?;
         }
-        // prepare can modify package.json or create new files.
-        let files = list(
-            &self.root,
-            &read_manifest(&self.root)?.content,
-            opts.global_ignore_file,
-        )?;
+        // Arborist.loadActual supplies npm-packlist with the normalized
+        // package as it exists after prepare. Keep the tar manifest raw.
+        let mut tree = read_manifest(&self.root)?;
+        tree.normalize().map_err(Error::other)?;
+        let files = list(&self.root, &tree.content, opts.global_ignore_file)?;
         // pacote/lib/dir.js builds tar options after packlist resolves.
         // Strip the on-disk manifest selected for packing, even if the
         // caller updated it while enumerating files.
@@ -209,7 +208,7 @@ impl<'a> DirFetcher<'a> {
                 ));
             }
             let rewritten = if path == "package.json" && strip {
-                Some(current.render().map_err(Error::other)?)
+                Some(current.render_for_pack().map_err(Error::other)?)
             } else {
                 None
             };

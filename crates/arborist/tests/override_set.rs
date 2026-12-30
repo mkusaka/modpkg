@@ -268,3 +268,37 @@ fn local_override_keys_use_the_normalized_unnamed_spec() {
     assert_eq!(bar.key_spec, "file:bar.tgz");
     assert_eq!(bar.value, "file:other.tgz");
 }
+
+// npm/cli 7acc3775 test/node.js "skips loading when overrides are empty"
+// and @npmcli/package-json normalize.js syncSteps("overrides").
+#[test]
+fn normalized_root_overrides_require_a_nonempty_object() {
+    use modpkg_arborist::{Node, Shrinkwrap};
+
+    for overrides in [
+        json!(null),
+        json!({}),
+        json!([]),
+        json!(true),
+        json!(42),
+        json!(""),
+        json!("1"),
+        json!(["1"]),
+    ] {
+        let pkg = json!({"name":"root","dependencies":{"foo":"1"},"overrides":overrides});
+        let mut root = Node::new("", pkg.clone()).unwrap();
+        root.load_root_overrides().unwrap();
+        assert!(!root.has_overrides());
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{"":pkg,"node_modules/foo":{"version":"1.0.0"}}
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let node = tree.root().unwrap();
+        assert!(!node.has_overrides());
+        assert!(tree.edge_valid(&node.edges_out["foo"]));
+    }
+    let pkg = json!({"name":"root","overrides":{"foo":null}});
+    let mut root = Node::new("", pkg).unwrap();
+    assert_eq!(root.load_root_overrides().unwrap_err().code, "EOVERRIDE");
+}

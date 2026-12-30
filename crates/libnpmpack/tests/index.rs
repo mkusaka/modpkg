@@ -98,6 +98,62 @@ fn portable_modes_retain_private_reads_and_executable_bits() {
     }
 }
 
+// npm/cli 7acc3775 pacote/lib/dir.js #prepareDir and #tarOptions share
+// this.package even when the prepare script updates the on-disk manifest.
+#[cfg(unix)]
+#[test]
+fn prepare_edits_the_payload_but_not_the_tar_bin_filter() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut pkg = json!({
+        "name": "demo", "version": "1.0.0", "bin": "old.js",
+        "scripts": {"prepare": "cp after.json package.json"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    pkg["bin"] = json!("new.js");
+    fs::write(root.join("after.json"), pkg.to_string()).unwrap();
+    for name in ["old.js", "new.js"] {
+        let path = root.join(name);
+        fs::write(&path, "").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let package = Package::load(root).unwrap();
+    let archive = package.archive(&options(root), &[]).unwrap();
+    assert_eq!(archive.manifest["bin"], "new.js");
+    let inspected = modpkg_libnpmpack::inspect(&archive.data).unwrap();
+    let files = inspected["files"].as_array().unwrap();
+    for (name, mode) in [("old.js", 0o711), ("new.js", 0o600)] {
+        let file = files.iter().find(|file| file["path"] == name).unwrap();
+        assert_eq!(file["mode"], mode, "{name}");
+    }
+}
+
+// npm/cli 7acc3775 pacote/lib/dir.js and @npmcli/package-json/lib/normalize.js.
+// Only the surviving executable name is a required file for npm-packlist.
+#[test]
+fn bin_name_collisions_do_not_pack_superseded_targets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name": "demo", "version": "1.0.0", "files": [],
+        "bin": {"a/run": "old.js", "b/run": "new.js"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for name in ["old.js", "new.js"] {
+        fs::write(root.join(name), "").unwrap();
+    }
+    let package = Package::load(root).unwrap();
+    let archive = package.archive(&options(root), &[]).unwrap();
+    assert_eq!(archive.manifest, pkg);
+    let files = archive.contents["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    let bin = files.iter().find(|file| file["path"] == "new.js").unwrap();
+    assert_eq!(bin["mode"].as_u64().unwrap() & 0o111, 0o111);
+}
+
 // npm/cli 7acc3775 pacote/lib/dir.js #tarOptions rewrites only a
 // patched package's tar entry, preserving indentation and line endings.
 #[test]

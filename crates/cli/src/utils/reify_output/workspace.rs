@@ -1,6 +1,14 @@
 //! npm/cli lib/utils/warn-workspace-allow-scripts.js.
-use modpkg_arborist::Tree;
+use modpkg_arborist::{Node, Tree};
 use std::path::Path;
+
+fn warning(node: &Node, path: &Path) -> String {
+    let name = node.package_name();
+    let path = path.display();
+    format!(
+        "allowScripts in workspace {name} ({path}) is ignored. Move the field to the project root package.json."
+    )
+}
 
 pub fn workspace_script_warnings(tree: Option<&Tree>, root: &Path) -> Vec<String> {
     let Some(tree) = tree else { return Vec::new() };
@@ -13,9 +21,7 @@ pub fn workspace_script_warnings(tree: Option<&Tree>, root: &Path) -> Vec<String
         })
         .map(|(location, node)| {
             let path = root.join(location.replace('/', std::path::MAIN_SEPARATOR_STR));
-            let name = node.package_name();
-            let path = path.display();
-            format!("allowScripts in workspace {name} ({path}) is ignored. Move the field to the project root package.json.")
+            warning(node, &path)
         })
         .collect()
 }
@@ -69,12 +75,37 @@ mod tests {
                 ("packages/b", json!({"name":"b","allowScripts":{"y":false}})),
                 ("packages/c", json!({"name":"c"})),
                 ("packages/d", json!({"name":"d","allowScripts":{}})),
-                ("packages/fallback-name", json!({"allowScripts":{"x":true}})),
             ],
         );
         let mut messages = workspace_script_warnings(Some(&tree), root.path());
         messages.sort();
-        let expected=["a","b","d","fallback-name"].map(|name|format!("allowScripts in workspace {name} ({}) is ignored. Move the field to the project root package.json.",root.path().join("packages").join(name).display()));
+        let expected = ["a", "b", "d"].map(|name| {
+            let path = root.path().join("packages").join(name);
+            format!(
+                "allowScripts in workspace {name} ({}) is ignored. Move the field to the project root package.json.",
+                path.display()
+            )
+        });
         assert_eq!(messages, expected);
+    }
+
+    #[test]
+    fn missing_name_distinguishes_workspace_membership_from_display() {
+        let (root, tree) = fixture(
+            json!({"name":"root","workspaces":["packages/*"]}),
+            &[("packages/fallback-name", json!({"allowScripts":{"x":true}}))],
+        );
+        let node = tree.inventory.get("packages/fallback-name").unwrap();
+        // Arborist Node.isWorkspace looks up the package name, not the
+        // folder. A synthesized link does not supply that missing name.
+        assert!(!tree.is_workspace(node));
+        assert!(workspace_script_warnings(Some(&tree), root.path()).is_empty());
+
+        // npm/cli 7acc3775 test/lib/utils/warn-workspace-allow-scripts.js
+        // supplies isWorkspace: true on a mock without packageName.
+        assert_eq!(
+            warning(node, Path::new("/x")),
+            "allowScripts in workspace fallback-name (/x) is ignored. Move the field to the project root package.json."
+        );
     }
 }

@@ -355,3 +355,32 @@ fn disk_virtual_nodes_infer_scoped_names_and_observe_parent_insertion_order() {
         assert_eq!(pinned.spec, "1");
     }
 }
+
+// npm/cli 7acc3775 load-virtual.js returns early with root.meta.
+// npm 11.21.3 applies the rule but only the disk path asserts it.
+#[test]
+fn supplied_metadata_defers_the_direct_override_assertion() {
+    use modpkg_arborist::Node;
+
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let mut root = arb.load_actual().unwrap();
+    let pkg = json!({"name":"root","dependencies":{"foo":"1"},"overrides":{"foo":"2"}});
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":pkg,"node_modules/foo":{"version":"2.0.0"}
+    }});
+    fs::write(tmp.path().join("package.json"), pkg.to_string()).unwrap();
+    fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
+    root.inventory.add(Node::new("", pkg).unwrap());
+    let meta = Shrinkwrap::from_json(lock).unwrap();
+    let tree = arb.load_virtual_into(&mut root, Some(meta)).unwrap();
+    let node = tree.root().unwrap();
+    let edge = &node.edges_out["foo"];
+    assert_eq!(edge.spec, "2");
+    assert_eq!(edge.raw_spec, "1");
+    assert!(tree.edge_valid(edge));
+    assert_eq!(node.assert_root_overrides().unwrap_err().code, "EOVERRIDE");
+    let err = arb.load_virtual_into(&mut root, None).unwrap_err();
+    assert_eq!(err.code, "EOVERRIDE");
+    assert_eq!(arb.load_virtual().unwrap_err().code, "EOVERRIDE");
+}
