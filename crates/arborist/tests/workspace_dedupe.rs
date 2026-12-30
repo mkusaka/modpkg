@@ -318,3 +318,64 @@ fn dedupe_query_distinguishes_private_and_shared_cycle_constraints() {
         assert_eq!(tree.can_dedupe(path, false, true), !shared);
     }
 }
+
+// npm/cli 7acc3775 test/node.js "canDedupe()" and lib/node.js:
+// linksIn is not edgesIn, and both resolveParent hops may be fsParents.
+#[test]
+fn dedupe_query_walks_both_filesystem_parents_without_removing_a_workspace() {
+    let inner = "packages/outer/inner";
+    let outer = "packages/outer";
+    for linked in [false, true] {
+        let mut packages = json!({
+            "":{"name":"project"},
+            (outer):{"name":"outer","version":"1.0.0"},
+            (inner):{"name":"inner","version":"1.0.0"}
+        });
+        if linked {
+            packages[""]["workspaces"] = json!([outer,inner]);
+            packages["node_modules/outer"] = json!({"link":true,"resolved":outer});
+            packages["node_modules/inner"] = json!({"link":true,"resolved":inner});
+        }
+        let mut tree = graph(packages);
+        assert!(!tree.can_dedupe(outer, false, false));
+        assert!(tree.can_dedupe(inner, false, false));
+        assert_eq!(tree.dedupe().unwrap(), 0);
+        assert!(tree.inventory.get(inner).is_some());
+        assert_eq!(tree.inventory.get("node_modules/inner").is_some(), linked);
+    }
+}
+
+// npm/cli 7acc3775 test/node.js "canDedupe()" and Node.matches:
+// the ancestor is the receiver, and link resolution belongs to the slot.
+#[test]
+fn dedupe_mixed_link_identity_is_directional() {
+    let top = "node_modules/a";
+    let nested = "node_modules/b/node_modules/a";
+    for reversed in [false, true] {
+        for (source, matches) in [
+            (None, true),
+            (Some("https://example.test/a.tgz"), false),
+            (Some("file:../../../local"), true),
+        ] {
+            let mut packages = json!({
+                "":{"name":"project","dependencies":{"a":"1","b":"1"}},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"a":"2"}},
+                "local":{"name":"a","version":"1.0.0","integrity":"sha512-YQ=="}
+            });
+            let (ordinary, link) = if reversed {
+                (nested, top)
+            } else {
+                (top, nested)
+            };
+            packages[ordinary] = json!({"version":"1.0.0","integrity":"sha512-YQ=="});
+            if let Some(url) = source {
+                packages[ordinary]["resolved"] = json!(url);
+            }
+            packages[link] = json!({"link":true,"resolved":"local"});
+            let mut tree = graph(packages);
+            assert_eq!(tree.can_dedupe(nested, false, false), !reversed && matches);
+            assert_eq!(tree.dedupe().unwrap(), 0);
+            assert!(tree.inventory.get(nested).is_some());
+        }
+    }
+}

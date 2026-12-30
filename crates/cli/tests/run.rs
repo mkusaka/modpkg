@@ -333,6 +333,42 @@ fn invalid_dependency_type_warns_without_losing_valid_values_or_exposing_secrets
     assert!(!err.contains("private-value"));
 }
 
+// npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config" with
+// node_modules/nopt/lib/type-defs.js validatePath resolving an empty string.
+#[test]
+fn empty_path_operands_use_cwd_and_leave_script_arguments_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"show":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        "console.log(process.env.npm_config_node_gyp); console.log(process.argv[2])",
+    )
+    .unwrap();
+    for args in [
+        &["--prefix", "", "run", "--node-gyp", ""][..],
+        &["run", "--prefix=", "--node-gyp="],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .args(["--silent", "show", "--", "--prefix="])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let mut lines = stdout.lines();
+        let gyp = std::path::Path::new(lines.next().unwrap());
+        assert!(gyp.is_absolute());
+        assert_eq!(gyp.canonicalize().unwrap(), root.canonicalize().unwrap());
+        assert_eq!(lines.next(), Some("--prefix="));
+    }
+}
+
 // npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config" and
 // workspaces/config/lib/parse-field.js path resolution uses the caller cwd.
 #[test]
@@ -1760,7 +1796,10 @@ fn implicit_restart_applies_nested_color_only_to_start() {
         let expected = format!("stop:{before}\nstart:{during}:--color\npostrestart:{before}\n");
         assert_eq!(text, expected);
         let log = String::from_utf8(out.stderr).unwrap();
-        let start = log.lines().find(|s| s.ends_with("demo@1.0.0 start")).unwrap();
+        let start = log
+            .lines()
+            .find(|s| s.ends_with("demo@1.0.0 start"))
+            .unwrap();
         assert_eq!(start.contains('\x1b'), during == "1", "{log}");
     }
 }
@@ -1790,7 +1829,9 @@ console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_json,
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
             .env_remove("npm_config_long")
+            .env_remove("NPM_CONFIG_LONG")
             .env_remove("npm_config_parseable")
+            .env_remove("NPM_CONFIG_PARSEABLE")
             .args(["restart", "--silent", "--json", "--"])
             .args(switches)
             .args(["--", "--json"])

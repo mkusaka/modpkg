@@ -334,6 +334,7 @@ pub fn run(
                 if !modpkg_config::Config::script_boolean(key) {
                     return Err(format!("EUSAGE: unsupported run option {s}"));
                 }
+                typed.check_save_type(option)?;
                 // Match nopt's lookahead for lifecycle booleans. Stop
                 // at -- so child arguments remain byte-for-byte intact.
                 let nullable = matches!(key, "production" | "optional" | "yes");

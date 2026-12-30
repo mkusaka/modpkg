@@ -350,3 +350,38 @@ fn root_link_filters_follow_only_declared_project_links() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/diff.js "when a root is a link, traverse the
+// target children": allChildren appends each fsChild's children in turn.
+#[test]
+fn install_order_visits_project_children_before_filesystem_groups() {
+    for linked in [false, true] {
+        let prefix = if linked { "project/" } else { "" };
+        let direct = format!("{prefix}node_modules/foo");
+        let first = format!("{prefix}member/node_modules/leaf");
+        let second = format!("{prefix}second/node_modules/last");
+        let mut packages = json!({"":{"name":"project"}});
+        if linked {
+            packages["project"] = json!({"name":"project"});
+        }
+        for name in ["member", "second"] {
+            packages[format!("{prefix}{name}")] = json!({"name":name});
+        }
+        for location in [&second, &first, &direct] {
+            packages[location] = json!({"version":"1.0.0"});
+        }
+        let mut actual = tree(packages);
+        if linked {
+            let mut root = actual.root().unwrap().clone();
+            root.target = Some("project".into());
+            actual.inventory.add(root);
+            actual.reload_edges().unwrap();
+        }
+        let ideal = tree(json!({"":{"name":"project"}}));
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], Path::new(".")).unwrap();
+        let branches = diff.branches_in_install_order(&actual, &ideal);
+        let expected = [direct.as_str(), first.as_str(), second.as_str()];
+        assert_eq!(branches[0].removed, expected);
+        assert_eq!(branches[0].leaves.len(), 3);
+    }
+}

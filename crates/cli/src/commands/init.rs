@@ -209,6 +209,7 @@ pub fn init(
     let mut values = BTreeMap::new();
     let mut workspaces = vec![];
     let mut cli_order = Vec::new();
+    let mut save_flag = None;
     let mut typed = super::script_env::TypedOptions::default();
 
     let mut initializer = vec![];
@@ -221,6 +222,11 @@ pub fn init(
             "-y" | "--no" | "-n" => "yes",
             "-f" => "force",
             "-S" => "save",
+            "-E" => "save-exact",
+            "-B" => "save-bundle",
+            "-D" => "save-dev",
+            "-P" => "save-prod",
+            "-O" => "save-optional",
             _ => flag
                 .strip_prefix("--no-")
                 .or_else(|| flag.strip_prefix("--"))
@@ -253,7 +259,14 @@ pub fn init(
                 | "bin-links"
                 | "install-links"
                 | "save"
+                | "save-exact"
+                | "save-bundle"
+                | "save-dev"
+                | "save-prod"
+                | "save-optional"
+                | "save-peer"
                 | "package-lock"
+                | "format-package-lock"
                 | "package-lock-only"
                 | "ignore-scripts"
                 | "strict-allow-scripts"
@@ -263,6 +276,7 @@ pub fn init(
                 | "foreground-scripts"
                 | "init-private"
         ) {
+            super::install::checked_save_type(flag, &mut save_flag)?;
             // nopt also accepts explicit alternatives on mixed boolean types.
             let alternate = match key {
                 "yes" | "production" | "optional" => Some("null"),
@@ -400,6 +414,7 @@ pub fn init(
         Config::load_with_cli(&cwd, &values)
     }
     .map_err(|e| e.to_string())?;
+    super::install::validate_save_types(&cfg, save_flag)?;
     // Errors after config resolution use the same effective display
     // settings as the template and initializer, including npmrc defaults.
     exit.json = cfg.get("json") == Some("true");
@@ -515,7 +530,14 @@ pub fn init(
             "install-links",
             "install-strategy",
             "save",
+            "save-exact",
+            "save-bundle",
+            "save-dev",
+            "save-prod",
+            "save-optional",
+            "save-peer",
             "package-lock",
+            "format-package-lock",
             "package-lock-only",
             "lockfile-version",
             "userconfig",

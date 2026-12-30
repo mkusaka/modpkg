@@ -155,12 +155,14 @@ fn ci_resolves_config_paths_before_moving_to_the_prefix() {
             .env("HOME", root)
             .env("USERPROFILE", root)
             .env_remove("npm_config_dry_run")
+            .env_remove("NPM_CONFIG_DRY_RUN")
             .args(args)
             .args(["--prefix", "app", "--offline", "--ignore-scripts"])
             .output()
             .unwrap();
         assert!(out.status.success(), "{args:?} {out:?}");
-        assert_eq!(fs::read_to_string(modules.join("marker")).unwrap(), "original");
+        let marker = fs::read_to_string(modules.join("marker")).unwrap();
+        assert_eq!(marker, "original");
     }
 }
 
@@ -2177,6 +2179,38 @@ fn bare_add_preserves_existing_alias_and_local_directory() {
     assert_eq!(lock["packages"]["node_modules/tool"]["name"], "actual");
     assert_eq!(lock["packages"]["node_modules/tool"]["version"], "1.2.3");
     assert_eq!(lock["packages"]["node_modules/local"]["link"], true);
+}
+
+// npm/cli 7acc3775 workspaces/config/test/index.js "exclusive options
+// conflict". Even false values participate before ci cleans node_modules.
+#[test]
+fn ci_rejects_conflicting_save_types_before_cleanup() {
+    let both = "save-peer=false\nsave-dev=true\n";
+    for (config, flags, first, second) in [
+        ("save-peer=false\n", &["-D"][..], "save-dev", "save-peer"),
+        (both, &[], "save-peer", "save-dev"),
+    ] {
+        let tmp = fixture();
+        let root = tmp.path();
+        fs::write(root.join(".npmrc"), config).unwrap();
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["ci", "--offline", "--ignore-scripts"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let msg = format!("--{second} cannot be provided when using --{first}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(&msg), "{out:?}");
+        let marker = root.join("node_modules/test-file");
+        let marker = fs::read_to_string(marker).unwrap();
+        assert_eq!(marker, "should not be removed");
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    }
 }
 
 #[test]

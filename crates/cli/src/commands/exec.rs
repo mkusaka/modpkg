@@ -154,6 +154,7 @@ pub fn exec(
     while let Some((arg, tail)) = rest.split_first() {
         let original = rest;
         if let Some((key, enabled, width)) = crate::utils::cmd_list::exec_switch(rest) {
+            typed.check_save_type(arg)?;
             rest = &rest[width..];
             // Export the caller's switches to the child. The cache still
             // materializes and saves its own tree regardless of project flags.

@@ -373,3 +373,33 @@ fn approved_native_after_extraction_validation() {
     assert_eq!(probe["args"], json!(["rebuild"]));
     assert_eq!(fs::read_to_string(dep.join("package.json")).unwrap(), "{");
 }
+
+// npm/cli 7acc3775 test/arborist/rebuild.js "do nothing if
+// ignoreScripts=true and binLinks=false". Observe loadActual directly.
+#[test]
+fn disabled_rebuild_skips_loading_default_nodes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    for ignore_scripts in [true, false] {
+        for no_bin_links in [true, false] {
+            let options = ReifyOptions {
+                ignore_scripts,
+                no_bin_links,
+                ..Default::default()
+            };
+            let result = arb.rebuild_from_actual(
+                options,
+                Selection::default(),
+                |_, _| true,
+                |_| Err(crate::Error::new("ETESTLOAD", "loadActual")),
+            );
+            if ignore_scripts && no_bin_links {
+                let report = result.unwrap();
+                assert!(report.scripts_run.is_empty());
+                assert!(report.linked.is_empty());
+            } else {
+                assert_eq!(result.unwrap_err().code, "ETESTLOAD");
+            }
+        }
+    }
+}

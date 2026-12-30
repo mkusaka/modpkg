@@ -83,13 +83,21 @@ fn selected<'a>(
     }
 
     // Include direct extraneous children without following their dependencies.
-    let flags = actual.calc_dep_flags(Flags::default());
+    // Most children of a visited package are already selected by an
+    // edge. Compute flags only for an unmarked, unselected candidate.
+    let mut flags = None;
     for (loc, node) in actual.inventory.iter() {
-        if node.in_node_modules().is_some_and(|p| visited.contains(p))
-            && (node.package["extraneous"] == true || flags[loc].extraneous)
-        {
-            locations.insert(loc);
+        let candidate = node.in_node_modules().is_some_and(|p| visited.contains(p));
+        if !candidate || locations.contains(loc) {
+            continue;
         }
+        if node.package["extraneous"] != true {
+            let all = flags.get_or_insert_with(|| actual.calc_dep_flags(Flags::default()));
+            if !all[loc].extraneous {
+                continue;
+            }
+        }
+        locations.insert(loc);
     }
     Ok(locations)
 }
@@ -98,7 +106,7 @@ fn selected<'a>(
 // immediate fsChild. It does not recurse through another filesystem top.
 // Decide visibility per tree: adding a workspace can change the physical
 // parent of an existing workspace without changing its dependency paths.
-fn visible_child(tree: &Tree, node: &Node) -> bool {
+fn visible_child(tree: &Tree, node: &Node, blocked: impl Fn(&Node) -> bool) -> bool {
     let mut current = node;
     while let Some(parent) = current.in_node_modules() {
         if parent.is_empty() {
@@ -108,6 +116,11 @@ fn visible_child(tree: &Tree, node: &Node) -> bool {
             return false;
         };
         if owner.in_node_modules().is_some() {
+            // diffNode discards an inert ideal parent before descending.
+            // Its actual children still participate as removals.
+            if blocked(owner) {
+                return false;
+            }
             current = owner;
             continue;
         }
@@ -195,8 +208,8 @@ fn retained_bundle(
             .as_array()
             .is_some_and(|items| !items.is_empty());
     Ok(!owner.location.is_empty()
-        && !owner.inert()
         && !next.inert()
+        && visible_child(ideal, next, |owner| owner.inert() || omitted(owner))
         && !omitted(next)
         && bundled
         && !changed(actual, ideal, owner, next, dir)?)
@@ -294,8 +307,11 @@ impl FilteredDiff {
             let old = actual
                 .inventory
                 .get(loc)
-                .filter(|n| !n.inert() && visible_child(actual, n));
-            let desired = ideal.inventory.get(loc).filter(|n| visible_child(ideal, n));
+                .filter(|n| visible_child(actual, n, |_| false));
+            let desired = ideal
+                .inventory
+                .get(loc)
+                .filter(|n| visible_child(ideal, n, |owner| owner.inert() || omitted(owner)));
             let new = desired.filter(|node| !node.inert() && !omitted(node));
             let bucket = match (old, new) {
                 (None, None) => continue,
@@ -350,24 +366,41 @@ impl FilteredDiff {
     pub fn branches_in_install_order(&self, actual: &Tree, ideal: &Tree) -> Vec<DiffBranch<'_>> {
         let mut children: HashMap<&str, indexmap::IndexSet<&str>> = HashMap::new();
         for tree in [actual, ideal] {
-            for direct in [true, false] {
-                for (loc, node) in tree.inventory.iter() {
-                    let Some(parent) = node.in_node_modules() else {
+            let project = tree
+                .link("")
+                .map_or("", |root| root.target().location.as_str());
+            let mut indirect: HashMap<&str, Vec<&str>> = HashMap::new();
+            for (loc, node) in tree.inventory.iter() {
+                let Some(parent) = node.in_node_modules() else {
+                    continue;
+                };
+                if parent == project {
+                    children.entry("").or_default().insert(loc);
+                } else if tree
+                    .inventory
+                    .get(parent)
+                    .is_some_and(|n| n.in_node_modules().is_some())
+                {
+                    children.entry(parent).or_default().insert(loc);
+                } else {
+                    indirect.entry(parent).or_default().push(loc);
+                }
+            }
+            // allChildren appends each fsChild's packages as a group,
+            // even when the lock lists those packages in another order.
+            if !indirect.is_empty() {
+                for (loc, _) in tree.inventory.iter() {
+                    let Some(packages) = indirect.remove(loc) else {
                         continue;
                     };
-                    let installed = |path: &str| {
-                        tree.inventory
-                            .get(path)
-                            .is_some_and(|n| n.in_node_modules().is_some())
-                    };
-                    if direct != (parent.is_empty() || installed(parent)) {
-                        continue;
+                    if let Some(parent) = tree.fs_parent_of(loc) {
+                        let owner = if tree.is_project_root(parent) {
+                            ""
+                        } else {
+                            parent.location.as_str()
+                        };
+                        children.entry(owner).or_default().extend(packages);
                     }
-                    let mut owner = parent;
-                    while !owner.is_empty() && !installed(owner) {
-                        owner = owner.rsplit_once('/').map_or("", |(dir, _)| dir);
-                    }
-                    children.entry(owner).or_default().insert(loc);
                 }
             }
         }
@@ -460,5 +493,58 @@ impl FilteredDiff {
             }
         }
         nodes
+    }
+}
+
+// npm/cli 7acc3775 test/diff.js "check versions (even if all other
+// metadata is missing)" with lib/diff.js diffNode's inert parent case.
+#[cfg(test)]
+mod inert_tests {
+    use super::{FilteredDiff, Path};
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    #[test]
+    fn only_inert_ideal_nodes_hide_their_branch() {
+        let parent = "node_modules/foo";
+        let child = "node_modules/foo/node_modules/bar";
+        let make = |inert, version: &str| {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{
+                    "":{"name":"project","dependencies":{"foo":"*"}},
+                    (parent):{"version":version,"dependencies":{"bar":"*"}},
+                    (child):{"version":"1.0.0"}
+                }
+            }))
+            .unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            tree.inventory.nodes.get_mut(parent).unwrap().failed_optional = inert;
+            tree
+        };
+        for old in [false, true] {
+            let actual = make(old, "1.0.0");
+            for next in [false, true] {
+                for version in ["1.0.0", "2.0.0"] {
+                    let ideal = make(next, version);
+                    let diff = FilteredDiff::calculate(&actual, &ideal, &[], Path::new("."));
+                    let diff = diff.unwrap();
+                    assert!(diff.added.is_empty());
+                    if next {
+                        assert_eq!(diff.removed, [parent, child]);
+                        assert!(diff.unchanged.is_empty());
+                        assert!(diff.changed.is_empty());
+                    } else if version == "1.0.0" {
+                        assert_eq!(diff.unchanged, [parent, child]);
+                        assert!(diff.removed.is_empty());
+                        assert!(diff.changed.is_empty());
+                    } else {
+                        assert_eq!(diff.changed, [parent]);
+                        assert_eq!(diff.unchanged, [child]);
+                        assert!(diff.removed.is_empty());
+                    }
+                }
+            }
+        }
     }
 }

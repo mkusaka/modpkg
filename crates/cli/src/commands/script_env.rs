@@ -98,10 +98,16 @@ pub(super) fn push_kind(cli: &mut BTreeMap<String, String>, key: &str, kind: &st
 // replace the previous value, while list options keep every member.
 #[derive(Default)]
 pub(super) struct TypedOptions<'a> {
+    save_flag: Option<&'static str>,
     values: Vec<(&'a str, Vec<Option<&'a str>>)>,
 }
 
 impl<'a> TypedOptions<'a> {
+    pub(super) fn check_save_type(&mut self, option: &str) -> Result<(), String> {
+        let flag = option.split('=').next().unwrap();
+        super::install::checked_save_type(flag, &mut self.save_flag).map(drop)
+    }
+
     pub(super) fn record(&mut self, key: &'a str, value: Option<&'a str>) {
         // nopt maps false to null only for nullable choices. Numbers,
         // lists and non-nullable choices still validate the literal input.
@@ -153,8 +159,10 @@ impl<'a> TypedOptions<'a> {
         cli: &mut BTreeMap<String, String>,
         selection: &super::workspaces::Selection,
     ) -> Result<Config, String> {
+        let save_flag = self.save_flag;
         let invalid = self.apply(cli);
         let cfg = Config::load_with_cli(prefix, cli).map_err(|e| e.to_string())?;
+        super::install::validate_save_types(&cfg, save_flag)?;
         selection.warn_ignored_config(&cfg);
         if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
             report_invalid(invalid);

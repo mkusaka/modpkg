@@ -1917,7 +1917,7 @@ impl Arborist {
                     manifest,
                     path: stage.0.join(location),
                     metadata: serde_json::json!({"resolved":format!("file:{target}")}),
-                    flags: flags[location],
+                    flags: super::rebuild::lifecycle_flags(node, &flags),
                     link: true,
                 });
             }
@@ -1937,11 +1937,19 @@ impl Arborist {
         let mut hidden = if payload_peers.is_empty() {
             tree.hidden_lockfile_for(&flags, hidden_inert)?
         } else {
+            let original: Vec<_> = staged
+                .iter()
+                .map(|task| flags[task.location.as_str()])
+                .collect();
             tree.restore_payload_peers(payload_peers)?;
             self.validate_graph(&tree, false)?;
             let updated = tree.calc_dep_flags(Flags::default());
-            for task in &staged {
-                if updated[task.location.as_str()] != task.flags {
+            for (task, own) in staged.iter().zip(original) {
+                let location = task.location.as_str();
+                let node = &tree.inventory.nodes[location];
+                if updated[location] != own
+                    || super::rebuild::lifecycle_flags(node, &updated) != task.flags
+                {
                     return Err(Error::new("EINVALIDPACKAGEDATA", &task.location));
                 }
             }

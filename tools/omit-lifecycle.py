@@ -178,6 +178,40 @@ def compare_optional_links(npm, native):
     print("Matched optional local links and both locks in four installs and two frozen replays")
 
 
+def shared_link_rebuild(root, command, production, npm):
+    """npm/cli 7acc3775 test/arborist/rebuild.js dependency flags on link targets."""
+    child = root / "lib"
+    child.mkdir(parents=True)
+    project = dict(name="project", devDependencies={"dev": "file:lib"},
+                   optionalDependencies={"opt": "file:lib"}, allowScripts={"file:lib": True})
+    if production:
+        project["dependencies"] = {"prod": "file:lib"}
+    (root / "package.json").write_text(json.dumps(project))
+    package = dict(name="lib", version="1.0.0", scripts={"postinstall": "node env.js"})
+    (child / "package.json").write_text(json.dumps(package))
+    (child / "env.js").write_text(r"""
+const env = process.env
+const keys = ['dev', 'optional', 'dev_optional', 'peer']
+const active = keys.filter(k => env['npm_package_' + k])
+const manifest = require('node:path').join(process.cwd(), 'package.json')
+const record = [active, env.npm_package_json === manifest, env.npm_package_resolved, env.npm_package_integrity]
+require('node:fs').appendFileSync('records', JSON.stringify(record) + '\n')
+""")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    subprocess.run([*npm, "install", "--ignore-scripts", "--no-fund", "--no-audit"],
+                   cwd=root, env=env, check=True, capture_output=True, timeout=30)
+    before = snapshot(root)
+    out = subprocess.run([*command, "rebuild", "--foreground-scripts"], cwd=root, env=env,
+                         timeout=30, capture_output=True)
+    assert out.returncode == 0 and (child / "records").exists(), out
+    events = [json.loads(line) for line in (child / "records").read_text().splitlines()]
+    entry = [[] if production else ["dev_optional"], True, "null", "null"]
+    assert events == [entry] * (3 if production else 2), (command, events)
+    assert before == snapshot(root), command
+    return events, before
+
+
 def verify(command):
     with tempfile.TemporaryDirectory() as tmp:
         verify_script_numbers(Path(tmp), command)
@@ -211,6 +245,11 @@ if __name__ == "__main__":
     if len(sys.argv) > 2:
         native = [str(Path(sys.argv[2]).resolve())]
         compare_optional_links(npm, native)
+        for production in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                expected = shared_link_rebuild(Path(tmp) / "oracle", npm, production, npm)
+                actual = shared_link_rebuild(Path(tmp) / "native", native, production, npm)
+                assert expected == actual, (production, expected, actual)
         actual = verify(native)
         for expected, result in zip(reference, actual, strict=True):
             assert expected[:-1] == result[:-1], (expected[:-1], result[:-1])

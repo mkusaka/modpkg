@@ -20,7 +20,10 @@ impl Tree {
         if node.package["inBundle"] == true || self.in_dependency_bundle(node) {
             return false;
         }
-        let Some(ancestor) = self.dedupe_ancestor(node) else {
+        // npm walks resolveParent twice, including filesystem parents
+        // of workspace targets. Mutating dedupe still requires an actual
+        // nested package slot and checks its replacement separately.
+        let Some(ancestor) = self.ancestry(location).nth(2) else {
             return false;
         };
         if node.edges_in.is_empty() {

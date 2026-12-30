@@ -27,11 +27,30 @@ impl Node {
         self.matches_package(other)
     }
 
+    // npm asks candidate.matches(current). Only a link on the left
+    // requires another link. A link on the right has its own relative
+    // resolution and no integrity, regardless of its target metadata.
+    pub(crate) fn matches_installed(&self, current: &Self, installed: &Tree) -> bool {
+        if self.target.is_some() || current.target.is_none() {
+            return self.matches(current);
+        }
+        if self.name != current.name {
+            return false;
+        }
+        let Some(link) = installed.link(&current.location) else {
+            return false;
+        };
+        if let Some(source) = self.identity_resolution() {
+            return link.resolved().as_deref() == Some(source.as_ref());
+        }
+        self.matches_release(link.target())
+    }
+
     // Links in different inventories may share a location without sharing
     // a package. Resolve each side before applying npm's identity priority.
     pub(crate) fn matches_in(&self, tree: &Tree, other: &Self, other_tree: &Tree) -> bool {
         let (Some(left), Some(right)) = (&self.target, &other.target) else {
-            return self.matches(other);
+            return self.matches_installed(other, other_tree);
         };
         if self.name != other.name {
             return false;
@@ -70,6 +89,10 @@ impl Node {
         if let (Some(a), Some(b)) = (self.identity_resolution(), other.identity_resolution()) {
             return a == b;
         }
+        self.matches_release(other)
+    }
+
+    fn matches_release(&self, other: &Self) -> bool {
         !self.package_name().is_empty()
             && self.package_name() == other.package_name()
             && !self.version().is_empty()

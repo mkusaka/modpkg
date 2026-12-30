@@ -173,6 +173,23 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
     return buf.getvalue()
 
 
+def encoded_modes():
+    """npm/cli 7acc3775 node-tar header.js octal fallback and GNU base-256 modes."""
+    raw = bytearray(archive(tarfile.USTAR_FORMAT, False))
+    modes = {"package/lib/empty": bytes(8), "package/lib/binary": b" " * 8,
+             "package/lib/public": ((1 << 63) | 0o755).to_bytes(8, "big")}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+        for member in tar:
+            if member.name not in modes:
+                continue
+            offset = member.offset
+            raw[offset + 100:offset + 108] = modes.pop(member.name)
+            raw[offset + 148:offset + 156] = b" " * 8
+            raw[offset + 148:offset + 156] = b"%06o\0 " % sum(raw[offset:offset + 512])
+    assert not modes, modes
+    return gzip.compress(raw, mtime=0)
+
+
 def v7_archive(compressed):
     # V7 reserves the bytes after linkname. Use the same members as
     # USTAR, stripping the extension and recalculating each checksum.
@@ -413,6 +430,7 @@ def gzip_samples():
 def replay_valid(mod, npm, mask, valid, members, checked, optional):
     for kind, payload in (("concatenated", members), ("zero-padded", members + bytes(32)),
                           ("optional-header", optional), ("large-checked-header", checked),
+                          ("encoded-modes", encoded_modes()),
                           ("padding-before-junk", valid + b"\0junk")):
         with tempfile.TemporaryDirectory() as tmp:
             expected = install(Path(tmp) / "npm", npm, payload, mask, "sample.tgz")
@@ -420,6 +438,11 @@ def replay_valid(mod, npm, mask, valid, members, checked, optional):
             if actual != expected:
                 raise AssertionError((kind, [name for name in expected.keys() | actual.keys()
                                              if expected.get(name) != actual.get(name)]))
+            if kind == "encoded-modes" and os.name != "nt":
+                for client in ("npm", "mod"):
+                    lib = Path(tmp) / client / "node_modules/sample/lib"
+                    for name, mode in (("empty", 0o644), ("binary", 0o644), ("public", 0o755)):
+                        assert (lib / name).stat().st_mode & 0o777 == mode, (client, name)
             print(kind, "gzip members match including hidden lock")
     for filename, compressed in (("sample.tar", True), ("sample.tgz", False)):
         payload = archive(tarfile.USTAR_FORMAT, compressed, special=True)
@@ -525,6 +548,7 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                    "reserved-block": "invalid block type",
                    "fixed-286": "invalid literal/length code",
                    "fixed-287": "invalid literal/length code",
+                   "missing-end": "invalid code -- missing end-of-block",
                    "initial-repeat": "invalid bit length repeat",
                    "short-alphabet": "invalid code lengths set",
                    "overfull-alphabet": "invalid code lengths set",
@@ -559,6 +583,8 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                           ("fixed-287", CORRUPT_GZIP[:10] + bytes([27, 7])),
                           # npm/cli 7acc3775 pacote extraction through node:zlib.
                           # Complete and partial extra bits must fail differently.
+                          ("missing-end", CORRUPT_GZIP[:10] + bytes([5]) + bytes(35)),
+                          ("partial-empty-table", CORRUPT_GZIP[:10] + bytes([5]) + bytes(34)),
                           ("initial-repeat", CORRUPT_GZIP[:10] + bytes([5, 0, 18, 0])),
                           ("short-alphabet", CORRUPT_GZIP[:10] + bytes([5, 0, 2, 0])),
                           ("overfull-alphabet", CORRUPT_GZIP[:10] + bytes([5, 0, 146, 0])),
@@ -586,7 +612,7 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                     "short-ustar-gzip", "nameless", "nameless-gzip", "not-tar-gzip",
                     "empty-gzip", "end-blocks-only"):
             report = ("TAR_BAD_ARCHIVE", "")
-        elif kind in ("malformed-truncated", "truncated-name", "truncated-gzip", "truncated-stored",
+        elif kind in ("partial-empty-table", "malformed-truncated", "truncated-name", "truncated-gzip", "truncated-stored",
                       "truncated-fixed", "truncated-counts", "truncated-distance", "truncated-alphabet"):
             report = ("Z_BUF_ERROR", "unexpected end of file")
         else:

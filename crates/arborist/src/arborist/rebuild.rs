@@ -86,6 +86,22 @@ struct Selection<'a> {
     after_script: Option<&'a RemovalHook<'a>>,
 }
 
+// npm/cli 7acc3775 rebuild.js exports dependency flags from node.target.
+// Keep the link's own extraneous bit for policy and bin decisions.
+pub(super) fn lifecycle_flags(
+    node: &crate::Node,
+    flags: &indexmap::IndexMap<&str, Flags>,
+) -> Flags {
+    let own = flags[node.location.as_str()];
+    let Some(target) = node.target.as_deref().and_then(|loc| flags.get(loc)) else {
+        return own;
+    };
+    Flags {
+        extraneous: own.extraneous,
+        ..*target
+    }
+}
+
 fn io_error(e: io::Error) -> Error {
     Error::new("EIO", e.to_string())
 }
@@ -207,15 +223,22 @@ impl Task {
         options: ReifyOptions,
         mut capture: Option<&mut RebuildReport>,
     ) -> Result<(), Error> {
-        // npm runs workspace hooks at node.target.path. Keep the logical
+        // npm runs local link hooks at node.target.path. Keep the logical
         // link path for bin placement and cleanup, but use the member path
         // for npm_package_json and the order of node_modules/.bin in PATH.
         let mut opts = arb.script_options(&self.path, event, &self.manifest);
+        let mut local_target = false;
         if self.link {
             if let Some(target) = tree
                 .inventory
                 .get(&self.location)
-                .filter(|node| tree.is_workspace(node))
+                .filter(|node| {
+                    tree.is_workspace(node)
+                        || self.metadata["resolved"]
+                            .as_str()
+                            .and_then(|spec| super::local::directory_request("", spec))
+                            .is_some_and(|dir| node.target.as_ref() == Some(&dir))
+                })
                 .and_then(|node| node.target.as_deref())
             {
                 let member = arb.path.join(target);
@@ -224,6 +247,7 @@ impl Task {
                     return Err(Error::new("EINVALIDLOCATION", &self.location));
                 }
                 opts.path = member;
+                local_target = true;
             }
         }
         // A bin invoked by a store package runs at its own real path.
@@ -261,9 +285,15 @@ impl Task {
             );
         }
         for key in ["resolved", "integrity"] {
-            if let Some(value) = self.metadata[key].as_str() {
-                opts.env.insert(format!("npm_package_{key}"), value.into());
-            }
+            // npm passes null source fields to spawn, overriding any
+            // inherited value with the literal string "null". A local
+            // link's file: policy key does not describe its target.
+            let value = if local_target {
+                "null"
+            } else {
+                self.metadata[key].as_str().unwrap_or("null")
+            };
+            opts.env.insert(format!("npm_package_{key}"), value.into());
         }
         if options.omit.dev {
             opts.env.insert("NODE_ENV".into(), "production".into());
@@ -611,7 +641,7 @@ impl Tree {
         // npm sorts dependencies and links separately, then by depth and
         // English path. The first provider of a shared bin wins.
         tasks.sort_by(|a, b| {
-            let depth = |task: &Task| task.location.matches("node_modules/").count();
+            let depth = |task: &Task| super::deps_queue::queue_depth(&task.location);
             a.link
                 .cmp(&b.link)
                 .then_with(|| depth(a).cmp(&depth(b)))
@@ -1090,6 +1120,11 @@ impl Arborist {
         selected: impl Fn(&crate::Node, bool) -> bool,
         load: impl FnOnce(&Self) -> Result<Tree, Error>,
     ) -> Result<RebuildReport, Error> {
+        // npm/cli rebuild.js returns before loading default nodes when
+        // both lifecycle hooks and executable links are disabled.
+        if options.ignore_scripts && options.no_bin_links {
+            return Ok(RebuildReport::default());
+        }
         let root = self.path.canonicalize().map_err(io_error)?;
         let global = selection
             .global_force
@@ -1176,10 +1211,9 @@ impl Arborist {
                 }
             }
             let owner = node.target.as_deref().unwrap_or(location);
-            if removed.contains(location)
-                || removed.contains(owner)
-                || flags[location].should_omit(options.omit)
-            {
+            // rebuild.js selects installed nodes even if a fresh install
+            // would omit them. --omit=dev still controls the script env.
+            if removed.contains(location) || removed.contains(owner) {
                 continue;
             }
             let in_bundle = bundled.contains(location) || bundled.contains(owner);
@@ -1250,7 +1284,7 @@ impl Arborist {
                     path: sibling.clone(),
                     manifest: node.package.clone(),
                     metadata: Value::Null,
-                    flags: flags[location],
+                    flags: lifecycle_flags(node, &flags),
                     link: true,
                 });
                 continue;
@@ -1295,7 +1329,7 @@ impl Arborist {
                 path,
                 manifest: node.package.clone(),
                 metadata,
-                flags: flags[location],
+                flags: lifecycle_flags(node, &flags),
                 link: node.target.is_some(),
             });
         }

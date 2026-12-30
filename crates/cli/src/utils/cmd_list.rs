@@ -278,6 +278,10 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
         "-n" | "--no" => ("yes", true),
         "-E" => ("save-exact", false),
         "-S" => ("save", false),
+        "-D" => ("save-dev", false),
+        "-P" => ("save-prod", false),
+        "-O" => ("save-optional", false),
+        "-B" => ("save-bundle", false),
         _ => {
             let key = key.strip_prefix("--")?;
             (
@@ -580,7 +584,8 @@ fn bind_local_option(args: &mut Vec<String>, index: usize, run: bool) -> Result<
     {
         value.to_owned()
     } else {
-        std::path::absolute(value)
+        // nopt's validatePath resolves an explicit empty operand to cwd.
+        std::path::absolute(if value.is_empty() { "." } else { value })
             .map_err(|e| e.to_string())?
             .to_string_lossy()
             .into_owned()
@@ -949,6 +954,7 @@ fn project_boolean(flag: &str) -> bool {
                     | "dangerously-allow-all-scripts"
                     | "allow-unused-patches"
                     | "ignore-patch-failures"
+                    | "format-package-lock"
                     | "omit-lockfile-registry-resolved"
                     | "dev"
                     | "production"
@@ -1615,7 +1621,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             "--prefix" => {
                 let value = args
                     .get(i + 1)
-                    .filter(|arg| !arg.is_empty() && *arg != "--")
+                    .filter(|arg| *arg != "--")
                     .ok_or("Missing prefix")?;
                 prefixes.push((i..i + 2, value.clone()));
                 i += 2;
@@ -2087,7 +2093,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 } else if args[i] == "--prefix" {
                     let path = args
                         .get(i + 1)
-                        .filter(|p| !p.is_empty() && *p != "--")
+                        .filter(|p| *p != "--")
                         .ok_or("Missing prefix")?;
                     prefixes.push((i..i + 2, path.clone()));
                     i += 2;
@@ -2110,23 +2116,34 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 if run && global_requested(&args[..end]) {
                     validate_global_script_prefix(&args[..end])?;
                 }
-                match change_directory(path) {
+                let install_target = matches!(
+                    command.as_str(),
+                    "install" | "install-test" | "update" | "uninstall"
+                );
+                // Config parses prefix with path.resolve, before chdir or
+                // mkdir. Canceled segments need not exist on disk.
+                let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+                // nopt validates path options before npm selects the project.
+                let home_path = path
+                    .strip_prefix("~/")
+                    .or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows)));
+                let prefix = if let Some(relative) = home_path {
+                    let home = std::env::home_dir().unwrap_or(cwd);
+                    crate::commands::workspaces::resolved_filter(&home, relative)
+                } else {
+                    crate::commands::workspaces::resolved_filter(&cwd, path)
+                };
+                match change_directory(&prefix) {
                     Err(e)
                         if (run
+                            || install_target
                             || matches!(
                                 command.as_str(),
-                                "install"
-                                    | "update"
-                                    | "uninstall"
-                                    | "exec"
-                                    | "pkg"
-                                    | "ci"
-                                    | "install-ci-test"
+                                "exec" | "pkg" | "ci" | "install-ci-test"
                             ))
                             && e.kind() == std::io::ErrorKind::NotFound =>
                     {
-                        let prefix = std::path::absolute(path).map_err(|e| e.to_string())?;
-                        if matches!(command.as_str(), "install" | "update" | "uninstall") {
+                        if install_target {
                             let _ = MISSING_INSTALL_PREFIX.set(prefix);
                         } else {
                             let _ = MISSING_PROJECT_PREFIX.set(prefix);

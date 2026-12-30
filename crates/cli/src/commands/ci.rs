@@ -172,6 +172,7 @@ pub(super) fn config_from_flags(
                     | "allow-unused-patches"
                     | "ignore-patch-failures"
                     | "dangerously-allow-all-scripts"
+                    | "format-package-lock"
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
                     | "rebuild-bundle"
@@ -256,6 +257,7 @@ pub(super) fn config_from_flags(
                 message
             }
         })?;
+    super::install::validate_save_types(&cfg, save_flag)?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         super::script_env::report_invalid(invalid);
     }

@@ -192,6 +192,126 @@ fn retry_integrity_once() {
     assert_eq!(logs[3], logs[2]);
 }
 
+// npm/pacote v22.0.1 test/fetcher.js "extract": cached EINTEGRITY
+// refreshes once. A handler's similarly worded I/O error does not.
+#[test]
+fn checked_file_errors_keep_integrity_classification_through_io() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    std::fs::write(dir.path().join("pkg.tgz"), ARCHIVE).unwrap();
+    let options = FileOptions {
+        integrity: Some("sha512-0"),
+        ..Default::default()
+    };
+    let error = FileFetcher::open_checked(dir.path(), "pkg.tgz", &cache, &options)
+        .err()
+        .unwrap();
+    let text = error.to_string();
+    let typed = io::Error::other(error);
+    let plain = io::Error::other(text.clone());
+    for (cause, refresh) in [(typed, true), (plain, false)] {
+        let mut cleaned = false;
+        let result = tarball_stream(
+            "file:pkg.tgz",
+            "sha512-0",
+            || Err(TarballError::Io(cause)),
+            || Ok("retried"),
+            || {
+                cleaned = true;
+                Ok(())
+            },
+            |_| {},
+        );
+        assert_eq!(cleaned, refresh);
+        if refresh {
+            assert_eq!(result.unwrap(), "retried");
+        } else {
+            assert_eq!(result.unwrap_err().to_string(), text);
+        }
+    }
+}
+
+// npm/pacote v22.0.1 lib/fetcher.js isDataCorruptionError and
+// test/fetcher.js "a non-retriable cache error". A handler can attach
+// size diagnostics to the tar error without reporting EINTEGRITY.
+#[test]
+fn bad_archive_with_size_diagnostics_does_not_refresh_the_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    std::fs::write(dir.path().join("pkg.tgz"), ARCHIVE).unwrap();
+    let options = FileOptions {
+        integrity: Some("sha512-0"),
+        ..Default::default()
+    };
+    let mut detail = FileFetcher::open_checked(dir.path(), "pkg.tgz", &cache, &options)
+        .err()
+        .unwrap();
+    detail.checksum.as_mut().unwrap().code = "EBADSIZE";
+    let mut logs = Vec::new();
+    let err = tarball_stream::<()>(
+        "file:pkg.tgz",
+        SRI,
+        || {
+            Err(TarballError::BadArchive {
+                archive: io::Error::new(ErrorKind::InvalidData, "invalid archive"),
+                checksum: Some(detail),
+            })
+        },
+        || panic!("unexpected source read"),
+        || panic!("unexpected cleanup"),
+        |log| logs.push(log),
+    )
+    .unwrap_err();
+    assert_eq!(err.to_string(), "invalid archive");
+    assert_eq!(logs.len(), 3);
+    assert_eq!(logs[2][2]["code"], "TAR_BAD_ARCHIVE");
+}
+
+// npm/pacote v22.0.1 lib/fetcher.js tarballStream fromCache.catch(fromResolved)
+// and test/fetcher.js "a non-retriable cache error".
+#[test]
+fn missing_cache_during_cleanup_is_retriable_only_before_the_source_read() {
+    for kind in [
+        ErrorKind::NotFound,
+        ErrorKind::IsADirectory,
+        ErrorKind::PermissionDenied,
+    ] {
+        for at_source in [false, true] {
+            let corrupt = || TarballError::Integrity(io::Error::other("mismatch"));
+            let mut calls = 0;
+            let mut cleanups = 0;
+            let result = tarball_stream(
+                "file:sample.tgz",
+                SRI,
+                || {
+                    if at_source {
+                        Err(TarballError::Io(ErrorKind::NotFound.into()))
+                    } else {
+                        Err(corrupt())
+                    }
+                },
+                || {
+                    calls += 1;
+                    if at_source { Err(corrupt()) } else { Ok(()) }
+                },
+                || {
+                    cleanups += 1;
+                    Err(kind.into())
+                },
+                |_| {},
+            );
+            assert_eq!(cleanups, 1);
+            if at_source || kind == ErrorKind::PermissionDenied {
+                assert_eq!(result.unwrap_err().kind(), kind);
+                assert_eq!(calls, usize::from(at_source));
+            } else {
+                result.unwrap();
+                assert_eq!(calls, 1);
+            }
+        }
+    }
+}
+
 #[test]
 fn permission_denied_is_terminal() {
     let error = tarball_stream::<()>(
@@ -311,6 +431,8 @@ fn short_member_logs_block_counts_without_retrying_the_stream() {
     assert_eq!(err.to_string(), reason);
     assert_eq!(logs[1], json!(["warn", "tar", message]));
     assert_eq!(logs[2][2]["message"], message);
+    assert_eq!(logs[2][2]["code"], "TAR_BAD_ARCHIVE");
+    assert_eq!(logs[2][2]["recoverable"], false);
     assert_eq!(logs[2][2]["tarCode"], "TAR_BAD_ARCHIVE");
 }
 
@@ -335,6 +457,8 @@ fn io_handlers_distinguish_invalid_tar_from_identical_error_text() {
         assert_eq!(err.to_string(), "unrecognized archive");
         check_hit(&logs[0], "file:sample.tar");
         if reported {
+            assert_eq!(logs[2][2]["code"], "TAR_BAD_ARCHIVE");
+            assert_eq!(logs[2][2]["recoverable"], false);
             assert_eq!(logs[2][2]["tarCode"], "TAR_BAD_ARCHIVE");
         } else {
             assert_eq!(logs.len(), 1);

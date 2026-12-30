@@ -129,7 +129,7 @@ impl CanPlaceDep {
         // checkCanPlaceCurrent returns on identity before evaluating any
         // candidate peers. The same ordering applies in check_group.
         if let Some(installed) = current {
-            if dep.matches(installed)
+            if dep.matches_installed(installed, tree)
                 && (tree.satisfied_by(edge, installed) || !tree.satisfied_by(edge, dep))
             {
                 return if self.explicit_request || tree.changed_git_ref(edge, installed) {

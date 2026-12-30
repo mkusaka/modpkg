@@ -443,10 +443,16 @@ impl Tree {
                 } else {
                     &source.location
                 };
-                if let Some(directory) = crate::arborist::local::directory_request(base, spec) {
-                    return target.directory_valid(&directory, false, false)
-                        || accept.is_some_and(|other| target.dep_valid(other));
-                }
+                // dep-valid.js resolves both the primary and the accepted
+                // request with fromPath(requestor), including when the
+                // primary is a registry range and the alternate is local.
+                let matches = |request: &str| {
+                    if let Some(dir) = crate::arborist::local::directory_request(base, request) {
+                        return target.directory_valid(&dir, false, false);
+                    }
+                    target.dep_valid(request)
+                };
+                return matches(spec) || accept.is_some_and(matches);
             }
             target.accepts_spec(spec, accept)
         };

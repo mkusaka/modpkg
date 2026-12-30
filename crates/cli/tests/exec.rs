@@ -10,6 +10,46 @@ fn run(dir: &Path, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+// npm/cli 7acc3775 workspaces/config/test/index.js "exclusive options
+// conflict". Config validation precedes both lifecycle and exec spawns.
+#[test]
+fn save_type_conflicts_stop_run_and_exec_before_spawn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"show":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        "require('fs').writeFileSync('ran', 'yes')",
+    )
+    .unwrap();
+    for args in [
+        &["run", "show", "--save-dev", "--save-peer=false"][..],
+        &["exec", "-D", "--no-save-peer", "--call=node show.cjs"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let conflict = "--save-peer cannot be provided when using --save-dev";
+        assert!(err.contains(conflict), "{err}");
+        assert!(!root.join("ran").exists());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["run", "show", "--", "-D", "--save-peer"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(root.join("ran").exists());
+}
+
 // npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config", exercised
 // through workspaces/libnpmexec/lib/run-script.js and config/lib/set-envs.js.
 #[test]

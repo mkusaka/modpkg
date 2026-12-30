@@ -80,8 +80,14 @@ fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<usize> {
             }
         }
     }
-    // zlib defers an empty alphabet until a code is requested.
-    if used != 0 && used != 128 {
+    // zlib uses one-bit zero entries for an empty alphabet. It reads
+    // every literal and distance length before checking symbol 256.
+    if used == 0 {
+        let literals = 257 + usize::from(bytes[0] >> 3);
+        let distances = 1 + usize::from(bytes[1] & 31);
+        return Ok((17 + count * 3 + literals + distances).div_ceil(8));
+    }
+    if used != 128 {
         return Err(invalid("invalid code lengths set"));
     }
     // A first code 16 has no previous length to repeat. zlib waits for
@@ -131,18 +137,27 @@ fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
             prefix.set_position(9);
         }
         2 => {
-            if let Some(bytes) = source.fill_buf()?.get(..11) {
-                check_alphabet(bytes, dynamic_counts(bytes)?)?;
+            let (need, consumed) = if let Some(bytes) = source.fill_buf()?.get(..11) {
+                (check_alphabet(bytes, dynamic_counts(bytes)?)?, 0)
             } else {
                 let bytes = prefix.get_mut();
                 source.read_exact(&mut bytes[..3])?;
                 let count = dynamic_counts(bytes)?;
                 let len = (17 + 3 * count).div_ceil(8);
                 source.read_exact(&mut bytes[3..len])?;
-                let need = check_alphabet(&bytes[..len], count)?;
-                if need > len {
-                    source.read_exact(&mut bytes[len..need])?;
-                    check_alphabet(&bytes[..need], count)?;
+                (check_alphabet(&bytes[..len], count)?, len)
+            };
+            if need > 11 {
+                // Only an empty alphabet exceeds the replay window. At most
+                // 17 + 19 * 3 + 286 + 30 bits are needed for that error.
+                source.read_exact(&mut [0; 49][..need - consumed])?;
+                return Err(invalid("invalid code -- missing end-of-block"));
+            }
+            if consumed > 0 {
+                let bytes = prefix.get_mut();
+                if need > consumed {
+                    source.read_exact(&mut bytes[consumed..need])?;
+                    check_alphabet(&bytes[..need], dynamic_counts(bytes)?)?;
                 }
                 bytes.copy_within(..need, 11 - need);
                 prefix.set_position((11 - need) as u64);
@@ -373,6 +388,28 @@ mod tests {
             data.extend([237, 253, 145, 0, 0, 0, 0, 0, 0, 0]);
             let reader = BufReader::with_capacity(capacity, data.as_slice());
             assert!(ArchiveDecoder::new(reader).is_ok());
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js delegates gzip to minizlib.
+    // Node zlib waits for all lengths before diagnosing a missing end code.
+    #[test]
+    fn empty_alphabet_distinguishes_short_input_from_missing_end_code() {
+        for (header, length) in [([5, 0, 0], 36), ([237, 253, 1], 49)] {
+            let mut data = PLAIN.to_vec();
+            data.extend(header);
+            data.resize(PLAIN.len() + length, 0);
+            for capacity in [1, 3, 10, 11, 64] {
+                let failure = |bytes: &[u8]| {
+                    let reader = BufReader::with_capacity(capacity, bytes);
+                    ArchiveDecoder::new(reader).err().unwrap()
+                };
+                let short = failure(&data[..data.len() - 1]);
+                assert_eq!(archive_error_code(&short), "Z_BUF_ERROR");
+                let err = failure(&data);
+                assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+                assert_eq!(err.to_string(), "invalid code -- missing end-of-block");
+            }
         }
     }
 

@@ -226,6 +226,16 @@ fn workspace_filter_distinguishes_live_link_targets_from_private_extras() {
             packages["app/node_modules/extra/node_modules/child"] = json!({"version":"1.0.0"});
         }
         let tree = graph(packages);
+        // npm/cli 7acc3775 test/diff.js "extraneous pruning in workspaces".
+        // The extra is included once without descending to its own child.
+        let filter = [tree.inventory.get("app").unwrap()];
+        let dir = std::path::Path::new(".");
+        let diff = modpkg_arborist::FilteredDiff::calculate(&tree, &tree, &filter, dir).unwrap();
+        let mut expected = vec!["app/node_modules/owned", "node_modules/app"];
+        if extra {
+            expected.insert(0, "app/node_modules/extra");
+        }
+        assert_eq!(diff.unchanged, expected);
         for include_root in [false, true] {
             for workspace in [None, Some("app"), Some("other")] {
                 let mut expected = Vec::new();

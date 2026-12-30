@@ -24,7 +24,7 @@ pub struct PackageJson {
 }
 
 pub fn parse(input: &str) -> Result<Value, String> {
-    let value: Value = serde_json::from_str(input.trim_start_matches('\u{feff}'))
+    let value: Value = serde_json::from_str(input.strip_prefix('\u{feff}').unwrap_or(input))
         .map_err(|e| format!("EJSONPARSE: Invalid package.json: {e}"))?;
     if !value.is_object() {
         return Err("EJSONPARSE: expected a package object".into());
@@ -33,7 +33,7 @@ pub fn parse(input: &str) -> Result<Value, String> {
 }
 
 fn format(input: &str) -> (&str, &str) {
-    let source = input.trim_start_matches('\u{feff}');
+    let source = input.strip_prefix('\u{feff}').unwrap_or(input);
     let tail = source.trim_start().strip_prefix('{').unwrap_or_default();
     let line = tail.trim_start_matches(['\r', '\n']);
     let nl = &tail[..tail.len() - line.len()];
@@ -82,14 +82,25 @@ impl PackageJson {
     /// Read a manifest or lockfile with its original indentation and line endings.
     pub fn load_file(filename: &Path) -> Result<Self, String> {
         let filename = filename.to_owned();
-        let data = fs::read_to_string(&filename).map_err(|e| match e.kind() {
+        let bytes = fs::read(&filename).map_err(|e| match e.kind() {
             io::ErrorKind::NotFound => format!("ENOENT: Could not read package.json: {e}"),
             _ => format!("Could not read package.json: {e}"),
         })?;
+        // @npmcli/package-json lib/read-package.js uses readFile(..., 'utf8').
+        // Keep lockfiles and the pre-save byte comparison strict.
+        let package = filename.file_name().is_some_and(|name| name == "package.json");
+        let data = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(err) if package => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+            Err(err) => return Err(format!("Could not read package.json: {err}")),
+        };
         let content = parse(&data).map_err(|err| {
-            if filename.file_name().is_some_and(|name|name=="package.json") {
-                let mut lines=data.lines();
-                if lines.any(|s|s.starts_with("<<<<<<< ")) && lines.any(|s|s=="=======") && lines.any(|s|s.starts_with(">>>>>>> ")) {
+            if package {
+                let mut lines = data.lines();
+                if lines.any(|s| s.starts_with("<<<<<<< "))
+                    && lines.any(|s| s == "=======")
+                    && lines.any(|s| s.starts_with(">>>>>>> "))
+                {
                     return "EJSONPARSE: Merge conflict detected in your package.json.\n\nPlease resolve the package.json conflict and retry.".to_owned();
                 }
             }
@@ -208,5 +219,29 @@ impl PackageJson {
         }
         self.original = Some(text);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // @npmcli/package-json v8.0.0 lib/read-package.js decodes as UTF-8.
+    // Keep the native write guard and the separate lockfile reader strict.
+    #[test]
+    fn reading_replacement_characters_does_not_permit_lossy_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package.json");
+        let bytes = b"{\"description\":\"bad\xff\"}";
+        fs::write(&path, bytes).unwrap();
+        let mut pkg = PackageJson::load(dir.path()).unwrap();
+        assert_eq!(pkg.content["description"], "bad\u{fffd}");
+        pkg.content["description"] = "changed".into();
+        assert!(pkg.save().is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes.as_slice());
+
+        let lock = dir.path().join("package-lock.json");
+        fs::write(&lock, bytes).unwrap();
+        assert!(PackageJson::load_file(&lock).is_err());
     }
 }

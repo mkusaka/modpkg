@@ -852,6 +852,73 @@ def workspace_save_booleans(root):
     print("Matched seven workspace save boolean cases and lock entries", flush=True)
 
 
+def compact_project_locks(root):
+    """npm/cli 7acc3775 Shrinkwrap.save: compact public output and formatted hidden lock."""
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    actions = (["install"], ["install", "--no-format-package-lock"],
+               ["ci", "--no-format-package-lock"], ["update", "--format-package-lock", "false"],
+               ["install", "--format-package-lock=true"],
+               ["uninstall", "lib", "--no-format-package-lock"])
+    results = []
+    for label, command in (("npm", oracle), ("mod", [binary])):
+        home = root / label
+        project = home / "app"
+        (project / "lib").mkdir(parents=True)
+        (project / "package.json").write_text(
+            '{"name":"app","version":"1.0.0","dependencies":{"lib":"file:lib"}}\n')
+        (project / "lib/package.json").write_text('{"name":"lib","version":"1.0.0"}')
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_cache=str(home / "cache"), npm_config_update_notifier="false")
+        states = []
+        for index, args in enumerate(actions):
+            result = subprocess.run([*command, *args, "--offline", "--ignore-scripts", "--no-fund", "--no-audit"],
+                                    cwd=project, env=env, timeout=30, capture_output=True)
+            assert result.returncode == 0, (args, result)
+            data = (project / "package-lock.json").read_bytes()
+            compact = index > 0 and "--format-package-lock=true" not in args
+            assert (b"\n" not in data) == compact, (args, data)
+            hidden = (project / "node_modules/.package-lock.json").read_bytes()
+            assert hidden.endswith(b"\n"), (args, hidden)
+            states.append(snapshot(project))
+        results.append(states)
+    for args, expected, actual in zip(actions, *results, strict=True):
+        delta = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+        assert not delta, (args, delta)
+
+
+def prefixed_directory_requests(root):
+    """npm/cli 7acc3775 build-ideal-tree.js #add resolves the spec at the caller."""
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    for index, spec in enumerate(("./vendor", "file:./vendor", "alias@file:./vendor")):
+        results = []
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            home = root / str(index) / label
+            project = home / "project"
+            caller = project / "caller"
+            for path, name in ((project / "vendor", "wrong"), (caller / "vendor", "wanted")):
+                path.mkdir(parents=True)
+                (path / "package.json").write_text(json.dumps(dict(name=name, version="1.0.0")))
+            manifest = project / "package.json"
+            manifest.write_text('{"name":"root","version":"1.0.0"}\n')
+            env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                       npm_config_cache=str(home / "cache"), npm_config_update_notifier="false")
+            result = subprocess.run([*command, "install", "--prefix", "..", "--offline", "--ignore-scripts",
+                                     "--no-audit", "--no-fund", spec], cwd=caller, env=env,
+                                    timeout=30, capture_output=True)
+            assert result.returncode == 0, (spec, result)
+            slot = "alias" if spec.startswith("alias@") else "wanted"
+            assert json.loads(manifest.read_bytes())["dependencies"] == {slot: "file:caller/vendor"}
+            assert (project / "node_modules" / slot).resolve(strict=True) == (caller / "vendor").resolve()
+            assert not (caller / "package-lock.json").exists()
+            assert not (caller / "node_modules").exists()
+            tree = snapshot(project)
+            assert "package-lock.json" in tree and "node_modules/.package-lock.json" in tree
+            results.append(tree)
+        expected, actual = results
+        delta = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+        assert not delta, (spec, delta)
+
+
 def registry_install_prefixes(root, registry):
     """Verify project saves separately from npm exec's private cache."""
     cases = [
@@ -4755,6 +4822,8 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
 
     compare_group("Offline installation scopes", d, (
         (compare_install_scope, "install-test"),
+        (prefixed_directory_requests, "directory-requests"),
+        (compact_project_locks, "lock-format"),
         (compare_uninstall_scope, "uninstall"),
         (compare_rebuild_scope, "rebuild-scope"),
         (compare_offline_rebuild, "offline-rebuild"),

@@ -22,6 +22,107 @@ fn archive(entries: &[(&str, EntryType, u32, &[u8])]) -> Vec<u8> {
     tar.into_inner().unwrap().finish().unwrap()
 }
 
+// npm/cli 7acc3775 node-tar pax.js parseKVLine and parse.js META.
+#[test]
+fn empty_old_pax_linkpath_keeps_the_regular_file() {
+    for (record, empty) in [("13 linkpath=\n", true), ("19 linkpath=target\n", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive(&[
+            ("pax", EntryType::new(b'X'), 0o644, record.as_bytes()),
+            ("package/index.js", EntryType::Regular, 0o644, b"keep"),
+        ]);
+        let result = extract(&bytes, dir.path());
+        let path = dir.path().join("index.js");
+        if empty {
+            result.unwrap();
+            assert_eq!(fs::read(path).unwrap(), b"keep");
+        } else {
+            // Native policy still rejects a target override.
+            assert!(result.is_err());
+            assert!(path.symlink_metadata().is_err());
+        }
+    }
+}
+
+// npm/cli 7acc3775 node-tar parse.js "path is required". A missing
+// name does not hide a valid following member or become a filename.
+#[test]
+fn unnamed_files_do_not_hide_named_members() {
+    for size in [0, 3, 513] {
+        let data = vec![b'x'; size];
+        let blank = ("", EntryType::Regular, 0o644, data.as_slice());
+        let root = tempfile::tempdir().unwrap();
+        let err = extract(&archive(&[blank]), root.path()).unwrap_err();
+        assert_eq!(err.to_string(), "unrecognized archive");
+        let mixed = archive(&[
+            blank,
+            ("package/a", EntryType::Regular, 0o644, b"first"),
+            blank,
+            ("package/b", EntryType::Regular, 0o644, b"last"),
+            blank,
+        ]);
+        extract(&mixed, root.path()).unwrap();
+        assert_eq!(fs::read(root.path().join("a")).unwrap(), b"first");
+        assert_eq!(fs::read(root.path().join("b")).unwrap(), b"last");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+    }
+}
+
+// npm/cli 7acc3775 node-tar parse.js "linkpath required". Only a
+// well-formed link can count as a valid entry before pacote filters it.
+#[test]
+fn links_without_targets_do_not_establish_a_valid_archive() {
+    for kind in [EntryType::Link, EntryType::Symlink] {
+        let mut link = Header::new_ustar();
+        link.set_entry_type(kind);
+        link.set_size(0);
+        link.set_mode(0o644);
+        let mut tar = Builder::new(Vec::new());
+        tar.append_data(&mut link, "package/link", std::io::empty())
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let err = extract(&tar.into_inner().unwrap(), root.path()).unwrap_err();
+        assert_eq!(err.to_string(), "unrecognized archive");
+        let bytes = archive(&[("package/link", kind, 0o644, b"")]);
+        extract(&bytes, root.path()).unwrap();
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+}
+
+// npm/cli 7acc3775 node-tar parse.js "linkpath forbidden". A malformed
+// file cannot displace a previous file or count as a valid tar by itself.
+#[test]
+fn regular_files_with_link_names_are_not_extracted() {
+    for kind in [EntryType::Regular, EntryType::new(b'7')] {
+        let mut bad = Header::new_ustar();
+        bad.set_entry_type(kind);
+        bad.set_path("package/index.js").unwrap();
+        bad.set_link_name("ordinary.js").unwrap();
+        bad.set_size(17);
+        bad.set_mode(0o644);
+        bad.set_cksum();
+        let mut tar = Builder::new(Vec::new());
+        tar.append(&bad, &[b'x'; 17][..]).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let err = extract(&tar.into_inner().unwrap(), root.path()).unwrap_err();
+        assert_eq!(err.to_string(), "unrecognized archive");
+        assert!(!root.path().join("index.js").exists());
+
+        let mut tar = Builder::new(Vec::new());
+        let mut file = Header::new_ustar();
+        file.set_size(4);
+        file.set_mode(0o644);
+        tar.append_data(&mut file, "package/index.js", &b"keep"[..])
+            .unwrap();
+        tar.append(&bad, &[b'x'; 17][..]).unwrap();
+        tar.append_data(&mut file, "package/next", &b"next"[..])
+            .unwrap();
+        extract(&tar.into_inner().unwrap(), root.path()).unwrap();
+        assert_eq!(fs::read(root.path().join("index.js")).unwrap(), b"keep");
+        assert_eq!(fs::read(root.path().join("next")).unwrap(), b"next");
+    }
+}
+
 // npm/cli 7acc3775 node-tar header.js decString and pacote/lib/fetcher.js
 // filter. Two invalid byte sequences can resolve to the same decoded name.
 #[test]
@@ -161,6 +262,26 @@ fn legacy_directory_headers_do_not_create_files_or_hide_children() {
     assert!(extract(&invalid, d.path()).is_err());
 }
 
+// npm/cli 7acc3775 node-tar header.js treats type '0' ending in '/'
+// as a directory regardless of the size recorded by the writer.
+#[test]
+fn directory_bodies_do_not_block_children_or_replace_files() {
+    for kind in [EntryType::Regular, EntryType::Directory] {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive(&[
+            ("package/index.js", EntryType::Regular, 0o644, b"keep"),
+            ("package/index.js/", kind, 0o755, b"skip"),
+            ("package/dist/", kind, 0o755, &[b'x'; 513]),
+            ("package/dist/tool.js", EntryType::Regular, 0o644, b"tool"),
+        ]);
+        extract(&bytes, dir.path()).unwrap();
+        let read = |path: &str| fs::read(dir.path().join(path)).unwrap();
+        assert_eq!(read("index.js"), b"keep");
+        assert_eq!(read("dist/tool.js"), b"tool");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+}
+
 #[test]
 fn gnu_metadata_only_is_not_a_package_even_with_a_payload() {
     for flag in [b'D', b'V', b'a', b'8', b'!'] {
@@ -182,6 +303,35 @@ fn gnu_metadata_only_is_not_a_package_even_with_a_payload() {
             assert_eq!(fs::read(dest.path().join("package.json")).unwrap(), b"{}");
             assert!(!dest.path().join("docs").exists());
         }
+    }
+}
+
+// npm/cli 7acc3775 node-tar header.js, types.js and read-entry.js.
+// NUL denotes a regular file. Other non-printable unknown flags are ignored.
+#[test]
+fn nonprintable_vendor_flags_cannot_replace_a_legacy_file() {
+    for flag in [1, 9, 32, 127, 130, 255] {
+        let mut tar = Builder::new(Vec::new());
+        for (path, tag, data) in [
+            ("package/index.js", 0, &b"keep"[..]),
+            ("package/index.js", flag, &[0; 513][..]),
+            ("package/next", b'0', &b"next"[..]),
+        ] {
+            let mut header = Header::new_ustar();
+            header.set_path(path).unwrap();
+            header.set_mode(0o644);
+            header.set_size(data.len() as u64);
+            header.as_mut_bytes()[156] = tag;
+            header.set_cksum();
+            tar.append(&header, data).unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        extract(&tar.into_inner().unwrap(), dir.path()).unwrap();
+        assert_eq!(fs::read(dir.path().join("index.js")).unwrap(), b"keep");
+        assert_eq!(fs::read(dir.path().join("next")).unwrap(), b"next");
+        let only = archive(&[("package/skip", EntryType::new(flag), 0o644, b"")]);
+        assert!(extract(&only, dir.path()).is_err());
+        assert!(!dir.path().join("skip").exists());
     }
 }
 
@@ -524,6 +674,10 @@ fn absent_and_binary_modes_use_pacote_file_defaults() {
     for (field, executable) in [
         ([0; 8], false),
         ([b' '; 8], false),
+        (*b"abc     ", false),
+        (*b"88888888", false),
+        (*b"  x0755 ", false),
+        (*b"\0unknown", false),
         ([0x80, 0, 0, 0, 0, 0, 1, 0xed], true),
         ([0x80, 0, 0, 0, 0, 0, 1, 0xa4], false),
     ] {
@@ -542,6 +696,39 @@ fn absent_and_binary_modes_use_pacote_file_defaults() {
         assert_eq!(mode & 0o7000, 0);
         assert_eq!(fs::read(path).unwrap(), b"data");
     }
+}
+
+// A retained install must match the same node-tar mode interpretation as
+// extraction, including the fallback for a nonnumeric ASCII mode.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn retained_install_uses_the_same_mode_defaults_as_extraction() {
+    use modpkg_pacote::extracted::{VerifiedContent, matches_install};
+    use modpkg_ssri::{Integrity, from_data};
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let dest = root.path().join("pkg");
+    fs::create_dir(&dest).unwrap();
+    fs::set_permissions(&dest, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut tar = Builder::new(Vec::new());
+    let mut header = Header::new_ustar();
+    header.set_path("package/index.js").unwrap();
+    header.set_size(4);
+    header.as_mut_bytes()[100..108].copy_from_slice(b"unknown ");
+    header.set_cksum();
+    tar.append(&header, &b"data"[..]).unwrap();
+    let bytes = tar.into_inner().unwrap();
+    extract(&bytes, &dest).unwrap();
+    let hash = from_data(&bytes, "sha512").unwrap();
+    let pin = Integrity::parse(&hash.to_string()).unwrap();
+    let snapshot = || VerifiedContent::from_reader(&bytes[..], &pin, None).unwrap();
+    let file = dest.join("index.js");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches_install(snapshot(), &dest).unwrap());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    let err = matches_install(snapshot(), &dest).unwrap_err();
+    assert_eq!(err.to_string(), "file permissions or links changed");
 }
 
 #[test]

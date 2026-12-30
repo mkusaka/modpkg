@@ -124,6 +124,21 @@ fn malformed_deflate_tables_and_distances_preserve_zlib_diagnostics() {
     }
 }
 
+// npm/cli 7acc3775 node-tar and minizlib. An empty alphabet initially
+// looks incomplete, then fails when zlib can inspect the final symbol.
+#[test]
+fn empty_code_lengths_require_a_complete_block_before_reporting_a_missing_end() {
+    let mut data = [0; 46];
+    data[..11].copy_from_slice(&[31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 5]);
+    let short = if cfg!(windows) { -5 } else { 251 };
+    reject(&data[..45], "Z_BUF_ERROR", short);
+    let code = if cfg!(windows) { -3 } else { 253 };
+    let report = reject(&data, "Z_DATA_ERROR", code);
+    let cause = "invalid code -- missing end-of-block";
+    assert_eq!(report["error"]["detail"], cause);
+    assert_eq!(report["error"]["summary"], format!("zlib: {cause}"));
+}
+
 #[test]
 fn incomplete_gzip_name_reports_zlib_buffer_error() {
     // FNAME is present but the name has no terminating NUL.

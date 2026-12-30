@@ -5,14 +5,55 @@ use serde_json::{Value, json};
 use std::fs;
 
 fn archive(pkg: Value) -> Vec<u8> {
+    archive_bytes(pkg.to_string().as_bytes())
+}
+
+fn archive_bytes(bytes: &[u8]) -> Vec<u8> {
     let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
     let mut header = tar::Header::new_gnu();
-    let bytes = pkg.to_string();
     header.set_mode(0o644);
     header.set_size(bytes.len() as u64);
-    tar.append_data(&mut header, "package/package.json", bytes.as_bytes())
+    tar.append_data(&mut header, "package/package.json", bytes)
         .unwrap();
     tar.into_inner().unwrap().finish().unwrap()
+}
+
+// npm/pacote lib/file.js manifest() reads through @npmcli/package-json.
+// npm/cli 7acc3775 json-parse-even-better-errors strips /^\uFEFF/ once.
+#[test]
+fn tarball_manifest_accepts_only_one_initial_bom() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for prefix in ["", "\u{feff}", "\u{feff}\u{feff}", " \u{feff}"] {
+        let json = format!(r#"{prefix}{{"name":"sample","version":"1.0.0"}}"#);
+        fs::write(root.join("a.tgz"), archive_bytes(json.as_bytes())).unwrap();
+        let result = manifest(root, "a.tgz");
+        if prefix.is_empty() || prefix == "\u{feff}" {
+            assert_eq!(result.unwrap()["name"], "sample");
+        } else {
+            assert!(result.unwrap_err().starts_with("EJSONPARSE:"));
+        }
+    }
+}
+
+// npm/pacote lib/file.js and @npmcli/package-json lib/read-package.js.
+// Node decodes UTF-8 before JSON.parse, without changing the archive bytes.
+#[test]
+fn tarball_manifest_decodes_utf8_before_json_parsing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let data = b"{\"name\":\"sample\",\"version\":\"1.0.0\",\"description\":\"bad\xff\"}";
+    let bytes = archive_bytes(data);
+    fs::write(root.join("a.tgz"), &bytes).unwrap();
+    let pkg = manifest(root, "a.tgz").unwrap();
+    assert_eq!(pkg["description"], "bad\u{fffd}");
+    let fetcher = modpkg_pacote::open_file(root, "a.tgz", &root.join("cache")).unwrap();
+    assert_eq!(fetcher.manifest()["description"], "bad\u{fffd}");
+    assert_eq!(fetcher.tarball(), bytes.as_slice());
+
+    fs::write(root.join("a.tgz"), archive_bytes(b"{\xff}")).unwrap();
+    let err = manifest(root, "a.tgz").unwrap_err();
+    assert!(err.starts_with("EJSONPARSE:"));
 }
 
 #[test]

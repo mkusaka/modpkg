@@ -14,12 +14,18 @@ struct Entry {
 
 impl Entry {
     fn new(location: String) -> Self {
-        let depth = location
-            .split('/')
-            .filter(|part| *part == "node_modules")
-            .count();
+        let depth = queue_depth(&location);
         Self { depth, location }
     }
+}
+
+// A workspace directory ending in "node_modules" is not another
+// dependency level. Count only complete path components in both queues.
+pub(super) fn queue_depth(location: &str) -> usize {
+    location
+        .split('/')
+        .filter(|part| *part == "node_modules")
+        .count()
 }
 
 /// npm uses the same English path collation for ideal-tree placement
@@ -84,6 +90,20 @@ impl DepsQueue {
 #[cfg(test)]
 mod tests {
     use super::DepsQueue;
+
+    #[test]
+    fn workspace_names_do_not_add_dependency_levels() {
+        let mut queue = DepsQueue::default();
+        let member = "a-node_modules/site/node_modules/@scope/a";
+        let direct = "node_modules/z";
+        let nested = "node_modules/a/node_modules/b";
+        for location in [nested, direct, member] {
+            queue.push(location.into());
+        }
+        for expected in [member, direct, nested] {
+            assert_eq!(queue.pop().as_deref(), Some(expected));
+        }
+    }
 
     #[test]
     fn workspace_selection_preserves_transitive_depth_order() {

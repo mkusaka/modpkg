@@ -17,6 +17,13 @@ pub enum TarballError {
     Io(io::Error),
 }
 
+fn cache_miss(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::IsADirectory
+    )
+}
+
 impl TarballError {
     fn gzip(error: io::Error, log: &mut impl FnMut(Value)) -> io::Result<(io::Error, bool)> {
         let (code, errno, message) = match crate::archive_error_code(&error) {
@@ -41,10 +48,20 @@ impl TarballError {
     }
 
     fn retry(self, log: &mut impl FnMut(Value)) -> io::Result<(io::Error, bool)> {
-        // Classify native tar errors by their type, never by text supplied
+        // Classify native failures by their type, never by text supplied
         // by a stream handler or by the filesystem.
         let native_tar = |e: &io::Error| e.get_ref().is_some_and(|v| v.is::<crate::TarFailure>());
+        let integrity = |error: &crate::file::FileFetchError| {
+            matches!(&error.checksum, Some(c) if c.code == "EINTEGRITY")
+        };
+        let checksum = |error: &io::Error| {
+            error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<crate::file::FileFetchError>())
+                .is_some_and(integrity)
+        };
         let failure = match self {
+            Self::Io(error) if checksum(&error) => Self::Integrity(error),
             Self::Io(archive) if native_tar(&archive) => Self::BadArchive {
                 archive,
                 checksum: None,
@@ -70,18 +87,18 @@ impl TarballError {
                 log(json!(["warn", "tar", message]));
                 log(json!(["silly", "tar", {
                     "message": message,
+                    "code": "TAR_BAD_ARCHIVE",
+                    "recoverable": false,
                     "tarCode": "TAR_BAD_ARCHIVE",
                     "cause": archive.to_string()
                 }]));
-                match checksum.filter(|error| error.checksum.is_some()) {
+                match checksum.filter(integrity) {
                     Some(error) => Ok((io::Error::other(error), true)),
                     None => Err(archive),
                 }
             }
-            Self::Io(error) => match error.kind() {
-                io::ErrorKind::NotFound | io::ErrorKind::IsADirectory => Ok((error, false)),
-                _ => Err(error),
-            },
+            Self::Io(error) if cache_miss(&error) => Ok((error, false)),
+            Self::Io(error) => Err(error),
         }
     }
 }
@@ -115,7 +132,13 @@ pub fn tarball_stream<T>(
     if corrupt {
         let message = format!("cached data for {id} seems to be corrupted. Refreshing cache.");
         log(json!(["warn", "tarball", message]));
-        cleanup()?;
+        // A rejected cache cleanup reaches fromResolved just like a
+        // failed cache read. Cleanup inside the source retry stays terminal.
+        if let Err(error) = cleanup()
+            && !cache_miss(&error)
+        {
+            return Err(error);
+        }
     }
     let message = format!("no local data for {spec}. Extracting by manifest.");
     log(json!(["silly", "tarball", message]));

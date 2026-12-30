@@ -30,6 +30,32 @@ fn install_then_test_and_propagate_failure() {
         4
     );
 }
+// npm/cli 7acc3775 test/lib/commands/install-test.js "install fails"
+// and "install and test": both phases must use the requested prefix.
+#[test]
+fn missing_install_test_prefix_never_runs_the_callers_test() {
+    for (cmd, flag, created) in [
+        ("it", "--dry-run", false),
+        ("install-test", "--package-lock-only", false),
+        ("it", "--ignore-scripts", true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"caller","scripts":{"test":"echo ran > marker"}}"#,
+        )
+        .unwrap();
+        let out = run(root, cmd, &["--prefix", "absent", "--silent", flag]);
+        assert!(!out.status.success(), "{cmd} {flag} {out:?}");
+        assert_eq!(root.join("absent/package-lock.json").exists(), created);
+        assert_eq!(root.join("absent").exists(), created);
+        assert!(!root.join("marker").exists());
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
 #[test]
 fn failed_install_skips_test() {
     let dir = tempfile::tempdir().unwrap();

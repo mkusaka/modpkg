@@ -41,6 +41,10 @@ fn init(root: &std::path::Path, args: &[&str], ok: bool) -> String {
         .current_dir(root)
         .env("HOME", root)
         .env("USERPROFILE", root)
+        .env_remove("npm_config_prefer_offline")
+        .env_remove("NPM_CONFIG_PREFER_OFFLINE")
+        .env_remove("npm_config_prefer_online")
+        .env_remove("NPM_CONFIG_PREFER_ONLINE")
         .arg("init")
         .args(args)
         .output()
@@ -50,6 +54,38 @@ fn init(root: &std::path::Path, args: &[&str], ok: bool) -> String {
 }
 fn read(dir: &std::path::Path) -> serde_json::Value {
     serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap()
+}
+
+// npm/cli 7acc3775 workspaces/config/test/index.js "exclusive options
+// conflict" before test/lib/commands/init.js workspace creation.
+#[test]
+fn init_validates_save_types_before_creating_workspaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for flags in [
+        &["-D", "--save-peer=false"][..],
+        &["--no-save-dev", "--save-peer"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["init", "-y", "-w", "packages/app"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{flags:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let conflict = "--save-peer cannot be provided when using --save-dev";
+        assert!(err.contains(conflict), "{err}");
+        assert!(!root.join("package.json").exists());
+        assert!(!root.join("packages").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+    init(root, &["-y", "-O", "false", "-E", "-B"], true);
+    let pkg = read(root);
+    assert!(pkg.get("optionalDependencies").is_none());
+    assert!(pkg.get("bundleDependencies").is_none());
 }
 
 // npm/cli 7acc3775 test/lib/commands/init.js "classic npm init -y",
@@ -182,6 +218,28 @@ fn workspace_init_keeps_lock_updates_separate_from_save() {
     }
 }
 
+// npm/cli 7acc3775 lib/utils/update-workspaces.js spreads flatOptions
+// into reify, including the public lock formatting choice.
+#[test]
+fn workspace_init_applies_lock_format_before_install() {
+    for flags in [
+        &["--no-format-package-lock"][..],
+        &["--format-package-lock", "false"],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        let mut args = vec!["-y", "-w", "member", "--offline", "--package-lock-only"];
+        args.extend_from_slice(flags);
+        init(root, &args, true);
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        assert!(!lock.contains(&b'\n'), "{flags:?}");
+        let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+        assert_eq!(data["packages"]["node_modules/member"]["link"], true);
+        assert!(!root.join("node_modules/member").exists());
+    }
+}
+
 // npm/cli 7acc3775 workspaces/config/lib/index.js #checkDeprecated and
 // lib/utils/update-workspaces.js share one config load with the template.
 #[test]
@@ -210,7 +268,12 @@ fn init_reports_legacy_settings_once_per_source_before_workspace_update() {
         assert!(out.status.success(), "{out:?}");
         let err = String::from_utf8(out.stderr).unwrap();
         let mut warnings = err.as_str();
-        for key in ["global-style", "init.license", "legacy-bundling", "production"] {
+        for key in [
+            "global-style",
+            "init.license",
+            "legacy-bundling",
+            "production",
+        ] {
             let label = format!("mod warn config {key} ");
             assert_eq!(err.matches(label.as_str()).count(), 1, "{err}");
             warnings = warnings.split_once(label.as_str()).unwrap().1;
