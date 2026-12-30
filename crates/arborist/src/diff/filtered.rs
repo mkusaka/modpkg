@@ -91,6 +91,37 @@ fn selected<'a>(
     Ok(locations)
 }
 
+// Diff.allChildren visits package children of the owner and of each
+// immediate fsChild. It does not recurse through another filesystem top.
+// Decide visibility per tree: adding a workspace can change the physical
+// parent of an existing workspace without changing its dependency paths.
+fn visible_child(tree: &Tree, node: &Node) -> bool {
+    let mut current = node;
+    while let Some(parent) = current.in_node_modules() {
+        if parent.is_empty() {
+            return true;
+        }
+        let Some(owner) = tree.inventory.get(parent) else {
+            return false;
+        };
+        if owner.in_node_modules().is_some() {
+            current = owner;
+            continue;
+        }
+        if tree.is_project_root(owner) {
+            return true;
+        }
+        let Some(container) = tree.fs_parent_of(parent) else {
+            return false;
+        };
+        if tree.is_project_root(container) {
+            return true;
+        }
+        current = container;
+    }
+    false
+}
+
 fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Result<bool, Error> {
     // The project root is a traversal container, never an install action.
     if a.location.is_empty() && b.location.is_empty() {
@@ -257,8 +288,11 @@ impl FilteredDiff {
             .collect();
         let mut result = Self::default();
         for loc in paths {
-            let old = actual.inventory.get(loc).filter(|n| !n.inert());
-            let desired = ideal.inventory.get(loc);
+            let old = actual
+                .inventory
+                .get(loc)
+                .filter(|n| !n.inert() && visible_child(actual, n));
+            let desired = ideal.inventory.get(loc).filter(|n| visible_child(ideal, n));
             let new = desired.filter(|node| !node.inert() && !omitted(node));
             let bucket = match (old, new) {
                 (None, None) => continue,

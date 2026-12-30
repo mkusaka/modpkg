@@ -516,6 +516,7 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                    "reserved-block": "invalid block type",
                    "fixed-286": "invalid literal/length code",
                    "fixed-287": "invalid literal/length code",
+                   "initial-repeat": "invalid bit length repeat",
                    "short-alphabet": "invalid code lengths set",
                    "overfull-alphabet": "invalid code lengths set",
                    "distance-30": "invalid distance code",
@@ -546,6 +547,7 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                           ("fixed-287", CORRUPT_GZIP[:10] + bytes([27, 7])),
                           # npm/cli 7acc3775 pacote extraction through node:zlib.
                           # Complete and partial extra bits must fail differently.
+                          ("initial-repeat", CORRUPT_GZIP[:10] + bytes([5, 0, 18, 0])),
                           ("short-alphabet", CORRUPT_GZIP[:10] + bytes([5, 0, 2, 0])),
                           ("overfull-alphabet", CORRUPT_GZIP[:10] + bytes([5, 0, 146, 0])),
                           ("truncated-alphabet", CORRUPT_GZIP[:10] + bytes([5, 0, 146])),

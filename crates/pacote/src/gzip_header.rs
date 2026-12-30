@@ -4,8 +4,9 @@
 use flate2::{CrcReader, bufread::DeflateDecoder};
 use std::io::{self, BufRead, Error, ErrorKind, Read};
 
-// A dynamic code-length alphabet occupies at most 17 + 19 * 3 bits.
-type Input<R> = io::Chain<io::Cursor<[u8; 10]>, R>;
+// A dynamic code-length alphabet and a first repeat code occupy
+// at most 17 + 19 * 3 + 7 + 2 bits.
+type Input<R> = io::Chain<io::Cursor<[u8; 11]>, R>;
 pub(super) type Member<R> = CrcReader<DeflateDecoder<Input<R>>>;
 
 fn invalid(reason: &'static str) -> Error {
@@ -55,9 +56,11 @@ fn dynamic_counts(bytes: &[u8]) -> io::Result<usize> {
     Ok(4 + usize::from((bytes[1] >> 5) | ((bytes[2] & 1) << 3)))
 }
 
-fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<()> {
+fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<usize> {
     // RFC 1951 section 3.2.7. Every non-empty code-length alphabet
     // must fill the table of 128 seven-bit prefixes exactly once.
+    let repeat = usize::from((bytes[2] >> 1) & 7);
+    let mut lower = 0;
     let mut used = 0;
     for index in 0..count {
         let bit = 17 + index * 3;
@@ -66,47 +69,69 @@ fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<()> {
         if bit % 8 > 5 {
             bits |= u16::from(bytes[byte + 1]) << 8;
         }
-        let width = (bits >> (bit % 8)) & 7;
+        let width = usize::from((bits >> (bit % 8)) & 7);
         if width != 0 {
-            used += 128 >> width;
+            let slots = 128 >> width;
+            used += slots;
+            // The alphabet order is 16, 17, 18, then symbols below 16.
+            // Shorter codes and equal-width lower symbols sort before 16.
+            if width < repeat || (width == repeat && index >= 3) {
+                lower += slots;
+            }
         }
     }
     // zlib defers an empty alphabet until a code is requested.
     if used != 0 && used != 128 {
         return Err(invalid("invalid code lengths set"));
     }
-    Ok(())
+    // A first code 16 has no previous length to repeat. zlib waits for
+    // its two extra bits before diagnosing that error.
+    let start = 17 + count * 3;
+    if repeat == 0 {
+        return Ok(start.div_ceil(8));
+    }
+    let need = (start + repeat + 2).div_ceil(8);
+    if bytes.len() >= need {
+        let index = start / 8;
+        let high = bytes.get(index + 1).copied().unwrap_or(0);
+        let bits = u16::from_le_bytes([bytes[index], high]) >> (start % 8);
+        let slot = usize::from((bits as u8).reverse_bits() >> 1);
+        if (lower..lower + (128 >> repeat)).contains(&slot) {
+            return Err(invalid("invalid bit length repeat"));
+        }
+    }
+    Ok(need)
 }
 
 // flate2 reports a generic deflate error. At the first block boundary
 // RFC 1951 gives us enough information for more specific zlib errors.
 fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
-    let mut prefix = io::Cursor::new([0; 10]);
-    prefix.set_position(10);
+    let mut prefix = io::Cursor::new([0; 11]);
+    prefix.set_position(11);
     let first = *source.fill_buf()?.first().ok_or(ErrorKind::UnexpectedEof)?;
     match (first >> 1) & 3 {
         0 => {
             // A stored block aligns to the next byte before LEN and NLEN.
             // Replay the header even when it spans several input buffers.
-            let bytes = &mut prefix.get_mut()[5..];
+            let bytes = &mut prefix.get_mut()[6..];
             source.read_exact(bytes)?;
             let len = u16::from_le_bytes([bytes[1], bytes[2]]);
             let nlen = u16::from_le_bytes([bytes[3], bytes[4]]);
             if len != !nlen {
                 return Err(invalid("invalid stored block lengths"));
             }
-            prefix.set_position(5);
+            prefix.set_position(6);
         }
         // Fixed symbols 256..=279 begin with 00000..=00101, and
         // 280..=287 begin with 11000. Leave literal bytes on the fast path.
         1 if matches!(first.reverse_bits() & 31, 0..=5 | 24) => {
-            let bytes = &mut prefix.get_mut()[8..];
+            let bytes = &mut prefix.get_mut()[9..];
             source.read_exact(bytes)?;
             first_distance(&mut source, [bytes[0], bytes[1]])?;
-            prefix.set_position(8);
+            prefix.set_position(9);
         }
         2 => {
-            if let Some(bytes) = source.fill_buf()?.get(..10) {
+            if let Some(bytes) = source.fill_buf()?.get(..11) {
                 check_alphabet(bytes, dynamic_counts(bytes)?)?;
             } else {
                 let bytes = prefix.get_mut();
@@ -114,9 +139,13 @@ fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
                 let count = dynamic_counts(bytes)?;
                 let len = (17 + 3 * count).div_ceil(8);
                 source.read_exact(&mut bytes[3..len])?;
-                check_alphabet(bytes, count)?;
-                bytes.copy_within(..len, 10 - len);
-                prefix.set_position((10 - len) as u64);
+                let need = check_alphabet(&bytes[..len], count)?;
+                if need > len {
+                    source.read_exact(&mut bytes[len..need])?;
+                    check_alphabet(&bytes[..need], count)?;
+                }
+                bytes.copy_within(..need, 11 - need);
+                prefix.set_position((11 - need) as u64);
             }
         }
         3 => return Err(invalid("invalid block type")),
@@ -341,7 +370,7 @@ mod tests {
             }
             // Both counts are at the zlib limit. HCLEN starts in bit 5.
             let mut data = PLAIN.to_vec();
-            data.extend([237, 253, 19, 0, 0, 0, 0, 0, 0, 0]);
+            data.extend([237, 253, 145, 0, 0, 0, 0, 0, 0, 0]);
             let reader = BufReader::with_capacity(capacity, data.as_slice());
             assert!(ArchiveDecoder::new(reader).is_ok());
         }
@@ -365,6 +394,31 @@ mod tests {
                 let err = ArchiveDecoder::new(reader).err().unwrap();
                 assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
                 assert_eq!(err.to_string(), "invalid code lengths set");
+                data.pop();
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_BUF_ERROR");
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js / minizlib. The first code
+    // cannot repeat a previous code length, regardless of the bit alignment.
+    #[test]
+    fn first_repeat_needs_both_extra_bits() {
+        let cases: &[&[u8]] = &[
+            &[5, 0, 18, 0],
+            &[5, 32, 18, 0, 0],
+            &[5, 224, 19, 0, 0, 0, 0, 0, 0, 0],
+        ];
+        for capacity in [1, 2, 64] {
+            for block in cases {
+                let mut data = PLAIN.to_vec();
+                data.extend_from_slice(block);
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+                assert_eq!(err.to_string(), "invalid bit length repeat");
                 data.pop();
                 let reader = BufReader::with_capacity(capacity, data.as_slice());
                 let err = ArchiveDecoder::new(reader).err().unwrap();

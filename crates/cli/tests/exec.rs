@@ -313,6 +313,7 @@ fn exec_consumes_project_switches_between_child_operands() {
         &["--dry-run", "true", "--no-save", "--package-lock-only"][..],
         &["--audit=false", "--no-fund", "--no-update-notifier"],
         &["--save-exact", "--ignore-scripts", "true"],
+        &["--global-style=false", "--no-legacy-bundling"],
     ] {
         let mut args = vec!["tool", "one"];
         args.extend_from_slice(flags);
@@ -401,6 +402,28 @@ console.log(JSON.stringify([e.npm_command, e.npm_package_name,
             "--workspaces",
         ],
         vec!["tool", "-w", "demo", "--", "-w", "another", "--workspaces"],
+        // npm/cli 7acc3775 test/lib/commands/exec.js "runs in workspace path".
+        // Both selectors are parsed before the executable receives its argv.
+        vec![
+            "tool",
+            "--no-workspaces=false",
+            "--include-workspace-root",
+            "false",
+            "--",
+            "-w",
+            "another",
+            "--workspaces",
+        ],
+        vec![
+            "--include-workspace-root",
+            "tool",
+            "--workspaces",
+            "--no-include-workspace-root",
+            "--",
+            "-w",
+            "another",
+            "--workspaces",
+        ],
     ] {
         let out = run(root, &args);
         assert!(out.status.success(), "{out:?}");
@@ -416,6 +439,34 @@ console.log(JSON.stringify([e.npm_command, e.npm_package_name,
             ])
         );
     }
+    // npm/cli 7acc3775 workspaces/config/lib/set-envs.js projects npm
+    // switches into the environment, leaving only explicit child switches.
+    fs::write(
+        child.join("tool.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_foreground_scripts,
+    e.npm_config_workspaces_update, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let out = run(
+        root,
+        &[
+            "-w",
+            "demo",
+            "tool",
+            "--foreground-scripts",
+            "true",
+            "--no-workspaces-update",
+            "--if-present",
+            "--",
+            "--if-present",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!(["true", "", "--if-present"])
+    );
     for args in [
         vec!["tool", "-w", "missing"],
         vec!["tool", "--workspace"],

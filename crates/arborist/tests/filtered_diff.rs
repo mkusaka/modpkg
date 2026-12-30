@@ -213,3 +213,51 @@ fn global_diff_checks_prefix_commands_and_nested_local_shims() {
     shims(&prefix.join(host).join("node_modules/.bin"), "run-child");
     assert!(!changed(nested));
 }
+
+// npm/cli 7acc3775 test/diff.js "filtered diff" and lib/diff.js
+// allChildren. A nested filesystem top is not itself a visited package.
+#[test]
+fn workspace_children_are_visible_through_one_filesystem_level() {
+    let inner = "packages/outer/inner";
+    let a = "packages/outer/inner/node_modules/a";
+    let z = "packages/outer/node_modules/z";
+    let mut packages = json!({
+        "":{"name":"project","workspaces":["packages/*","packages/outer/*"]},
+        (inner):{"name":"inner","version":"1.0.0","dependencies":{"a":"1"}},
+        "node_modules/inner":{"link":true,"resolved":inner},
+        (a):{"version":"1.0.0"}
+    });
+    let direct = tree(packages.clone());
+    packages["packages/outer"] = json!({
+        "name":"outer","version":"1.0.0","dependencies":{"z":"1"}
+    });
+    packages["node_modules/outer"] = json!({"link":true,"resolved":"packages/outer"});
+    packages[z] = json!({"version":"1.0.0"});
+    let nested = tree(packages);
+    let compare = |actual: &Tree, ideal: &Tree| {
+        FilteredDiff::calculate(actual, ideal, &[], Path::new(".")).unwrap()
+    };
+    assert_eq!(compare(&direct, &direct).unchanged, ["node_modules/inner", a]);
+    assert_eq!(
+        compare(&nested, &nested).unchanged,
+        ["node_modules/inner", "node_modules/outer", z]
+    );
+    let forward = compare(&direct, &nested);
+    assert_eq!(forward.removed, [a]);
+    assert_eq!(forward.added, ["node_modules/outer", z]);
+    assert_eq!(forward.unchanged, ["node_modules/inner"]);
+    let reverse = compare(&nested, &direct);
+    assert_eq!(reverse.added, forward.removed);
+    assert_eq!(reverse.removed, forward.added);
+    for (actual, ideal, adding) in [(&direct, &nested, false), (&nested, &direct, true)] {
+        let filters = [ideal.inventory.get(inner).unwrap()];
+        let diff = FilteredDiff::calculate(actual, ideal, &filters, Path::new(".")).unwrap();
+        if adding {
+            assert_eq!(diff.added, [a]);
+            assert!(diff.removed.is_empty());
+        } else {
+            assert_eq!(diff.removed, [a]);
+            assert!(diff.added.is_empty());
+        }
+    }
+}

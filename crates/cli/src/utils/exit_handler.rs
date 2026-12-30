@@ -253,6 +253,7 @@ impl ExitHandler {
             "invalid block type",
             "invalid literal/length code",
             "invalid code lengths set",
+            "invalid bit length repeat",
             "invalid distance code",
             "invalid distance too far back",
             "too many length or distance symbols",

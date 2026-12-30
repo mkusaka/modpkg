@@ -290,12 +290,7 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
         && !matches!(
             key,
             "yes"
-                | "foreground-scripts"
-                | "if-present"
-                | "global-style"
                 | "color"
-                | "legacy-bundling"
-                | "workspaces-update"
                 | "json"
                 | "parseable"
                 | "offline"
@@ -320,6 +315,12 @@ fn exec_config_switch(key: &str) -> bool {
     matches!(
         key,
         "progress"
+            | "foreground-scripts"
+            | "if-present"
+            | "global-style"
+            | "legacy-bundling"
+            | "workspaces-update"
+            | "include-workspace-root"
             | "production"
             | "dev"
             | "optional"
@@ -488,14 +489,17 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, S
             tail.next();
             continue;
         }
-        if matches!(arg.as_str(), "--workspaces" | "--no-workspaces")
-            && tail
-                .as_slice()
-                .get(1)
-                .is_some_and(|v| matches!(v.as_str(), "true" | "false" | "null"))
-        {
+        if matches!(
+            arg.split('=').next(),
+            Some("--workspaces" | "--no-workspaces")
+        ) {
             let index = args.len();
-            args.extend(tail.by_ref().take(2));
+            let separate = !arg.contains('=')
+                && tail
+                    .as_slice()
+                    .get(1)
+                    .is_some_and(|v| matches!(v.as_str(), "true" | "false" | "null"));
+            args.extend(tail.by_ref().take(1 + usize::from(separate)));
             bind_workspace_switch(args, index);
             continue;
         }
@@ -503,17 +507,8 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, S
             tail.next();
             continue;
         }
-        let scope = matches!(
-            arg.as_str(),
-            "--workspace"
-                | "-w"
-                | "--workspaces"
-                | "-ws"
-                | "--no-workspaces"
-                | "--workspaces=true"
-                | "--workspaces=false"
-                | "--workspaces=null"
-        ) || arg.starts_with("--workspace=")
+        let scope = matches!(arg.as_str(), "--workspace" | "-w" | "-ws")
+            || arg.starts_with("--workspace=")
             || arg.starts_with("-w=")
             || matches!(arg.as_str(), "--global" | "-g" | "--location=global");
         let key = arg.split('=').next().unwrap();

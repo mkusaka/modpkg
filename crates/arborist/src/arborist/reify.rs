@@ -265,10 +265,40 @@ impl Tree {
         self.inert_with_flags(options, &self.calc_dep_flags(Flags::default()))
     }
 
+    /// npm skips failed optional entries that have no version when
+    /// committing the public lock. Ordinary omissions remain locked.
+    pub fn versionless_optional_failures(
+        &self,
+        options: ReifyOptions,
+    ) -> Result<IndexSet<String>, Error> {
+        if !self
+            .inventory
+            .iter()
+            .any(|(loc, node)| !loc.is_empty() && node.version().is_empty() && !node.inert())
+        {
+            return Ok(IndexSet::new());
+        }
+        let flags = self.calc_dep_flags(Flags::default());
+        let mut failed = self.checked_inert(options, &flags, true)?;
+        failed.retain(|loc| {
+            flags[loc.as_str()].optional && self.inventory.nodes[loc].version().is_empty()
+        });
+        Ok(failed)
+    }
+
     pub(super) fn inert_with_flags(
         &self,
         options: ReifyOptions,
         flags: &indexmap::IndexMap<&str, Flags>,
+    ) -> Result<IndexSet<String>, Error> {
+        self.checked_inert(options, flags, false)
+    }
+
+    fn checked_inert(
+        &self,
+        options: ReifyOptions,
+        flags: &indexmap::IndexMap<&str, Flags>,
+        failures_only: bool,
     ) -> Result<IndexSet<String>, Error> {
         let environment = match options.platform {
             Some(platform) => platform,
@@ -285,7 +315,10 @@ impl Tree {
                 continue;
             }
             let optional = flags[location].optional;
-            if self.should_omit_at(location, flags[location], options.omit) {
+            if failures_only && !optional {
+                continue;
+            }
+            if !failures_only && self.should_omit_at(location, flags[location], options.omit) {
                 omitted.push(location);
                 if !optional {
                     continue;

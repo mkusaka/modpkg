@@ -105,6 +105,8 @@ fn malformed_deflate_tables_and_distances_preserve_zlib_diagnostics() {
     for (body, cause) in [
         (&[3, 62][..], "invalid distance code"),
         (&[3, 126], "invalid distance code"),
+        (&[5, 0, 18, 0], "invalid bit length repeat"),
+        (&[5, 32, 18, 0, 0], "invalid bit length repeat"),
         (&[5, 0, 2, 0], "invalid code lengths set"),
         (&[5, 0, 146, 0], "invalid code lengths set"),
         (&[3, 2], "invalid distance too far back"),
@@ -116,7 +118,7 @@ fn malformed_deflate_tables_and_distances_preserve_zlib_diagnostics() {
         assert_eq!(report["error"]["summary"], format!("zlib: {cause}"));
     }
     let code = if cfg!(windows) { -5 } else { 251 };
-    for tail in [[3, 94, 0], [5, 0, 2], [5, 0, 146]] {
+    for tail in [[3, 94, 0], [5, 0, 2], [5, 0, 146], [5, 0, 18]] {
         let payload = [header.as_slice(), &tail].concat();
         reject(&payload, "Z_BUF_ERROR", code);
     }

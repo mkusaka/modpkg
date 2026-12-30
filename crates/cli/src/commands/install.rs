@@ -1257,7 +1257,21 @@ pub(super) fn install_with_config(
     // A failed reify discards the staged files and still reports preparation.
     let mut saving = (use_lock || !edits.is_empty()).then(modpkg_arborist::timing::Batch::save);
     let preparation = saving.as_mut().map(|batch| batch.interval());
+    // Keep the ideal graph intact for reify. The public lock, including
+    // a restaged patch recovery, omits failed versionless optionals.
+    let failed = if use_lock {
+        ideal
+            .versionless_optional_failures(super::ci::options(&cfg, false))
+            .map_err(|e| e.to_string())?
+    } else {
+        Default::default()
+    };
     let stage_lock = |mut resolved: Value| {
+        if !failed.is_empty()
+            && let Some(packages) = resolved.get_mut("packages").and_then(Value::as_object_mut)
+        {
+            packages.retain(|loc, _| !failed.contains(loc));
+        }
         for name in &deferred {
             resolved["packages"][""]["dependencies"][name] =
                 bundle_root["dependencies"][name].clone();

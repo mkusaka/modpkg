@@ -271,3 +271,53 @@ fn optional_engine_failure_marks_both_link_and_target_inert() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/shrinkwrap.js "skip inert nodes in commit".
+// Public lock generation precedes omit processing and reification.
+#[test]
+fn versionless_optional_failure_excludes_link_and_target_before_omit() {
+    use modpkg_arborist::Shrinkwrap;
+    for condition in [
+        json!({"os":["unsupported-test-os"]}),
+        json!({"engines":{"node":"4.0.0"}}),
+        json!({}),
+    ] {
+        for versioned in [false, true] {
+            let mut lib = condition.clone();
+            lib["name"] = json!("lib");
+            lib["dependencies"] = json!({"leaf":"file:../leaf"});
+            if versioned {
+                lib["version"] = json!("1.0.0");
+            }
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{
+                    "":{
+                        "name":"project","dependencies":{"leaf":"file:leaf"},
+                        "optionalDependencies":{"lib":"file:lib"}
+                    },
+                    "lib":lib,
+                    "node_modules/lib":{"link":true,"resolved":"lib"},
+                    "leaf":{"name":"leaf","version":"1.0.0"},
+                    "node_modules/leaf":{"link":true,"resolved":"leaf"}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            for optional in [false, true] {
+                let omit = Flags {
+                    optional,
+                    ..Flags::default()
+                };
+                let failed = tree.versionless_optional_failures(options(omit)).unwrap();
+                if versioned || condition == json!({}) {
+                    assert!(failed.is_empty());
+                } else {
+                    assert_eq!(failed.len(), 2);
+                    assert!(failed.contains("lib"));
+                    assert!(failed.contains("node_modules/lib"));
+                }
+            }
+        }
+    }
+}

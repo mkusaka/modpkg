@@ -168,7 +168,8 @@ def compare_optional_links(npm, native):
                 assert not delta, ("install", condition, versioned, delta)
                 # npm drops the versionless target from its public lock, so only
                 # the two versioned installs produce a valid frozen input.
-                assert ("lib" in json.loads(seed)["packages"]) == versioned
+                for name in ("lib", "node_modules/lib"):
+                    assert (name in json.loads(seed)["packages"]) == versioned, (condition, name)
                 if versioned:
                     _, expected = optional_link(root / "npm-ci", npm, condition, versioned, seed)
                     _, actual = optional_link(root / "native-ci", native, condition, versioned, seed)
