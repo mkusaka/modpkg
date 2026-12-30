@@ -4,58 +4,119 @@
 use flate2::{CrcReader, bufread::DeflateDecoder};
 use std::io::{self, BufRead, Error, ErrorKind, Read};
 
-type Input<R> = io::Chain<io::Cursor<[u8; 5]>, R>;
+// A dynamic code-length alphabet occupies at most 17 + 19 * 3 bits.
+type Input<R> = io::Chain<io::Cursor<[u8; 10]>, R>;
 pub(super) type Member<R> = CrcReader<DeflateDecoder<Input<R>>>;
 
 fn invalid(reason: &'static str) -> Error {
     Error::new(ErrorKind::InvalidData, reason)
 }
 
+// RFC 1951 sections 3.2.5-6. The first symbol of a gzip member cannot
+// copy bytes from earlier output. zlib still waits for the entire distance
+// (including extra bits) before reporting a missing history window.
+fn first_distance(source: &mut impl Read, first: [u8; 2]) -> io::Result<()> {
+    let bits = u16::from_le_bytes(first);
+    let code = ((bits >> 3) as u8).reverse_bits();
+    let (length, width) = if code >= 192 {
+        (280 + u16::from(code - 192), 8)
+    } else {
+        (256 + u16::from(code >> 1), 7)
+    };
+    let extra = match length {
+        256 => return Ok(()), // end of block
+        257..=264 | 285 => 0,
+        265..=284 => 1 + usize::from((length - 265) / 4),
+        _ => return Err(invalid("invalid literal/length code")),
+    };
+    let start = 3 + width + extra;
+    let mut word = u32::from(bits);
+    let bytes = (start + 5).div_ceil(8);
+    if bytes > 2 {
+        let mut third = [0];
+        source.read_exact(&mut third)?;
+        word |= u32::from(third[0]) << 16;
+    }
+    let distance = ((word >> start) as u8).reverse_bits() >> 3;
+    if distance >= 30 {
+        return Err(invalid("invalid distance code"));
+    }
+    let extra = usize::from(distance / 2).saturating_sub(1);
+    let needed = (start + 5 + extra).div_ceil(8);
+    source.read_exact(&mut [0; 2][..needed - bytes])?;
+    Err(invalid("invalid distance too far back"))
+}
+
+fn dynamic_counts(bytes: &[u8]) -> io::Result<usize> {
+    // zlib waits for all 17 bits before checking HLIT and HDIST.
+    if (bytes[0] >> 3) > 29 || (bytes[1] & 31) > 29 {
+        return Err(invalid("too many length or distance symbols"));
+    }
+    Ok(4 + usize::from((bytes[1] >> 5) | ((bytes[2] & 1) << 3)))
+}
+
+fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<()> {
+    // RFC 1951 section 3.2.7. Every non-empty code-length alphabet
+    // must fill the table of 128 seven-bit prefixes exactly once.
+    let mut used = 0;
+    for index in 0..count {
+        let bit = 17 + index * 3;
+        let byte = bit / 8;
+        let mut bits = u16::from(bytes[byte]);
+        if bit % 8 > 5 {
+            bits |= u16::from(bytes[byte + 1]) << 8;
+        }
+        let width = (bits >> (bit % 8)) & 7;
+        if width != 0 {
+            used += 128 >> width;
+        }
+    }
+    // zlib defers an empty alphabet until a code is requested.
+    if used != 0 && used != 128 {
+        return Err(invalid("invalid code lengths set"));
+    }
+    Ok(())
+}
+
 // flate2 reports a generic deflate error. At the first block boundary
 // RFC 1951 gives us enough information for more specific zlib errors.
 fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
-    let mut prefix = io::Cursor::new([0; 5]);
-    prefix.set_position(5);
+    let mut prefix = io::Cursor::new([0; 10]);
+    prefix.set_position(10);
     let first = *source.fill_buf()?.first().ok_or(ErrorKind::UnexpectedEof)?;
     match (first >> 1) & 3 {
         0 => {
             // A stored block aligns to the next byte before LEN and NLEN.
             // Replay the header even when it spans several input buffers.
-            let bytes = prefix.get_mut();
+            let bytes = &mut prefix.get_mut()[5..];
             source.read_exact(bytes)?;
             let len = u16::from_le_bytes([bytes[1], bytes[2]]);
             let nlen = u16::from_le_bytes([bytes[3], bytes[4]]);
             if len != !nlen {
                 return Err(invalid("invalid stored block lengths"));
             }
-            prefix.set_position(0);
+            prefix.set_position(5);
         }
-        // RFC 1951 §3.2.6: reserved fixed symbols 286 and 287 start
-        // with 1100011. The first five bits follow BFINAL/BTYPE, then
-        // the two low bits of the next byte. Either last bit is invalid.
-        1 if first >> 3 == 0b00011 => {
-            let bytes = &mut prefix.get_mut()[3..];
+        // Fixed symbols 256..=279 begin with 00000..=00101, and
+        // 280..=287 begin with 11000. Leave literal bytes on the fast path.
+        1 if matches!(first.reverse_bits() & 31, 0..=5 | 24) => {
+            let bytes = &mut prefix.get_mut()[8..];
             source.read_exact(bytes)?;
-            if bytes[1] & 3 == 3 {
-                return Err(invalid("invalid literal/length code"));
-            }
-            prefix.set_position(3);
+            first_distance(&mut source, [bytes[0], bytes[1]])?;
+            prefix.set_position(8);
         }
         2 => {
-            // zlib waits for the entire 17-bit dynamic block header before
-            // checking HLIT and HDIST. Keep contiguous input on the fast path.
-            let fields = if let Some(bytes) = source.fill_buf()?.get(..3) {
-                [bytes[0], bytes[1]]
+            if let Some(bytes) = source.fill_buf()?.get(..10) {
+                check_alphabet(bytes, dynamic_counts(bytes)?)?;
             } else {
-                let bytes = &mut prefix.get_mut()[2..];
-                source.read_exact(bytes)?;
-                let fields = [bytes[0], bytes[1]];
-                prefix.set_position(2);
-                fields
-            };
-            // 257 + HLIT <= 286 and 1 + HDIST <= 30.
-            if (fields[0] >> 3) > 29 || (fields[1] & 31) > 29 {
-                return Err(invalid("too many length or distance symbols"));
+                let bytes = prefix.get_mut();
+                source.read_exact(&mut bytes[..3])?;
+                let count = dynamic_counts(bytes)?;
+                let len = (17 + 3 * count).div_ceil(8);
+                source.read_exact(&mut bytes[3..len])?;
+                check_alphabet(bytes, count)?;
+                bytes.copy_within(..len, 10 - len);
+                prefix.set_position((10 - len) as u64);
             }
         }
         3 => return Err(invalid("invalid block type")),
@@ -221,11 +282,46 @@ mod tests {
                 let err = ArchiveDecoder::new(reader).err().unwrap();
                 assert_eq!(archive_error_code(&err), "Z_BUF_ERROR");
             }
-            // The adjacent length symbol 285 is not a reserved code.
+            // Adjacent symbol 285 is valid, but has no history to copy.
             let mut data = PLAIN.to_vec();
             data.extend([27, 5]);
             let reader = BufReader::with_capacity(capacity, data.as_slice());
-            assert!(ArchiveDecoder::new(reader).is_ok());
+            let err = ArchiveDecoder::new(reader).err().unwrap();
+            assert_eq!(err.to_string(), "invalid distance too far back");
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js delegates gzip to minizlib.
+    // These first fixed blocks exercise Node zlib's distance diagnostics.
+    #[test]
+    fn fixed_distance_codes_wait_for_extra_bits_before_rejecting() {
+        let cases: &[(&[u8], &str)] = &[
+            (&[3, 62], "invalid distance code"),
+            (&[3, 126], "invalid distance code"),
+            (&[2, 2], "invalid distance too far back"),
+            (&[3, 94, 0, 0], "invalid distance too far back"),
+            (&[27, 0, 0], "invalid distance too far back"),
+        ];
+        for capacity in [1, 2, 64] {
+            for &(block, reason) in cases {
+                let mut data = PLAIN.to_vec();
+                data.extend_from_slice(block);
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+                assert_eq!(err.to_string(), reason);
+                data.pop();
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_BUF_ERROR");
+            }
+            // Symbol 256 ends an empty fixed block. Replay both prefix bytes.
+            let mut data = PLAIN.to_vec();
+            data.extend([3, 0]);
+            data.extend([0; 8]);
+            let reader = BufReader::with_capacity(capacity, data.as_slice());
+            let mut decoder = ArchiveDecoder::new(reader).unwrap();
+            assert_eq!(decoder.read_to_end(&mut Vec::new()).unwrap(), 0);
         }
     }
 
@@ -245,9 +341,35 @@ mod tests {
             }
             // Both counts are at the zlib limit. HCLEN starts in bit 5.
             let mut data = PLAIN.to_vec();
-            data.extend([237, 253, 1]);
+            data.extend([237, 253, 19, 0, 0, 0, 0, 0, 0, 0]);
             let reader = BufReader::with_capacity(capacity, data.as_slice());
             assert!(ArchiveDecoder::new(reader).is_ok());
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js uses minizlib. Compare the
+    // shortest and longest HCLEN fields, including split three-bit widths.
+    #[test]
+    fn dynamic_alphabets_reject_incomplete_and_oversubscribed_tables() {
+        let cases: &[&[u8]] = &[
+            &[5, 0, 2, 0],
+            &[5, 0, 146, 0],
+            &[5, 32, 36, 0],
+            &[5, 224, 3, 0, 0, 0, 0, 0, 0, 0],
+        ];
+        for capacity in [1, 2, 3, 64] {
+            for block in cases {
+                let mut data = PLAIN.to_vec();
+                data.extend_from_slice(block);
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+                assert_eq!(err.to_string(), "invalid code lengths set");
+                data.pop();
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_BUF_ERROR");
+            }
         }
     }
 

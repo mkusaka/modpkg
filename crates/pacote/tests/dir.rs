@@ -189,6 +189,14 @@ fn is_package_bin() {
     assert!(!matches_bin(&Value::Null, "anything"));
     assert!(!matches_bin(&string, "package/bar"));
     assert!(!matches_bin(&object, "package/bar"));
+    // npm/pacote v22.0.1 lib/util/is-package-bin.js uses Object.entries
+    // for all truthy non-string bins, including legacy bin arrays.
+    let array = json!({"bin":[null, 123, "bin/cli.js", "other.js"]});
+    assert!(matches_bin(&array, "package/bin/cli.js"));
+    assert!(matches_bin(&array, "root/other.js"));
+    assert!(!matches_bin(&array, "package/123"));
+    assert!(!matches_bin(&array, "package/bin/other.js"));
+    assert!(!matches_bin(&json!({"bin":""}), "package/"));
 }
 
 #[test]
@@ -211,6 +219,10 @@ fn tar_create_options() {
     let mut nested_mode = 0o600;
     assert!(tar.filter(&nested, "package/bin/cli.js", &mut nested_mode));
     assert_eq!(nested_mode, 0o711);
+    let array = json!({"bin":["bin/cli.js"]});
+    let mut array_mode = 0o640;
+    assert!(tar.filter(&array, "package/bin/cli.js", &mut array_mode));
+    assert_eq!(array_mode, 0o751);
 }
 
 #[test]
@@ -370,4 +382,32 @@ fs.writeFileSync('index.js',"if(require('node:fs').existsSync('node_modules/abbr
                 .success()
         );
     }
+}
+
+// npm/pacote v22.0.1 test/dir.js "basic" and "dir with integrity".
+// Directory and file packuments both use lib/file.js packument().
+#[test]
+fn packument_defaults_the_tag_and_replaces_dist_without_mutating_the_manifest() {
+    let tmp = package(r#"{"name":"pkg","version":"1.0.0","dist":{"old":true}}"#);
+    let fetcher = DirFetcher::open(tmp.path(), "file:pkg", opts()).unwrap();
+    let manifest = fetcher.manifest();
+    fn keys(value: &Value) -> Vec<&str> {
+        value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+    assert!(keys(manifest).ends_with(&["_integrity", "_resolved", "_from"]));
+    for (tag, expected) in [("", "latest"), ("beta", "beta")] {
+        let pack = fetcher.packument(tag).unwrap();
+        assert_eq!(pack["dist-tags"], json!({(expected):"1.0.0"}));
+        let dist = &pack["versions"]["1.0.0"]["dist"];
+        let path = manifest["_resolved"].as_str().unwrap();
+        assert_eq!(dist["tarball"], format!("file:{path}"));
+        assert!(dist["integrity"].is_null());
+        assert_eq!(keys(dist), ["tarball", "integrity"]);
+    }
+    assert_eq!(manifest["dist"], json!({"old":true}));
 }

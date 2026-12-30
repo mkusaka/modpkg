@@ -391,14 +391,54 @@ struct OldPax {
     size: Option<u64>,
 }
 
+// node-tar pax.js converts a size with unary +. Accept integral forms
+// only, and still require agreement with the physical header below.
+fn old_pax_size(value: &str) -> Option<u64> {
+    let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+    let text = value.trim_matches(space);
+    if text.is_empty() {
+        return Some(0);
+    }
+    if let Some((prefix, digits)) = text.split_at_checked(2) {
+        let radix = match prefix {
+            "0x" | "0X" => Some(16),
+            "0o" | "0O" => Some(8),
+            "0b" | "0B" => Some(2),
+            _ => None,
+        };
+        if let Some(radix) = radix {
+            if digits.starts_with('+') {
+                return None;
+            }
+            return u64::from_str_radix(digits, radix).ok();
+        }
+    }
+    let size = text.parse::<f64>().ok()?;
+    if (0.0..=9_007_199_254_740_991.0).contains(&size) && size.fract() == 0.0 {
+        Some(size as u64)
+    } else {
+        None
+    }
+}
+
 fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
     for line in String::from_utf8_lossy(bytes).split('\n') {
-        let Some((length, fields)) = line.split_once(' ') else {
+        // parseKVLine slices past the canonical decimal byte count and
+        // one separator, not the first space in the line. A leading zero
+        // or sign must not turn an unknown field into a path override.
+        let expected = line.len() + 1;
+        let digits = expected.ilog10() as usize + 1;
+        let Some((length, rest)) = line.split_at_checked(digits) else {
             continue;
         };
-        if length.parse::<usize>().ok() != Some(line.len() + 1) {
+        if length.parse::<usize>().ok() != Some(expected) {
             continue;
         }
+        let mut chars = rest.chars();
+        if chars.next().is_none_or(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let fields = chars.as_str();
         let Some((key, value)) = fields.split_once('=') else {
             continue;
         };
@@ -406,9 +446,8 @@ fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
         match key {
             "path" => pending.path = Some(value.to_owned()),
             "size" => {
-                let size = value
-                    .parse()
-                    .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid old PAX size"))?;
+                let size = old_pax_size(value)
+                    .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid old PAX size"))?;
                 pending.size = Some(size);
             }
             // node-tar pax.js parses type and mode but its constructor
@@ -433,6 +472,15 @@ fn truncated_member(expected: u64, available: u64) -> Error {
     let message =
         format!("Truncated input (needed {needed} more bytes, only {buffered} available)");
     Error::new(ErrorKind::UnexpectedEof, message)
+}
+
+// Filtering changes what reaches disk, not node-tar's block accounting.
+fn drain_filtered(mut reader: impl io::Read, size: u64) -> io::Result<()> {
+    let read = io::copy(&mut reader, &mut io::sink())?;
+    if read != size {
+        return Err(truncated_member(size, read));
+    }
+    Ok(())
 }
 
 // Comparison uses the same name normalization, entry policy and decode limits
@@ -464,7 +512,14 @@ fn visit_entries(
                 break;
             }
         };
-        padding = None;
+        // tar-rs skips padding even for members filtered out before writing.
+        // Limit the arithmetic to the same bounded sizes as regular files.
+        let size = entry.size();
+        padding = if !mode.is_checkout() && size <= remaining && !size.is_multiple_of(512) {
+            Some((entry.raw_file_position(), size))
+        } else {
+            None
+        };
         if !*saw_entry && !mode.is_checkout() && entry.path_bytes().is_empty() {
             return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
         }
@@ -473,15 +528,22 @@ fn visit_entries(
         // npm/cli 7acc3775, node-tar parse.js: OldGnuLongPath ('N')
         // supplies the next member's path. tar-rs only folds 'L' itself.
         if matches!(kind.as_byte(), b'N' | b'X') && !mode.is_checkout() {
-            let size = entry.size();
+            // node-tar only processes nonempty metadata payloads. An empty
+            // marker must not clear an earlier pending long name.
+            if size == 0 {
+                continue;
+            }
             if size > 1024 * 1024 {
                 return Err(Error::new(ErrorKind::InvalidData, "oversized tar metadata"));
             }
             remaining = remaining
                 .checked_sub(size)
                 .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
-            let mut bytes = vec![0; size as usize];
-            io::Read::read_exact(&mut entry, &mut bytes)?;
+            let mut bytes = Vec::with_capacity(size as usize);
+            let read = io::Read::read_to_end(&mut entry, &mut bytes)?;
+            if read as u64 != size {
+                return Err(truncated_member(size, read as u64));
+            }
             if kind.as_byte() == b'X' {
                 old_pax_records(&bytes, &mut pending)?;
             } else {
@@ -491,6 +553,14 @@ fn visit_entries(
             continue;
         }
         if kind.is_pax_global_extensions() {
+            // Global PAX data cannot rename a member. Still charge its body
+            // to the decode budget and distinguish a short body from padding.
+            if !mode.is_checkout() {
+                remaining = remaining
+                    .checked_sub(size)
+                    .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
+                drain_filtered(entry, size)?;
+            }
             continue;
         }
         // tar-rs has already delimited the physical body. Accept a repeated
@@ -502,25 +572,32 @@ fn visit_entries(
             ));
         }
         let long_path = pending.path.take();
-        if kind.is_hard_link() || kind.is_symlink() {
-            continue;
-        }
-        // Pacote admits only files. Never materialize a device or pipe,
-        // even when it has the same name as an ordinary package member.
-        if matches!(
+        // Pacote filters links, devices and pipes regardless of their size.
+        // Drain any body under the same byte limit as files, without ever
+        // resolving the link target or creating a special filesystem entry.
+        let link = kind.is_hard_link() || kind.is_symlink();
+        let special = matches!(
             kind,
             tar::EntryType::Fifo | tar::EntryType::Char | tar::EntryType::Block
-        ) && entry.size() == 0
-            && !mode.is_checkout()
-        {
-            skipped_special = true;
+        );
+        if link || special && !mode.is_checkout() {
+            skipped_special |= special;
+            if size > 0 && !mode.is_checkout() {
+                remaining = remaining
+                    .checked_sub(size)
+                    .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
+                drain_filtered(entry, size)?;
+            }
             continue;
         }
         // npm/cli 7acc3775 node-tar read-entry.js ignores unknown vendor
         // records. Pacote also filters GNU dump directories. Keep long
         // names, sparse files and extended headers on their own paths.
         let flag = kind.as_byte();
-        let vendor = flag.is_ascii_uppercase() && !matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X');
+        // node-tar's unknown-record filter is not limited to upper case.
+        // Only skip printable tags and leave all standard flags to tar-rs.
+        let reserved = matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X' | b'g' | b'x');
+        let vendor = flag.is_ascii_graphic() && !matches!(flag, b'0'..=b'7') && !reserved;
         let metadata = vendor && !mode.is_checkout();
         let directory = kind.is_dir() || metadata;
         if !directory && !kind.is_file() && !kind.is_contiguous() {
@@ -537,10 +614,15 @@ fn visit_entries(
         if raw_path.contains(&b'\\') {
             return Err(Error::new(ErrorKind::InvalidData, "invalid tarball path"));
         }
-        let mut rel = match &long_path {
+        // node-tar header.js decodes names as UTF-8 before pacote's filter.
+        // Use that same spelling for ignore precedence and path validation.
+        // Direct Git checkouts still use tar-rs's native paths.
+        let decoded = (!mode.is_checkout()).then(|| String::from_utf8_lossy(&raw_path));
+        let mut rel = match decoded.as_deref() {
             Some(name) => stripped(Path::new(name))?,
             None => stripped(&entry.path()?)?,
         };
+        let raw_path = decoded.as_deref().map_or(raw_path.as_ref(), str::as_bytes);
         // node-tar header.js recognizes legacy directory headers by the
         // trailing slash even when the type flag says regular file.
         let legacy_dir = kind.is_file() && entry.size() == 0 && raw_path.ends_with(b"/");
@@ -551,16 +633,10 @@ fn visit_entries(
         if metadata || targets_root {
             // Filtered members alone supply no installable package.
             skipped_special = true;
-            let size = entry.size();
             remaining = remaining
                 .checked_sub(size)
                 .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
-            if io::copy(&mut entry, &mut io::sink())? != size {
-                return Err(Error::new(
-                    ErrorKind::UnexpectedEof,
-                    "truncated filtered archive member",
-                ));
-            }
+            drain_filtered(entry, size)?;
             continue;
         }
         if directory || legacy_dir {
@@ -586,6 +662,7 @@ fn visit_entries(
                 .strip_suffix(b".gitignore")
                 .is_some_and(|parent| ignores.contains(parent))
             {
+                drain_filtered(entry, size)?;
                 continue;
             }
         }
@@ -609,12 +686,7 @@ fn visit_entries(
             if !matches!(mode, ArchiveMode::Compare(_)) {
                 conflicts.push(conflict);
             }
-            if io::copy(&mut entry, &mut io::sink())? != entry.size() {
-                return Err(Error::new(
-                    ErrorKind::UnexpectedEof,
-                    "truncated conflicting archive member",
-                ));
-            }
+            drain_filtered(entry, size)?;
             continue;
         }
         if let ArchiveMode::Compare(strict) = mode {
@@ -685,9 +757,6 @@ fn visit_entries(
                 ));
             }
             return Err(truncated_member(expected, written));
-        }
-        if !mode.is_checkout() && !expected.is_multiple_of(512) {
-            padding = Some((entry.raw_file_position(), expected));
         }
     }
     let reader = archive.into_inner();
@@ -824,6 +893,45 @@ mod tests {
             let expected =
                 format!("Truncated input (needed {needed} more bytes, only {buffered} available)");
             assert_eq!(error.to_string(), expected);
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js MAYBEEND reports a truncated
+    // padded block even when pacote never writes the final entry.
+    #[test]
+    fn filtered_members_report_body_and_padding_shortfalls() {
+        let mut first = tar::Header::new_ustar();
+        first.set_path("package/.npmignore").unwrap();
+        first.set_mode(0o644);
+        first.set_size(0);
+        first.set_cksum();
+        for (name, flag) in [
+            ("package/volume", b'V'),
+            ("package/name", b'N'),
+            ("package/pax", b'X'),
+            ("package/global", b'g'),
+            ("package/.gitignore", b'0'),
+            ("package/.npmignore/child", b'0'),
+            ("top-level", b'0'),
+        ] {
+            let mut last = tar::Header::new_ustar();
+            last.set_path(name).unwrap();
+            last.set_entry_type(tar::EntryType::new(flag));
+            last.set_mode(0o644);
+            last.set_size(1025);
+            last.set_cksum();
+            for (have, needed, buffered) in [(16, 1536, 16), (513, 1023, 0), (1025, 511, 0)] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut bytes = first.as_bytes().to_vec();
+                bytes.extend_from_slice(last.as_bytes());
+                bytes.resize(1024 + have, 0);
+                let error = extract(&bytes, dir.path()).unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::UnexpectedEof, "{name}");
+                let expected = format!(
+                    "Truncated input (needed {needed} more bytes, only {buffered} available)"
+                );
+                assert_eq!(error.to_string(), expected, "{name}");
+            }
         }
     }
 
@@ -1014,6 +1122,40 @@ mod tests {
         old_pax_records(b"10 size=1\n10 size=9\n", &mut pending).unwrap();
         assert_eq!(pending.size, Some(9));
         assert!(old_pax_records(b"11 size=-1\n", &mut pending).is_err());
+    }
+
+    // npm/cli 7acc3775 node-tar pax.js parseKVLine size conversion.
+    #[test]
+    fn old_pax_size_accepts_equivalent_integer_spellings_only() {
+        for text in ["3.0", "3e0", " 3 ", "0x3", "0b11", "0o3", "+3"] {
+            let mut pending = OldPax::default();
+            let length = 9 + text.len();
+            let line = format!("{length} size={text}\n");
+            old_pax_records(line.as_bytes(), &mut pending).unwrap();
+            assert_eq!(pending.size, Some(3), "{text}");
+        }
+        for text in ["-1", "3.5", "NaN", "Infinity", "0x+3", "0o8"] {
+            assert_eq!(old_pax_size(text), None, "{text}");
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar pax.js parseKVLine slices by the decimal
+    // length of the parsed count, even when the separator is not a space.
+    #[test]
+    fn old_pax_length_spelling_cannot_shift_the_field_name() {
+        let mut pending = OldPax::default();
+        old_pax_records(b"22 path=package/first\n", &mut pending).unwrap();
+        for record in [
+            "023 path=package/alias\n",
+            "+23 path=package/alias\n",
+            "23  path=package/alias\n",
+            "220path=package/alias\n",
+        ] {
+            old_pax_records(record.as_bytes(), &mut pending).unwrap();
+            assert_eq!(pending.path.as_deref(), Some("package/first"));
+        }
+        old_pax_records(b"22:path=package/alias\n", &mut pending).unwrap();
+        assert_eq!(pending.path.as_deref(), Some("package/alias"));
     }
 
     #[test]

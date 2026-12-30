@@ -46,6 +46,15 @@ pub struct YarnLockEntry {
     pub fields: Map<String, Value>,
 }
 
+// YarnLockEntry uses JSON.stringify for numbers, including nested values.
+fn write_scalar(out: &mut fmt::Formatter<'_>, value: &Value) -> fmt::Result {
+    if let Some(n) = value.as_f64() {
+        out.write_str(ryu_js::Buffer::new().format_finite(n))
+    } else {
+        write!(out, "{value}")
+    }
+}
+
 impl fmt::Display for YarnLockEntry {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut specs: Vec<_> = self.specs.iter().collect();
@@ -78,17 +87,20 @@ impl fmt::Display for YarnLockEntry {
                 let mut entries: Vec<_> = map.iter().collect();
                 entries.sort_by(|(a, _), (b, _)| compare(a, b));
                 for (k, v) in entries {
-                    write!(
-                        out,
-                        "\n    {} {}",
-                        quote(k),
-                        quote(v.as_str().unwrap_or(""))
-                    )?;
+                    write!(out, "\n    {} ", quote(k))?;
+                    match v {
+                        Value::String(s) => out.write_str(&quote(s))?,
+                        Value::Bool(_) | Value::Number(_) => write_scalar(out, v)?,
+                        _ => out.write_str("\"\"")?,
+                    }
                 }
-            } else if key == "integrity" {
-                write!(out, "\n  integrity {}", value.as_str().unwrap_or(""))?;
             } else if !value.is_null() {
-                write!(out, "\n  {key} {value}")?;
+                write!(out, "\n  {key} ")?;
+                if let ("integrity", Value::String(s)) = (key.as_str(), value) {
+                    out.write_str(s)?;
+                } else {
+                    write_scalar(out, value)?;
+                }
             }
         }
         Ok(())

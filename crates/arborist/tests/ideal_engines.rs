@@ -235,3 +235,39 @@ fn omitted_dev_consumer_still_protects_cycle_during_platform_check() {
     let saved = fs::read_to_string(root.join("package-lock.json")).unwrap();
     assert_eq!(saved, lock);
 }
+
+// npm/cli 7acc3775 test/arborist/build-ideal-tree.js "ignore mismatched
+// engine for optional dependencies", extended to a local target whose
+// outgoing link is private or shared with the root.
+#[test]
+fn optional_engine_failure_marks_both_link_and_target_inert() {
+    use modpkg_arborist::Shrinkwrap;
+    for shared in [false, true] {
+        let mut packages = json!({
+            "":{"name":"project","optionalDependencies":{"lib":"file:lib"}},
+            "lib":{
+                "name":"lib","version":"1.0.0","engines":{"node":"4.0.0"},
+                "dependencies":{"leaf":"file:../leaf"}
+            },
+            "leaf":{"name":"leaf","version":"1.0.0"},
+            "node_modules/lib":{"link":true,"resolved":"lib"},
+            "node_modules/leaf":{"link":true,"resolved":"leaf"}
+        });
+        if shared {
+            packages[""]["dependencies"] = json!({"leaf":"file:leaf"});
+        }
+        let data = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for force in [false, true] {
+            let mut opts = options(Flags::default());
+            opts.dependency_engines.as_mut().unwrap().force = force;
+            let inert = tree.inert(opts).unwrap();
+            assert!(inert.contains("lib"));
+            assert!(inert.contains("node_modules/lib"));
+            assert_eq!(inert.contains("node_modules/leaf"), !shared);
+            assert!(!inert.contains("leaf"));
+            assert_eq!(inert.len(), if shared { 2 } else { 3 });
+        }
+    }
+}

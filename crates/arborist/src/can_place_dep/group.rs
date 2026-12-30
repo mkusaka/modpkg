@@ -1,5 +1,5 @@
 //! Read-only virtual peer placement from npm/cli lib/can-place-dep.js.
-use super::{child_location, CanPlaceDep, Placement};
+use super::{CanPlaceDep, Placement};
 use crate::{Edge, Error, Node, Tree};
 use modpkg_node_semver::compare;
 use std::collections::HashSet;
@@ -85,7 +85,7 @@ impl CanPlaceDep {
 
 impl Check<'_> {
     fn candidate(&self, name: &str) -> Option<&Node> {
-        self.group.inventory.get(&child_location("", name))
+        self.group.placement_child("", name)
     }
 
     fn visit(
@@ -98,12 +98,11 @@ impl Check<'_> {
     ) -> PlacementReport {
         use Placement::*;
         let simple = PlacementReport::simple;
-        let location = child_location(&target.location, &edge.name);
-        let current = self.tree.inventory.get(&location);
+        let current = self.tree.placement_child(&target.location, &edge.name);
         if !dep.errors.is_empty() {
             return simple(if current.is_some() { Replace } else { Ok });
         }
-        if let Some(declared) = target.edges_out.get(&edge.name) {
+        if let Some(declared) = target.placement_edge(&edge.name) {
             if declared.peer() && !self.tree.is_top_for_peers(target) {
                 return simple(Conflict);
             }
@@ -140,7 +139,7 @@ impl Check<'_> {
         let upgrade = compare(dep.version(), current.version()).is_ok_and(|order| {
             order.is_ge() || (self.vulnerable)(current) && !(self.vulnerable)(dep)
         });
-        let can_replace = self.tree.can_replace_with(&location, dep, &[]);
+        let can_replace = self.tree.can_replace_with(&current.location, dep, &[]);
         let keep = satisfied && (!explicit || prefer);
         if upgrade && can_replace {
             let mut report = self.peers(target, dep, deepest, path, Replace);

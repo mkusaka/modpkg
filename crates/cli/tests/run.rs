@@ -333,6 +333,43 @@ fn invalid_dependency_type_warns_without_losing_valid_values_or_exposing_secrets
     assert!(!err.contains("private-value"));
 }
 
+// npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config" and
+// workspaces/config/lib/parse-field.js path resolution uses the caller cwd.
+#[test]
+fn relative_node_gyp_is_bound_before_run_prefix_and_child_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("package.json"),
+        r#"{"scripts":{"show":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("show.cjs"),
+        "console.log(process.env.npm_config_node_gyp); console.log(process.argv[2])",
+    )
+    .unwrap();
+    for flags in [&["--node-gyp", "custom.js"][..], &["--node-gyp=custom.js"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["--prefix", "app", "run", "--silent"])
+            .args(flags)
+            .args(["show", "--", "--node-gyp=child.js"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let mut lines = stdout.lines();
+        let gyp = std::path::Path::new(lines.next().unwrap());
+        assert_eq!(gyp.file_name().unwrap(), "custom.js");
+        let parent = gyp.parent().unwrap().canonicalize().unwrap();
+        assert_eq!(parent, root.canonicalize().unwrap());
+        assert_eq!(lines.next(), Some("--node-gyp=child.js"));
+    }
+}
+
 #[test]
 fn explicit_run_config_sets_hook_policy_before_changing_directory() {
     let dir = tempfile::tempdir().unwrap();
@@ -1005,6 +1042,53 @@ fn native_runtime_probe_omits_node_options_and_only_runs_when_needed() {
     assert!(!path.join("calls").exists());
     invoke(None);
     assert_eq!(fs::read_to_string(path.join("calls")).unwrap(), "probe\n");
+}
+
+// npm/cli 7acc3775 test/lib/commands/run.js "list scripts" and
+// node_modules/@npmcli/package-json/lib/normalize.js sparse script entries.
+#[test]
+fn array_scripts_keep_indices_for_listing_json_and_execution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    let original = r#"{"scripts":[false,"echo first",{},"echo third",null]}"#;
+    fs::write(&manifest, original).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .arg("run")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["--parseable"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"1:echo first\n3:echo third\n");
+    let out = run(&["--json"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!([null, "echo first", null, "echo third", null])
+    );
+    let out = run(&["3", "--silent"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "third");
+    assert!(!run(&["2"]).status.success());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+
+    fs::write(&manifest, r#"{"name":"root","workspaces":["member"]}"#).unwrap();
+    fs::create_dir(root.join("member")).unwrap();
+    fs::write(
+        root.join("member/package.json"),
+        r#"{"name":"member","scripts":["echo member",false]}"#,
+    )
+    .unwrap();
+    let out = run(&["--workspaces", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!({"member": ["echo member", null]})
+    );
 }
 
 #[test]

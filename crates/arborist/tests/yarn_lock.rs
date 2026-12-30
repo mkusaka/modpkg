@@ -213,3 +213,32 @@ fn conflicting_selectors_follow_physical_breadth_first_order() {
     });
     assert_eq!(winner(packages), "1.2.0");
 }
+
+// npm/cli 7acc3775 test/yarn-lock.js "exports YarnLockEntry class" and
+// "omits empty dependency list on toString output", extended to sortKV
+// and quoteIfNeeded's typed values on the mutable Entry API.
+#[test]
+fn typed_entry_fields_preserve_strings_and_javascript_numbers() {
+    use serde_json::json;
+    let mut lock = YarnLock::parse("a@1:\n  version \"1.0.0\"").unwrap();
+    let entry = lock.get_mut("a@1").unwrap();
+    entry.fields.insert("integrity".into(), json!(null));
+    entry.fields.insert("uid".into(), json!(1.0));
+    entry.fields.insert("dependencies".into(), json!({}));
+    entry.fields.insert(
+        "metadata".into(),
+        json!({"enabled":true,"fallback":false,"text":"false","uid":"1","weight":0.000001}),
+    );
+    assert_eq!(
+        entry.to_string(),
+        r#"a@1:
+  version "1.0.0"
+  uid 1
+  metadata:
+    enabled true
+    fallback false
+    text "false"
+    uid "1"
+    weight 0.000001"#
+    );
+}

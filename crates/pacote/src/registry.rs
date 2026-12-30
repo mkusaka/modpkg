@@ -506,6 +506,16 @@ impl<'a> RegistryFetcher<'a> {
         if self.package.is_none() {
             let mut pkg = self.select(false)?;
             pkg["_id"] = format!("{}@{}", self.name, pkg["version"].as_str().unwrap()).into();
+            // npm/pacote lib/registry.js attaches publication metadata for the
+            // selected version and the requested spec for a distribution.
+            let version = pkg["version"].as_str().unwrap();
+            let time = &self.metadata.as_ref().unwrap()["time"][version];
+            if time.as_str().is_some_and(|s| !s.is_empty()) {
+                pkg["_time"] = time.clone();
+            }
+            if pkg["dist"].is_object() {
+                pkg["_from"] = format!("{}@{}", self.name, self.spec).into();
+            }
             if pkg["integrity"].is_string() {
                 pkg["_integrity"] = pkg["integrity"].clone();
             }

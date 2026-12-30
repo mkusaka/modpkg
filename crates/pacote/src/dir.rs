@@ -49,7 +49,8 @@ pub fn is_package_bin(package: &Value, path: &str) -> bool {
         .filter(|(prefix, _)| !prefix.contains('\\'))
         .map_or(path, |(_, rest)| rest);
     match &package["bin"] {
-        Value::String(bin) => bin == relative,
+        Value::String(bin) => !bin.is_empty() && bin == relative,
+        Value::Array(bins) => bins.iter().any(|bin| bin.as_str() == Some(relative)),
         Value::Object(bins) => bins.values().any(|bin| bin.as_str() == Some(relative)),
         _ => false,
     }
@@ -101,12 +102,12 @@ impl<'a> DirFetcher<'a> {
         let mut pkg = read_manifest(&root)?;
         pkg.normalize().map_err(Error::other)?;
         let mut package = pkg.content;
+        package["_integrity"] = options.integrity.into();
         package["_resolved"] = root
             .to_str()
             .ok_or_else(|| Error::other("invalid package path"))?
             .into();
         package["_from"] = from.into();
-        package["_integrity"] = options.integrity.into();
         Ok(Self {
             root: root.canonicalize()?,
             package,

@@ -387,9 +387,9 @@ impl FileFetcher {
         if options.integrity.is_none() {
             modpkg_cacache::write(cache, &integrity, &data).map_err(|e| e.to_string())?;
         }
+        package["_integrity"] = integrity.to_string().into();
         package["_resolved"] = path.to_str().ok_or("invalid tarball path")?.into();
         package["_from"] = from.into();
-        package["_integrity"] = integrity.to_string().into();
         let registry = options
             .registry
             .unwrap_or("https://registry.npmjs.org")
@@ -491,6 +491,8 @@ impl FileFetcher {
 }
 
 pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
+    // pacote/lib/fetcher.js defaults an empty defaultTag to latest.
+    let tag = if tag.is_empty() { "latest" } else { tag };
     let mut version = package.clone();
     let number = package["version"]
         .as_str()
@@ -499,7 +501,7 @@ pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
         .as_str()
         .ok_or("invalid tarball path")?;
     version["dist"] = serde_json::json!({
-        "integrity":package["_integrity"], "tarball":format!("file:{path}")
+        "tarball":format!("file:{path}"), "integrity":package["_integrity"]
     });
     Ok(serde_json::json!({
         "name":package["name"],

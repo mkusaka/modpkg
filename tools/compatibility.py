@@ -4695,22 +4695,38 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for path, wanted in expected.items():
         assert found[path] == wanted, (path, found[path], wanted)
     print("Matched npm init manifest, preview, workspace links and both lockfiles")
-    expected = install_test_scope(Path(d) / "npm-test-scope", oracle)
-    found = install_test_scope(Path(d) / "mod-test-scope", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm install-test aliases, test executions and lockfiles")
-    expected = uninstall_scope(Path(d) / "npm-uninstall-scope", oracle)
-    found = uninstall_scope(Path(d) / "mod-uninstall-scope", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm global and local uninstall scope and manifest retention")
-    expected = rebuild_scope(Path(d) / "npm-rebuild-scope", oracle)
-    found = rebuild_scope(Path(d) / "mod-rebuild-scope", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm global and local rebuild bin placement")
-    expected = offline_rebuild(Path(d) / "npm-rebuild", oracle)
-    found = offline_rebuild(Path(d) / "mod-rebuild", [binary])
-    assert found == expected, (found, expected)
-    print("Matched offline rebuild bin links, approved scripts and stdout")
+    # Keep each pair serial, with separate HOME and prefix directories
+    # for each client. These cases need neither the registry nor its log.
+    def compare_install_scope(root):
+        expected = install_test_scope(root / "npm-test-scope", oracle)
+        found = install_test_scope(root / "mod-test-scope", [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm install-test aliases, test executions and lockfiles")
+
+    def compare_uninstall_scope(root):
+        expected = uninstall_scope(root / "npm-uninstall-scope", oracle)
+        found = uninstall_scope(root / "mod-uninstall-scope", [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm global and local uninstall scope and manifest retention")
+
+    def compare_rebuild_scope(root):
+        expected = rebuild_scope(root / "npm-rebuild-scope", oracle)
+        found = rebuild_scope(root / "mod-rebuild-scope", [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm global and local rebuild bin placement")
+
+    def compare_offline_rebuild(root):
+        expected = offline_rebuild(root / "npm-rebuild", oracle)
+        found = offline_rebuild(root / "mod-rebuild", [binary])
+        assert found == expected, (found, expected)
+        print("Matched offline rebuild bin links, approved scripts and stdout")
+
+    compare_group("Offline installation scopes", d, (
+        (compare_install_scope, "install-test"),
+        (compare_uninstall_scope, "uninstall"),
+        (compare_rebuild_scope, "rebuild-scope"),
+        (compare_offline_rebuild, "offline-rebuild"),
+    ))
     expected = workspace_dedupe(Path(d) / "npm-workspace-dedupe", oracle, registry)
     found = workspace_dedupe(Path(d) / "mod-workspace-dedupe", [binary], registry)
     for action, reference in expected.items():

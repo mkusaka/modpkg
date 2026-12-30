@@ -290,26 +290,15 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
         && !matches!(
             key,
             "yes"
-                | "audit"
-                | "fund"
                 | "foreground-scripts"
                 | "if-present"
                 | "global-style"
                 | "color"
                 | "legacy-bundling"
                 | "workspaces-update"
-                | "production"
-                | "dev"
-                | "optional"
-                | "update-notifier"
                 | "json"
                 | "parseable"
-                | "save"
-                | "save-exact"
-                | "package-lock-only"
-                | "dry-run"
                 | "offline"
-                | "ignore-scripts"
                 | "prefer-offline"
                 | "strict-allow-scripts"
         )
@@ -331,6 +320,17 @@ fn exec_config_switch(key: &str) -> bool {
     matches!(
         key,
         "progress"
+            | "production"
+            | "dev"
+            | "optional"
+            | "audit"
+            | "fund"
+            | "update-notifier"
+            | "save"
+            | "save-exact"
+            | "package-lock-only"
+            | "dry-run"
+            | "ignore-scripts"
             | "force"
             | "unicode"
             | "prefer-online"
@@ -367,6 +367,29 @@ pub(crate) fn exec_missing_choice(arg: &str, tail: &[String]) -> bool {
     dependency_choice(arg) && tail.first().is_none_or(|next| next == "--")
 }
 
+// nopt scalar String options do not consume the next switch as data.
+fn bare_script_string(arg: &str, next: Option<&String>) -> bool {
+    matches!(arg, "--tag" | "--scope" | "--user-agent")
+        && next.is_none_or(|value| value.starts_with('-') && value != "-")
+}
+
+// A literal null resets a nullable dependency option even in negated form.
+fn exec_null_dependency(args: &[String]) -> Option<(&str, usize)> {
+    let arg = args.first()?.as_str();
+    let (flag, width) = if let Some(flag) = arg.strip_suffix("=null") {
+        (flag, 1)
+    } else if args.get(1).is_some_and(|value| value == "null") {
+        (arg, 2)
+    } else {
+        return None;
+    };
+    match flag {
+        "--production" | "--no-production" => Some(("--production=null", width)),
+        "--optional" | "--no-optional" => Some(("--optional=null", width)),
+        _ => None,
+    }
+}
+
 fn exec_option_width(args: &[String]) -> Option<usize> {
     if let Some((_, _, width)) = exec_switch(args) {
         return Some(width);
@@ -385,9 +408,9 @@ fn exec_option_width(args: &[String]) -> Option<usize> {
 // npm x parses display and offline settings up to --, even after the
 // executable. The npx adapter already inserts -- before that executable.
 // Workspace options before the delimiter select npm's execution targets.
-fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
+fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, String> {
     if !args[start + 1..].iter().any(|arg| arg.starts_with('-')) {
-        return start;
+        return Ok(start);
     }
     let mut tail = args.split_off(start).into_iter();
     let mut child = Vec::with_capacity(tail.len());
@@ -395,6 +418,23 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
         if arg == "--" {
             child.extend(tail.skip(1));
             break;
+        }
+        if let Some((flag, width)) = exec_null_dependency(tail.as_slice()) {
+            args.push(flag.into());
+            let _ = tail.nth(width - 1);
+            continue;
+        }
+        if bare_script_string(arg, tail.as_slice().get(1)) {
+            args.push(format!("{arg}="));
+            tail.next();
+            continue;
+        }
+        if exec_path_option(arg) {
+            let width = exec_option_width(tail.as_slice()).unwrap_or(1);
+            let index = args.len();
+            args.extend(tail.by_ref().take(width));
+            bind_exec_path(args, index)?;
+            continue;
         }
         let level = match arg.as_str() {
             "-s" | "--silent" => Some("silent"),
@@ -480,9 +520,10 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
         if scope
             || dependency_choice(key)
             || exec_config_value(key)
-            || (matches!(arg.as_str(), "--call" | "-c" | "--loglevel")
+            || (matches!(arg.as_str(), "--package" | "--call" | "-c" | "--loglevel")
                 && width == 2
                 && !tail.as_slice()[1].starts_with('-'))
+            || arg.starts_with("--package=")
             || arg.starts_with("--call=")
             || arg.starts_with("-c=")
             || arg.starts_with("--loglevel=")
@@ -494,14 +535,33 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
     }
     let end = args.len();
     args.extend(child);
-    end
+    Ok(end)
+}
+
+fn exec_path_option(arg: &str) -> bool {
+    matches!(
+        arg.split('=').next(),
+        Some("--userconfig" | "--globalconfig" | "--cache" | "--node-gyp")
+    )
+}
+
+fn bind_exec_path(args: &mut Vec<String>, index: usize) -> Result<(), String> {
+    if !args[index].contains('=')
+        && args.get(index + 1).is_some_and(|next| next.starts_with('-'))
+    {
+        return Err(format!("EUSAGE: Missing value for {}", args[index]));
+    }
+    bind_local_option(args, index, false)
 }
 
 fn bind_local_option(args: &mut Vec<String>, index: usize, run: bool) -> Result<(), String> {
     let (flag, inline) = args[index]
         .split_once('=')
         .map_or((args[index].as_str(), None), |(key, v)| (key, Some(v)));
-    let path_option = matches!(flag, "--userconfig" | "--globalconfig" | "--cache");
+    let path_option = matches!(
+        flag,
+        "--userconfig" | "--globalconfig" | "--cache" | "--node-gyp"
+    );
     if !path_option && flag != "--registry" {
         return Ok(());
     }
@@ -1874,11 +1934,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             expand_group(args, end);
             // A bare String option releases the next flag before scanning
             // operands. In particular, never take --ignore-scripts as a tag.
-            if ((run || install) && matches!(args[end].as_str(), "--scope" | "--tag")
-                || ((run || install || command == "exec") && args[end] == "--user-agent"))
-                && args
-                    .get(end + 1)
-                    .is_none_or(|next| next.starts_with('-') && next != "-")
+            if (run || install || command == "exec")
+                && bare_script_string(&args[end], args.get(end + 1))
             {
                 args[end].push('=');
             }
@@ -1912,18 +1969,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     args[end].push('0');
                 }
             }
-            let exec_path = command == "exec"
-                && matches!(
-                    args[end].split('=').next(),
-                    Some("--userconfig" | "--globalconfig" | "--cache")
-                );
-            if exec_path
-                && !args[end].contains('=')
-                && args.get(end + 1).is_some_and(|next| next.starts_with('-'))
-            {
-                return Err(format!("EUSAGE: Missing value for {}", args[end]));
-            }
-            if local_config || run || exec_path {
+            if command == "exec" && exec_path_option(&args[end]) {
+                bind_exec_path(args, end)?;
+            } else if local_config || run {
                 bind_local_option(args, end, run)?;
             }
             // A package spec named "set" or "delete" must not become
@@ -1956,12 +2004,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     args[end] = "--yes=null".into();
                     args.remove(end + 1);
                 }
-                if nullable_install_boolean(&args[end])
-                    && args.get(end + 1).is_some_and(|value| value == "null")
-                {
-                    let flag = args[end].replace("--no-", "--");
-                    args[end] = format!("{flag}=null");
-                    args.remove(end + 1);
+                if let Some((flag, width)) = exec_null_dependency(&args[end..]) {
+                    args[end] = flag.into();
+                    if width == 2 {
+                        args.remove(end + 1);
+                    }
                 }
                 if matches!(args[end].as_str(), "--color" | "--no-color")
                     && args.get(end + 1).is_some_and(|value| value == "always")
@@ -1974,7 +2021,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     args.remove(end + 1);
                 }
                 let Some(width) = exec_option_width(&args[end..]) else {
-                    end = collect_exec_options(args, end);
+                    end = collect_exec_options(args, end)?;
                     break;
                 };
                 end += width;
@@ -2685,7 +2732,11 @@ fn leading_boolean_operands_stay_with_their_command_family() {
     );
     assert_eq!(
         parse(&["x", "tool", "--production", "false"]),
-        ["exec", "tool", "--production", "false"]
+        ["exec", "--production=false", "tool"]
+    );
+    assert_eq!(
+        parse(&["x", "--", "tool", "--production", "false"]),
+        ["exec", "--", "tool", "--production", "false"]
     );
 }
 

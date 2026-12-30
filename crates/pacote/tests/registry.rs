@@ -119,6 +119,8 @@ fn unqualified_registry_package() {
         let pkg = fetcher.manifest().unwrap();
         assert_eq!(pkg["version"], version);
         assert_eq!(pkg["_id"], format!("{name}@{version}"));
+        assert_eq!(pkg["_from"], format!("{name}@*"));
+        assert!(pkg.get("_time").is_none());
         let ptr = std::ptr::from_ref(pkg);
         assert_eq!(ptr, std::ptr::from_ref(fetcher.manifest().unwrap()));
         let dest = tempfile::tempdir().unwrap();
@@ -135,6 +137,28 @@ fn unqualified_registry_package() {
         assert!(dest.path().join("package.json").is_file());
         f.server.join().unwrap();
     }
+}
+
+// npm/pacote v22.0.1 test/registry.js "underscore, no tag or version"
+// and lib/registry.js manifest() with the full packument's time map.
+#[test]
+fn publication_time_uses_selected_version_and_from_uses_requested_range() {
+    let published = "2022-03-01T00:00:00.000Z";
+    let f = fixture("foo", "1.2.3", ABBREV, false, &[], |pack| {
+        pack["time"] = json!({"1.2.3":published,"1.0.0":"2020-01-01T00:00:00.000Z"});
+        pack["versions"]["1.2.3"]["_from"] = "old".into();
+        pack["versions"]["1.2.3"]["_time"] = "old".into();
+    });
+    let mut fetcher = RegistryFetcher::new(&f.config, "foo", "^1", None)
+        .unwrap()
+        .with_full_metadata();
+    let manifest = fetcher.manifest().unwrap();
+    assert_eq!(manifest["_time"], published);
+    assert_eq!(manifest["_from"], "foo@^1");
+    let source = &fetcher.packument().unwrap()["versions"]["1.2.3"];
+    assert_eq!(source["_time"], "old");
+    assert_eq!(source["_from"], "old");
+    f.server.join().unwrap();
 }
 
 #[test]
@@ -661,6 +685,7 @@ fn unsigned_metadata_without_a_tarball() {
         .with_verification(&[]);
     let package = fetcher.manifest().unwrap();
     assert_eq!(package["_id"], "no-tarball@1.2.3");
+    assert!(package.get("_from").is_none());
     for field in [
         "resolved",
         "integrity",

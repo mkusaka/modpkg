@@ -107,26 +107,65 @@ fn create(
         opts.env
             .insert("npm_config_init_private".into(), value.into());
     }
+    // Keep the logical bin selected by libnpmexec, not the local shim path.
+    let mut command = String::new();
+    let mut banner = |line: &str| {
+        notice(line);
+        command = super::exec::notice_script(line).to_owned();
+    };
+    let context = modpkg_libnpmexec::ExecContext {
+        notice: Some(&mut banner),
+        missing_shell: if cfg.source("script-shell") == Some(modpkg_config::Source::Cli)
+            && !cfg.interpolated("script-shell")
+            && opts.script_shell.is_some()
+        {
+            Some(crate::utils::error_message::missing_shell)
+        } else {
+            None
+        },
+        ..Default::default()
+    };
     // The project cannot opt into downloads on the user's behalf.
     let code = if cfg.source("yes") == Some(modpkg_config::Source::Cli)
         && cfg.get("yes") == Some("true")
         && modpkg_libnpmexec::needs_install(root, &[], &args)
     {
         let (dir, names) = super::exec::install(cfg, &args[..1])?;
-        modpkg_libnpmexec::exec_installed_with_notice(
+        modpkg_libnpmexec::exec_installed_with_context(
             root,
             opts,
             dir.path(),
             &names,
             true,
             (None, &args),
-            Some(notice),
+            context,
         )?
     } else {
-        modpkg_libnpmexec::exec_local_with_notice(root, opts, &[], None, &args, None, Some(notice))?
+        modpkg_libnpmexec::exec_local_with_context(root, opts, &[], None, &args, None, context)?
     };
     if code != 0 {
-        return Err(format!("Initializer failed with exit code {code}"));
+        // init is not a shellout command. Preserve the numeric status and
+        // report the same structured diagnostic as a failed owner script.
+        let mut display = modpkg_run_script::RunOptions::new(dir, "npx");
+        display.script_shell = cfg.script_shell().map(Into::into);
+        // The POSIX notice quotes the executable. Render its arguments with
+        // promise-spawn's regular quoting, keeping redacted notices opaque.
+        if let Some((bin, _)) = command.strip_prefix('\'').and_then(|s| s.split_once('\''))
+            && !bin.is_empty()
+            && bin
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        {
+            display.cmd = Some(bin.into());
+            display.args = args[1..].to_vec();
+        } else {
+            display.cmd = Some(command);
+        }
+        let detail = super::run_script::owner_diagnostic(&display, &serde_json::Value::Null);
+        let path = dir.to_string_lossy().replace(char::is_control, "");
+        return Err(format!(
+            "ELIFECYCLE: command failed\ncode {code}\ncommand {detail}\npath {path}"
+        ));
     }
     Ok(true)
 }
@@ -190,6 +229,14 @@ pub fn init(
             key,
             "yes"
                 | "force"
+                | "production"
+                | "optional"
+                | "dev"
+                | "dry-run"
+                | "legacy-peer-deps"
+                | "strict-peer-deps"
+                | "prefer-dedupe"
+                | "engine-strict"
                 | "color"
                 | "json"
                 | "include-workspace-root"
@@ -208,7 +255,7 @@ pub fn init(
         ) {
             // nopt also accepts explicit alternatives on mixed boolean types.
             let alternate = match key {
-                "yes" => Some("null"),
+                "yes" | "production" | "optional" => Some("null"),
                 "color" => Some("always"),
                 _ => None,
             };
@@ -232,11 +279,14 @@ pub fn init(
             continue;
         }
         match flag {
-            "--omit" | "--include" | "--install-strategy" => {
+            "--omit" | "--include" | "--only" | "--also" | "--install-strategy" => {
                 let kind = value
                     .or_else(|| iter.next_if(|next| *next != "--").map(String::as_str))
                     .map(str::trim);
                 typed.record(&flag[2..], kind);
+            }
+            "--no-only" | "--no-also" if value.is_none() => {
+                typed.record(key, Some("null"));
             }
             "--no-lockfile-version" if value.is_none() => {
                 values.insert("lockfile-version".into(), "null".into());
@@ -278,10 +328,37 @@ pub fn init(
             | "--init-type"
             | "-w"
             | "--workspace" => {
+                // nopt gives bare scalar String options an empty value and
+                // leaves the next switch for parsing. URL and Semver differ.
+                let scalar = matches!(
+                    flag,
+                    "--scope"
+                        | "--init.author.name"
+                        | "--init.author.email"
+                        | "--init.license"
+                        | "--init-author-name"
+                        | "--init-author-email"
+                        | "--init-license"
+                        | "--init-type"
+                );
                 let value = value
-                    .or_else(|| iter.next().map(String::as_str))
+                    .or_else(|| {
+                        if scalar
+                            && iter.peek().is_none_or(|next| {
+                                next.starts_with('-')
+                                    && !next.starts_with("---")
+                                    && !matches!(next.as_str(), "-" | "--")
+                            })
+                        {
+                            Some("")
+                        } else {
+                            iter.next().map(String::as_str)
+                        }
+                    })
                     .ok_or("EUSAGE: missing init option value")?;
-                if matches!(flag, "-w" | "--workspace") {
+                if flag == "--script-shell" && value == "false" {
+                    values.insert("script-shell".into(), "null".into());
+                } else if matches!(flag, "-w" | "--workspace") {
                     workspaces.push(value)
                 } else {
                     let key = &flag[2..];
@@ -357,6 +434,9 @@ pub fn init(
     let update = !workspaces.is_empty()
         && initializer.is_empty()
         && cfg.get("workspaces-update") != Some("false");
+    if !update {
+        super::script_env::report_legacy(&cfg, args);
+    }
     if update
         && cfg.get("strict-allow-scripts") == Some("true")
         && cfg.get("ignore-scripts") != Some("true")
@@ -406,6 +486,17 @@ pub fn init(
         }
         for key in [
             "offline",
+            "production",
+            "optional",
+            "dev",
+            "only",
+            "also",
+            "dry-run",
+            "legacy-peer-deps",
+            "strict-peer-deps",
+            "prefer-dedupe",
+            "engine-strict",
+            "force",
             "bin-links",
             "install-links",
             "install-strategy",

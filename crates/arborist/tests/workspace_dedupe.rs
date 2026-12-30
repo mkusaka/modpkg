@@ -206,3 +206,60 @@ fn dedupe_checks_package_identity_before_version_preference() {
         assert!(tree.can_dedupe(path, false, true));
     }
 }
+
+// npm/cli 7acc3775 test/node.js "canDedupe()" extends the fsChildren
+// case to an unreferenced child with no second resolveParent.
+#[test]
+fn dedupe_checks_ancestry_before_unused_children() {
+    for (owner, removable) in [
+        ("../sibling", false),
+        ("packages/sibling", true),
+        ("node_modules/sibling", true),
+    ] {
+        let child = format!("{owner}/node_modules/a");
+        let tree = graph(json!({
+            "":{"name":"root"},
+            (owner):{"name":"sibling","version":"1.0.0"},
+            (child.clone()):{"version":"1.0.0"}
+        }));
+        assert!(tree.inventory.get(&child).unwrap().edges_in.is_empty());
+        assert_eq!(tree.can_dedupe(&child, false, false), removable, "{owner}");
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js canDedupe and test/node.js "canDedupe()".
+// Keep the read-only identity shortcut separate from mutating dedupe.
+#[test]
+fn matching_archives_precede_range_checks_only_for_the_query() {
+    let path = "node_modules/b/node_modules/a";
+    let url = "https://mirror.example/x.tgz";
+    for (ancestor, nested, same) in [
+        (json!({"resolved":url}), json!({"resolved":url}), true),
+        (
+            json!({"integrity":"sha512-YQ=="}),
+            json!({"integrity":"sha512-YQ=="}),
+            true,
+        ),
+        (
+            json!({"integrity":"sha512-YQ==","resolved":url}),
+            json!({"integrity":"sha512-Yg==","resolved":url}),
+            false,
+        ),
+        (json!({}), json!({}), false),
+    ] {
+        let mut packages = json!({
+            "":{"name":"project","dependencies":{"a":"1","b":"1"}},
+            "node_modules/a":ancestor,
+            "node_modules/b":{"version":"1.0.0","dependencies":{"a":"2"}},
+            (path):nested
+        });
+        packages["node_modules/a"]["version"] = json!("1.2.3");
+        packages[path]["version"] = json!("2.0.0");
+        let mut tree = graph(packages);
+        for (prefer, explicit) in [(false, false), (true, false), (false, true)] {
+            assert_eq!(tree.can_dedupe(path, prefer, explicit), same);
+        }
+        assert_eq!(tree.dedupe().unwrap(), 0);
+        assert!(tree.inventory.get(path).is_some());
+    }
+}

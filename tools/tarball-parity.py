@@ -141,6 +141,9 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
                                      ("acl", b"A", b"a" * 513),
                                      ("inode", b"I", b"inode record"),
                                      ("unknown", b"Z", b"z" * 513),
+                                     ("lib/public", b"q", b"q" * 513),
+                                     ("lib/public", b"9", b"9" * 513),
+                                     ("lib/public", b"!", b"!" * 513),
                                      ("lib/public", b"Q", b"ignored"),
                                      ("lib/public", b"M", b"continuation"),
                                      ("gnu/old", b"0", b"old"), ("gnu", b"D", b"Yguide\0\0"),
@@ -154,6 +157,19 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
                 entry = tarfile.TarInfo("package/" + name)
                 entry.type = kind
                 tar.addfile(entry)
+            # npm/cli 7acc3775 pacote/lib/fetcher.js filters these entries.
+            # A nonempty body crosses a block boundary before the next header.
+            for kind in (tarfile.FIFOTYPE, tarfile.CHRTYPE, tarfile.BLKTYPE,
+                         tarfile.LNKTYPE, tarfile.SYMTYPE):
+                entry = tarfile.TarInfo("package/lib/public")
+                entry.type = kind
+                if kind in (tarfile.LNKTYPE, tarfile.SYMTYPE):
+                    entry.linkname = "package/lib/cli.js"
+                entry.size = 513
+                tar.addfile(entry, io.BytesIO(b"x" * entry.size))
+            entry = tarfile.TarInfo("package/after-filter")
+            entry.size = 5
+            tar.addfile(entry, io.BytesIO(b"after"))
     return buf.getvalue()
 
 
@@ -425,6 +441,7 @@ def replay_valid(mod, npm, mask, valid, members, checked, optional):
                 base = Path(tmp) / name / "node_modules/sample"
                 assert not any(os.path.lexists(base / entry) for entry in ("pipe", "devices"))
                 assert (base / "lib/public").read_bytes() == b"public"
+                assert (base / "after-filter").read_bytes() == b"after"
                 assert not any(os.path.lexists(base / entry) for entry in ("README", "NOTICE"))
                 assert (base / "file-first/.npmignore").read_bytes() == b"first"
                 assert (base / "dir-first/.npmignore/child").read_bytes() == b"child"
@@ -499,6 +516,12 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                    "reserved-block": "invalid block type",
                    "fixed-286": "invalid literal/length code",
                    "fixed-287": "invalid literal/length code",
+                   "short-alphabet": "invalid code lengths set",
+                   "overfull-alphabet": "invalid code lengths set",
+                   "distance-30": "invalid distance code",
+                   "distance-31": "invalid distance code",
+                   "distance-before-start": "invalid distance too far back",
+                   "distance-extra-bits": "invalid distance too far back",
                    "excess-lengths": "too many length or distance symbols",
                    "excess-distances": "too many length or distance symbols",
                    "bad-gzip-size": "incorrect length check"}
@@ -521,6 +544,16 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                           ("reserved-block", CORRUPT_GZIP[:10] + bytes([7]) + bytes(12)),
                           ("fixed-286", CORRUPT_GZIP[:10] + bytes([27, 3])),
                           ("fixed-287", CORRUPT_GZIP[:10] + bytes([27, 7])),
+                          # npm/cli 7acc3775 pacote extraction through node:zlib.
+                          # Complete and partial extra bits must fail differently.
+                          ("short-alphabet", CORRUPT_GZIP[:10] + bytes([5, 0, 2, 0])),
+                          ("overfull-alphabet", CORRUPT_GZIP[:10] + bytes([5, 0, 146, 0])),
+                          ("truncated-alphabet", CORRUPT_GZIP[:10] + bytes([5, 0, 146])),
+                          ("distance-30", CORRUPT_GZIP[:10] + bytes([3, 62])),
+                          ("distance-31", CORRUPT_GZIP[:10] + bytes([3, 126])),
+                          ("distance-before-start", CORRUPT_GZIP[:10] + bytes([3, 2])),
+                          ("distance-extra-bits", CORRUPT_GZIP[:10] + bytes([3, 94, 0, 0])),
+                          ("truncated-distance", CORRUPT_GZIP[:10] + bytes([3, 94, 0])),
                           ("truncated-fixed", CORRUPT_GZIP[:10] + bytes([27])),
                           ("truncated-stored", CORRUPT_GZIP[:14]),
                           ("excess-lengths", CORRUPT_GZIP[:10] + bytes([245, 0, 0])),
@@ -540,7 +573,7 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                     "empty-gzip", "end-blocks-only"):
             report = ("TAR_BAD_ARCHIVE", "")
         elif kind in ("truncated-name", "truncated-gzip", "truncated-stored",
-                      "truncated-fixed", "truncated-counts"):
+                      "truncated-fixed", "truncated-counts", "truncated-distance", "truncated-alphabet"):
             report = ("Z_BUF_ERROR", "unexpected end of file")
         else:
             report = ("Z_DATA_ERROR", data_errors[kind])

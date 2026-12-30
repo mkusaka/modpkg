@@ -477,3 +477,39 @@ fn dev_flags_follow_nested_links_from_the_first_target() {
         );
     }
 }
+
+// npm/cli 7acc3775 test/optional-set.js shared-dep, extended with a
+// failing child, two cycles, a missing edge, and an outside production pin.
+#[test]
+fn optional_failures_preserve_the_boundary_and_shared_cycles() {
+    for pinned in [false, true] {
+        let mut packages = json!({
+            "":{"optionalDependencies":{"p":"*","q":"*"}},
+            "node_modules/p":{"dependencies":{"fail":"*","x":"*"}},
+            "node_modules/q":{"dependencies":{"fail2":"*","x":"*"}},
+            "node_modules/fail":{"dependencies":{"p":"*"}},
+            "node_modules/fail2":{},
+            "node_modules/x":{"dependencies":{"y":"*"}},
+            "node_modules/y":{"dependencies":{"x":"*","missing":"*"}}
+        });
+        if pinned {
+            packages[""]["dependencies"] = json!({"y":"*"});
+        }
+        let tree = graph(packages);
+        let p = ("fail", "p");
+        let q = ("fail2", "q");
+        for order in [[p, q], [q, p]] {
+            let mut inert = IndexSet::new();
+            for (failed, owner) in order {
+                let path = |name: &str| format!("node_modules/{name}");
+                let actual = tree.optional_set(&path(failed), &inert).unwrap();
+                let mut expected = vec![path(failed), path(owner)];
+                if !inert.is_empty() && !pinned {
+                    expected.extend([path("x"), path("y")]);
+                }
+                assert!(actual.iter().eq(expected.iter()), "{failed}: {actual:?}");
+                inert.extend(actual);
+            }
+        }
+    }
+}

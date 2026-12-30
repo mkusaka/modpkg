@@ -73,6 +73,17 @@ impl Node {
     }
 }
 
+impl Tree {
+    // target.children is a CaseInsensitiveMap. Only direct children
+    // occupy this slot, even when the request resolves to an ancestor.
+    fn placement_child(&self, parent: &str, name: &str) -> Option<&Node> {
+        let name = crate::case_insensitive_map::normalize(name);
+        let mut location = child_location(parent, &name);
+        let index = self.inventory.child_position(&mut location)?;
+        self.inventory.nodes.get_index(index).map(|(_, node)| node)
+    }
+}
+
 impl CanPlaceDep {
     /// The dependency, target and edge are mandatory in every build.
     ///
@@ -98,14 +109,7 @@ impl CanPlaceDep {
     /// ```
     pub fn check(&self, tree: &Tree, target: &Node, edge: &Edge, dep: &Node) -> Placement {
         use Placement::*;
-        // target.children is a CaseInsensitiveMap. Only direct children
-        // occupy this slot, even when the request resolves to an ancestor.
-        let child = |name: &str| {
-            let name = crate::case_insensitive_map::normalize(name);
-            let mut location = child_location(&target.location, &name);
-            let index = tree.inventory.child_position(&mut location)?;
-            tree.inventory.nodes.get_index(index).map(|(_, node)| node)
-        };
+        let child = |name: &str| tree.placement_child(&target.location, name);
         let current = child(&edge.name);
         if !dep.errors.is_empty() {
             return if current.is_some() { Replace } else { Ok };
@@ -117,6 +121,19 @@ impl CanPlaceDep {
             if current.is_none() && declared.from != edge.from && !tree.satisfied_by(declared, dep)
             {
                 return Conflict;
+            }
+        }
+        // checkCanPlaceCurrent returns on identity before evaluating any
+        // candidate peers. The same ordering applies in check_group.
+        if let Some(installed) = current {
+            if dep.matches(installed)
+                && (tree.satisfied_by(edge, installed) || !tree.satisfied_by(edge, dep))
+            {
+                return if self.explicit_request || tree.changed_git_ref(edge, installed) {
+                    Replace
+                } else {
+                    Keep
+                };
             }
         }
         // A peer must resolve alongside its consumer. When an incompatible
@@ -182,14 +199,6 @@ impl CanPlaceDep {
         let dedupe = self.prefer_dedupe || edge.peer();
         let changed_ref = tree.changed_git_ref(edge, current);
         let satisfied = tree.satisfied_by(edge, current);
-        let matches = dep.matches(current);
-        if !peer_conflict && matches && (satisfied || !tree.satisfied_by(edge, dep)) {
-            return if self.explicit_request || changed_ref {
-                Replace
-            } else {
-                Keep
-            };
-        }
         if current.override_conflict(dep.override_context.as_ref()) {
             return Conflict;
         }
@@ -197,11 +206,7 @@ impl CanPlaceDep {
         // still satisfy the request without introducing the candidate's peers.
         let keep = !changed_ref && satisfied && (!self.explicit_request || dedupe);
         if peer_conflict {
-            return if keep && !(self.explicit_request && matches) {
-                Keep
-            } else {
-                Conflict
-            };
+            return if keep { Keep } else { Conflict };
         }
         let try_replace = dep
             .version

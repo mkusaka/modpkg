@@ -96,6 +96,32 @@ fn reserved_fixed_symbols_preserve_zlib_diagnostics() {
     reject(&payload[..11], "Z_BUF_ERROR", code);
 }
 
+// npm/cli 7acc3775 ci with a local archive. Keep the zlib diagnostic and
+// exit status even when decoding stops before the first tar record.
+#[test]
+fn malformed_deflate_tables_and_distances_preserve_zlib_diagnostics() {
+    let code = if cfg!(windows) { -3 } else { 253 };
+    let header = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
+    for (body, cause) in [
+        (&[3, 62][..], "invalid distance code"),
+        (&[3, 126], "invalid distance code"),
+        (&[5, 0, 2, 0], "invalid code lengths set"),
+        (&[5, 0, 146, 0], "invalid code lengths set"),
+        (&[3, 2], "invalid distance too far back"),
+        (&[3, 94, 0, 0], "invalid distance too far back"),
+    ] {
+        let payload = [header.as_slice(), body].concat();
+        let report = reject(&payload, "Z_DATA_ERROR", code);
+        assert_eq!(report["error"]["detail"], cause);
+        assert_eq!(report["error"]["summary"], format!("zlib: {cause}"));
+    }
+    let code = if cfg!(windows) { -5 } else { 251 };
+    for tail in [[3, 94, 0], [5, 0, 2], [5, 0, 146]] {
+        let payload = [header.as_slice(), &tail].concat();
+        reject(&payload, "Z_BUF_ERROR", code);
+    }
+}
+
 #[test]
 fn incomplete_gzip_name_reports_zlib_buffer_error() {
     // FNAME is present but the name has no terminating NUL.

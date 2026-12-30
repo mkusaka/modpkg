@@ -295,9 +295,13 @@ impl Tree {
                 continue;
             }
             if let Some(policy) = options.dependency_engines {
-                // The CLI checks the root before resolving packages. Check
-                // a local dependency once, at the link that carries its flags.
-                if !location.is_empty() && !node.is_top() && node.package["engines"].is_object() {
+                // The CLI checks the root separately. Avoid duplicate
+                // warnings for required local dependencies, but optional
+                // targets own outgoing edges that the link cannot prune.
+                if !location.is_empty()
+                    && (optional || !node.is_top())
+                    && node.package["engines"].is_object()
+                {
                     let version = if node.package["engines"]["node"].is_string() {
                         (policy.node_version)()
                     } else {

@@ -123,6 +123,60 @@ require('node:fs').writeFileSync('values.json', JSON.stringify(values))
                       "-1e+21", "9007199254740992"], actual
 
 
+def optional_link(root, command, condition, versioned, seed=None):
+    """npm/cli 7acc3775 test/shrinkwrap.js skip inert nodes in commit, with a shared leaf."""
+    project = dict(name="project", version="1.0.0", dependencies={"leaf": "file:leaf"},
+                   optionalDependencies={"lib": "file:lib"})
+    lib = dict(name="lib", dependencies={"leaf": "file:../leaf"}, **condition)
+    if versioned:
+        lib["version"] = "1.0.0"
+    for folder, data in [("", project), ("lib", lib), ("leaf", dict(name="leaf", version="1.0.0"))]:
+        (root / folder).mkdir(parents=True, exist_ok=True)
+        (root / folder / "package.json").write_text(json.dumps(data))
+    public = root / "package-lock.json"
+    if seed is not None:
+        public.write_bytes(seed)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_cache=str(root / "cache"), npm_config_update_notifier="false")
+    action = "install" if seed is None else "ci"
+    result = subprocess.run([*command, action, "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
+                            cwd=root, env=env, timeout=30, capture_output=True)
+    assert result.returncode == 0, (command, condition, versioned, result)
+    if seed is not None:
+        assert public.read_bytes() == seed
+    modules = root / "node_modules"
+    assert not os.path.lexists(modules / "lib")
+    assert (modules / "leaf").resolve(strict=True) == (root / "leaf").resolve()
+    hidden = json.loads((modules / ".package-lock.json").read_bytes())["packages"]
+    expected = {"leaf", "node_modules/leaf"}
+    if versioned:
+        expected.add("lib")
+    assert set(hidden) == expected, hidden
+    if versioned:
+        assert hidden["lib"]["optional"] is True
+    return public.read_bytes(), snapshot(root)
+
+
+def compare_optional_links(npm, native):
+    for condition in (dict(os=["unsupported-test-os"]), dict(engines={"node": "<0.0.1"})):
+        for versioned in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                seed, expected = optional_link(root / "npm", npm, condition, versioned)
+                _, actual = optional_link(root / "native", native, condition, versioned)
+                delta = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+                assert not delta, ("install", condition, versioned, delta)
+                # npm drops the versionless target from its public lock, so only
+                # the two versioned installs produce a valid frozen input.
+                assert ("lib" in json.loads(seed)["packages"]) == versioned
+                if versioned:
+                    _, expected = optional_link(root / "npm-ci", npm, condition, versioned, seed)
+                    _, actual = optional_link(root / "native-ci", native, condition, versioned, seed)
+                    delta = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+                    assert not delta, ("ci", condition, versioned, delta)
+    print("Matched optional local links and both locks in four installs and two frozen replays")
+
+
 def verify(command):
     with tempfile.TemporaryDirectory() as tmp:
         verify_script_numbers(Path(tmp), command)
@@ -154,7 +208,9 @@ if __name__ == "__main__":
     reference = verify(npm)
     print(f"Verified {len(reference)} offline omission cases with npm {version}")
     if len(sys.argv) > 2:
-        actual = verify([str(Path(sys.argv[2]).resolve())])
+        native = [str(Path(sys.argv[2]).resolve())]
+        compare_optional_links(npm, native)
+        actual = verify(native)
         for expected, result in zip(reference, actual, strict=True):
             assert expected[:-1] == result[:-1], (expected[:-1], result[:-1])
             a, b = expected[-1], result[-1]

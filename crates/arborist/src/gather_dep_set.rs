@@ -5,7 +5,18 @@ use indexmap::IndexSet;
 impl Tree {
     pub(crate) fn gather_dep_set(
         &self,
+        deps: IndexSet<String>,
+        filter: impl Fn(&Edge) -> bool,
+    ) -> IndexSet<String> {
+        self.gather_with_boundary(deps, 0, filter)
+    }
+
+    // The first boundary entries cannot be excluded. They are already in
+    // the discovery set, so following edges back to them never adds work.
+    pub(crate) fn gather_with_boundary(
+        &self,
         mut deps: IndexSet<String>,
+        boundary: usize,
         filter: impl Fn(&Edge) -> bool,
     ) -> IndexSet<String> {
         let mut cursor = 0;
@@ -13,7 +24,9 @@ impl Tree {
             let node = &self.inventory.nodes[&deps[cursor]];
             for edge in node.edges_out.values() {
                 if let Some(to) = edge.to.as_ref().filter(|_| filter(edge)) {
-                    deps.insert(to.clone());
+                    if boundary == 0 || !deps.contains(to) {
+                        deps.insert(to.clone());
+                    }
                 }
             }
             cursor += 1;
@@ -22,7 +35,7 @@ impl Tree {
         // shrinking. Each removal can affect only its outgoing neighbors.
         // Queue their indices and compact once to preserve discovery order.
         let mut queue = Vec::new();
-        for (index, path) in deps.iter().enumerate() {
+        for (index, path) in deps.iter().enumerate().skip(boundary) {
             let node = &self.inventory.nodes[path];
             if node.edges_in.iter().any(|(from, name)| {
                 !deps.contains(from) && filter(&self.inventory.nodes[from].edges_out[name])
@@ -42,7 +55,7 @@ impl Tree {
             for edge in node.edges_out.values() {
                 let target = edge.to.as_ref().and_then(|path| deps.get_index_of(path));
                 let Some(target) = target else { continue };
-                if !excluded[target] && filter(edge) {
+                if target >= boundary && !excluded[target] && filter(edge) {
                     excluded[target] = true;
                     queue.push(target);
                 }

@@ -433,6 +433,31 @@ pub(super) fn run_selected(
         }
         manifest.normalize()?;
         let mut pkg = manifest.content;
+        if let Some(Value::Array(items)) = pkg.get_mut("scripts") {
+            // normalize.js deletes non-string entries without shifting later
+            // keys. JSON preserves the holes, Object.entries skips them.
+            let items = std::mem::take(items);
+            if pos.is_empty() && json {
+                if flags.silent {
+                    continue;
+                }
+                let scripts = Value::Array(items);
+                if let Some(name) = workspace {
+                    aggregate.push((name, scripts));
+                    continue;
+                }
+                println!("{}", listing_json(&format!("{scripts:#}")));
+                return Ok(exit);
+            }
+            pkg["scripts"] = Value::Object(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, value)| value.is_string())
+                    .map(|(index, value)| (index.to_string(), value))
+                    .collect(),
+            );
+        }
         if pos.is_empty() {
             if flags.silent {
                 continue;

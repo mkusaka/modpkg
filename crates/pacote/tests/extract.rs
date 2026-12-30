@@ -22,6 +22,33 @@ fn archive(entries: &[(&str, EntryType, u32, &[u8])]) -> Vec<u8> {
     tar.into_inner().unwrap().finish().unwrap()
 }
 
+// npm/cli 7acc3775 node-tar header.js decString and pacote/lib/fetcher.js
+// filter. Two invalid byte sequences can resolve to the same decoded name.
+#[test]
+fn malformed_utf8_is_decoded_before_duplicate_and_ignore_handling() {
+    let mut tar = Builder::new(Vec::new());
+    for (path, byte, body) in [
+        ("package/bad~.js", 0x80, "first"),
+        ("package/bad~.js", 0xfa, "second"),
+        ("package/dir~/.npmignore", 0x80, "explicit"),
+        ("package/dir~/.gitignore", 0xc0, "fallback"),
+    ] {
+        let mut header = Header::new_ustar();
+        header.set_mode(0o644);
+        header.set_path(path).unwrap();
+        header.as_mut_bytes()[path.find('~').unwrap()] = byte;
+        header.set_size(body.len() as u64);
+        header.set_cksum();
+        tar.append(&header, body.as_bytes()).unwrap();
+    }
+    let root = tempfile::tempdir().unwrap();
+    extract(&tar.into_inner().unwrap(), root.path()).unwrap();
+    let read = |name: &str| fs::read_to_string(root.path().join(name)).unwrap();
+    assert_eq!(read("bad\u{fffd}.js"), "second");
+    assert_eq!(read("dir\u{fffd}/.npmignore"), "explicit");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+}
+
 #[test]
 fn strip_one_skips_files_that_would_replace_the_destination() {
     let bytes = archive(&[
@@ -33,6 +60,31 @@ fn strip_one_skips_files_that_would_replace_the_destination() {
     extract(&bytes, root.path()).unwrap();
     assert_eq!(fs::read(root.path().join("index.js")).unwrap(), b"keep");
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+// npm/cli 7acc3775 node-tar parse.js enters the meta state only for
+// entries with size > 0. Zero-length markers are not path assignments.
+#[test]
+fn empty_metadata_leaves_physical_and_pending_paths_intact() {
+    for flag in [b'N', b'X', b'g'] {
+        let marker = EntryType::new(flag);
+        let long = EntryType::new(b'N');
+        let bytes = archive(&[
+            ("package/empty", marker, 0o644, b""),
+            ("package/physical", EntryType::Regular, 0o644, b"first"),
+            ("package/path", long, 0o644, b"package/long\0"),
+            ("package/empty", marker, 0o644, b""),
+            ("package/unused", EntryType::Regular, 0o644, b"second"),
+            ("package/next", EntryType::Regular, 0o644, b"third"),
+        ]);
+        let root = tempfile::tempdir().unwrap();
+        extract(&bytes, root.path()).unwrap();
+        let read = |name: &str| fs::read_to_string(root.path().join(name)).unwrap();
+        assert_eq!(read("physical"), "first");
+        assert_eq!(read("long"), "second");
+        assert_eq!(read("next"), "third");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 3);
+    }
 }
 
 #[test]
@@ -111,7 +163,8 @@ fn legacy_directory_headers_do_not_create_files_or_hide_children() {
 
 #[test]
 fn gnu_metadata_only_is_not_a_package_even_with_a_payload() {
-    for kind in [EntryType::new(b'D'), EntryType::new(b'V')] {
+    for flag in [b'D', b'V', b'a', b'8', b'!'] {
+        let kind = EntryType::new(flag);
         for payload in [b"".as_slice(), b"metadata"] {
             let dest = tempfile::tempdir().unwrap();
             let marker = ("package/docs", kind, 0o755, payload);
@@ -130,6 +183,24 @@ fn gnu_metadata_only_is_not_a_package_even_with_a_payload() {
             assert!(!dest.path().join("docs").exists());
         }
     }
+}
+
+// npm/cli 7acc3775 node-tar types.js and read-entry.js ignore unknown
+// type flags. Their contents must not become files or replace an earlier one.
+#[test]
+fn unknown_printable_tags_are_drained_before_the_next_header() {
+    let bytes = archive(&[
+        ("package/index.js", EntryType::Regular, 0o644, b"keep"),
+        ("package/index.js", EntryType::new(b'a'), 0o644, &[0; 513]),
+        ("package/other", EntryType::new(b'8'), 0o644, b"8"),
+        ("package/other", EntryType::new(b'!'), 0o644, b"!"),
+        ("package/next", EntryType::Regular, 0o644, b"after"),
+    ]);
+    let root = tempfile::tempdir().unwrap();
+    extract(&bytes, root.path()).unwrap();
+    assert_eq!(fs::read(root.path().join("index.js")).unwrap(), b"keep");
+    assert_eq!(fs::read(root.path().join("next")).unwrap(), b"after");
+    assert!(!root.path().join("other").exists());
 }
 
 #[test]
@@ -537,6 +608,30 @@ fn existing_package_rejects_symlinked_modules() {
         fs::read_to_string(dest.join("package.json")).unwrap(),
         r#"{"name":"pkg","version":"1.0.0"}"#
     );
+}
+
+// npm/cli 7acc3775 pacote/lib/fetcher.js filter and node-tar parse.js:
+// the declared payload is consumed even when the member is ignored.
+#[test]
+fn filtered_types_with_payloads_cannot_replace_a_file_or_hide_the_next_one() {
+    for kind in [
+        EntryType::Fifo,
+        EntryType::Char,
+        EntryType::Block,
+        EntryType::Link,
+        EntryType::Symlink,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let bytes = archive(&[
+            ("package/index.js", EntryType::Regular, 0o644, b"keep"),
+            ("package/index.js", kind, 0o644, &[b'x'; 513]),
+            ("package/next", EntryType::Regular, 0o644, b"after"),
+        ]);
+        extract(&bytes, root.path()).unwrap();
+        assert_eq!(fs::read(root.path().join("index.js")).unwrap(), b"keep");
+        assert_eq!(fs::read(root.path().join("next")).unwrap(), b"after");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+    }
 }
 
 #[test]

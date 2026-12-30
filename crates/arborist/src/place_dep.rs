@@ -346,11 +346,7 @@ impl Tree {
                             &node.package["dependencies"],
                             &provider.package["dependencies"],
                         )))
-                || !self.can_dedupe(
-                    &node.location,
-                    policy.prefer_dedupe,
-                    policy.explicit_request,
-                )
+                || !self.can_prune_placed(node, provider, policy)
             {
                 continue;
             }
