@@ -175,6 +175,50 @@ fn explicit_dedupe_checks_the_full_requesting_edge() {
     }
 }
 
+// npm/cli 7acc3775 test/can-place-dep.js: "conflict an existing dep that
+// is newer, preferDedupe peerConflict". Also vary the request so the current
+// version satisfies it and checkCanPlaceCurrent can fall back to KEEP.
+#[test]
+fn peer_conflict_only_blocks_the_replacement() {
+    use Placement::*;
+    for (installed, spec, prefer_dedupe, explicit_request, expected) in [
+        ("2.3.4", "2.0.0", true, false, Conflict),
+        ("2.3.4", "2", true, false, Keep),
+        ("2.0.0", "2", false, false, Keep),
+        ("2.0.0", "2", false, true, Conflict),
+        ("2.0.0", "2", true, true, Keep),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"project","version":"1.2.3","dependencies":{"a":"1","c":"2.0.0"}},
+                "node_modules/a":{"version":"1.2.3","dependencies":{"b":"2"}},
+                "node_modules/b":{"version":installed},
+                "node_modules/c":{"version":"2.0.0","dependencies":{"b":spec}}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let root = tree.inventory.get("").unwrap();
+        let edge = &tree.inventory.get("node_modules/c").unwrap().edges_out["b"];
+        let version = match installed {
+            "2.3.4" => "2.0.0",
+            _ => "2.3.4",
+        };
+        let dep = Node::new(
+            "node_modules/b",
+            json!({"name":"b","version":version,"peerDependencies":{"a":"3"}}),
+        )
+        .unwrap();
+        let check = CanPlaceDep {
+            prefer_dedupe,
+            explicit_request,
+            force_peer_deps: false,
+        };
+        assert_eq!(check.check(&tree, root, edge, &dep), expected);
+    }
+}
+
 #[test]
 fn ideal_tree_hoists_nests_and_closes_cycles() {
     let tree = Arborist::build_ideal_tree(json!({"dependencies":{"a":"1","b":"1"}}), |edge| {

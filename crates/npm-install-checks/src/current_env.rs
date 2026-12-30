@@ -77,10 +77,7 @@ impl LibcDetector {
 
 /// Decode a supplied Node diagnostic report without executing Node.
 pub fn family_from_report(report: &serde_json::Value) -> Option<&'static str> {
-    if report["header"]["glibcVersionRuntime"]
-        .as_str()
-        .is_some_and(|s| !s.is_empty())
-    {
+    if super::truthy(&report["header"]["glibcVersionRuntime"]) {
         Some("glibc")
     } else if report["sharedObjects"].as_array().is_some_and(|objects| {
         objects

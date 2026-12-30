@@ -52,6 +52,7 @@ fn static_words(previous: &[String]) -> Option<Vec<String>> {
                     | "token"
                     | "cache"
                     | "version"
+                    | "install"
                     | "install-scripts"
                     | "dist-tag"
                     | "audit"
@@ -321,6 +322,13 @@ pub fn completion(args: &[String]) -> Result<(), String> {
                 previous[2].escape_default()
             ));
         }
+    } else if index >= 2 && previous[1] == "install" {
+        // npm accepts multiple packages. Only the current word selects a folder.
+        if let Some(package) = install_folder(prefix) {
+            // Node's path.join drops a leading "./".
+            filter = "";
+            candidates.insert(package);
+        }
     } else if index >= 2 && installed::complete(previous, prefix)? {
         return Ok(());
     } else if index == 2 {
@@ -373,13 +381,6 @@ pub fn completion(args: &[String]) -> Result<(), String> {
                 }
             }
             return Ok(());
-        }
-        if cmd == Some("install")
-            && let Some(package) = install_folder(prefix)
-        {
-            // Node's path.join drops a leading "./".
-            filter = "";
-            candidates.insert(package);
         }
         if cmd == Some("run") {
             // Object.keys lists array indices first. Fish adds a short description.

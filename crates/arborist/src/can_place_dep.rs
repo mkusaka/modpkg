@@ -121,6 +121,7 @@ impl CanPlaceDep {
         }
         // A peer must resolve alongside its consumer. When an incompatible
         // provider is fixed at this level, the consumer has to stay deeper.
+        let mut peer_conflict = false;
         for peer in dep.edges_out.values().filter(|e| e.peer()) {
             if let Some(provider) = child(&peer.name) {
                 if !dep.accepts_peer(peer, provider) {
@@ -153,13 +154,16 @@ impl CanPlaceDep {
                                 && dep.target.is_none()
                                 && tree.forced_peer_group(&edge.from, peer, provider));
                     if !can_refine && !can_force {
-                        return Conflict;
+                        peer_conflict = true;
+                        break;
                     }
                 }
             }
         }
         if let Some(current) = current {
-            self.check_current(tree, target, edge, dep, current)
+            self.check_current(tree, target, edge, dep, current, peer_conflict)
+        } else if peer_conflict {
+            Conflict
         } else {
             self.check_no_current(tree, target, &edge.from, &edge.name, dep)
         }
@@ -172,12 +176,14 @@ impl CanPlaceDep {
         edge: &Edge,
         dep: &Node,
         current: &Node,
+        peer_conflict: bool,
     ) -> Placement {
         use Placement::*;
         let dedupe = self.prefer_dedupe || edge.peer();
         let changed_ref = tree.changed_git_ref(edge, current);
         let satisfied = tree.satisfied_by(edge, current);
-        if dep.matches(current) && (satisfied || !tree.satisfied_by(edge, dep)) {
+        let matches = dep.matches(current);
+        if !peer_conflict && matches && (satisfied || !tree.satisfied_by(edge, dep)) {
             return if self.explicit_request || changed_ref {
                 Replace
             } else {
@@ -186,6 +192,16 @@ impl CanPlaceDep {
         }
         if current.override_conflict(dep.override_context.as_ref()) {
             return Conflict;
+        }
+        // A conflict blocks the candidate, but the installed package may
+        // still satisfy the request without introducing the candidate's peers.
+        let keep = !changed_ref && satisfied && (!self.explicit_request || dedupe);
+        if peer_conflict {
+            return if keep && !(self.explicit_request && matches) {
+                Keep
+            } else {
+                Conflict
+            };
         }
         let try_replace = dep
             .version
@@ -197,7 +213,7 @@ impl CanPlaceDep {
         if try_replace && can_replace {
             return Replace;
         }
-        if !changed_ref && satisfied && (!self.explicit_request || dedupe) {
+        if keep {
             return Keep;
         }
         if (dedupe && !try_replace && can_replace) || (!edge.peer() && target.location == edge.from)

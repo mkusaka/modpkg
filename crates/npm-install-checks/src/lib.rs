@@ -87,7 +87,7 @@ impl Error {
     }
 }
 
-fn required(value: &Value) -> bool {
+fn truthy(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => false,
         Value::Number(n) => n.as_f64() != Some(0.0),
@@ -111,7 +111,7 @@ pub fn check_engine(
             continue;
         };
         let range = &pkg["engines"][name];
-        if !required(range) {
+        if !truthy(range) {
             continue;
         }
         if !range
@@ -139,7 +139,7 @@ pub fn check_platform(pkg: &Value, force: bool, env: Environment<'_>) -> Result<
         ("cpu", Some(env.cpu)),
         ("libc", env.libc),
     ] {
-        if required(&pkg[name]) && !current.is_some_and(|v| check_list(v, &pkg[name])) {
+        if truthy(&pkg[name]) && !current.is_some_and(|v| check_list(v, &pkg[name])) {
             return Err(Error {
                 required: Box::new(
                     serde_json::json!({"os":pkg["os"],"cpu":pkg["cpu"],"libc":pkg["libc"]}),
