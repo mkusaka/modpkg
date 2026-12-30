@@ -32,37 +32,47 @@ fn existing_entries(path: &Path) -> Result<Vec<Value>> {
     }
 }
 
-pub fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
-    let data = fs::read(path)?;
-    let mut entries = vec![];
-    for line in data.split(|b| *b == b'\n') {
-        // npm/cacache _bucketEntries hashes and parses only pieces[1].
-        // A tab escaped by JSON stays inside the hashed field.
-        let mut fields = line.split(|b| *b == b'\t');
-        let (Some(hash), Some(body)) = (fields.next(), fields.next()) else {
-            continue;
-        };
-        if hash.len() != 40
-            || body.is_empty()
-            || from_data(body, "sha1")?.hex_digest().as_bytes() != hash
-        {
-            continue;
-        }
-        if let Ok(entry) = serde_json::from_slice::<Value>(body)
-            && entry["key"].is_string()
-        {
-            entries.push(entry);
-        }
+fn parse_record(line: &[u8]) -> Result<Option<Value>> {
+    // npm/cacache _bucketEntries hashes and parses only pieces[1].
+    // A tab escaped by JSON stays inside the hashed field.
+    let mut fields = line.split(|b| *b == b'\t');
+    let (Some(hash), Some(body)) = (fields.next(), fields.next()) else {
+        return Ok(None);
+    };
+    if hash.len() != 40
+        || body.is_empty()
+        || from_data(body, "sha1")?.hex_digest().as_bytes() != hash
+    {
+        return Ok(None);
     }
-    Ok(entries)
+    Ok(serde_json::from_slice::<Value>(body)
+        .ok()
+        .filter(|entry| entry["key"].is_string()))
+}
+
+pub fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
+    fs::read(path)?
+        .split(|b| *b == b'\n')
+        .filter_map(|line| parse_record(line).transpose())
+        .collect()
 }
 
 fn latest(cache: &Path, index: &str, key: &str) -> Result<Option<Value>> {
     let path = bucket(cache, index, key)?;
-    Ok(existing_entries(&path)?
-        .into_iter()
-        .rev()
-        .find(|e| e["key"] == key))
+    let data = match fs::read(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    // find() only needs the last valid matching record, including a
+    // tombstone. Avoid decoding superseded versions of the same entry.
+    for line in data.rsplit(|b| *b == b'\n') {
+        if let Some(entry) = parse_record(line)?
+            && entry["key"] == key
+        {
+            return Ok(Some(entry));
+        }
+    }
+    Ok(None)
 }
 
 // cacache formatEntry hides both null and empty integrity strings.
@@ -302,6 +312,33 @@ mod test {
         let raw = json!({"metadata":null,"key":"k","path":"ignored","private":0});
         let clean = format_entry(cache, raw);
         assert_eq!(clean.to_string(), r#"{"key":"k","metadata":null}"#);
+    }
+
+    // npm/cacache v21.0.1 lib/entry-index.js find and _bucketEntries.
+    #[test]
+    fn latest_valid_match_wins_even_with_unrelated_and_incomplete_tail_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let pin = from_data(b"content", "sha512").unwrap().to_string();
+        let path = bucket_path(cache, "k").unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut log = String::new();
+        for n in 0..100 {
+            log.push_str(&line(&json!({"key":"k","integrity":pin,"time":n})).unwrap());
+        }
+        let other = line(&json!({"key":"another","integrity":pin})).unwrap();
+        log.push_str(&other);
+        log.push_str("\npartial\t{");
+        fs::write(&path, &log).unwrap();
+        assert_eq!(find(cache, "k").unwrap().unwrap()["time"], 99);
+        assert_eq!(bucket_entries(&path).unwrap().len(), 101);
+
+        log.push_str(&line(&json!({"key":"k","integrity":null})).unwrap());
+        log.push_str(&other);
+        log.push_str("\npartial\t{");
+        fs::write(&path, log).unwrap();
+        assert!(find(cache, "k").unwrap().is_none());
+        assert_eq!(bucket_entries(&path).unwrap().len(), 103);
     }
 
     #[test]

@@ -74,6 +74,61 @@ pub fn rcompare_input<'a>(
 ) -> Result<Ordering, Error> {
     compare_input(b, a, options)
 }
+// compareBuild can return equality for differently spelled numbers
+// without looking at the next field. That relation is not transitive:
+// 1.b == 01.a == 1.a, yet 1.b > 1.a. Never pass it to slice::sort_by.
+fn sort_build_ties<T: Copy>(
+    items: &mut [T],
+    scratch: &mut [T],
+    cmp: impl Fn(T, T) -> Ordering + Copy,
+) {
+    // For short lists follow V8's initial run and stable binary insertion.
+    if items.len() < 64 {
+        if items.len() < 2 {
+            return;
+        }
+        let descending = cmp(items[1], items[0]).is_lt();
+        let mut run = 2;
+        while run < items.len() && cmp(items[run], items[run - 1]).is_lt() == descending {
+            run += 1;
+        }
+        if descending {
+            items[..run].reverse();
+        }
+        for i in run..items.len() {
+            let mut lo = 0;
+            let mut hi = i;
+            while lo < hi {
+                let mid = usize::midpoint(lo, hi);
+                if cmp(items[i], items[mid]).is_lt() {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            items[lo..=i].rotate_right(1);
+        }
+        return;
+    }
+    // Merge larger runs with bounded work even for inconsistent triples.
+    let len = items.len();
+    let mid = len / 2;
+    let (left, right) = items.split_at_mut(mid);
+    sort_build_ties(left, scratch, cmp);
+    sort_build_ties(right, scratch, cmp);
+    let (mut i, mut j) = (0, 0);
+    for slot in &mut scratch[..len] {
+        if j == right.len() || (i < left.len() && !cmp(right[j], left[i]).is_lt()) {
+            *slot = left[i];
+            i += 1;
+        } else {
+            *slot = right[j];
+            j += 1;
+        }
+    }
+    items.copy_from_slice(&scratch[..len]);
+}
+
 fn sorted<'a, T: Copy + Into<VersionInput<'a>>>(
     list: &[T],
     reverse: bool,
@@ -87,13 +142,28 @@ fn sorted<'a, T: Copy + Into<VersionInput<'a>>>(
         .iter()
         .map(|&s| s.into().construct(options).map(|v| (v, s)))
         .collect::<Result<Vec<_>, _>>()?;
-    pairs.sort_by(|a, b| {
+    let compare = |a: &SemVer, b: &SemVer| {
         if reverse {
-            order_with_build(&b.0, &a.0)
+            order_with_build(b, a)
         } else {
-            order_with_build(&a.0, &b.0)
+            order_with_build(a, b)
         }
-    });
+    };
+    // Only leading zeroes and integers beyond binary64 precision can
+    // introduce ties between distinct numeric spellings.
+    if pairs.iter().any(|(v, _)| {
+        v.build.iter().any(|s| {
+            (s.len() >= 16 || s.len() > 1 && s.starts_with('0'))
+                && s.bytes().all(|b| b.is_ascii_digit())
+        })
+    }) {
+        let mut order: Vec<_> = (0..pairs.len()).collect();
+        let mut scratch = order.clone();
+        let by_index = |i: usize, j: usize| compare(&pairs[i].0, &pairs[j].0);
+        sort_build_ties(&mut order, &mut scratch, by_index);
+        return Ok(order.into_iter().map(|i| pairs[i].1).collect());
+    }
+    pairs.sort_by(|a, b| compare(&a.0, &b.0));
     Ok(pairs.into_iter().map(|(_, s)| s).collect())
 }
 /// Mirror Array.sort: return the same slice with the original entries in
@@ -296,6 +366,31 @@ fn build_only_and_full_comparisons_have_different_precedence() {
         assert_eq!(sort(&[hi, lo]).unwrap(), [lo, hi]);
         assert_eq!(rsort(&[lo, hi]).unwrap(), [hi, lo]);
     }
+}
+
+// npm/node-semver@10745038 classes/semver.js compareBuild and
+// test/functions/compare-build.js "compareBuild", extended to numeric ties.
+#[test]
+fn differently_spelled_equal_build_numbers_stop_comparison() {
+    for (a, b) in [
+        ("1.2.3+01.a", "1.2.3+1.b"),
+        ("1.2.3+001", "1.2.3+1.a"),
+        ("1.2.3+9007199254740993.2", "1.2.3+9007199254740992.1"),
+    ] {
+        assert_eq!(compare_build(a, b), Ok(Ordering::Equal));
+        assert_eq!(compare_build(b, a), Ok(Ordering::Equal));
+        for pair in [[a, b], [b, a]] {
+            assert_eq!(sort(&pair).unwrap(), pair);
+            assert_eq!(rsort(&pair).unwrap(), pair);
+        }
+    }
+    let (a, b, c) = ("1.2.3+1.b", "1.2.3+01.a", "1.2.3+1.a");
+    assert_eq!(sort(&[a, b, c]).unwrap(), [a, b, c]);
+    assert_eq!(sort(&[a, c, b]).unwrap(), [c, a, b]);
+    assert_eq!(sort(&[b, a, c]).unwrap(), [b, c, a]);
+    let large = [a, b].repeat(100);
+    assert_eq!(sort(&large).unwrap(), large);
+    assert_eq!(rsort(&large).unwrap(), large);
 }
 
 // npm/node-semver@10745038 test/functions/compare-build.js, "compareBuild",

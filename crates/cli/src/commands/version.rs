@@ -31,7 +31,6 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     };
     let mut update = cfg.get("workspaces-update") != Some("false");
     let mut package_lock = cfg.get("package-lock") != Some("false");
-    let mut offline = cfg.offline();
     let mut lock_only = cfg.get("package-lock-only") == Some("true");
     let mut format_lock = cfg.get("format-package-lock") != Some("false");
     let mut strict = cfg.get("strict-allow-scripts") == Some("true");
@@ -43,7 +42,8 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         && cfg.source("save") != Some(modpkg_config::Source::Default);
     let mut json = json || cfg.get("json") == Some("true");
     let mut requested = None;
-    let mut diagnostic_flags = std::collections::BTreeMap::new();
+    let mut typed = super::script_env::TypedOptions::default();
+    let mut cli_flags = std::collections::BTreeMap::new();
     let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
         if arg == "--" {
@@ -63,6 +63,36 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         let name = flag
             .strip_prefix("--no-")
             .or_else(|| flag.strip_prefix("--"));
+        // Workspace release updates pass these options through to Arborist.
+        // Never consume another flag or the positional separator as a path.
+        if flag == "--lockfile-version" {
+            let value = inline
+                .or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str));
+            typed.record("lockfile-version", value.map(str::trim));
+            continue;
+        }
+        if flag == "--no-lockfile-version" {
+            typed.record("lockfile-version", Some("null"));
+            continue;
+        }
+        if matches!(flag, "--cache" | "--registry" | "--fetch-retries") {
+            let value = inline
+                .or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str))
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("EUSAGE: expected value for {flag}"))?;
+            cli_flags.insert(flag[2..].to_owned(), value.to_owned());
+            continue;
+        }
+        let forwarded_key = name.filter(|key| {
+            matches!(
+                *key,
+                "offline"
+                    | "legacy-peer-deps"
+                    | "strict-peer-deps"
+                    | "prefer-dedupe"
+                    | "omit-lockfile-registry-resolved"
+            )
+        });
         let target = match name {
             Some("git-tag-version") => Some(&mut options.git_tag_version),
             Some("ignore-scripts") => Some(&mut options.ignore_scripts),
@@ -75,27 +105,29 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             Some("allow-same-version") => Some(&mut options.allow_same_version),
             Some("save") => Some(&mut save),
             Some("package-lock") => Some(&mut package_lock),
-            Some("offline") => Some(&mut offline),
             Some("package-lock-only") => Some(&mut lock_only),
             Some("format-package-lock") => Some(&mut format_lock),
             Some("workspaces-update") => Some(&mut update),
             Some("json") => Some(&mut json),
             _ => None,
         };
-        if let Some(target) = target {
+        if target.is_some() || forwarded_key.is_some() {
             let value = inline.or_else(|| {
                 iter.next_if(|s| matches!(s.as_str(), "true" | "false"))
                     .map(String::as_str)
             });
-            *target = match value {
+            let enabled = match value {
                 None | Some("true") => positive,
                 Some("false") => !positive,
                 Some(_) => return Err(format!("EUSAGE: expected a boolean for {flag}")),
             };
+            if let Some(target) = target {
+                *target = enabled;
+            }
             if name == Some("force") || flag == "-f" {
-                diagnostic_flags.insert("force".into(), target.to_string());
-            } else if name == Some("offline") {
-                diagnostic_flags.insert("offline".into(), target.to_string());
+                cli_flags.insert("force".into(), enabled.to_string());
+            } else if let Some(key) = forwarded_key {
+                cli_flags.insert(key.into(), enabled.to_string());
             }
             continue;
         }
@@ -111,7 +143,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             _ => crate::utils::cmd_list::log_shorthand(flag),
         };
         if let Some(level) = level {
-            diagnostic_flags.insert("loglevel".into(), level.to_owned());
+            cli_flags.insert("loglevel".into(), level.to_owned());
             continue;
         }
         match arg.as_str() {
@@ -154,19 +186,23 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     // npm.js checks the project before listing versions or invoking the
     // release hooks. Keep the Git options independent of npmrc force.
     if silent {
-        diagnostic_flags
+        cli_flags
             .entry("loglevel".into())
             .or_insert_with(|| "silent".into());
     }
+    let invalid = typed.apply(&mut cli_flags);
     let overrides;
-    let diagnostics = if diagnostic_flags.is_empty() {
+    let diagnostics = if cli_flags.is_empty() {
         &cfg
     } else {
-        overrides = modpkg_config::Config::load_with_cli(root, &diagnostic_flags)
+        overrides = modpkg_config::Config::load_with_cli(root, &cli_flags)
             .map_err(|e| e.to_string())?;
         &overrides
     };
     options.silent = diagnostics.get("loglevel") == Some("silent");
+    if !matches!(diagnostics.get("loglevel"), Some("silent" | "error")) {
+        super::script_env::report_invalid(invalid);
+    }
     crate::base_cmd::warn_force(diagnostics);
     super::run_script::engines::check_developer(root, diagnostics)?;
     if let Some(requested) = requested {
@@ -213,6 +249,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                     }
                 }
                 if dirty {
+                    update_lock_format(&mut lock.content, diagnostics)?;
                     lock.save_with(|data, previous| {
                         if format_lock {
                             let manifest = std::fs::read(root.join("package.json"))
@@ -226,7 +263,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                     .map_err(|e| e.to_string())?;
                 }
             } else if lock_only {
-                create_workspace_lock(root, &cfg, format_lock)?;
+                create_workspace_lock(root, diagnostics, format_lock)?;
             }
         }
     } else {
@@ -277,8 +314,45 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     Ok(())
 }
 
-// In lock-only mode a workspace update can resolve an entirely local
-// project without touching node_modules. Never publish a partial graph.
+// Version 2 mirrors the package table in a legacy dependency tree. Derive
+// only that table so changing formats preserves custom package metadata.
+fn update_lock_format(
+    lock: &mut serde_json::Value,
+    cfg: &modpkg_config::Config,
+) -> Result<(), String> {
+    let Some(to) = super::ci::lockfile_version(cfg)? else {
+        return Ok(());
+    };
+    let Some(from) = lock["lockfileVersion"].as_u64() else {
+        return Ok(());
+    };
+    if !matches!((from, to), (2, 3) | (3, 2)) {
+        return Ok(());
+    }
+    let sw = Shrinkwrap::from_json(lock.clone()).map_err(|e| e.to_string())?;
+    let tree = modpkg_arborist::Arborist::load_from_shrinkwrap(sw, None)
+        .map_err(|e| e.to_string())?;
+    let mut legacy = tree
+        .lockfile_with_version(Some(2))
+        .map_err(|e| e.to_string())?;
+    if !lock["dependencies"].is_null() && lock["dependencies"] != legacy["dependencies"] {
+        return Err("EINVALIDLOCK: conflicting legacy dependency table".into());
+    }
+    if to == 2 && !legacy["dependencies"].is_null() {
+        lock["dependencies"] = legacy["dependencies"].take();
+    } else {
+        lock.as_object_mut().unwrap().remove("dependencies");
+    }
+    lock["lockfileVersion"] = to.into();
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        let file = "package-lock.json";
+        eprintln!("mod warn shrinkwrap Converting lock file ({file}) from v{from} -> v{to}");
+    }
+    Ok(())
+}
+
+// Lock-only reification needs registry manifests but no package extraction.
+// Keep non-registry requests out of the registry fetcher.
 fn create_workspace_lock(
     root: &std::path::Path,
     cfg: &modpkg_config::Config,
@@ -288,6 +362,9 @@ fn create_workspace_lock(
     use std::io::Write;
 
     let arb = Arborist::new(root)
+        .with_prefer_dedupe(cfg.get("prefer-dedupe") == Some("true"))
+        .with_strict_peer_deps(super::ci::strict_peers(cfg))
+        .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let arb = match cfg.get("allow-directory") {
         Some("none") => arb.with_locked_directories(None),
@@ -296,16 +373,18 @@ fn create_workspace_lock(
         _ => return Err("EUSAGE: --allow-directory expects all, root or none".into()),
     };
     let manifest = PackageJson::load(root)?;
-    let mut external = false;
     let tree = arb
-        .build_ideal_tree_at(manifest.content, None, &[], |_| {
-            external = true;
-            Err(Error::new("EUNSUPPORTED", "Expected a local workspace"))
+        .build_ideal_tree_at(manifest.content, None, &[], |edge| {
+            use modpkg_npm_package_arg::{Kind, resolve};
+            let spec = resolve(Some(&edge.name), &edge.spec, root)
+                .map_err(|e| Error::new("EINVALIDSPEC", e.to_string()))?;
+            if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag) {
+                return Err(Error::new("EUNSUPPORTED", "Expected a registry dependency"));
+            }
+            modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
+                .map_err(|e| Error::new("EFETCH", e))
         })
         .map_err(|e| e.to_string())?;
-    if external {
-        return Err("EUNSUPPORTED: version --package-lock-only requires local workspaces".into());
-    }
     let version = super::ci::lockfile_version(cfg)?;
     let omit = cfg.get("omit-lockfile-registry-resolved") == Some("true");
     let data = arb

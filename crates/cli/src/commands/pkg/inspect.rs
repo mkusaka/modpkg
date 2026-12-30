@@ -151,15 +151,19 @@ fn format_value(
 
     // reduceToSingleString reserves two separators per field, indentation,
     // the opening delimiter and ten more UTF-16 units of headroom.
-    let size: usize = entries
-        .iter()
-        .map(|s| visible(s).encode_utf16().count())
-        .sum();
-    let compact = !grouped
-        && *current - depth <= 3
-        && entries.iter().all(|entry| !entry.contains('\n'))
-        && size + 2 * entries.len() + indent + 11 <= 80;
-    if limit.is_none() || compact {
+    let mut size = 2 * entries.len() + indent + 11;
+    let compact = limit.is_none()
+        || (!grouped
+            && *current - depth <= 3
+            && size <= 80
+            && entries.iter().all(|entry| {
+                if entry.contains('\n') {
+                    return false;
+                }
+                size += visible(entry).encode_utf16().take(81 - size).count();
+                size <= 80
+            }));
+    if compact {
         format!("{open} {} {close}", entries.join(", "))
     } else {
         let pad = " ".repeat(indent);
@@ -237,6 +241,17 @@ mod tests {
             inspect_text(&format!("{prefix}a"), 0, false),
             format!("'{prefix}a'")
         );
+    }
+
+    #[test]
+    fn compact_boundary_ignores_style_and_counts_surrogate_pairs() {
+        for color in [false, true] {
+            let fits = json!({ "a": "🚀".repeat(31) });
+            let wraps = json!({ "a": format!("{}x", "🚀".repeat(31)) });
+            assert!(!render(&fits, Some(2), color).contains('\n'));
+            assert!(render(&wraps, Some(2), color).contains('\n'));
+            assert!(!render(&wraps, None, color).contains('\n'));
+        }
     }
 
     #[test]

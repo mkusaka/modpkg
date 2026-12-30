@@ -158,6 +158,14 @@ impl Tree {
     }
 }
 
+// Unplaced ordinary children run from the new location. Existing
+// bindings and additional peers require a separate group walk.
+fn pending_child(edge: &Edge) -> bool {
+    matches!(edge.kind, EdgeType::Prod | EdgeType::Optional)
+        && edge.to.is_none()
+        && Range::parse(&edge.spec).is_ok()
+}
+
 #[derive(Default)]
 struct SiblingMoves {
     moves: BTreeMap<String, String>,
@@ -167,7 +175,8 @@ struct SiblingMoves {
 
 struct SiblingPlacement {
     moves: BTreeMap<String, String>,
-    optional_provider: Option<String>,
+    optional_provider: Option<(usize, String)>,
+    retired: Option<String>,
 }
 
 impl Tree {
@@ -220,6 +229,7 @@ impl Tree {
     // request private and leave the root free for the consumer's peer.
     fn split_ordinary_provider(
         &self,
+        group: &super::PeerSet,
         owner: &Node,
         peers: &VecDeque<String>,
         start: usize,
@@ -239,23 +249,15 @@ impl Tree {
                 && node.errors.is_empty()
                 && node.package["inBundle"] != true
         };
-        // Unplaced ordinary children will run from the new location.
-        // Existing bindings and additional peers require a group walk.
-        let pending = |edge: &Edge| {
-            matches!(edge.kind, Prod | Optional)
-                && edge.to.is_none()
-                && Range::parse(&edge.spec).is_ok()
-        };
         if self.original.is_some()
             || owner.bundles(&peer.name)
             || !ordinary(owner)
             || !ordinary(provider)
-            || !provider.edges_out.values().all(pending)
+            || !provider.edges_out.values().all(pending_child)
             || provider.in_node_modules() != Some("")
             || !matches!(request.kind, Prod | Optional)
             || !self.edge_valid(request)
             || root.edges_out.contains_key(&peer.name)
-            || modpkg_node_semver::intersects(&request.spec, &peer.spec) != Ok(false)
             || !self.links_in(&provider.location).is_empty()
         {
             return None;
@@ -276,7 +278,7 @@ impl Tree {
                 || !node
                     .edges_out
                     .values()
-                    .all(|dep| dep.name == peer.name || pending(dep))
+                    .all(|dep| dep.name == peer.name || pending_child(dep))
                 || !edge.peer()
                 || edge.spec != peer.spec
                 || edge.to != request.to
@@ -301,9 +303,33 @@ impl Tree {
         if provider.edges_in.len() != sources.len() {
             return None;
         }
+        // #loadPeerSet can refine a broad parent request to the
+        // manifest already selected for the peer. Only retire a fresh
+        // leaf whose complete set of consumers accepts the new pin.
+        let mut retired = None;
+        if modpkg_node_semver::intersects(&request.spec, &peer.spec).ok()? {
+            if optional || !provider.edges_out.is_empty() {
+                return None;
+            }
+            let key = (peer.name.clone(), peer.spec.clone());
+            let pkg = group.manifests.get(&key)?;
+            let candidate = Node::new(&provider.location, pkg.clone()).ok()?;
+            if !ordinary(&candidate)
+                || !candidate.edges_out.is_empty()
+                || !candidate.dep_valid(&request.spec)
+                || !candidate.dep_valid(&peer.spec)
+                || self.inventory.iter().any(|(loc, _)| {
+                    loc.strip_prefix(&provider.location)
+                        .is_some_and(|suffix| suffix.starts_with("/node_modules/"))
+                })
+            {
+                return None;
+            }
+            retired = Some(provider.location.clone());
+        }
         // #8726: no-save still hoists the consumer but leaves its
         // advisory peer invalid unless an explicit edit requests repair.
-        if !optional || !self.trust_optional_peers {
+        if retired.is_none() && (!optional || !self.trust_optional_peers) {
             moves.insert(
                 provider.location.clone(),
                 child_location(&owner.location, &provider.name),
@@ -311,7 +337,8 @@ impl Tree {
         }
         Some(SiblingPlacement {
             moves,
-            optional_provider: optional.then(|| peer.name.clone()),
+            optional_provider: optional.then(|| (start, peer.name.clone())),
+            retired,
         })
     }
 
@@ -321,39 +348,59 @@ impl Tree {
     fn split_missing_peer(
         &self,
         owner: &Node,
-        inner: &str,
-        outer: &str,
-    ) -> Option<(String, String)> {
-        let consumer = self.inventory.get(inner)?;
-        let plugin = self.inventory.get(outer)?;
-        let required = consumer.edges_out.values().next()?;
-        let optional = plugin.edges_out.get(&required.name)?;
-        let simple = |node: &Node| {
-            node.in_node_modules() == Some("")
-                && node.target.is_none()
-                && node.edges_out.len() == 1
-                && node.name == node.package_name()
-                && !owner.bundles(&node.name)
-                && self
-                    .sole_owner(node)
-                    .is_some_and(|source| source.location == owner.location)
-        };
-        if self.original.is_some()
-            || self.trust_optional_peers
-            || !simple(consumer)
-            || !simple(plugin)
-            || required.kind != EdgeType::Peer
-            || optional.kind != EdgeType::PeerOptional
-            || required.to.is_some()
-            || optional.to.is_some()
-            || owner.edges_out.contains_key(&required.name)
-            || self.inventory.nodes[""].edges_out.contains_key(&required.name)
-            || modpkg_node_semver::intersects(&required.spec, &optional.spec) != Ok(false)
+        peers: &VecDeque<String>,
+        start: usize,
+    ) -> Option<SiblingPlacement> {
+        if self.original.is_some() || self.trust_optional_peers || peers.len() - start < 2 {
+            return None;
+        }
+        let (outer, optional) = peers.iter().enumerate().skip(start).find_map(|(i, loc)| {
+            let node = self.inventory.get(loc)?;
+            let edge = node.edges_out.values().next()?;
+            (edge.kind == EdgeType::PeerOptional).then_some((i, edge))
+        })?;
+        if owner.edges_out.contains_key(&optional.name)
+            || self.inventory.nodes[""].edges_out.contains_key(&optional.name)
         {
             return None;
         }
-        let dest = crate::can_place_dep::child_location(&owner.location, &consumer.name);
-        Some((dest, optional.name.clone()))
+        let mut required = None;
+        let mut moves = BTreeMap::new();
+        for location in peers.iter().skip(start) {
+            let node = self.inventory.get(location)?;
+            let edge = node.edges_out.get(&optional.name)?;
+            if node.in_node_modules() != Some("")
+                || node.target.is_some()
+                || node.edges_out.len() != 1
+                || node.name != node.package_name()
+                || owner.bundles(&node.name)
+                || self.sole_owner(node)?.location != owner.location
+                || edge.to.is_some()
+                || !edge.peer()
+            {
+                return None;
+            }
+            if edge.optional() {
+                if edge.spec != optional.spec {
+                    return None;
+                }
+            } else {
+                let spec = edge.spec.as_str();
+                if required.replace(spec).is_some_and(|prior| prior != spec) {
+                    return None;
+                }
+                let dest = crate::can_place_dep::child_location(&owner.location, &node.name);
+                moves.insert(location.clone(), dest);
+            }
+        }
+        if modpkg_node_semver::intersects(required?, &optional.spec) != Ok(false) {
+            return None;
+        }
+        Some(SiblingPlacement {
+            moves,
+            optional_provider: Some((outer, optional.name.clone())),
+            retired: None,
+        })
     }
 
     // With no parent request, the first contiguous group takes the
@@ -414,7 +461,11 @@ impl Tree {
         }
         let host = &self.inventory.nodes[&provider];
         let mut owners = HashSet::from([parent]);
-        if !host.edges_out.is_empty()
+        let movable = host.edges_out.is_empty()
+            || self.original.is_none()
+                && !source.bundles(name)
+                && host.edges_out.values().all(pending_child);
+        if !movable
             || group.iter().any(|edge| {
                 edge.to != request.to || !owners.insert(edge.from.as_str())
             })
@@ -518,15 +569,30 @@ impl Tree {
         let Some(source) = self.inventory.get(parent) else {
             return Ok(false);
         };
-        if let Some(grouping) = self.split_ordinary_provider(source, peers, start) {
-            if strict && grouping.optional_provider.is_none() {
+        if let Some(grouping) = self
+            .split_ordinary_provider(group, source, peers, start)
+            .or_else(|| self.split_missing_peer(source, peers, start))
+        {
+            if strict && grouping.optional_provider.is_none() && grouping.retired.is_none() {
                 return Err(Error::new("ERESOLVE", "could not resolve"));
             }
-            if !self.relocate_peer_set(grouping.moves, peers, pending) {
+            if grouping.moves.is_empty() {
+                if grouping.retired.is_none() {
+                    return Ok(false);
+                }
+            } else if !self.relocate_peer_set(grouping.moves, peers, pending) {
                 return Ok(false);
             }
-            if let Some(name) = grouping.optional_provider.filter(|_| !self.trust_optional_peers) {
-                group.displaced.insert(peers[start].clone(), name);
+            if let Some(slot) = grouping.retired {
+                self.inventory.delete(&slot);
+                self.resolve_edges();
+            }
+            if let Some((outer, name)) = grouping
+                .optional_provider
+                .filter(|_| !self.trust_optional_peers)
+            {
+                group.displaced.insert(peers[outer].clone(), name);
+                peers.swap(start, outer);
             }
             return Ok(true);
         }
@@ -535,17 +601,6 @@ impl Tree {
         }
         if peers.len() - start == 2 {
             for (inner, outer) in [(start, start + 1), (start + 1, start)] {
-                if let Some((dest, name)) =
-                    self.split_missing_peer(source, &peers[inner], &peers[outer])
-                {
-                    let moves = BTreeMap::from([(peers[inner].clone(), dest)]);
-                    if !self.relocate_peer_set(moves, peers, pending) {
-                        return Ok(false);
-                    }
-                    group.displaced.insert(peers[outer].clone(), name);
-                    peers.swap(start, outer);
-                    return Ok(true);
-                }
                 if let Some(moves) = self.split_provider(source, &peers[inner], &peers[outer]) {
                     if !self.relocate_peer_set(moves, peers, pending) {
                         return Ok(false);
@@ -562,12 +617,18 @@ impl Tree {
             let Some(consumer) = self.inventory.get(location) else {
                 continue;
             };
-            if let Some(peer) = consumer.edges_out.values().next() {
+            if let Some(peer) = consumer.edges_out.values().find(|edge| edge.peer()) {
                 let explicit_sibling =
                     self.original.is_none() && source.edges_out.contains_key(&peer.name);
+                let movable = consumer.edges_out.len() == 1
+                    || explicit_sibling
+                        && !source.bundles(&consumer.name)
+                        && consumer
+                            .edges_out
+                            .values()
+                            .all(|edge| edge.name == peer.name || pending_child(edge));
                 if (!peer.optional() || explicit_sibling)
-                    && consumer.edges_out.len() == 1
-                    && peer.peer()
+                    && movable
                     && consumer.edges_in.len() == 1
                     && consumer.edges_in[0].0 == parent
                 {

@@ -150,7 +150,14 @@ impl SemVer {
     /// SemVer.prototype.compareBuild compares only build identifiers.
     /// The top-level compare_build function checks version precedence first.
     pub fn compare_build(&self, other: &Self) -> Ordering {
-        cmp_ids(&self.build, &other.build)
+        // npm stops at the first different spelling, even if the numeric
+        // values compare equal. Keep this separate from SemVer's Ord.
+        for (a, b) in self.build.iter().zip(&other.build) {
+            if a != b {
+                return crate::compare_identifiers(a, b);
+            }
+        }
+        self.build.len().cmp(&other.build.len())
     }
 }
 impl fmt::Display for SemVer {

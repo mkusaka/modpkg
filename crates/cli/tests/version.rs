@@ -1,4 +1,6 @@
 //! CLI version and workspaces/libnpmversion/test/version.js release cases.
+#[path = "support/isolated_registry.rs"]
+mod isolated_registry;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
@@ -634,5 +636,109 @@ fn version_log_level_controls_warnings_but_preserves_release_output() {
         assert_eq!(err.contains(message), warn, "{err}");
         assert_eq!(out.stdout, b"v1.0.1\n");
         assert!(!root.join("marker").exists());
+    }
+}
+
+// npm/cli 7acc3775 update-workspaces.js and Arborist reify.js. A fresh
+// lock-only graph resolves registry metadata, including transitive requests.
+#[test]
+fn version_workspace_lock_only_resolves_registry_metadata_and_reuses_it_offline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let graph = json!({"registry":[
+        {"name":"leaf","version":"1.0.0"},
+        {"name":"dep","version":"1.0.0","dependencies":{"leaf":"1"}}
+    ]});
+    let server = isolated_registry::Registry::start(&graph, false);
+    let registry = server.url.clone();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","version":"1.0.0","workspaces":["member"]}"#,
+    )
+    .unwrap();
+    let member = root.join("member");
+    fs::create_dir(&member).unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"member","version":"1.0.0","dependencies":{"dep":"1"}}"#,
+    )
+    .unwrap();
+    let update = |offline: bool, expected: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("NO_PROXY", "*")
+            .env("npm_config_registry", "https://registry.invalid/")
+            .args(["version", "patch", "--workspaces", "--save"])
+            .args(["--package-lock-only", "--ignore-scripts"])
+            .args(["--registry", &registry, "--fetch-retries=0", "--cache"])
+            .arg(root.join("cache"))
+            .arg(format!("--omit-lockfile-registry-resolved={offline}"))
+            .arg(format!("--offline={offline}"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let lock = read(root, "package-lock.json");
+        let packages = &lock["packages"];
+        assert_eq!(packages["member"]["version"], expected);
+        assert_eq!(packages["node_modules/dep"]["version"], "1.0.0");
+        assert_eq!(packages["node_modules/leaf"]["version"], "1.0.0");
+        for name in ["dep", "leaf"] {
+            let entry = &packages[format!("node_modules/{name}")];
+            assert_eq!(entry["resolved"].is_string(), !offline, "{entry}");
+            assert!(entry["integrity"].is_string(), "{entry}");
+        }
+        assert!(!root.join("node_modules").exists());
+    };
+    update(false, "1.0.1");
+    drop(server);
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    update(true, "1.0.2");
+}
+
+// npm/cli 7acc3775 Arborist shrinkwrap.js commit and legacyFromNode,
+// invoked by version.js through update-workspaces.js.
+#[test]
+fn workspace_version_lock_format_retains_the_link_and_custom_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("member");
+    fs::create_dir(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","version":"1.0.0","workspaces":["member"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"member","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for (format, version) in [(2, "1.0.1"), (3, "1.0.2"), (2, "1.0.3")] {
+        let flag = format!("--lockfile-version={format}");
+        let flags = [
+            "patch",
+            "--workspaces",
+            "--save",
+            "--package-lock-only",
+            &flag,
+        ];
+        run(root, &flags, true);
+        let mut lock = read(root, "package-lock.json");
+        assert_eq!(lock["lockfileVersion"], format);
+        assert_eq!(lock["packages"]["member"]["version"], version);
+        assert_eq!(lock["packages"]["node_modules/member"]["link"], true);
+        if format == 2 {
+            assert_eq!(lock["dependencies"]["member"]["version"], "file:member");
+        } else {
+            assert!(lock.get("dependencies").is_none());
+        }
+        if version == "1.0.1" {
+            lock["packages"]["member"]["custom"] = json!("keep");
+            fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        } else {
+            assert_eq!(lock["packages"]["member"]["custom"], "keep");
+        }
     }
 }

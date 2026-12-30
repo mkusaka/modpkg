@@ -38,7 +38,10 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let fund = cfg.get("fund") != Some("false");
     let show = json || dry_run || long;
     let options = super::ci::options(&cfg, false);
-    let (removed, tree) = if selection.workspace_prefix.is_some() {
+    let lock_only = cfg.get("package-lock-only") == Some("true");
+    let (removed, tree) = if lock_only {
+        arb.prune_lock_only(dry_run).map(|tree| (Vec::new(), tree))
+    } else if selection.workspace_prefix.is_some() {
         // npm passes the selected member names to Arborist. Including the
         // root seeds its dependencies separately, never the root as a member.
         let mut names = Vec::new();
@@ -107,9 +110,11 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
 }
 
 fn pruner(cfg: &modpkg_config::Config, root: &Path) -> Result<modpkg_arborist::Arborist, String> {
+    let lock =
+        cfg.get("package-lock-only") == Some("true") || cfg.get("package-lock") != Some("false");
     Ok(project(cfg, root)?
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"))
-        .with_save(cfg.get("save") != Some("false") && cfg.get("package-lock") != Some("false")))
+        .with_save(cfg.get("save") != Some("false") && lock))
 }
 
 #[cfg(test)]

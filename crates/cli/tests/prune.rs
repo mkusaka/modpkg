@@ -145,3 +145,50 @@ fn partial_prune_preserves_only_matching_locked_sources() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/commands/prune.js and Arborist reify.js
+// packageLockOnly skips the physical diff, including removal of bins.
+#[test]
+fn lock_only_prune_drops_unreachable_records_without_retiring_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = root.join("node_modules/unused");
+    let bin = root.join("node_modules/.bin/unused");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "keep").unwrap();
+    let owner = serde_json::json!({"name":"fixture","version":"1.0.0"});
+    let unused = r#"{"name":"unused","version":"1.0.0"}"#;
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    fs::write(pkg.join("package.json"), unused).unwrap();
+    let path = root.join("package-lock.json");
+    let lock = serde_json::json!({
+        "name":"fixture","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{"":owner,"node_modules/unused":{"version":"1.0.0"}}
+    });
+    fs::write(&path, lock.to_string()).unwrap();
+    for dry in [true, false] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["prune", "--offline", "--json", "--package-lock-only"])
+            .arg(format!("--dry-run={dry}"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["removed"], 0);
+        assert_eq!(report["remove"], serde_json::json!([]));
+        assert_eq!(fs::read_to_string(pkg.join("package.json")).unwrap(), unused);
+        assert_eq!(fs::read_to_string(&bin).unwrap(), "keep");
+        let data = fs::read_to_string(&path).unwrap();
+        if dry {
+            assert_eq!(data, lock.to_string());
+        } else {
+            let after: serde_json::Value = serde_json::from_str(&data).unwrap();
+            assert!(after["packages"].get("node_modules/unused").is_none());
+            assert_eq!(after["packages"][""]["name"], "fixture");
+        }
+    }
+}

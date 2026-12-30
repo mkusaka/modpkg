@@ -31,6 +31,10 @@ fn checked_url(raw: &str) -> io::Result<Url> {
     }
     let url =
         Url::parse(raw).map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid registry URL"))?;
+    checked_http_url(url)
+}
+
+fn checked_http_url(url: Url) -> io::Result<Url> {
     if !matches!(url.scheme(), "https" | "http")
         || !url.username().is_empty()
         || url.password().is_some()

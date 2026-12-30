@@ -180,6 +180,19 @@ fn large_queries_keep_untouched_duplicates_and_first_replacement_positions() {
     assert_eq!(url.query(), Some("y=3&x=2"));
 }
 
+// npm/npm-registry-fetch v20.0.1 lib/index.js handles a fully qualified
+// URI independently of the configured registry, including opts.query.
+#[test]
+fn absolute_request_query_preserves_the_supplied_origin_and_path() {
+    let c = settings(&[("registry", BASE)]);
+    let raw = "https://CDN.example:443/x%2Fy?a=1&b=2&a=3";
+    let url = request_url(raw, None, &c, &[("a", Some("new value"))]).unwrap();
+    assert_eq!(url.as_str(), "https://cdn.example/x%2Fy?a=new+value&b=2");
+    for invalid in ["ftp://cdn.example/x", "https://cdn.example/x#fragment"] {
+        assert!(request_url(invalid, None, &c, &[]).is_err());
+    }
+}
+
 #[test]
 fn query_strings() {
     let c = settings(&[("registry", BASE)]);

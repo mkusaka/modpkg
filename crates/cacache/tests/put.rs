@@ -176,6 +176,23 @@ fn multiple_algorithms_and_defaults() {
     assert_eq!(read(cache, &default.integrity).unwrap(), CONTENT);
 }
 
+// npm/cacache v21.0.1 lib/content/write.js publishes only the addresses
+// computed from opts.algorithms, independently of opts.integrity.
+#[test]
+fn one_requested_algorithm_publishes_only_its_own_address() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let expected = sri(CONTENT, "sha512");
+    for algorithm in ["sha256", "sha384"] {
+        let result = write_data(cache, CONTENT, &[algorithm], Some(&expected), Some(9)).unwrap();
+        let address = sri(CONTENT, algorithm);
+        assert_eq!(result.integrity, address);
+        assert_eq!(read(cache, &address).unwrap(), CONTENT);
+    }
+    let content = modpkg_cacache::has_content(cache, &expected).unwrap();
+    assert!(content.is_none());
+}
+
 #[test]
 fn stream_size() {
     let tmp = tempfile::tempdir().unwrap();

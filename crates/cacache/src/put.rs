@@ -51,6 +51,12 @@ pub fn write_data(
     }
     // Compute all requested digests in one pass. Derive each path from the
     // computed digest, never from an unverified user-supplied string.
+    if algorithms.len() == 1 {
+        // The common single-address put already has its computed hash.
+        // Avoid formatting and reparsing it before publication.
+        crate::publish(cache, result.integrity.preferred(), data)?;
+        return Ok(result);
+    }
     for digest in result.integrity.to_string().split_whitespace() {
         let sri = Integrity::parse(digest)?;
         crate::publish(cache, sri.preferred(), data)?;

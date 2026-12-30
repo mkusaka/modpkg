@@ -1,5 +1,5 @@
 //! Registry selection and request parameters from npm-registry-fetch/lib/index.js.
-use super::{Config, Url, checked_url, endpoint};
+use super::{Config, Url, checked_http_url, endpoint};
 use modpkg_config::Source;
 use std::collections::HashMap;
 use std::io::{self, Error, ErrorKind};
@@ -63,8 +63,10 @@ pub fn request_url(
     if uri.contains(['#', '\\']) || uri.chars().any(char::is_control) {
         return Err("Invalid registry URL".into());
     }
-    let mut url = if Url::parse(uri).is_ok() {
-        checked_url(uri).map_err(|e| e.to_string())?
+    let mut url = if let Ok(parsed) = Url::parse(uri) {
+        // The raw spelling was checked above. Reuse the parsed absolute
+        // URL for both scheme/authority validation and query updates.
+        checked_http_url(parsed).map_err(|e| e.to_string())?
     } else {
         let registry = spec
             .map(|s| pick_registry(s, config))

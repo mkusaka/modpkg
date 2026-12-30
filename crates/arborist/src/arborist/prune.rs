@@ -118,6 +118,21 @@ impl Arborist {
         Ok(changed.then_some(editor))
     }
 
+    /// Reify's packageLockOnly branch skips physical retirement entirely.
+    /// The public lock still drops unreachable packages, independent of omit.
+    pub fn prune_lock_only(&self, dry_run: bool) -> Result<Tree, Error> {
+        let actual = self.load_actual()?;
+        if dry_run {
+            return Ok(actual);
+        }
+        let root = self.path.canonicalize().map_err(io_error)?;
+        let mut baseline = None;
+        if let Some(editor) = self.prune_lock(&root, &actual, &mut baseline)? {
+            editor.save(None, None)?;
+        }
+        Ok(baseline.unwrap_or(actual))
+    }
+
     /// Only retire installed entries under the project and its declared workspaces.
     /// Linked source trees are never themselves removal targets.
     pub fn prune(&self, options: ReifyOptions, dry_run: bool) -> Result<Vec<String>, Error> {
