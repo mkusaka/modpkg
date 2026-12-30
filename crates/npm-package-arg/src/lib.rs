@@ -206,10 +206,15 @@ fn error(code: &'static str, message: impl Into<String>) -> Error {
 }
 
 fn file_type(s: &str) -> bool {
-    let lower = s.to_ascii_lowercase();
+    // npm's isFileType is an ASCII suffix check. Avoid lowercasing
+    // every dependency name and selector on the registry path.
+    let bytes = s.as_bytes();
     [".tar", ".tar.gz", ".tgz", ".tar.zst", ".tzst"]
         .iter()
-        .any(|ext| lower.ends_with(ext))
+        .any(|ext| {
+            let start = bytes.len().saturating_sub(ext.len());
+            bytes[start..].eq_ignore_ascii_case(ext.as_bytes())
+        })
 }
 
 fn protocol(s: &str) -> Option<&str> {
@@ -680,6 +685,19 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/npm-package-arg e63b9418 lib/npa.js isFileType plus the
+    // local zstd extensions. A suffix may start inside a UTF-8 character.
+    #[test]
+    fn archive_suffixes_are_ascii_case_insensitive_and_anchored() {
+        for ext in [".TAR", ".TaR.Gz", ".TgZ", ".Tar.Zst", ".TZst"] {
+            assert!(file_type(&format!("倉庫{ext}")));
+            assert!(!file_type(&format!("倉庫{ext}.bak")));
+        }
+        for name in ["", "a", "pkg", "倉庫", "pkg.tar.gz\n"] {
+            assert!(!file_type(name));
+        }
+    }
 
     // npm/npm-package-arg e63b9418 test/basic.js "parsed object",
     // "parsed object w/o where arg" and "`where` is reused".

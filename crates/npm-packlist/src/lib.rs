@@ -83,6 +83,43 @@ fn brace_range(pattern: &str) -> Option<String> {
         return None;
     }
     let (common, last) = start.split_at(start.len().checked_sub(1)?);
+    // Crossing a decimal boundary needs alternatives instead of a
+    // character class. Bound the expansion before allocating any names.
+    if (start.len() != end.len() || !end.starts_with(common))
+        && end.len() <= 15
+        && start.bytes().chain(end.bytes()).all(|b| b.is_ascii_digit())
+    {
+        let a = start.parse::<u64>().ok()?;
+        let b = end.parse::<u64>().ok()?;
+        let stride = u64::from(step);
+        let count = 1 + a.abs_diff(b) / stride;
+        if count > 128 {
+            return None;
+        }
+        let padded = |s: &str| s.len() > 1 && s.starts_with('0');
+        let width = if padded(start) || padded(end) {
+            start.len().max(end.len())
+        } else {
+            0
+        };
+        let mut out = prefix.to_owned();
+        if count > 1 {
+            out.push('{');
+        }
+        for i in 0..count {
+            if i > 0 {
+                out.push(',');
+            }
+            let delta = i * stride;
+            let n = if a > b { a - delta } else { a + delta };
+            out.push_str(&format!("{n:0width$}"));
+        }
+        if count > 1 {
+            out.push('}');
+        }
+        out.push_str(suffix);
+        return Some(out);
+    }
     let &[b] = end.strip_prefix(common)?.as_bytes() else {
         return None;
     };

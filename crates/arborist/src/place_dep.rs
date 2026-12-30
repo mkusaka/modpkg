@@ -235,17 +235,13 @@ impl Tree {
                             pin.kind == crate::EdgeType::Prod
                                 && pin.to.as_deref() == Some(&provider.location)
                                 && self.edge_valid(pin)
-                                && (modpkg_node_semver::intersects(&pin.spec, &peer.spec)
-                                    == Ok(false)
-                                    || !peer.optional()
-                                        && self.original.is_none()
-                                        && provider.edges_out.is_empty()
-                                        && modpkg_node_semver::subset_with(
-                                            &peer.spec,
-                                            &pin.spec,
-                                            Default::default(),
-                                        )
-                                        .unwrap_or(false))
+                                && modpkg_node_semver::intersects(&pin.spec, &peer.spec)
+                                    .is_ok_and(|overlap| {
+                                        !overlap
+                                            || !peer.optional()
+                                                && self.original.is_none()
+                                                && provider.edges_out.is_empty()
+                                    })
                         })
                 };
                 let action =

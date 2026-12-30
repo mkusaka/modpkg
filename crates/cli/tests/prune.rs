@@ -279,4 +279,31 @@ fn lock_only_no_save_prune_uses_the_public_graph_without_writing_it() {
     }
     assert!(extra.is_file());
     assert!(!modules.join("x").exists());
+
+    // Explicit conversions are independent of whether any package is
+    // extraneous in the public lock. The hidden snapshot stays at v3.
+    for (from, version) in [(2, 3), (3, 2), (2, 1)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["prune", "--offline", "--package-lock-only"])
+            .arg(format!("--lockfile-version={version}"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let warning = format!("Converting lock file (package-lock.json) from v{from} -> v{version}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(&warning));
+        let lock: Value = serde_json::from_slice(&fs::read(&public).unwrap()).unwrap();
+        let cache: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+        assert_eq!(lock["lockfileVersion"], version);
+        assert_eq!(lock["packages"].is_object(), version > 1);
+        assert_eq!(lock["dependencies"].is_object(), version < 3);
+        if version < 3 {
+            assert_eq!(lock["dependencies"]["x"]["version"], "1.0.0");
+            assert!(lock["dependencies"].get("extra").is_none());
+        }
+        assert_eq!(cache["lockfileVersion"], 3);
+        assert_eq!(cache["packages"]["node_modules/x"]["version"], "1.0.0");
+        assert!(extra.is_file());
+        assert!(!modules.join("x").exists());
+    }
 }

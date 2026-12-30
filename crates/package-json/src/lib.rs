@@ -410,6 +410,7 @@ impl PackageJson {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn custom_lock_renderer_cannot_replace_an_intervening_edit() {
@@ -447,7 +448,6 @@ mod tests {
     // package.json with optionalDependencies", extended to indexed inputs.
     #[test]
     fn update_enumerates_array_entries_before_optional_dedupe() {
-        use serde_json::json;
 
         let mut pkg = PackageJson::from_content(json!({"peerDependencies":{"x":"*"}})).unwrap();
         let edits = json!({

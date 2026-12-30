@@ -47,6 +47,7 @@ impl Arborist {
         root: &Path,
         actual: &Tree,
         baseline: &mut Option<Tree>,
+        refresh: bool,
     ) -> Result<Option<LockfileEditor>, Error> {
         let shrinkwrap = root.join("npm-shrinkwrap.json");
         if self.linked || shrinkwrap.try_exists().map_err(io_error)? {
@@ -115,22 +116,34 @@ impl Arborist {
             }
         }
         *baseline = Some(tree);
-        Ok(changed.then_some(editor))
+        Ok((changed || refresh).then_some(editor))
     }
 
     /// Reify's packageLockOnly branch skips physical retirement entirely.
     /// The public lock still drops unreachable packages, independent of omit.
     pub fn prune_lock_only(&self, dry_run: bool, indent: Option<&str>) -> Result<Tree, Error> {
+        self.prune_lock_only_with_version(dry_run, indent, None)
+            .map(|(tree, _)| tree)
+    }
+
+    /// Explicit public format choices apply even when there is nothing to
+    /// retire. A hidden lock always uses its own version and formatting.
+    pub fn prune_lock_only_with_version(
+        &self,
+        dry_run: bool,
+        indent: Option<&str>,
+        version: Option<u64>,
+    ) -> Result<(Tree, Option<u64>), Error> {
         let actual = self.load_actual()?;
         if dry_run {
-            return Ok(actual);
+            return Ok((actual, None));
         }
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut baseline = None;
         // --no-save disables the public write, but packageLockOnly still
         // reads the existing lock to construct the hidden ideal graph.
         let editor = self
-            .prune_lock(&root, &actual, &mut baseline)?
+            .prune_lock(&root, &actual, &mut baseline, true)?
             .filter(|_| self.save);
         let ideal = baseline.as_ref().unwrap_or(&actual);
         let flags = ideal.calc_dep_flags(Flags::default());
@@ -151,13 +164,15 @@ impl Arborist {
         } else {
             None
         };
+        let original = editor.as_ref().and_then(|editor| editor.original_version);
         publish_locks(&root, data, || {
-            if let Some(editor) = editor {
-                editor.save(None, indent)?;
+            if let Some(mut editor) = editor {
+                editor.set_pruned_version(version)?;
+                editor.save(version, indent)?;
             }
             Ok(())
         })?;
-        Ok(baseline.unwrap_or(actual))
+        Ok((baseline.unwrap_or(actual), original))
     }
 
     /// npm/cli reify.js saves the hidden ideal tree even in lock-only mode.
@@ -302,7 +317,7 @@ impl Arborist {
         {
             None
         } else {
-            self.prune_lock(&root, &tree, &mut baseline)?
+            self.prune_lock(&root, &tree, &mut baseline, false)?
         };
         if removals.is_empty() && !matches!(policy, CachePolicy::Selected(Some(_))) {
             if let Some(editor) = lock {

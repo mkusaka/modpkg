@@ -647,6 +647,16 @@ impl Arborist {
                 if retry_private && self.check_peer_override(&tree, &edge)? {
                     continue;
                 }
+                if !explicit
+                    && (self.install_strategy == crate::InstallStrategy::Nested
+                        || self.install_strategy == crate::InstallStrategy::Shallow
+                            && from.matches("/node_modules/").count() == 1)
+                    && !self.strict_peer_conflicts()
+                    && tree.private_pin_rejects(&edge, &dep)
+                {
+                    tree.peer_replacements.push(edge);
+                    continue;
+                }
                 if from.is_empty()
                     && explicit
                     && self.install_strategy == crate::InstallStrategy::Hoisted
@@ -875,7 +885,7 @@ impl Arborist {
                             || tree.pending_metadata_link(edge).is_some())
                     || tree.workspace_peer_won(edge)
                     || self.force_peer_deps && tree.project_peer_override(edge)
-                    || !self.strict_peer_conflicts() && tree.overridden_peer(edge)
+                    || !self.strict_peer_conflicts() && tree.accepted_peer_override(edge)
                     || tree.locked_optional_peer(edge)
                     || tree.trust_optional_peers && edge.kind == crate::EdgeType::PeerOptional)
             }) {
@@ -1151,6 +1161,51 @@ impl Tree {
                     let constraint = &self.inventory.nodes[from].edges_out[name].spec;
                     modpkg_node_semver::intersects(constraint, &edge.spec).unwrap_or(false)
                 })
+            })
+    }
+
+    // A direct private pin and its peer may have overlapping ranges
+    // even though neither selected version satisfies both. There is no
+    // alternative slot in a nested or first-level shallow install.
+    fn private_pin_rejects(&self, edge: &Edge, candidate: &Node) -> bool {
+        if edge.kind != crate::EdgeType::Peer
+            || edge.override_key.is_some()
+            || !candidate.edges_out.is_empty()
+            || candidate.name != candidate.package_name()
+            || self.inventory.nodes[""].has_overrides()
+        {
+            return false;
+        }
+        let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
+            return false;
+        };
+        let Some(provider) = self.placement_child(parent, &edge.name) else {
+            return false;
+        };
+        let Some(owner) = self.inventory.get(parent) else {
+            return false;
+        };
+        let consumer = &self.inventory.nodes[&edge.from];
+        parent.starts_with("node_modules/")
+            && owner.target.is_none()
+            && !owner.bundles(&edge.name)
+            && consumer.target.is_none()
+            && provider.target.is_none()
+            && provider.edges_out.is_empty()
+            && provider.name == provider.package_name()
+            && edge.to.as_deref() == Some(&provider.location)
+            && !provider.dep_valid(&edge.spec)
+            && owner.edges_out.get(&consumer.name).is_some_and(|direct| {
+                direct.kind == crate::EdgeType::Prod
+                    && direct.to.as_deref() == Some(&edge.from)
+                    && self.edge_valid(direct)
+            })
+            && owner.edges_out.get(&edge.name).is_some_and(|pin| {
+                pin.kind == crate::EdgeType::Prod
+                    && pin.to == edge.to
+                    && self.edge_valid(pin)
+                    && modpkg_node_semver::intersects(&pin.spec, &edge.spec) == Ok(true)
+                    && !candidate.dep_valid(&pin.spec)
             })
     }
 

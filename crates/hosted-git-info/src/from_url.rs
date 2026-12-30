@@ -34,6 +34,11 @@ fn is_github_shorthand(base: &str) -> bool {
 
 pub fn from_url(input: &str) -> Option<GitHost> {
     let (base, hash) = input.split_at(input.find('#').unwrap_or(input.len()));
+    // Most npm registry selectors cannot specify a host. Shortcuts need
+    // a slash or a colon, bare SSH needs @, and URL schemes need a colon.
+    if !base.contains(['/', ':', '@']) {
+        return None;
+    }
     let shortcut = if is_github_shorthand(base) {
         Some(("github", base))
     } else {
@@ -194,6 +199,26 @@ fn shortcut_host(
         auth: None,
         representation: "shortcut",
     })
+}
+
+// npm/hosted-git-info v10.1.1 lib/from-url.js and test/github.js
+// "valid urls parse properly", including the bare SSH fallback.
+#[test]
+fn registry_selectors_skip_host_parsing_but_keep_shorthand_and_ssh() {
+    for input in ["*", "^4", "pkg#semver:^2", "github.com/user/pkg"] {
+        assert!(from_url(input).is_none(), "{input}");
+    }
+    for input in [
+        "org/pkg",
+        "github:org/pkg",
+        "git@github.com/org/pkg",
+        "git@github.com:org/pkg",
+        "org/pkg#semver:^1",
+    ] {
+        let host = from_url(input).unwrap();
+        assert_eq!(host.user.as_deref(), Some("org"));
+        assert_eq!(host.project, "pkg");
+    }
 }
 
 // npm/hosted-git-info v10.1.1 lib/from-url.js, gitHostShortcut pathname.

@@ -42,8 +42,19 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let (removed, tree) = if lock_only {
         let indent = (cfg.get("format-package-lock") == Some("false")).then_some("");
-        arb.prune_lock_only(dry_run, indent)
-            .map(|tree| (Vec::new(), tree))
+        let version = super::ci::lockfile_version(&cfg)?;
+        arb.prune_lock_only_with_version(dry_run, indent, version)
+            .map(|(tree, original)| {
+                if let (Some(from), Some(to)) = (original, version)
+                    && from != to
+                    && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+                {
+                    let file = "package-lock.json";
+                    let message = format!("Converting lock file ({file}) from v{from} -> v{to}");
+                    super::ci::warn_legacy_lock("shrinkwrap", &message, None);
+                }
+                (Vec::new(), tree)
+            })
     } else if selection.workspace_prefix.is_some() {
         // npm passes the selected member names to Arborist. Including the
         // root seeds its dependencies separately, never the root as a member.

@@ -23,6 +23,26 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/cli 7acc3775 npm-packlist processPackage globSync and
+// ignore-walk minimatch both accept ranges spanning multiple digits.
+#[test]
+fn decimal_boundaries_keep_padding_and_step_in_both_rule_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for stem in ["i08", "i09", "i8", "i9", "i10", "i11", "i12"] {
+        fs::write(root.join(format!("{stem}.js")), "").unwrap();
+    }
+    let pkg = serde_json::json!({"files":["i{08..12..2}.js"]});
+    let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(files, ["i08.js", "i10.js", "i12.js", "package.json"]);
+
+    let rules = "i{11..8..2}.js\ni8.js\ni09.js\n";
+    fs::write(root.join(".npmignore"), rules).unwrap();
+    let kept = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+    assert_eq!(kept, files);
+}
+
 // npm/cli 7acc3775 npm-packlist processPackage and ignore-walk use
 // minimatch brace expansions, retaining padding and the starting endpoint.
 #[test]

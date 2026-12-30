@@ -346,6 +346,26 @@ impl LockfileEditor {
         Ok(())
     }
 
+    /// Reconstruct v1/v2 from the edited table after deleting detached
+    /// records. The pre-prune tree would reintroduce removed dependencies.
+    pub(crate) fn set_pruned_version(&mut self, version: Option<u64>) -> Result<(), Error> {
+        let Some(version @ (1 | 2)) = version else {
+            return Ok(());
+        };
+        if self.original_version == Some(2) {
+            return Ok(());
+        }
+        let lock = Shrinkwrap::from_json(self.commit(Some(3))?)?;
+        let tree = crate::Arborist::load_from_shrinkwrap(lock, None)?;
+        let mut legacy = tree.lockfile_with_version(Some(version))?;
+        if let Some(table) = legacy.get_mut("dependencies") {
+            self.data["dependencies"] = table.take();
+        } else {
+            self.data.as_object_mut().unwrap().shift_remove("dependencies");
+        }
+        Ok(())
+    }
+
     /// Prune edits a link-free tree, so v2 legacy paths follow the same
     /// package hierarchy. Leave any unrelated legacy metadata untouched.
     pub(crate) fn omit_registry_urls(&mut self, tree: &crate::Tree) -> bool {

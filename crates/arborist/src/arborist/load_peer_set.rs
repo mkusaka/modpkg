@@ -615,6 +615,13 @@ impl Tree {
                 })
     }
 
+    pub(super) fn accepted_peer_override(&self, edge: &Edge) -> bool {
+        self.overridden_peer(edge)
+            || edge.peer()
+                && edge.to.as_deref().is_some_and(|to| to.contains("/node_modules/"))
+                && self.peer_replacements.contains(edge)
+    }
+
     pub fn peer_overrides(&self) -> impl Iterator<Item = &Edge> {
         self.inventory
             .iter()
@@ -636,7 +643,7 @@ impl crate::Arborist {
         {
             return Ok(true);
         }
-        if !tree.overridden_peer(edge) {
+        if !tree.accepted_peer_override(edge) {
             return Ok(false);
         }
         if self.strict_peer_conflicts() {

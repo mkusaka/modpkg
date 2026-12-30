@@ -220,6 +220,43 @@ fn brace_range(pattern: &str) -> Option<String> {
         return None;
     }
     let (common, last) = start.split_at(start.len().checked_sub(1)?);
+    // Crossing a decimal boundary needs alternatives instead of a
+    // character class. Bound the expansion before allocating any names.
+    if (start.len() != end.len() || !end.starts_with(common))
+        && end.len() <= 15
+        && start.bytes().chain(end.bytes()).all(|b| b.is_ascii_digit())
+    {
+        let a = start.parse::<u64>().ok()?;
+        let b = end.parse::<u64>().ok()?;
+        let stride = u64::from(step);
+        let count = 1 + a.abs_diff(b) / stride;
+        if count > 128 {
+            return None;
+        }
+        let padded = |s: &str| s.len() > 1 && s.starts_with('0');
+        let width = if padded(start) || padded(end) {
+            start.len().max(end.len())
+        } else {
+            0
+        };
+        let mut out = prefix.to_owned();
+        if count > 1 {
+            out.push('{');
+        }
+        for i in 0..count {
+            if i > 0 {
+                out.push(',');
+            }
+            let delta = i * stride;
+            let n = if a > b { a - delta } else { a + delta };
+            out.push_str(&format!("{n:0width$}"));
+        }
+        if count > 1 {
+            out.push('}');
+        }
+        out.push_str(suffix);
+        return Some(out);
+    }
     let &[b] = end.strip_prefix(common)?.as_bytes() else {
         return None;
     };
@@ -911,6 +948,30 @@ mod tests {
                 assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
             }
         }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js disk glob
+    // and virtual minimatch agree across the transition from 9 to 10.
+    #[test]
+    fn workspace_ranges_cross_decimal_boundaries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["p08", "p09", "p10", "p11", "p12", "p8", "p9"];
+        let mut lock = workspace_fixture(root, &names);
+        for (patterns, expected) in [
+            (json!(["p{08..12..2}"]), vec!["p08", "p10", "p12"]),
+            (json!(["p{11..8..2}"]), vec!["p11", "p9"]),
+            (json!(["p{8..11}", "!p{9..10}"]), vec!["p11", "p8"]),
+            (json!(["p{08..12..99}"]), vec!["p08"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+        assert!(super::brace_range("x{1..999999999999999}").is_none());
     }
 
     // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js virtual

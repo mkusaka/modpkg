@@ -15,9 +15,9 @@ pub fn parse_url(input: &str) -> Option<Url> {
 
 pub(crate) fn parse_host_url(input: &str) -> Option<Url> {
     let base = input.split('#').next()?;
-    let mut corrected = input.to_owned();
+    let mut corrected = std::borrow::Cow::Borrowed(input);
     if !base.contains("://") && base.contains('@') && !base.starts_with("file:") {
-        corrected.insert_str(0, "git+ssh://");
+        corrected = std::borrow::Cow::Owned(format!("git+ssh://{input}"));
     }
     if let Ok(url) = Url::parse(&corrected) {
         return Some(url);
@@ -26,7 +26,7 @@ pub(crate) fn parse_host_url(input: &str) -> Option<Url> {
     let base = corrected.split('#').next()?;
     let colon = base.rfind(':')?;
     if base.rfind('@').is_none_or(|at| colon > at) {
-        corrected.replace_range(colon..=colon, "/");
+        corrected.to_mut().replace_range(colon..=colon, "/");
     }
     Url::parse(&corrected).ok()
 }
