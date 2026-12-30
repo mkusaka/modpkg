@@ -112,8 +112,9 @@ impl<'a> TypedOptions<'a> {
         // nopt maps false to null only for nullable choices. Numbers,
         // lists and non-nullable choices still validate the literal input.
         let value = if value == Some("false")
-            && modpkg_config::typed_field::npm_choices(key)
-                .is_some_and(|choices| choices.contains(&"null"))
+            && (key == "lockfile-version"
+                || modpkg_config::typed_field::npm_choices(key)
+                    .is_some_and(|choices| choices.contains(&"null")))
         {
             Some("null")
         } else {

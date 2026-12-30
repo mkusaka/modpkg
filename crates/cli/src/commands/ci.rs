@@ -108,19 +108,19 @@ pub(super) fn config_from_flags(
             "-B" => "--save-bundle",
             _ => key,
         };
-        if matches!(arg.as_str(), "--no-only" | "--no-also" | "--no-audit-level") {
+        if crate::utils::cmd_list::reset_install_choice(arg) {
             typed.record(&arg[5..], Some("null"));
             continue;
         }
-        if crate::utils::cmd_list::dependency_choice(key) {
+        if crate::utils::cmd_list::install_choice(key) {
             let choice = value
                 .or_else(|| iter.next().map(String::as_str))
                 .map(str::trim);
             typed.record(&key[2..], choice);
             continue;
         }
-        if matches!(arg.as_str(), "--no-script-shell" | "--no-lockfile-version") {
-            cli.insert(arg[5..].into(), "null".into());
+        if arg == "--no-script-shell" {
+            cli.insert("script-shell".into(), "null".into());
             continue;
         }
         if matches!(arg.as_str(), "-s" | "--silent") {

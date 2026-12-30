@@ -224,3 +224,60 @@ fn invalid_request_does_not_mask_an_accepted_provider() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/dep-valid.js "invalid request all together"
+// plus "range that is acceptable". Preserve both diagnostics in order.
+#[test]
+fn absent_spec_records_the_error_before_testing_the_alternate() {
+    let kid = Node::new("node_modules/kid", json!({"version":"1.2.3"})).unwrap();
+    let bad = "!!@#$%!#@$!";
+    for raw in [json!(null), json!(false), json!(0)] {
+        for (alt, valid, count) in [("1", true, 1), ("2", false, 1), (bad, false, 2)] {
+            let mut errors = Vec::new();
+            let accepted = kid.dep_valid_request(&raw, Some(alt), &mut errors);
+            assert_eq!(accepted, valid);
+            assert_eq!(errors.len(), count);
+            assert_eq!(errors[0]["message"], "Invalid dependency specifier");
+            assert_eq!(errors[0]["dependency"], "kid");
+            assert_eq!(errors[0]["requested"], raw);
+            if count == 2 {
+                assert_eq!(errors[1]["requested"], bad);
+            }
+        }
+    }
+    let mut errors = Vec::new();
+    assert!(!kid.dep_valid_request(&json!({"type":"range"}), Some("1"), &mut errors));
+}
+
+// npm/cli 7acc3775 test/dep-valid.js "git tag/branch change detected
+// via lockfile committish" plus a separately evaluated accepted request.
+#[test]
+fn accepted_git_ref_is_compared_with_the_original_lock() {
+    let url = format!("git+ssh://git@github.com/npm/repo.git#{SHA}");
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"dependencies":{"repo":"npm/repo#main"}},
+            "node_modules/repo":{"version":"1.2.3","resolved":url}
+        }
+    }))
+    .unwrap();
+    for primary in ["npm/repo#other", "2"] {
+        for (alt, valid) in [
+            ("npm/repo#main", true),
+            ("npm/repo#other", false),
+            ("1", true),
+            ("2", false),
+        ] {
+            let project = json!({
+                "dependencies":{"repo":primary},
+                "acceptDependencies":{"repo":alt}
+            });
+            let tree = Arborist::load_from_shrinkwrap(lock.clone(), Some(project)).unwrap();
+            let edge = &tree.root().unwrap().edges_out["repo"];
+            let node = tree.inventory.get("node_modules/repo").unwrap();
+            assert_eq!(tree.satisfied_by(edge, node), valid, "{primary} {alt}");
+            assert_eq!(tree.edge_valid(edge), valid, "{primary} {alt}");
+        }
+    }
+}

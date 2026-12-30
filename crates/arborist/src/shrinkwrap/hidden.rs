@@ -287,6 +287,58 @@ mod tests {
     }
 
     // npm/cli 7acc3775 test/shrinkwrap.js "skip inert nodes in commit"
+    // and lib/diff.js diffNode. An ordinary omit affects only the link.
+    #[test]
+    fn omitted_local_links_keep_the_physical_target_in_both_locks() {
+        for (field, flag) in [
+            ("devDependencies", "dev"),
+            ("optionalDependencies", "optional"),
+            ("peerDependencies", "peer"),
+        ] {
+            for versioned in [false, true] {
+                let mut lib = json!({"name":"lib"});
+                if versioned {
+                    lib["version"] = json!("1.0.0");
+                }
+                let lock = Shrinkwrap::from_json(json!({
+                    "lockfileVersion":3,
+                    "packages":{
+                        "":{"name":"project",(field):{"lib":"file:lib"}},
+                        "lib":lib,
+                        "node_modules/lib":{"link":true,"resolved":"lib"}
+                    }
+                }))
+                .unwrap();
+                let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+                let flags = tree.calc_dep_flags(Flags::default());
+                for omit in [false, true] {
+                    let options = crate::ReifyOptions {
+                        omit: Flags {
+                            dev: omit && flag == "dev",
+                            optional: omit && flag == "optional",
+                            peer: omit && flag == "peer",
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    let inert = tree.inert(options).unwrap();
+                    let hidden = tree.hidden_lockfile_for(&flags, &inert).unwrap();
+                    let rows = &hidden["packages"];
+                    assert_eq!(rows["lib"][flag], true);
+                    assert_eq!(rows.get("node_modules/lib").is_none(), omit);
+                    for apply in [false, true] {
+                        let result = tree.versionless_lock_omissions(options, apply);
+                        let skipped = result.unwrap();
+                        let expected = apply && omit && !versioned;
+                        assert_eq!(skipped.contains("node_modules/lib"), expected);
+                        assert!(!skipped.contains("lib"));
+                    }
+                }
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 test/shrinkwrap.js "skip inert nodes in commit"
     // extended to an optional local dependency after checkPlatform.
     #[test]
     fn incompatible_link_retains_only_a_versioned_physical_target() {

@@ -267,6 +267,7 @@ pub fn init(
                 | "save-peer"
                 | "package-lock"
                 | "format-package-lock"
+                | "omit-lockfile-registry-resolved"
                 | "package-lock-only"
                 | "ignore-scripts"
                 | "strict-allow-scripts"
@@ -303,17 +304,14 @@ pub fn init(
             continue;
         }
         match flag {
-            "--omit" | "--include" | "--only" | "--also" | "--install-strategy" => {
+            flag if crate::utils::cmd_list::install_choice(flag) => {
                 let kind = value
                     .or_else(|| iter.next_if(|next| *next != "--").map(String::as_str))
                     .map(str::trim);
                 typed.record(&flag[2..], kind);
             }
-            "--no-only" | "--no-also" if value.is_none() => {
+            _ if crate::utils::cmd_list::reset_install_choice(arg) => {
                 typed.record(key, Some("null"));
-            }
-            "--no-lockfile-version" if value.is_none() => {
-                values.insert("lockfile-version".into(), "null".into());
             }
             "-s" | "--silent" => {
                 values.insert("loglevel".into(), "silent".into());
@@ -331,7 +329,6 @@ pub fn init(
             "--userconfig"
             | "--globalconfig"
             | "--loglevel"
-            | "--lockfile-version"
             | "--script-shell"
             | "--node-gyp"
             | "--registry"
@@ -529,6 +526,7 @@ pub fn init(
             "bin-links",
             "install-links",
             "install-strategy",
+            "audit-level",
             "save",
             "save-exact",
             "save-bundle",
@@ -538,6 +536,7 @@ pub fn init(
             "save-peer",
             "package-lock",
             "format-package-lock",
+            "omit-lockfile-registry-resolved",
             "package-lock-only",
             "lockfile-version",
             "userconfig",

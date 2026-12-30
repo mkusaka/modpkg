@@ -2,7 +2,7 @@
 //! and lifecycle runner, avoiding a cycle between Arborist and pacote.
 use flate2::{Compression, write::GzEncoder};
 use modpkg_package_json::PackageJson;
-use modpkg_ssri::{Integrity, from_data};
+use modpkg_ssri::Integrity;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -202,10 +202,13 @@ impl<'a> DirFetcher<'a> {
     }
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
         let bytes = self.tarball()?;
-        let digest = from_data(&bytes, "sha512")?.to_string();
+        let digest = super::registry::download_integrity(&bytes, &self.package["_integrity"])
+            .map_err(Error::other)?;
         super::extract(&bytes, dest)?;
-        Ok(
-            json!({"integrity":digest,"from":self.package["_from"],"resolved":self.package["_resolved"]}),
-        )
+        Ok(json!({
+            "resolved":self.package["_resolved"],
+            "integrity":digest,
+            "from":self.package["_from"]
+        }))
     }
 }

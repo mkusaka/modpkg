@@ -791,7 +791,10 @@ fn legacy_dependency_tokens_follow_javascript_separators() {
     }))
     .unwrap();
     pkg.normalize_steps(&["fixDependencies"], None).unwrap();
-    assert_eq!(pkg.content["dependencies"], json!({"npm":"1.0.0","cli":"2"}));
+    assert_eq!(
+        pkg.content["dependencies"],
+        json!({"npm":"1.0.0","cli":"2"})
+    );
     assert_eq!(
         pkg.content["devDependencies"],
         json!({"alpha":">=1","beta":"@latest","x\u{85}y":"3"})

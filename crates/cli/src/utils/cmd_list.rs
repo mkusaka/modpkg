@@ -219,7 +219,12 @@ pub(crate) fn registry_fetch_key(arg: &str) -> bool {
 pub(crate) fn exec_config_value(flag: &str) -> bool {
     matches!(
         flag,
-        "--tag" | "--scope" | "--user-agent" | "--node-gyp" | "--audit-level" | "--install-strategy"
+        "--tag"
+            | "--scope"
+            | "--user-agent"
+            | "--node-gyp"
+            | "--audit-level"
+            | "--install-strategy"
     )
 }
 
@@ -363,6 +368,17 @@ pub(crate) fn dependency_choice(arg: &str) -> bool {
     matches!(
         arg,
         "--omit" | "--include" | "--only" | "--also" | "--audit-level" | "--install-strategy"
+    )
+}
+
+pub(crate) fn install_choice(arg: &str) -> bool {
+    arg == "--lockfile-version" || dependency_choice(arg)
+}
+
+pub(crate) fn reset_install_choice(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--no-only" | "--no-also" | "--no-audit-level" | "--no-lockfile-version"
     )
 }
 

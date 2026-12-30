@@ -163,6 +163,38 @@ fn errors() {
     assert_eq!(mock(&["resolve", "fail"]).unwrap_err(), "fail");
 }
 
+// npm/pacote v22.0.1 test/fetcher.js "tarballFile" and #tarballFromCache.
+// A verified cache hit does not run the source stream's extra hashing.
+#[test]
+fn file_tarball_report_preserves_the_cached_pin() {
+    let data = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache");
+    let sri = modpkg_ssri::from_data(data, "sha256").unwrap().to_string();
+    let pin = modpkg_ssri::Integrity::parse(&sri).unwrap();
+    modpkg_cacache::write(&cache, &pin, data).unwrap();
+    fs::write(root.join("pkg.tgz"), b"unused").unwrap();
+    let mut conf = options(&["tarball", "pkg.tgz", "copy.tgz"]);
+    conf["cache"] = json!(cache);
+    conf["integrity"] = json!(sri);
+    conf["offline"] = true.into();
+    let mut output = Vec::new();
+    let result = fetch(
+        root,
+        &conf,
+        &BTreeMap::new(),
+        Command::Tarball(Some("copy.tgz")),
+        "pkg.tgz",
+        &mut output,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(result["integrity"], sri);
+    assert!(output.is_empty());
+    assert_eq!(fs::read(root.join("copy.tgz")).unwrap(), data.as_slice());
+}
+
 #[test]
 fn file_commands() {
     const ARCHIVE: &[u8] = include_bytes!("fixtures/abbrev-1.1.1.tgz");

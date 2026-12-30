@@ -592,19 +592,7 @@ impl<'a> RegistryFetcher<'a> {
         let data = self.tarball()?;
         let package = self.package.as_ref().unwrap();
         let integrity = download_integrity(&data, &package["integrity"])?;
-        #[cfg(unix)]
-        let mode = if let Some(bins) = package["bin"].as_object() {
-            let names = bins
-                .values()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
-            super::ArchiveMode::Registry(self.allow_git_ignore, names)
-        } else {
-            super::ArchiveMode::extraction(self.allow_git_ignore)
-        };
-        #[cfg(not(unix))]
-        let mode = super::ArchiveMode::extraction(self.allow_git_ignore);
+        let mode = super::ArchiveMode::with_manifest(self.allow_git_ignore, package);
         super::extract_with_mode(&data, dest, mode).map_err(|error| {
             match super::archive_error_code(&error) {
                 "ETAR" => error.to_string(),

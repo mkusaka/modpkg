@@ -332,6 +332,14 @@ pub fn fetch(
                 },
             )?
             .with_git_ignore(allow_git_ignore);
+            if let Command::Tarball(Some(name)) = command {
+                // The file fetcher already knows which digests were read
+                // from cache and which were computed during a source read.
+                return source
+                    .tarball_file_with_info(&root.join(name))
+                    .map(Some)
+                    .map_err(|e| e.to_string());
+            }
             execute(&mut source, root, command, tag, stdout)
         }
         Fetcher::Registry(package) => {

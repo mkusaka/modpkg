@@ -39,6 +39,103 @@ fn local_dependency_lifecycle() {
     assert!(root.join("vendor/package.json").exists());
 }
 
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js omits
+// versionless links from the public lock without dropping local targets.
+#[test]
+fn omitted_versionless_directory_keeps_target_and_respects_lock_only() {
+    for (section, omit, extra, keep_link) in [
+        ("devDependencies", "--omit=dev", &[][..], false),
+        ("optionalDependencies", "--omit=optional", &[], false),
+        (
+            "devDependencies",
+            "--omit=dev",
+            &["--package-lock-only"],
+            true,
+        ),
+        (
+            "devDependencies",
+            "--omit=dev",
+            &["--install-strategy=linked"],
+            true,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = serde_json::json!({"name":"project", (section):{"lib":"file:lib"}});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        fs::create_dir(root.join("lib")).unwrap();
+        let original = r#"{"name":"lib"}"#;
+        let target = root.join("lib/package.json");
+        fs::write(&target, original).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["install", "--offline", "--ignore-scripts", omit])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{omit} {extra:?} {out:?}");
+        let bytes = fs::read(root.join("package-lock.json")).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let packages = &lock["packages"];
+        assert_eq!(packages[""][section]["lib"], "file:lib");
+        assert!(packages["lib"].is_object(), "{lock}");
+        let link = packages.get("node_modules/lib");
+        assert_eq!(link.is_some(), keep_link, "{lock}");
+        if let Some(link) = link {
+            assert_eq!(link["link"], true);
+            assert_eq!(link["resolved"], "lib");
+        }
+        assert_eq!(fs::read_to_string(target).unwrap(), original);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
+// lockfile-version is nullable. nopt validates only the last scalar value.
+#[test]
+fn invalid_lockfile_choice_warns_and_uses_project_version() {
+    let bad = "--lockfile-version=4";
+    let valid = "--lockfile-version=3";
+    for (flags, version, warn) in [
+        (&[valid, bad][..], 2, Some("\"4\"")),
+        (&["--lockfile-version="], 2, Some("\"\"")),
+        (&["--lockfile-version"], 2, Some("true")),
+        (&[bad, valid], 3, None),
+        (&[bad, "--silent"], 2, None),
+        (&[bad, "--no-lockfile-version"], 3, None),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        fs::write(root.join(".npmrc"), "lockfile-version=2\n").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["install", "--package-lock-only", "--offline"])
+            .arg("--ignore-scripts")
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flags:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let warning = "invalid config lockfile-version=";
+        if let Some(value) = warn {
+            let label = format!("{warning}{value} set in command line options");
+            assert!(err.contains(&label), "{err}");
+        } else {
+            assert!(!err.contains(warning), "{err}");
+        }
+        let choices = "invalid config Must be one of: null, 1, 2, 3";
+        assert_eq!(err.contains(choices), warn.is_some(), "{err}");
+        let bytes = fs::read(root.join("package-lock.json")).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(lock["lockfileVersion"], version, "{flags:?}");
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
 // npm/cli 7acc3775 lib/commands/ci.js disables saving the public lock.
 // update and uninstall call reify with the regular formatting options.
 #[test]

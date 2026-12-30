@@ -731,6 +731,48 @@ fn retained_install_uses_the_same_mode_defaults_as_extraction() {
     assert_eq!(err.to_string(), "file permissions or links changed");
 }
 
+// npm/pacote v22.0.1 test/file.js "make bins executable". With a
+// preloaded manifest, lib/fetcher.js checks bins before ignore renaming.
+#[cfg(unix)]
+#[test]
+fn preloaded_file_bins_match_the_original_archive_name() {
+    use EntryType::Regular;
+    use modpkg_pacote::file::FileFetcher;
+    use std::os::unix::fs::PermissionsExt;
+
+    for (target, preloaded) in [(".gitignore", true), (".npmignore", false)] {
+        let root = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({
+            "name":"demo", "version":"1.0.0",
+            "bin":{"cli":"./cli.js","extra":target}
+        });
+        let json = pkg.to_string();
+        let bytes = archive(&[
+            ("package/package.json", Regular, 0o644, json.as_bytes()),
+            ("package/cli.js", Regular, 0o644, b"cli"),
+            ("package/.gitignore", Regular, 0o644, b"ignore"),
+        ]);
+        let cache = root.path().join("cache");
+        fs::write(root.path().join("pkg.tgz"), &bytes).unwrap();
+        let source = FileFetcher::open(root.path(), "pkg.tgz", &cache, false).unwrap();
+        for loaded in [false, true] {
+            let dest = tempfile::tempdir().unwrap();
+            if loaded {
+                source.extract(dest.path()).unwrap();
+            } else {
+                modpkg_pacote::file::extract(&bytes, dest.path()).unwrap();
+            }
+            let executable = |name: &str| {
+                let meta = dest.path().join(name).metadata().unwrap();
+                meta.permissions().mode() & 0o100 != 0
+            };
+            assert!(executable("cli.js"));
+            assert_eq!(executable(".npmignore"), loaded == preloaded);
+            assert!(!dest.path().join(".gitignore").exists());
+        }
+    }
+}
+
 #[test]
 fn missing_bin_is_not_an_extraction_error() {
     let d = tempfile::tempdir().unwrap();

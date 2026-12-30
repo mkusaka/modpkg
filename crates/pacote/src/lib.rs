@@ -57,40 +57,52 @@ fn cached_tarball(
     fetch: impl FnOnce() -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
     let key = Integrity::parse(sri)?;
-    cached_by_digest(&key, cache, offline, |_| fetch(), |_| {})
+    let (data, _) = cached_by_digest(key, cache, offline, false, |_| fetch(), |_| {})?;
+    Ok(data)
 }
 
 fn cached_by_digest(
-    key: &Integrity,
+    mut key: Integrity,
     cache: &Path,
     offline: bool,
+    include_sha512: bool,
     fetch: impl FnOnce(ErrorKind) -> io::Result<Vec<u8>>,
     on_mismatch: impl FnOnce(&[u8]),
-) -> io::Result<Vec<u8>> {
-    match modpkg_cacache::read(cache, key) {
-        Ok(data) => return Ok(data),
+) -> io::Result<(Vec<u8>, Integrity)> {
+    match modpkg_cacache::read(cache, &key) {
+        Ok(data) => return Ok((data, key)),
         Err(e) if e.kind() == ErrorKind::NotFound && offline => {
             return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
         }
         Err(e) if !offline && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
         Err(e) => return Err(e),
     }
-    let download = inflight::Download::new(cache, key);
+    let download = inflight::Download::new(cache, &key);
     let _guard = download.lock.lock().unwrap_or_else(|e| e.into_inner());
     // The owner may have completed between the initial miss and lookup.
-    let reason = match modpkg_cacache::read(cache, key) {
-        Ok(data) => return Ok(data),
+    let reason = match modpkg_cacache::read(cache, &key) {
+        Ok(data) => return Ok((data, key)),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => e.kind(),
         Err(e) => return Err(e),
     };
     let data = fetch(reason)?;
-    if let Err(error) = modpkg_cacache::write(cache, key, &data) {
+    // FileFetcher verifies the requested digest before adding the digest
+    // calculated by pacote's source stream. A cache hit has no such stream.
+    if include_sha512 && key.preferred().algorithm != "sha512" {
+        if let Err(error) = key.check_data(&data) {
+            on_mismatch(&data);
+            return Err(error);
+        }
+        let digest = modpkg_ssri::from_data(&data, "sha512")?;
+        key.merge(&Integrity::parse(&digest.to_string())?)?;
+    }
+    if let Err(error) = modpkg_cacache::write(cache, &key, &data) {
         if error.kind() == ErrorKind::InvalidData {
             on_mismatch(&data);
         }
         return Err(error);
     }
-    Ok(data)
+    Ok((data, key))
 }
 // Bound reservations from extended tar headers. This is only a hint,
 // so longer paths still go through the same validation and can grow.
@@ -394,7 +406,7 @@ enum ArchiveMode {
     Extract,
     KeepGitIgnore,
     #[cfg(unix)]
-    Registry(bool, HashSet<String>),
+    Manifest(bool, HashSet<String>),
     Cache { bytes_left: u64, max_files: usize },
     Compare(bool),
     Checkout,
@@ -410,11 +422,26 @@ impl ArchiveMode {
         }
     }
 
+    fn with_manifest(allow_git_ignore: bool, package: &serde_json::Value) -> Self {
+        #[cfg(unix)]
+        if let Some(bins) = package["bin"].as_object() {
+            let names = bins
+                .values()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            return Self::Manifest(allow_git_ignore, names);
+        }
+        #[cfg(not(unix))]
+        let _ = package;
+        Self::extraction(allow_git_ignore)
+    }
+
     fn preserve_git_ignore(&self) -> bool {
         match self {
             Self::KeepGitIgnore | Self::Checkout | Self::HostedCheckout => true,
             #[cfg(unix)]
-            Self::Registry(allow, _) => *allow,
+            Self::Manifest(allow, _) => *allow,
             _ => false,
         }
     }
@@ -851,9 +878,9 @@ fn visit_entries(
                 package_mode(entry.header())?
             };
             // pacote/lib/fetcher.js #entryMode uses the already loaded
-            // registry manifest. Match the original tar name before any
+            // package manifest. Match the original tar name before any
             // ignore-file rewrite. Only the file being created is affected.
-            if let ArchiveMode::Registry(_, bins) = &mode
+            if let ArchiveMode::Manifest(_, bins) = &mode
                 && let Some((_, name)) = decoded.as_deref().and_then(|s| s.split_once('/'))
                 && bins.contains(name)
             {

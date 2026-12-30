@@ -26,6 +26,35 @@ fn opts<'a>() -> Options<'a> {
     }
 }
 
+// npm/pacote v22.0.1 test/dir.js "dir with integrity" and
+// lib/fetcher.js #istream merge the verified pin with the computed digest.
+#[test]
+fn directory_extraction_reports_the_verified_algorithms_once() {
+    let tmp = package(r#"{"name":"demo","version":"1.0.0"}"#);
+    let dir = tmp.path();
+    let source = DirFetcher::open(dir, "file:demo", opts()).unwrap();
+    let bytes = source.tarball().unwrap();
+    let digest = |algo| modpkg_ssri::from_data(&bytes, algo).unwrap().to_string();
+    let strong = digest("sha512");
+    for algo in ["sha1", "sha256", "sha512"] {
+        let pin = digest(algo);
+        let options = Options {
+            integrity: Some(&pin),
+            ..opts()
+        };
+        let fetcher = DirFetcher::open(dir, "file:demo", options).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let report = fetcher.extract(dest.path()).unwrap();
+        let expected = if algo == "sha512" {
+            strong.clone()
+        } else {
+            format!("{pin} {strong}")
+        };
+        assert_eq!(report["integrity"], expected);
+        assert_eq!(fetcher.manifest()["_integrity"], pin);
+    }
+}
+
 #[test]
 fn basic_and_integrity() {
     const RAW: &str = include_str!("fixtures/abbrev-original.json");
@@ -74,10 +103,14 @@ fn basic_and_integrity() {
                 .unwrap()
                 .to_string();
             let ptr = std::ptr::from_ref(f.manifest());
+            let report = f.extract(out.path()).unwrap();
             assert_eq!(
-                f.extract(out.path()).unwrap(),
+                report,
                 json!({"from":from,"resolved":root,"integrity":digest})
             );
+            let fields = report.as_object().unwrap();
+            let keys = fields.keys().map(String::as_str).collect::<Vec<_>>();
+            assert_eq!(keys, ["resolved", "integrity", "from"]);
             assert_eq!(
                 fs::read_to_string(out.path().join("package.json")).unwrap(),
                 RAW

@@ -1202,6 +1202,9 @@ fn workspace_init_resets_the_configured_lockfile_version() {
         (&["--no-lockfile-version"][..], 3),
         (&["--no-lockfile-version", "2"], 2),
         (&["--no-lockfile-version=2"], 2),
+        (&["--lockfile-version=4", "--audit-level=high"], 1),
+        (&["--lockfile-version=", "--no-audit-level"], 1),
+        (&["--omit-lockfile-registry-resolved"], 1),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();

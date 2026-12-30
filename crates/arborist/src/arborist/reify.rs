@@ -265,11 +265,20 @@ impl Tree {
         self.inert_with_flags(options, &self.calc_dep_flags(Flags::default()))
     }
 
-    /// npm skips failed optional entries that have no version when
-    /// committing the public lock. Ordinary omissions remain locked.
+    /// Return failed versionless optional entries before the reify diff.
     pub fn versionless_optional_failures(
         &self,
         options: ReifyOptions,
+    ) -> Result<IndexSet<String>, Error> {
+        self.versionless_lock_omissions(options, false)
+    }
+
+    /// Shrinkwrap.commit skips inert nodes without a package version.
+    /// Lock-only skips the diff and linked installs diff a separate tree.
+    pub fn versionless_lock_omissions(
+        &self,
+        options: ReifyOptions,
+        apply_omit: bool,
     ) -> Result<IndexSet<String>, Error> {
         if !self
             .inventory
@@ -283,6 +292,18 @@ impl Tree {
         failed.retain(|loc| {
             flags[loc.as_str()].optional && self.inventory.nodes[loc].version().is_empty()
         });
+        if apply_omit && (options.omit.dev || options.omit.optional || options.omit.peer) {
+            for (loc, node) in self.inventory.iter() {
+                // Diff visits package slots, not physical filesystem tops.
+                // Omitting a file: link does not mark its target inert.
+                if node.version().is_empty()
+                    && node.in_node_modules().is_some()
+                    && self.should_omit_at(loc, flags[loc], options.omit)
+                {
+                    failed.insert(loc.to_owned());
+                }
+            }
+        }
         Ok(failed)
     }
 

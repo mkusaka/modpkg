@@ -123,11 +123,13 @@ require('node:fs').writeFileSync('values.json', JSON.stringify(values))
                       "-1e+21", "9007199254740992"], actual
 
 
-def optional_link(root, command, condition, versioned, seed=None):
+def optional_link(root, command, condition, versioned, seed=None, omit=None):
     """npm/cli 7acc3775 test/shrinkwrap.js skip inert nodes in commit, with a shared leaf."""
     project = dict(name="project", version="1.0.0", dependencies={"leaf": "file:leaf"},
                    optionalDependencies={"lib": "file:lib"})
     lib = dict(name="lib", dependencies={"leaf": "file:../leaf"}, **condition)
+    if omit == "dev":
+        project["devDependencies"] = project.pop("optionalDependencies")
     if versioned:
         lib["version"] = "1.0.0"
     for folder, data in [("", project), ("lib", lib), ("leaf", dict(name="leaf", version="1.0.0"))]:
@@ -139,7 +141,8 @@ def optional_link(root, command, condition, versioned, seed=None):
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_cache=str(root / "cache"), npm_config_update_notifier="false")
     action = "install" if seed is None else "ci"
-    result = subprocess.run([*command, action, "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
+    flags = [f"--omit={omit}"] if omit else []
+    result = subprocess.run([*command, action, *flags, "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
                             cwd=root, env=env, timeout=30, capture_output=True)
     assert result.returncode == 0, (command, condition, versioned, result)
     if seed is not None:
@@ -149,11 +152,11 @@ def optional_link(root, command, condition, versioned, seed=None):
     assert (modules / "leaf").resolve(strict=True) == (root / "leaf").resolve()
     hidden = json.loads((modules / ".package-lock.json").read_bytes())["packages"]
     expected = {"leaf", "node_modules/leaf"}
-    if versioned:
+    if versioned or omit:
         expected.add("lib")
     assert set(hidden) == expected, hidden
-    if versioned:
-        assert hidden["lib"]["optional"] is True
+    if versioned or omit:
+        assert hidden["lib"][omit or "optional"] is True
     return public.read_bytes(), snapshot(root)
 
 
@@ -175,7 +178,18 @@ def compare_optional_links(npm, native):
                     _, actual = optional_link(root / "native-ci", native, condition, versioned, seed)
                     delta = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
                     assert not delta, ("ci", condition, versioned, delta)
-    print("Matched optional local links and both locks in four installs and two frozen replays")
+    # An omitted versionless target is still present on disk. Unlike a
+    # failed optional install, only the logical link leaves the public lock.
+    for omit in ("dev", "optional"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seed, expected = optional_link(root / "npm", npm, {}, False, omit=omit)
+            _, actual = optional_link(root / "native", native, {}, False, omit=omit)
+            packages = json.loads(seed)["packages"]
+            assert "lib" in packages and "node_modules/lib" not in packages, packages
+            delta = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+            assert not delta, ("omit", omit, delta)
+    print("Matched local link trees and both locks in six installs and two frozen replays")
 
 
 def shared_link_rebuild(root, command, production, npm):

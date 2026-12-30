@@ -134,7 +134,9 @@ impl Node {
             .or_else(|| kind.and_then(|_| requested["rawSpec"].as_str()));
         let Some(raw) = raw else {
             errors.push(invalid("Invalid dependency specifier"));
-            return false;
+            // A missing primary still permits a separate string request.
+            // Malformed serialized specs must continue to fail closed.
+            return !crate::node::truthy(requested) && fallback(errors);
         };
         let spec = if raw.is_empty() { "*" } else { raw };
         let parsed = match resolve(Some(&self.name), spec, Path::new(".")) {
@@ -238,6 +240,19 @@ impl Tree {
     // A resolved SHA cannot tell us which branch or tag was originally
     // requested. Compare the requesting node's recorded git committish.
     pub(crate) fn changed_git_ref(&self, edge: &Edge, target: &Node) -> bool {
+        self.changed_git_request(edge, target, &edge.spec)
+            && !self
+                .inventory
+                .get(&edge.from)
+                .and_then(|source| edge.accept(source))
+                .is_some_and(|alt| self.locked_request_matches(edge, target, alt))
+    }
+
+    fn locked_request_matches(&self, edge: &Edge, target: &Node, spec: &str) -> bool {
+        !self.changed_git_request(edge, target, spec) && target.dep_valid(spec)
+    }
+
+    fn changed_git_request(&self, edge: &Edge, target: &Node, spec: &str) -> bool {
         if !target.locked_git {
             return false;
         }
@@ -258,7 +273,7 @@ impl Tree {
         .find_map(|section| old[section][&edge.name].as_str().filter(|s| !s.is_empty())) else {
             return false;
         };
-        if previous == edge.spec {
+        if previous == spec {
             return false;
         }
         let parse = |s: &str| {
@@ -266,7 +281,7 @@ impl Tree {
                 .ok()
                 .filter(|v| v.kind == Kind::Git)
         };
-        let (Some(before), Some(after)) = (parse(previous), parse(&edge.spec)) else {
+        let (Some(before), Some(after)) = (parse(previous), parse(spec)) else {
             return false;
         };
         let requested = after.git_committish.as_deref().unwrap_or_default();
@@ -342,7 +357,7 @@ impl Tree {
         if target.inert() {
             return edge.optional();
         }
-        if self.changed_git_ref(edge, target) {
+        if edge.override_key.is_some() && self.changed_git_ref(edge, target) {
             return false;
         }
         if self.peer_local(edge, source, target) {
@@ -453,6 +468,12 @@ impl Tree {
                     target.dep_valid(request)
                 };
                 return matches(spec) || accept.is_some_and(matches);
+            }
+            // lib/dep-valid.js compares each named ref with the lock
+            // independently, including an alternate after a failed range.
+            if target.locked_git {
+                return self.locked_request_matches(edge, target, spec)
+                    || accept.is_some_and(|alt| self.locked_request_matches(edge, target, alt));
             }
             target.accepts_spec(spec, accept)
         };

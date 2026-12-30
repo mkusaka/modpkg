@@ -56,6 +56,93 @@ fn tarball_manifest_decodes_utf8_before_json_parsing() {
     assert!(err.starts_with("EJSONPARSE:"));
 }
 
+// npm/pacote v22.0.1 test/fetcher.js "tarballFile" and "extract".
+// lib/fetcher.js #toFile and #extract emit different JSON field orders.
+#[test]
+fn file_reports_keep_the_upstream_field_order() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path();
+    let data = archive(json!({"name":"demo","version":"1.0.0"}));
+    fs::write(path.join("demo.tgz"), data).unwrap();
+    let f = modpkg_pacote::open_file(path, "demo.tgz", &path.join("cache")).unwrap();
+    let copy = f.tarball_file_with_info(&path.join("copy.tgz")).unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let unpacked = f.extract(dest.path()).unwrap();
+    assert_eq!(copy, unpacked);
+    for (report, keys) in [
+        (copy, ["integrity", "resolved", "from"]),
+        (unpacked, ["resolved", "integrity", "from"]),
+    ] {
+        let map = report.as_object().unwrap();
+        assert_eq!(map.keys().map(String::as_str).collect::<Vec<_>>(), keys);
+    }
+}
+
+// npm/pacote v22.0.1 lib/fetcher.js #istream and test/fetcher.js
+// "extract": only a source read adds a freshly calculated SHA-512 digest.
+#[test]
+fn source_reads_add_the_default_digest_after_checking_the_requested_one() {
+    use modpkg_pacote::file::{FileFetcher, FileOptions};
+    use modpkg_ssri::{Integrity, from_data};
+
+    let bytes = archive(json!({"name":"demo","version":"1.0.0"}));
+    let strong = from_data(&bytes, "sha512").unwrap();
+    for algorithm in ["sha1", "sha256", "sha384"] {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let path = root.path().join("pkg.tgz");
+        let pin = from_data(&bytes, algorithm).unwrap().to_string();
+        let options = FileOptions {
+            integrity: Some(&pin),
+            ..Default::default()
+        };
+        let open = || FileFetcher::open_checked(root.path(), "pkg.tgz", &cache, &options);
+
+        fs::write(&path, b"wrong").unwrap();
+        let err = open().err().unwrap();
+        assert_eq!(err.checksum.unwrap().algorithm, algorithm);
+        fs::write(&path, &bytes).unwrap();
+        let source = open().unwrap();
+        assert_eq!(source.manifest()["_integrity"], format!("{pin} {strong}"));
+        let cached = modpkg_cacache::read(&cache, source.integrity()).unwrap();
+        assert_eq!(cached, bytes);
+
+        let weak = Integrity::parse(&pin).unwrap();
+        modpkg_cacache::write(&cache, &weak, &bytes).unwrap();
+        fs::write(&path, b"unused").unwrap();
+        let hit = open().unwrap();
+        assert_eq!(hit.manifest()["_integrity"], pin);
+        assert_eq!(hit.tarball(), bytes.as_slice());
+    }
+}
+
+// npm/pacote v22.0.1 test/fetcher.js "set integrity, pick default algo"
+// and "replace opts defaults to default registry", including empty options.
+#[test]
+fn empty_file_options_use_fetcher_defaults() {
+    use modpkg_pacote::file::{FileFetcher, FileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bytes = archive(json!({"name":"demo","version":"1.0.0"}));
+    fs::write(root.join("demo.tgz"), bytes).unwrap();
+    for value in [None, Some("")] {
+        let options = FileOptions {
+            registry: value,
+            replace_registry_host: value,
+            default_integrity_algorithm: value,
+            ..Default::default()
+        };
+        let cache = root.join("cache");
+        let file = FileFetcher::open_with_options(root, "demo.tgz", &cache, &options).unwrap();
+        assert_eq!(file.registry(), "https://registry.npmjs.org");
+        assert_eq!(file.replace_registry_host(), "registry.npmjs.org");
+        assert_eq!(file.integrity().preferred().algorithm, "sha512");
+        assert_eq!(options.registry, value);
+        assert_eq!(options.default_integrity_algorithm, value);
+    }
+}
+
 #[test]
 fn file_manifest_and_integrity() {
     let tmp = tempfile::tempdir().unwrap();

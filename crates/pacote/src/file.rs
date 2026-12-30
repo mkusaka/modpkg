@@ -172,16 +172,7 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
 
 /// Apply local bin permissions before returning relative archive diagnostics.
 pub fn extract_with_conflicts(data: &[u8], dest: &Path) -> io::Result<Vec<super::ArchiveConflict>> {
-    extract_local(data, dest, false)
-}
-
-fn extract_local(
-    data: &[u8],
-    dest: &Path,
-    allow_git_ignore: bool,
-) -> io::Result<Vec<super::ArchiveConflict>> {
-    let mode = super::ArchiveMode::extraction(allow_git_ignore);
-    let contents = super::extract_with_mode(data, dest, mode)?;
+    let contents = super::extract_with_mode(data, dest, super::ArchiveMode::Extract)?;
     // npm/pacote lib/file.js reads the unpacked manifest on every platform.
     // Only the executable permission adjustment is Unix-specific.
     let files = contents.files;
@@ -348,9 +339,10 @@ impl FileFetcher {
             let mut reason = None;
             let mut mismatch = false;
             let data = super::cached_by_digest(
-                &pin,
+                pin,
                 cache,
                 false,
+                true,
                 |kind| {
                     reason = Some(kind);
                     read(&path)
@@ -373,15 +365,15 @@ impl FileFetcher {
             } else if data.is_ok() {
                 observe(&from, FileEvent::CacheHit);
             }
-            (data.map_err(|e| e.to_string())?, pin)
+            data.map_err(|e| e.to_string())?
         } else {
             observe(&from, FileEvent::ReadSource);
             let data = read(&path).map_err(|e| e.to_string())?;
-            let digest = from_data(
-                &data,
-                options.default_integrity_algorithm.unwrap_or("sha512"),
-            )
-            .map_err(|e| e.to_string())?;
+            let algorithm = options
+                .default_integrity_algorithm
+                .filter(|name| !name.is_empty())
+                .unwrap_or("sha512");
+            let digest = from_data(&data, algorithm).map_err(|e| e.to_string())?;
             (
                 data,
                 Integrity::parse(&digest.to_string()).map_err(|e| e.to_string())?,
@@ -405,6 +397,7 @@ impl FileFetcher {
         package["_from"] = from.into();
         let registry = options
             .registry
+            .filter(|value| !value.is_empty())
             .unwrap_or("https://registry.npmjs.org")
             .trim_end_matches('/')
             .to_string();
@@ -474,7 +467,11 @@ impl FileFetcher {
     /// Return pacote's source metadata only after the copy has been published.
     pub fn tarball_file_with_info(&self, target: &Path) -> io::Result<Value> {
         self.tarball_file(target)?;
-        Ok(self.info())
+        Ok(serde_json::json!({
+            "integrity":self.package["_integrity"],
+            "resolved":self.package["_resolved"],
+            "from":self.package["_from"]
+        }))
     }
 
     pub fn write_tarball(&self, mut output: impl io::Write) -> io::Result<()> {
@@ -497,16 +494,15 @@ impl FileFetcher {
     }
 
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
-        extract_local(&self.data, dest, self.allow_git_ignore)?;
-        Ok(self.info())
-    }
-
-    fn info(&self) -> Value {
-        serde_json::json!({
+        // open_checked already read the manifest from these verified bytes.
+        // Match bin names before renaming ignore files, as in lib/file.js.
+        let mode = super::ArchiveMode::with_manifest(self.allow_git_ignore, &self.package);
+        super::extract_with_mode(&self.data, dest, mode)?;
+        Ok(serde_json::json!({
+            "resolved":self.package["_resolved"],
             "integrity":self.package["_integrity"],
-            "from":self.package["_from"],
-            "resolved":self.package["_resolved"]
-        })
+            "from":self.package["_from"]
+        }))
     }
 }
 
