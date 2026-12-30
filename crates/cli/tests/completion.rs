@@ -74,6 +74,37 @@ fn install_completes_only_one_package_folder() {
     assert_eq!(complete("./ar"), "");
 }
 
+// npm/cli 7acc3775 test/lib/commands/install.js "completion to folder - has a match".
+// The provider receives partialWord even after earlier package operands.
+#[test]
+fn install_completes_a_folder_after_another_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("vendor/arborist");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.json"), "{}").unwrap();
+    for args in [
+        &["install", "foo"][..],
+        &["--offline", "i", "foo", "bar"],
+        &["install", "--tag", "latest", "foo"],
+        &["install", "foo", "--"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(["completion", "--", "mod"])
+            .args(args)
+            .arg("vendor/ar")
+            .env("COMP_CWORD", (args.len() + 1).to_string())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        if args.last() == Some(&"--") {
+            assert!(out.stdout.is_empty());
+        } else {
+            assert_eq!(out.stdout.as_slice(), b"vendor/arborist\n", "{args:?}");
+        }
+    }
+}
+
 #[test]
 fn installed_names_with_explicit_global_prefix() {
     let tmp = tempfile::tempdir().unwrap();

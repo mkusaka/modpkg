@@ -184,6 +184,29 @@ fn glibc() {
     libc_matches(unknown, "glibc", false);
 }
 
+// npm-install-checks 510a6fff test/check-platform.js, "allows glibc on glibc"
+// and "allows musl on musl as ld-musl-", combined to check report precedence.
+#[test]
+fn glibc_runtime_marker_precedes_shared_objects() {
+    for (marker, expected) in [
+        (json!("1"), "glibc"),
+        (json!(1), "glibc"),
+        (json!(true), "glibc"),
+        (json!({}), "glibc"),
+        (json!([]), "glibc"),
+        (json!(false), "musl"),
+        (json!(null), "musl"),
+        (json!(0), "musl"),
+        (json!(""), "musl"),
+    ] {
+        let report = json!({
+            "header": {"glibcVersionRuntime": marker},
+            "sharedObjects": ["ld-musl-foo"]
+        });
+        assert_eq!(family_from_report(&report), Some(expected), "{report}");
+    }
+}
+
 #[test]
 fn musl() {
     let detected = LibcDetector::new().detect(
