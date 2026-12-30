@@ -211,7 +211,11 @@ fn exercise(case: Case) {
     let out = cmd.output().unwrap();
     drop(TcpStream::connect(addr).unwrap());
     let payloads = worker.join().unwrap();
-    assert_eq!(payloads[0]["b"], json!([old]));
+    // Report early CLI errors even when the registry saw no bulk request.
+    let first = payloads
+        .first()
+        .unwrap_or_else(|| panic!("no audit bulk request: {out:?}"));
+    assert_eq!(first["b"], json!([old]));
     if !matches!(
         case,
         Case::Preview | Case::Lock | Case::Apply | Case::Multiple | Case::Mixed
