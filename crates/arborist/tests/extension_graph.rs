@@ -298,3 +298,43 @@ fn absent_javascript_extension() {
         .get("dependencies")
         .is_none());
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #warnWorkspacePackageExtensions
+// followed by #warnWorkspaceNpmExtension. The target name is its folder.
+#[test]
+fn workspace_warnings_use_physical_names_and_empty_versions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let first = root.join("packages/dir");
+    fs::create_dir_all(&first).unwrap();
+    fs::write(first.join(".npm-extension.cjs"), "throw Error()").unwrap();
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{
+                "name":"root",
+                "workspaces":["packages/*"],
+                "packageExtensions":{"other":{},"@scope/actual":{}}
+            },
+            "packages/dir":{"name":"@scope/actual","packageExtensions":{}},
+            "packages/other":{"name":"unversioned","packageExtensions":{}},
+            "node_modules/@scope/actual":{"link":true,"resolved":"packages/dir"},
+            "node_modules/unversioned":{"link":true,"resolved":"packages/other"}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let warnings = tree.workspace_extension_warnings(root);
+    assert_eq!(warnings.len(), 4, "{warnings:?}");
+    for warning in &warnings[..3] {
+        assert!(warning.starts_with("packageExtensions "));
+    }
+    let messages = warnings[..3].join("\n");
+    assert!(messages.contains("workspace dir is ignored"));
+    assert!(messages.contains("workspace package other@;"));
+    assert_eq!(
+        warnings[3],
+        "npm-extension \".npm-extension\" in workspace dir is ignored; \
+         it is only honored at the workspace root"
+    );
+}

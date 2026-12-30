@@ -512,12 +512,7 @@ pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
     let mut version = package.clone();
     // FileFetcher.packument constructs a computed property even when
     // version is absent. JSON.stringify omits undefined object values.
-    let number = match package.get("version") {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(Value::String(text)) => text.as_str(),
-        Some(_) => return Err("missing tarball package version".into()),
-    };
+    let number = modpkg_package_json::PackageJson::version_key(package)?;
     let path = package["_resolved"]
         .as_str()
         .ok_or("invalid tarball path")?;
@@ -532,7 +527,7 @@ pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
     if let Some(value) = package.get("version") {
         result["dist-tags"][tag] = value.clone();
     }
-    result["versions"] = serde_json::json!({(number):version});
+    result["versions"] = serde_json::json!({(number.into_owned()):version});
     Ok(result)
 }
 

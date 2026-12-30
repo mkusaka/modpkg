@@ -272,6 +272,32 @@ fn known_integrity() {
     assert!(d.path().join("abbrev.js").is_file());
 }
 
+// npm/pacote v22.0.1 test/remote.js "known integrity" and "packument".
+// A pinned response reports the algorithm used for the remote read.
+#[test]
+fn pinned_remote_metadata_can_be_reused_under_the_reported_digest() {
+    use modpkg_pacote::remote::RemoteFetcher;
+    for algorithm in ["sha1", "sha256", "sha384", "sha512"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, server) = serve(ABBREV.to_vec(), "200 OK");
+        let cfg = config(dir.path(), &url, "root", false);
+        let spec = resolve(None, &url, dir.path()).unwrap();
+        let pin = modpkg_ssri::from_data(ABBREV, algorithm)
+            .unwrap()
+            .to_string();
+        let mut source = RemoteFetcher::new(&cfg, &spec).with_integrity(&pin);
+        let pack = source.packument("latest").unwrap();
+        server.join().unwrap();
+        let version = &pack["versions"]["1.1.1"];
+        assert_eq!(version["_integrity"], pin);
+        assert_eq!(version["dist"]["integrity"], pin);
+        let digest = version["_integrity"].as_str().unwrap();
+        let offline = config(dir.path(), &url, "root", true);
+        let mut again = RemoteFetcher::new(&offline, &spec).with_integrity(digest);
+        assert_eq!(again.packument("latest").unwrap(), pack);
+    }
+}
+
 // Extend pacote/test/remote.js known-integrity extraction to raw V7
 // packages. The URL suffix alone must not decide the compression format.
 #[test]
@@ -295,6 +321,54 @@ fn remote_v7_with_and_without_a_pin() {
         assert_eq!(got.to_string(), pin);
         let file = d.path().join("package.json");
         assert_eq!(std::fs::read(file).unwrap(), body);
+    }
+}
+
+// npm/pacote v22.0.1 test/fetcher.js "extract". A remote tarball uses
+// the same ignore rules whether or not an independent digest is supplied.
+#[test]
+fn remote_git_ignore_option_keeps_the_download_digest() {
+    use modpkg_pacote::remote::extract_with_git_ignore;
+    use std::fs;
+
+    for both in [false, true] {
+        let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        let mut header = tar::Header::new_ustar();
+        header.set_size(3);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "package/.gitignore", &b"git"[..])
+            .unwrap();
+        if both {
+            tar.append_data(&mut header, "package/.npmignore", &b"npm"[..])
+                .unwrap();
+        }
+        let bytes = tar.into_inner().unwrap().finish().unwrap();
+        let sri = modpkg_ssri::from_data(&bytes, "sha512")
+            .unwrap()
+            .to_string();
+        for allow in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let dest = root.path().join("pkg");
+            fs::create_dir(&dest).unwrap();
+            let (url, server) = serve(bytes.clone(), "200 OK");
+            let cfg = config(root.path(), &url, "root", false);
+            let pin = both.then_some(sri.as_str());
+            let digest = extract_with_git_ignore(&cfg, &url, pin, &dest, allow).unwrap();
+            server.join().unwrap();
+            assert_eq!(digest.to_string(), sri);
+            let git = dest.join(".gitignore");
+            let npm = dest.join(".npmignore");
+            assert_eq!(git.exists(), allow);
+            if allow {
+                assert_eq!(fs::read(git).unwrap(), b"git");
+            }
+            if both || !allow {
+                let expected = if both { b"npm" } else { b"git" };
+                assert_eq!(fs::read(npm).unwrap(), expected);
+            } else {
+                assert!(!npm.exists());
+            }
+        }
     }
 }
 
@@ -330,6 +404,36 @@ fn not_a_tarball() {
         err.to_string(),
         "TAR_BAD_ARCHIVE: Unrecognized archive format"
     );
+}
+
+// npm/pacote v22.0.1 test/remote.js "not a tarball", with a valid gzip
+// envelope. npm/cli 7acc3775 node-tar parse.js includes padding in the
+// byte count for a short body.
+#[test]
+fn remote_gzip_reports_the_decoded_tar_failure() {
+    let mut header = tar::Header::new_ustar();
+    header.set_path("package/item").unwrap();
+    header.set_size(1025);
+    header.set_mode(0o644);
+    header.set_cksum();
+    let mut short = header.as_bytes().to_vec();
+    short.extend([0; 16]);
+    let unknown = "TAR_BAD_ARCHIVE: Unrecognized archive format";
+    let truncated = "TAR_BAD_ARCHIVE: Truncated input (needed 1536 more bytes, only 16 available)";
+    for (raw, message) in [
+        (b"not a package".to_vec(), unknown),
+        (vec![0; 1024], unknown),
+        (short, truncated),
+    ] {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(&raw).unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let (url, server) = serve(gzip.finish().unwrap(), "200 OK");
+        let cfg = config(d.path(), &url, "root", false);
+        let err = modpkg_pacote::remote::extract(&cfg, &url, None, d.path()).unwrap_err();
+        server.join().unwrap();
+        assert_eq!(err.to_string(), message);
+    }
 }
 
 #[test]
@@ -412,6 +516,16 @@ fn packument_is_built_from_one_anonymous_archive() {
         first["versions"]["1.1.1"]["dist"],
         json!({"integrity":actual,"tarball":format!("file:{url}")})
     );
+    // npm/pacote v22.0.1 test/remote.js "packument". FileFetcher
+    // appends the three metadata fields before its simulated dist.
+    let fields: Vec<_> = first["versions"]["1.1.1"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert!(fields.ends_with(&["_integrity", "_resolved", "_from", "dist"]));
+    assert_eq!(source.packument("").unwrap(), first);
     let second = source.packument("other").unwrap();
     assert_eq!(second["versions"], first["versions"]);
     assert_eq!(second["dist-tags"], json!({"other":"1.1.1"}));

@@ -55,6 +55,23 @@ fn directory_extraction_reports_the_verified_algorithms_once() {
     }
 }
 
+// npm/pacote v22.0.1 test/dir.js "basic". DirFetcher uses fetchSpec
+// for _resolved and for the simulated file: URL in each packument.
+#[test]
+fn directory_manifest_resolves_dot_segments_before_reading_package_json() {
+    let tmp = package(r#"{"name":"demo","version":["one",null,2]}"#);
+    let root = tmp.path();
+    let url = format!("file:{}", root.display());
+    for suffix in ["missing/..", "./", "a/b/../.."] {
+        let dir = root.join(suffix);
+        let source = DirFetcher::open(&dir, "file:demo", opts()).unwrap();
+        assert_eq!(source.manifest()["_resolved"], json!(root));
+        let doc = source.packument("latest").unwrap();
+        assert_eq!(doc["dist-tags"]["latest"], json!(["one", null, 2]));
+        assert_eq!(doc["versions"]["one,,2"]["dist"]["tarball"], url);
+    }
+}
+
 #[test]
 fn basic_and_integrity() {
     const RAW: &str = include_str!("fixtures/abbrev-original.json");
@@ -183,6 +200,43 @@ fn stripping_patches_keeps_javascript_key_order_recursively() {
     let read = |dir: &Path| fs::read_to_string(dir.join("package.json")).unwrap();
     assert_eq!(read(dest.path()), expected);
     assert_eq!(read(tmp.path()), raw);
+}
+
+// npm/pacote v22.0.1 test/fetcher.js "extract" and lib/fetcher.js
+// allowGitIgnore apply to directory tarballs after packlist selection.
+#[test]
+fn directory_extraction_can_preserve_a_selected_gitignore() {
+    for both in [false, true] {
+        let tmp = package(r#"{"name":"demo","files":[".gitignore",".npmignore"]}"#);
+        fs::write(tmp.path().join(".gitignore"), "git").unwrap();
+        if both {
+            fs::write(tmp.path().join(".npmignore"), "npm").unwrap();
+        }
+        let source = DirFetcher::open(tmp.path(), "file:demo", opts()).unwrap();
+        let bytes = source.tarball().unwrap();
+        for allow in [false, true] {
+            let fetcher = DirFetcher::open(tmp.path(), "file:demo", opts())
+                .unwrap()
+                .with_git_ignore(allow);
+            assert_eq!(fetcher.tarball().unwrap(), bytes);
+            let dest = tempfile::tempdir().unwrap();
+            fetcher.extract(dest.path()).unwrap();
+            let npm = dest.path().join(".npmignore");
+            let git = dest.path().join(".gitignore");
+            assert_eq!(git.exists(), allow);
+            if allow {
+                assert_eq!(fs::read(git).unwrap(), b"git");
+            }
+            if both {
+                assert_eq!(fs::read(npm).unwrap(), b"npm");
+            } else if allow {
+                assert!(!npm.exists());
+            } else {
+                assert_eq!(fs::read(npm).unwrap(), b"git");
+            }
+        }
+        assert_eq!(fs::read(tmp.path().join(".gitignore")).unwrap(), b"git");
+    }
 }
 
 #[test]

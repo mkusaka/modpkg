@@ -905,6 +905,53 @@ console.log(JSON.stringify([e.npm_config_audit_level, e.npm_config_install_strat
     );
 }
 
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js and
+// lib/commands/run.js consume release selectors before dispatching scripts.
+#[test]
+fn release_selectors_stay_out_of_script_arguments_and_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("probe.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_min_release_age, e.npm_config_min_release_age_exclude,
+  ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    for command in ["run", "test"] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(dir.path())
+            .env_remove("npm_config_min_release_age")
+            .env_remove("npm_config_min_release_age_exclude")
+            .args(["--before", "2022-01-01", command, "--silent"]);
+        if command == "run" {
+            cmd.arg("test");
+        }
+        let out = cmd
+            .args([
+                "--min-release-age",
+                "2",
+                "--min-release-age-exclude",
+                "run",
+                "--min-release-age-exclude=@org/*",
+                "--",
+                "--before",
+                "literal",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::json!([null, null, "--before", "literal"])
+        );
+    }
+}
+
 #[test]
 fn global_workspace_errors_precede_script_prefix_lookup() {
     let dir = tempfile::tempdir().unwrap();

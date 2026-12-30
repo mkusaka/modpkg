@@ -101,8 +101,12 @@ pub fn read_http(cache: &Path, url: &str, accept: impl Fn(&Value) -> bool) -> Re
 }
 
 pub fn get(cache: &Path, key: &str) -> Result<Vec<u8>> {
+    get_with_size(cache, key, None)
+}
+
+pub fn get_with_size(cache: &Path, key: &str, size: Option<u64>) -> Result<Vec<u8>> {
     let item = find(cache, key)?.ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
-    read_entry(cache, &item)
+    read_entry_with_size(cache, &item, size)
 }
 pub fn copy(cache: &Path, key: &str, dest: &Path) -> Result<Value> {
     let item = info(cache, key)?.ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
@@ -112,12 +116,24 @@ pub fn copy(cache: &Path, key: &str, dest: &Path) -> Result<Value> {
 }
 
 pub fn read_entry(cache: &Path, item: &Value) -> Result<Vec<u8>> {
+    read_entry_with_size(cache, item, None)
+}
+
+pub(crate) fn read_entry_with_size(
+    cache: &Path,
+    item: &Value,
+    size: Option<u64>,
+) -> Result<Vec<u8>> {
     let sri = Integrity::parse(
         item["integrity"]
             .as_str()
             .ok_or_else(|| Error::new(ErrorKind::InvalidData, "EINTEGRITY"))?,
     )?;
-    crate::read_with_size(cache, &sri, item["size"].as_u64())
+    if size.is_some() {
+        crate::read_with_size(cache, &sri, size)
+    } else {
+        crate::content::read::read_checked(cache, &sri, item["size"].as_u64())
+    }
 }
 
 fn scan(dir: &Path, depth: usize, items: &mut BTreeMap<String, Value>) -> Result<()> {

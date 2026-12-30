@@ -70,6 +70,7 @@ pub struct DirFetcher<'a> {
     root: PathBuf,
     package: Value,
     options: Options<'a>,
+    allow_git_ignore: bool,
 }
 
 fn read_manifest(root: &Path) -> io::Result<PackageJson> {
@@ -98,7 +99,9 @@ impl<'a> DirFetcher<'a> {
         }
     }
     pub fn open(dir: &Path, from: &str, options: Options<'a>) -> io::Result<Self> {
-        let root = std::path::absolute(dir)?;
+        // npm-package-arg resolves dot segments before the first read.
+        // Canonicalize separately below for validating packlist sources.
+        let root = modpkg_npm_package_arg::node_resolve(dir)?;
         let mut pkg = read_manifest(&root)?;
         pkg.normalize().map_err(Error::other)?;
         let mut package = pkg.content;
@@ -112,8 +115,16 @@ impl<'a> DirFetcher<'a> {
             root: root.canonicalize()?,
             package,
             options,
+            allow_git_ignore: false,
         })
     }
+
+    /// Preserve .gitignore when the caller's packlist includes it.
+    pub fn with_git_ignore(mut self, allow: bool) -> Self {
+        self.allow_git_ignore = allow;
+        self
+    }
+
     pub fn manifest(&self) -> &Value {
         &self.package
     }
@@ -208,7 +219,8 @@ impl<'a> DirFetcher<'a> {
         let bytes = self.tarball()?;
         let digest = super::registry::download_integrity(&bytes, &self.package["_integrity"])
             .map_err(Error::other)?;
-        super::extract(&bytes, dest)?;
+        let mode = super::ArchiveMode::extraction(self.allow_git_ignore);
+        super::extract_with_mode(&bytes, dest, mode)?;
         Ok(json!({
             "resolved":self.package["_resolved"],
             "integrity":digest,

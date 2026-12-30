@@ -140,6 +140,46 @@ fn local_package_or_supplied_package() {
     }
 }
 
+// npm/run-script v11.0.0 test/run-script.js "no package provided,
+// local package read" and "package provided, skip look up".
+#[test]
+fn local_package_normalization_precedes_environment_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = json!({
+        "name":"demo", "version":"1.0.0", "bin":"./cli.js",
+        "scripts":{"test":"node print.cjs"}
+    });
+    let mut opts = RunOptions::new(dir.path(), "test");
+    opts.env.insert("npm_package_bin".into(), "raw".into());
+    opts.env
+        .insert("npm_package_bin_demo".into(), "named".into());
+    fs::write(
+        dir.path().join("print.cjs"),
+        concat!(
+            "const e = process.env; ",
+            "console.log(JSON.stringify([e.npm_package_bin,e.npm_package_bin_demo]))",
+        ),
+    )
+    .unwrap();
+    let file = dir.path().join("package.json");
+    let error = run_script(&opts).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    let supplied = run_script_pkg(&opts, &pkg).unwrap();
+    fs::write(&file, format!("\u{feff}{pkg}")).unwrap();
+    let local = run_script(&opts).unwrap();
+    for (result, expected) in [
+        (supplied, json!(["./cli.js", "named"])),
+        (local, json!(["raw", "cli.js"])),
+    ] {
+        assert_eq!((result.code, result.signal), (0, None));
+        let output: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(output, expected);
+    }
+    fs::write(file, "{").unwrap();
+    let error = run_script(&opts).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+}
+
 #[test]
 fn missing_scripts_exit_early() {
     let dir = tempfile::tempdir().unwrap();

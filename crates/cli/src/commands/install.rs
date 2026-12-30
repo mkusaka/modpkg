@@ -543,9 +543,10 @@ pub(super) fn install_with_config(
             .into_iter()
             .find_map(|(key, section)| (cfg.get(key) == Some("true")).then_some(section));
     }
+    // update.js warns before resolving script policy or validating requests.
+    warn_update_depth(cmd, &cfg);
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
-    warn_update_depth(cmd, &cfg);
     if matches!(cmd, "uninstall" | "update") {
         for spec in &specs {
             check_edit_arg(cmd, spec)?;

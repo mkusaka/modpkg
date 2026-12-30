@@ -217,16 +217,18 @@ pub(crate) fn registry_fetch_key(arg: &str) -> bool {
 }
 
 pub(crate) fn exec_config_value(flag: &str) -> bool {
-    matches!(
-        flag,
-        "--tag"
-            | "--scope"
-            | "--user-agent"
-            | "--node-gyp"
-            | "--audit-level"
-            | "--lockfile-version"
-            | "--install-strategy"
-    )
+    release_operand(flag)
+        || platform_operand(flag)
+        || matches!(
+            flag,
+            "--tag"
+                | "--scope"
+                | "--user-agent"
+                | "--node-gyp"
+                | "--audit-level"
+                | "--lockfile-version"
+                | "--install-strategy"
+        )
 }
 
 fn exec_takes_value(arg: &str) -> bool {
@@ -243,7 +245,6 @@ fn exec_takes_value(arg: &str) -> bool {
             | "--logs-dir"
             | "--logs-max"
             | "--loglevel"
-            | "--min-release-age"
             | "--allow-git"
             | "--allow-directory"
             | "--allow-scripts"
@@ -380,7 +381,12 @@ pub(crate) fn install_choice(arg: &str) -> bool {
 pub(crate) fn reset_install_choice(arg: &str) -> bool {
     matches!(
         arg,
-        "--no-only" | "--no-also" | "--no-audit-level" | "--no-lockfile-version"
+        "--no-only"
+            | "--no-also"
+            | "--no-audit-level"
+            | "--no-lockfile-version"
+            | "--no-before"
+            | "--no-min-release-age"
     )
 }
 
@@ -565,7 +571,9 @@ fn project_path_option(arg: &str) -> bool {
 
 fn bind_exec_path(args: &mut Vec<String>, index: usize) -> Result<(), String> {
     if !args[index].contains('=')
-        && args.get(index + 1).is_some_and(|next| next.starts_with('-'))
+        && args
+            .get(index + 1)
+            .is_some_and(|next| next.starts_with('-'))
     {
         return Err(format!("EUSAGE: Missing value for {}", args[index]));
     }
@@ -724,18 +732,19 @@ fn init_operand(arg: &str) -> bool {
     )
 }
 
-fn install_operand(arg: &str) -> bool {
+pub(crate) fn release_operand(arg: &str) -> bool {
     matches!(
         arg,
-        "--install-strategy"
-            | "--os"
-            | "--cpu"
-            | "--libc"
-            | "--before"
-            | "--depth"
-            | "--min-release-age"
-            | "--min-release-age-exclude"
+        "--before" | "--min-release-age" | "--min-release-age-exclude"
     )
+}
+
+pub(crate) fn platform_operand(arg: &str) -> bool {
+    matches!(arg, "--os" | "--cpu" | "--libc")
+}
+
+fn install_operand(arg: &str) -> bool {
+    release_operand(arg) || platform_operand(arg) || matches!(arg, "--install-strategy" | "--depth")
 }
 
 fn diff_operand(arg: &str) -> bool {
@@ -1623,7 +1632,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     });
                 i += 2;
             }
-            arg if reset_install_choice(arg) => i += 1,
+            arg if reset_install_choice(arg) || arg == "--no-depth" => i += 1,
             "--location" => {
                 leading_location.get_or_insert(i);
                 i += 2;
@@ -1860,12 +1869,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_install
-        && !(run && args[index] == "--install-strategy")
-        && !(family == Some("init")
-            && matches!(
-                args[index].as_str(),
-                "--install-strategy" | "--os" | "--cpu" | "--libc"
-            ))
+        && !((run || matches!(family, Some("exec" | "init"))) && args[index] != "--depth")
         && (!read || args[index] != "--before")
         && family != Some("outdated")
         && !install
@@ -1987,7 +1991,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 // For Number options nopt converts a missing operand to
                 // Number(true), but an explicit empty string to Number("").
                 // Never consume a child separator or an option-shaped value.
-                if registry_fetch_number(&args[end])
+                if (registry_fetch_number(&args[end]) || (install && args[end] == "--depth"))
                     && args.get(end + 1).is_none_or(|next| next == "--")
                 {
                     args[end].push_str("=1");
@@ -2010,9 +2014,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 args[end] = format!("--package={value}");
             }
             if run
-                && args[end]
-                    .strip_prefix("--")
-                    .is_some_and(modpkg_config::Config::script_number)
+                && (release_operand(&args[end])
+                    || platform_operand(&args[end])
+                    || args[end]
+                        .strip_prefix("--")
+                        .is_some_and(modpkg_config::Config::script_number))
             {
                 // Bind values before workspace selection. An option-shaped
                 // operand must never silently change which scripts execute.

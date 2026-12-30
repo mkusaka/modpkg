@@ -282,3 +282,24 @@ fn lockfile_version_exports_choices_and_null_resets() {
         assert_eq!(child["npm_config_lockfile_version"], expected);
     }
 }
+
+// npm/cli 7acc3775 workspaces/config/lib/set-envs.js exports non-default
+// platform strings, including an empty override of lower-layer settings.
+#[test]
+fn platform_overrides_and_resets_reach_script_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".npmrc"), "os=linux\ncpu=arm64\nlibc=musl\n").unwrap();
+    let mut child = Env::new();
+    load(root, &[], &[]).set_script_config(&mut child);
+    assert_eq!(child["npm_config_os"], "linux");
+    assert_eq!(child["npm_config_cpu"], "arm64");
+    assert_eq!(child["npm_config_libc"], "musl");
+
+    let cli = [("os", "null"), ("cpu", "x64"), ("libc", "")];
+    let mut child = Env::new();
+    load(root, &[], &cli).set_script_config(&mut child);
+    assert_eq!(child["npm_config_os"], "");
+    assert_eq!(child["npm_config_cpu"], "x64");
+    assert_eq!(child["npm_config_libc"], "");
+}

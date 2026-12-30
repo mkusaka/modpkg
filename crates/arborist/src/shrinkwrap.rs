@@ -412,7 +412,9 @@ fn bundle_metadata(pkg: &Value) -> Option<Value> {
     if fields.is_empty() {
         return None;
     }
-    let names = fields.keys().cloned().map(Value::String).collect();
+    let names = crate::node::declaration_entries(fields)
+        .map(|(name, _)| Value::String(name.clone()))
+        .collect();
     Some(Value::Array(names))
 }
 
@@ -840,6 +842,27 @@ mod projection {
                 assert_eq!(meta["bundleDependencies"], expected);
                 assert!(meta.get("bundledDependencies").is_none());
             }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js receives Object.keys order from
+    // package normalization for true and object declarations, not arrays.
+    #[test]
+    fn numeric_bundle_keys_follow_dependency_order_but_arrays_keep_input_order() {
+        use serde_json::json;
+
+        let deps = json!({"b":"1","9":"1","01":"1","1":"1","a":"1"});
+        let keys = json!(["1", "9", "b", "01", "a"]);
+        let list = json!(["b", "9", "01", "1", "a"]);
+        for (declaration, expected) in [
+            (json!(true), &keys),
+            (deps.clone(), &keys),
+            (list.clone(), &list),
+        ] {
+            let pkg = json!({"dependencies":deps,"bundleDependencies":declaration});
+            let node = crate::Node::new("", pkg).unwrap();
+            let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
+            assert_eq!(&meta["bundleDependencies"], expected);
         }
     }
 

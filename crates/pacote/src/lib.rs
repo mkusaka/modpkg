@@ -572,6 +572,15 @@ impl std::fmt::Display for TarFailure {
 
 impl std::error::Error for TarFailure {}
 
+impl TarFailure {
+    fn diagnostic(&self) -> String {
+        match self {
+            Self::Unrecognized => "TAR_BAD_ARCHIVE: Unrecognized archive format".into(),
+            Self::Truncated { .. } => format!("TAR_BAD_ARCHIVE: {self}"),
+        }
+    }
+}
+
 // node-tar parse.js MAYBEEND counts padding. CONSUMEBODY buffers
 // fewer than 512 bytes before its first write.
 fn truncated_member(expected: u64, available: u64) -> Error {
@@ -724,13 +733,20 @@ fn visit_entries(
         }
         // tar-rs has already delimited the physical body. Accept a repeated
         // size only when it agrees, before any bytes reach the destination.
-        if pending.size.take().is_some_and(|size| size != entry.size()) {
+        if pending.size.is_some_and(|size| size != entry.size()) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "conflicting old PAX size",
             ));
         }
-        let long_path = pending.path.take();
+        // node-tar parse.js clears EX only after constructing a valid
+        // entry. A rejected link header does not consume the pending name.
+        let long_path = if forbidden_link || missing_link {
+            None
+        } else {
+            pending.size = None;
+            pending.path.take()
+        };
         // Pacote filters links, devices and pipes regardless of their size.
         // Drain any body under the same byte limit as files, without ever
         // resolving the link target or creating a special filesystem entry.

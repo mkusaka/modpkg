@@ -267,6 +267,48 @@ fn bad_archive_with_size_diagnostics_does_not_refresh_the_cache() {
     assert_eq!(logs[2][2]["code"], "TAR_BAD_ARCHIVE");
 }
 
+// npm/pacote v22.0.1 test/fetcher.js "a non-retriable cache error".
+// An explicit wrapper cannot promote EBADSIZE or a file error with no
+// checksum diagnosis into EINTEGRITY.
+#[test]
+fn checked_file_error_codes_take_precedence_over_the_stream_category() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    std::fs::write(dir.path().join("pkg.tgz"), ARCHIVE).unwrap();
+    let options = FileOptions {
+        integrity: Some("sha512-0"),
+        ..Default::default()
+    };
+    for size_error in [true, false] {
+        let mut detail = FileFetcher::open_checked(dir.path(), "pkg.tgz", &cache, &options)
+            .err()
+            .unwrap();
+        if size_error {
+            detail.checksum.as_mut().unwrap().code = "EBADSIZE";
+        } else {
+            detail.checksum = None;
+        }
+        let mut logs = Vec::new();
+        let error = tarball_stream::<()>(
+            "file:pkg.tgz",
+            SRI,
+            || Err(TarballError::Integrity(io::Error::other(detail))),
+            || panic!("unexpected source read"),
+            || panic!("unexpected cleanup"),
+            |log| logs.push(log),
+        )
+        .unwrap_err();
+        let detail = error
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<modpkg_pacote::file::FileFetchError>()
+            .unwrap();
+        assert_eq!(detail.checksum.is_some(), size_error);
+        assert_eq!(logs.len(), 1);
+        check_hit(&logs[0], "file:pkg.tgz");
+    }
+}
+
 // npm/pacote v22.0.1 lib/fetcher.js tarballStream fromCache.catch(fromResolved)
 // and test/fetcher.js "a non-retriable cache error".
 #[test]

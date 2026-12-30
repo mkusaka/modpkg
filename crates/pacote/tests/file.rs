@@ -168,6 +168,33 @@ fn local_packuments_distinguish_absent_and_null_fields() {
     }
 }
 
+// npm/pacote v22.0.1 lib/file.js packument() uses [mani.version] as a
+// property key but keeps the original JSON value under dist-tags.
+#[test]
+fn packument_coerces_only_the_computed_version_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cache = root.join("cache");
+    for (value, key) in [
+        (json!(0), "0"),
+        (json!(23), "23"),
+        (json!(1e21), "1e+21"),
+        (json!(true), "true"),
+        (json!(false), "false"),
+        (json!(["1", null, "2"]), "1,,2"),
+        (json!({}), "[object Object]"),
+    ] {
+        let pkg = json!({"name":"demo","version":value});
+        fs::write(root.join("demo.tgz"), archive(pkg)).unwrap();
+        let source = modpkg_pacote::open_file(root, "demo.tgz", &cache).unwrap();
+        let pack = source.packument("latest").unwrap();
+        assert_eq!(pack["versions"][key]["version"], value);
+        assert_eq!(pack["dist-tags"]["latest"], value);
+        assert_eq!(source.manifest()["version"], value);
+        assert!(manifest(root, "demo.tgz").is_err());
+    }
+}
+
 #[test]
 fn file_manifest_and_integrity() {
     let tmp = tempfile::tempdir().unwrap();

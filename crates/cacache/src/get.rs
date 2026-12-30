@@ -92,19 +92,28 @@ fn open<'a>(
     size: Option<u64>,
     memo: Option<&'a mut Memo>,
 ) -> io::Result<CacheRead<'a>> {
-    let (input, digest) = crate::content::read::with_content_sri(sri, |hash| {
+    let (input, digest, length) = crate::content::read::with_content_sri(sri, |hash| {
         let path = crate::content_path(cache, hash);
-        if !crate::util::check_parent(cache, &path, false)? || !path.symlink_metadata()?.is_file() {
+        if !crate::util::check_parent(cache, &path, false)? {
             return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
         }
-        Ok((File::open(path)?, Integrity::parse(&hash.to_string())?))
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() {
+            return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
+        }
+        let digest = Integrity::parse(&hash.to_string())?;
+        Ok((File::open(path)?, digest, meta.len()))
     })?;
     let stream = IntegrityStream::new(&[&digest.preferred().algorithm])?;
     let size = match size {
-        // npm/cacache lib/content/read.js stats the file for a zero size option.
-        Some(0) => Some(input.metadata()?.len()),
-        Some(n) => Some(n),
-        None => entry.as_ref().and_then(|v| v["size"].as_u64()),
+        // npm/cacache lib/content/read.js stats the file for a zero size
+        // option or an absent length. Reuse the regular file check above.
+        Some(0) => length,
+        Some(n) => n,
+        None => entry
+            .as_ref()
+            .and_then(|v| v["size"].as_u64())
+            .unwrap_or(length),
     };
     let save = memo.map(|memo| Save {
         cache: cache.to_owned(),
@@ -118,7 +127,7 @@ fn open<'a>(
         pending: Some(Pending {
             digest,
             stream,
-            size,
+            size: Some(size),
             save,
         }),
         failure: None,
@@ -280,6 +289,26 @@ mod tests {
         data.clear();
         hit.read_to_end(&mut data).unwrap();
         assert_eq!(data, b"data");
+    }
+
+    // npm/cacache v21.0.1 test/get.js "basic stream get" and
+    // lib/content/read.js readStream. A short read after stat fails the
+    // size check before checksum verification or memo publication.
+    #[test]
+    fn digest_stream_checks_the_observed_file_length_at_eof() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let sri = crate::put(cache, "key", b"data", Default::default()).unwrap();
+        for size in [None, Some(0), Some(4)] {
+            let mut memo = Memo::default();
+            let mut reader =
+                stream_by_digest_with_size(cache, &sri, size, Some(&mut memo)).unwrap();
+            reader.input = Box::new(Cursor::new(b"da"));
+            let error = reader.read_to_end(&mut Vec::new()).unwrap_err();
+            assert_eq!(error.to_string(), "EBADSIZE: expected 4 bytes, got 2");
+            drop(reader);
+            assert!(memo.cached_digest(cache, &sri).is_none());
+        }
     }
 
     #[test]

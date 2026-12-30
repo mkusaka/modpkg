@@ -128,21 +128,35 @@ impl Memo {
     }
 
     pub fn get(&mut self, cache: &Path, key: &str) -> Result<Record> {
+        self.get_with_size(cache, key, None)
+    }
+
+    /// npm/cacache lib/get.js getData checks size only on a disk read.
+    pub fn get_with_size(&mut self, cache: &Path, key: &str, size: Option<u64>) -> Result<Record> {
         if let Some(hit) = self.cached(cache, key) {
             return Ok(hit);
         }
         let entry = entry_index::info(cache, key)?
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
-        let data: Arc<[u8]> = entry_index::read_entry(cache, &entry)?.into();
+        let data: Arc<[u8]> = entry_index::read_entry_with_size(cache, &entry, size)?.into();
         self.remember(cache, &entry, data.clone());
         Ok(Record { entry, data })
     }
 
     pub fn by_digest(&mut self, cache: &Path, sri: &Integrity) -> Result<Arc<[u8]>> {
+        self.by_digest_with_size(cache, sri, None)
+    }
+
+    pub fn by_digest_with_size(
+        &mut self,
+        cache: &Path,
+        sri: &Integrity,
+        size: Option<u64>,
+    ) -> Result<Arc<[u8]>> {
         if let Some(hit) = self.cached_digest(cache, sri) {
             return Ok(hit);
         }
-        let data: Arc<[u8]> = crate::read(cache, sri)?.into();
+        let data: Arc<[u8]> = crate::read_with_size(cache, sri, size)?.into();
         self.store(cache, &sri.to_string(), None, data.clone());
         Ok(data)
     }

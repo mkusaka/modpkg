@@ -95,8 +95,16 @@ fn init_validates_save_types_before_creating_workspaces() {
 #[test]
 fn bare_template_strings_leave_following_switches_intact() {
     for (name, email, license) in [
-        ("--init-author-name", "--init-author-email", "--init-license"),
-        ("--init.author.name", "--init.author.email", "--init.license"),
+        (
+            "--init-author-name",
+            "--init-author-email",
+            "--init-license",
+        ),
+        (
+            "--init.author.name",
+            "--init.author.email",
+            "--init.license",
+        ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -1354,7 +1362,11 @@ fn workspace_init_preserves_repeated_omit_and_include_precedence() {
         // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
         // buildOmitList folds the deprecated selectors into the same lists.
         (&["--production", "--no-optional"], false, false),
-        (&["--production", "null", "--optional", "false"], true, false),
+        (
+            &["--production", "null", "--optional", "false"],
+            true,
+            false,
+        ),
         (&["--omit=dev", "--no-production"], true, true),
         (&["--only=prod", "--also", "development"], true, true),
         (&["--only=prod", "--no-also"], false, true),
@@ -1466,7 +1478,14 @@ fn workspace_init_checks_engines_only_when_updating_dependencies() {
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
             .env("npm_config_engine_strict", "true")
-            .args(["init", "-y", "-w", "member", "--offline", "--ignore-scripts"])
+            .args([
+                "init",
+                "-y",
+                "-w",
+                "member",
+                "--offline",
+                "--ignore-scripts",
+            ])
             .args(flags)
             .output()
             .unwrap();

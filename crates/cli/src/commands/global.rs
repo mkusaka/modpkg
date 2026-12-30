@@ -1753,6 +1753,7 @@ pub(super) fn run_with_config(
     // Load the global scope before reading config files. A CLI prefix
     // selects its etc/npmrc, while the caller's project npmrc is ignored.
     let cfg = super::ci::global_config(&flags, prefix, scope)?;
+    super::install::warn_update_depth(cmd, &cfg);
     if cfg.get("package-lock-only") == Some("true") {
         return Err("ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages".into());
     }
@@ -1824,7 +1825,6 @@ pub(super) fn run_with_config(
     if specs.is_empty() && cmd != "update" {
         return Err(format!("EUSAGE: mod {cmd} -g <package>"));
     }
-    super::install::warn_update_depth(cmd, &cfg);
     if prefix.is_none() && cfg.source("prefix") == Some(Source::Project) {
         return Err("Unsupported project prefix".into());
     }

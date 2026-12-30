@@ -58,10 +58,13 @@ impl TarballError {
             error
                 .get_ref()
                 .and_then(|e| e.downcast_ref::<crate::file::FileFetchError>())
-                .is_some_and(integrity)
+                .map(integrity)
         };
         let failure = match self {
-            Self::Io(error) if checksum(&error) => Self::Integrity(error),
+            // A checked file handler may wrap every error as Integrity.
+            // Prefer the actual diagnostic over this generic category.
+            Self::Integrity(error) if checksum(&error) == Some(false) => return Err(error),
+            Self::Io(error) if checksum(&error) == Some(true) => Self::Integrity(error),
             Self::Io(archive) if native_tar(&archive) => Self::BadArchive {
                 archive,
                 checksum: None,
@@ -75,15 +78,11 @@ impl TarballError {
                 Self::gzip(error, log)
             }
             Self::BadArchive { archive, checksum } => {
-                let message = match archive
+                let message = archive
                     .get_ref()
                     .and_then(|e| e.downcast_ref::<crate::TarFailure>())
-                {
-                    Some(crate::TarFailure::Truncated { .. }) => {
-                        format!("TAR_BAD_ARCHIVE: {archive}")
-                    }
-                    _ => "TAR_BAD_ARCHIVE: Unrecognized archive format".to_owned(),
-                };
+                    .unwrap_or(&crate::TarFailure::Unrecognized)
+                    .diagnostic();
                 log(json!(["warn", "tar", message]));
                 log(json!(["silly", "tar", {
                     "message": message,

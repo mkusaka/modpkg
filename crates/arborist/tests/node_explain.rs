@@ -238,3 +238,27 @@ fn explain_uses_package_names_for_filesystem_tops_and_orphans() {
         assert_eq!(explain.command_node(path).unwrap()["name"], expected);
     }
 }
+
+// npm/cli 7acc3775 lib/node.js [_explain] and isProjectRoot. Invalid
+// requests from a linked project's physical root still explain a child.
+#[test]
+fn explain_keeps_invalid_edges_from_the_project_link_target() {
+    let mut tree = graph(json!({
+        "":{"name":"project"},
+        "physical":{"name":"project","version":"1.0.0","dependencies":{"dep":"2"}},
+        "physical/node_modules/dep":{"version":"1.0.0"}
+    }));
+    let mut root = tree.root().unwrap().clone();
+    root.target = Some("physical".into());
+    tree.inventory.add(root);
+    tree.reload_edges().unwrap();
+
+    let base = Path::new("/tree");
+    let explain = Explainer::new(&tree, base);
+    let target = json!({"location":base.join("physical")});
+    assert_eq!(*explain.explain("").unwrap(), json!({"location":base}));
+    assert_eq!(*explain.explain("physical").unwrap(), target);
+    let why = explain.explain("physical/node_modules/dep").unwrap();
+    assert_eq!(why["dependents"][0]["error"], "INVALID");
+    assert_eq!(why["dependents"][0]["from"], target);
+}

@@ -11,7 +11,6 @@ fn value_option(flag: &str) -> bool {
                 | "--globalconfig"
                 | "--registry"
                 | "--cache"
-                | "--min-release-age"
                 | "--allow-scripts"
                 | "--allow-git"
                 | "--allow-directory"
@@ -224,8 +223,19 @@ pub fn exec(
                     rest = tail;
                     (&s[2..], value.as_str())
                 };
-                if modpkg_config::Config::script_number(key)
-                    || matches!(key, "audit-level" | "install-strategy" | "lockfile-version")
+                if matches!(key, "os" | "cpu" | "libc") && value == "false" {
+                    cli.insert(key.into(), "null".into());
+                } else if key == "min-release-age-exclude" {
+                    super::script_env::push_kind(&mut cli, key, value.trim());
+                } else if modpkg_config::Config::script_number(key)
+                    || matches!(
+                        key,
+                        "audit-level"
+                            | "install-strategy"
+                            | "lockfile-version"
+                            | "before"
+                            | "min-release-age"
+                    )
                 {
                     typed.record(key, Some(value.trim()));
                 } else {

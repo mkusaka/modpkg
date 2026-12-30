@@ -82,7 +82,7 @@ impl OverrideSet {
         let children = entries
             .as_object()
             .ok_or_else(|| Error::new("EOVERRIDE", "Expected overrides object"))?;
-        for (key, overrides) in children {
+        for (key, overrides) in crate::node::declaration_entries(children) {
             if key == "." {
                 continue;
             }

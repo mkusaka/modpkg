@@ -29,11 +29,17 @@ pub(super) fn names(pkg: &Value) -> Result<Vec<String>, Error> {
                 super::reify::validate_parents(&slot, |path| path == slot)
                     .map_err(|_| invalid("Invalid bundled dependency name"))?;
             }
-            Ok(map.keys().cloned().collect())
+            Ok(crate::node::declaration_entries(map)
+                .map(|(name, _)| name.clone())
+                .collect())
         }
         Value::Bool(true) => Ok(pkg["dependencies"]
             .as_object()
-            .map(|m| m.keys().cloned().collect())
+            .map(|map| {
+                crate::node::declaration_entries(map)
+                    .map(|(name, _)| name.clone())
+                    .collect()
+            })
             .unwrap_or_default()),
         Value::Null | Value::Bool(false) => Ok(vec![]),
         _ => Err(invalid("Invalid bundleDependencies")),

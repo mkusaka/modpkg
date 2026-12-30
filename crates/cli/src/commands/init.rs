@@ -335,6 +335,9 @@ pub fn init(
             | "--script-shell"
             | "--node-gyp"
             | "--registry"
+            | "--before"
+            | "--min-release-age"
+            | "--min-release-age-exclude"
             | "--os"
             | "--cpu"
             | "--libc"
@@ -385,13 +388,20 @@ pub fn init(
                     .ok_or("EUSAGE: missing init option value")?;
                 if flag == "--script-shell" && value == "false" {
                     values.insert("script-shell".into(), "null".into());
+                } else if flag == "--min-release-age-exclude" {
+                    super::script_env::push_kind(&mut values, key, value.trim());
                 } else if matches!(flag, "-w" | "--workspace") {
                     workspaces.push(value)
                 } else {
                     let key = &flag[2..];
                     if matches!(
                         key,
-                        "init-version" | "init.version" | "init-author-url" | "init.author.url"
+                        "init-version"
+                            | "init.version"
+                            | "init-author-url"
+                            | "init.author.url"
+                            | "before"
+                            | "min-release-age"
                     ) {
                         typed.record(key, Some(value.trim()));
                     } else {
@@ -506,7 +516,7 @@ pub fn init(
                 flags.push(format!("--{key}={}", values[key]));
             }
         }
-        for key in ["omit", "include"] {
+        for key in ["omit", "include", "min-release-age-exclude"] {
             if let Some(kinds) = values.get(key) {
                 for kind in kinds.split("\n\n").filter(|kind| !kind.is_empty()) {
                     flags.push(format!("--{key}={kind}"));
@@ -532,6 +542,8 @@ pub fn init(
             "bin-links",
             "install-links",
             "install-strategy",
+            "before",
+            "min-release-age",
             "os",
             "cpu",
             "libc",

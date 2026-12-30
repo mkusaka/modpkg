@@ -344,3 +344,31 @@ fn canonical_metadata_preserves_array_order_and_sorts_utf16_keys() {
         "{\"😀\":[true,false,{\"a\":\"\\\"\",\"z\":\"\\n\"}],\"\u{e000}\":null}"
     );
 }
+
+// npm/cli 7acc3775 test/package-extensions.js "apply: orphan
+// peerDependenciesMeta is an error" and applyExtension provenance.
+// Object.entries order controls both the arrays and the first diagnostic.
+#[test]
+fn numeric_extension_keys_in_provenance_and_diagnostics() {
+    let pkg = json!({"name":"pkg","version":"1.0.0"});
+    let ext = rules(json!({"pkg":{"dependencies":{"z":"1","01":"1","4":"1","2":"1"}}}));
+    let result = ext.apply(&pkg).unwrap().unwrap();
+    assert_eq!(result.applied["dependencies"], json!(["2", "4", "z", "01"]));
+
+    let ext = rules(json!({"pkg":{"peerDependenciesMeta":{"z":{},"4":{}}}}));
+    let error = ext.apply(&pkg).unwrap_err();
+    assert_eq!(error.code, "EEXTENSIONORPHANMETA");
+    assert_eq!(
+        error.message,
+        "packageExtensions[\"pkg\"].peerDependenciesMeta.4 has no corresponding \
+         peerDependencies.4 after extension application."
+    );
+    let raw = json!({"pkg":{"dependencies":{"z":false,"2":false}}});
+    let error = PackageExtensions::new(Some(&raw)).unwrap_err();
+    assert_eq!(error.code, "EEXTENSIONDELETE");
+    assert!(error.message.contains(".dependencies.2 attempts deletion"));
+
+    let selectors = rules(json!({"1@^1":{},"1":{}}));
+    let error = selectors.selector("1", "1.0.0").unwrap_err();
+    assert!(error.message.contains("\"1\", \"1@^1\""));
+}

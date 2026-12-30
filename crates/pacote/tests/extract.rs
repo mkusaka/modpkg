@@ -174,6 +174,45 @@ fn forbidden_metadata_link_names_cannot_rename_the_next_member() {
     }
 }
 
+// npm/cli 7acc3775 node-tar parse.js CONSUMEHEADER preserves EX across
+// linkpath errors. A valid filtered directory does consume the override.
+#[test]
+fn invalid_link_headers_do_not_consume_a_pending_member_name() {
+    for (flag, body) in [
+        (b'N', "package/renamed\0"),
+        (b'X', "24 path=package/renamed\n"),
+    ] {
+        for kind in b"012567" {
+            let mut tar = Builder::new(Vec::new());
+            let mut marker = Header::new_ustar();
+            marker.set_entry_type(EntryType::new(flag));
+            marker.set_size(body.len() as u64);
+            marker.set_mode(0o644);
+            tar.append_data(&mut marker, "package/marker", body.as_bytes())
+                .unwrap();
+            let mut middle = Header::new_ustar();
+            middle.set_entry_type(EntryType::new(*kind));
+            if matches!(*kind, b'0' | b'6' | b'7') {
+                middle.set_link_name("ordinary.js").unwrap();
+            }
+            middle.set_size(0);
+            middle.set_mode(0o644);
+            tar.append_data(&mut middle, "package/middle", std::io::empty())
+                .unwrap();
+            let mut file = Header::new_ustar();
+            file.set_size(4);
+            file.set_mode(0o644);
+            tar.append_data(&mut file, "package/next", &b"next"[..])
+                .unwrap();
+            let root = tempfile::tempdir().unwrap();
+            extract(&tar.into_inner().unwrap(), root.path()).unwrap();
+            let name = if *kind == b'5' { "next" } else { "renamed" };
+            assert_eq!(fs::read(root.path().join(name)).unwrap(), b"next");
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+        }
+    }
+}
+
 // npm/cli 7acc3775 node-tar header.js decString and pacote/lib/fetcher.js
 // filter. Two invalid byte sequences can resolve to the same decoded name.
 #[test]

@@ -40,7 +40,7 @@ fn mandatory(key: &str) -> bool {
     // The strict readme{,.*[^~$]} pattern needs at least one character
     // after the dot. A bare stem is also mandatory.
     let empty_suffix = key.split_once('.').is_some_and(|(_, ext)| ext.is_empty());
-    if key.contains('/') || key.ends_with(['~', ']) || empty_suffix {
+    if key.contains('/') || key.ends_with(['~', '$']) || empty_suffix {
         return false;
     }
     matches!(

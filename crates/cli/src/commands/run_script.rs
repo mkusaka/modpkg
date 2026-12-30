@@ -245,6 +245,20 @@ pub fn run(
             "--no-color" | "--no-color=true" | "--color=false" => {
                 cli.insert("color".into(), "false".into());
             }
+            flag if crate::utils::cmd_list::platform_operand(flag.split('=').next().unwrap()) => {
+                let (key, value) = flag[2..].split_once('=').ok_or("EUSAGE: missing value")?;
+                let value = if value == "false" { "null" } else { value };
+                cli.insert(key.into(), value.into());
+            }
+            flag if crate::utils::cmd_list::release_operand(flag.split('=').next().unwrap()) => {
+                // Release selectors affect package resolution, not the child argv.
+                let (key, value) = flag[2..].split_once('=').ok_or("EUSAGE: missing value")?;
+                if key == "min-release-age-exclude" {
+                    super::script_env::push_kind(&mut cli, key, value.trim());
+                } else {
+                    typed.record(key, Some(value.trim()));
+                }
+            }
             flag if crate::utils::cmd_list::install_choice(flag.split('=').next().unwrap()) => {
                 let (key, kind) = match flag[2..].split_once('=') {
                     Some((key, value)) => (key, Some(value)),
@@ -316,7 +330,9 @@ pub fn run(
                     continue;
                 }
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
-                if matches!(key, "only" | "also" | "audit-level" | "lockfile-version") {
+                if crate::utils::cmd_list::reset_install_choice(option)
+                    || matches!(key, "only" | "also" | "audit-level" | "lockfile-version")
+                {
                     let value = if flag != key {
                         Some("null")
                     } else {

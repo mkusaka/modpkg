@@ -46,3 +46,31 @@ fn basic_test() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/peer-entry-sets.js "basic test" with multiple
+// entries into the same peer cycle and one incompatible consumer.
+#[test]
+fn shared_cycle_keeps_each_valid_entry_in_order() {
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"project","dependencies":{"a":"*","b":"*","c":"*"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+            "node_modules/b":{"version":"1.0.0","optionalDependencies":{"plugin":"1"}},
+            "node_modules/c":{"version":"1.0.0","dependencies":{"plugin":"2"}},
+            "node_modules/plugin":{"version":"1.0.0","peerDependencies":{"helper":"1"}},
+            "node_modules/helper":{"version":"1.0.0","peerDependencies":{"plugin":"1"}}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let cycle = ["node_modules/plugin", "node_modules/helper"];
+    for focus in cycle {
+        let entries = tree.peer_entry_sets(focus);
+        assert_eq!(entries.len(), 2);
+        for ((edge, members), name) in entries.into_iter().zip(["a", "b"]) {
+            assert_eq!(edge.from, format!("node_modules/{name}"));
+            assert!(members.into_iter().eq(cycle));
+        }
+    }
+}

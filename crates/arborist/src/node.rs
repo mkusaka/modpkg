@@ -13,6 +13,21 @@ use indexmap::IndexMap;
 use serde_json::Value;
 use std::sync::Arc;
 
+// Object.entries and Object.keys enumerate canonical array indices first.
+// Keep the borrowed iterator when JSON input is already in that order.
+pub(crate) fn declaration_entries(
+    deps: &serde_json::Map<String, Value>,
+) -> impl Iterator<Item = (&String, &Value)> {
+    let order = |key: &str| modpkg_run_script::array_index(key).unwrap_or(u32::MAX);
+    let mut entries = deps.iter();
+    let mut sorted = Vec::new();
+    if deps.len() > 1 && !deps.keys().map(|key| order(key)).is_sorted() {
+        sorted.extend(entries.by_ref());
+        sorted.sort_by_key(|(key, _)| order(key));
+    }
+    sorted.into_iter().chain(entries)
+}
+
 // Most nodes have neither an explicit directory grant nor an incoming
 // workspace URL. Keep both independent capabilities out of the common
 // node layout. Neither is populated from serialized package metadata.
@@ -230,17 +245,7 @@ impl Node {
             let Some(deps) = self.package[field].as_object() else {
                 continue;
             };
-            // Object.entries sorts canonical array indices before ordinary
-            // properties within each declaration group. Keep the borrowed
-            // iterator for already ordered input and leave the manifest intact.
-            let order = |key: &str| modpkg_run_script::array_index(key).unwrap_or(u32::MAX);
-            let mut entries = deps.iter();
-            let mut sorted = Vec::new();
-            if deps.len() > 1 && !deps.keys().map(|key| order(key)).is_sorted() {
-                sorted.extend(entries.by_ref());
-                sorted.sort_by_key(|(key, _)| order(key));
-            }
-            for (name, spec) in sorted.into_iter().chain(entries) {
+            for (name, spec) in declaration_entries(deps) {
                 if matches!(kind, Peer | PeerOptional) {
                     let optional = peer_meta
                         .and_then(|meta| meta.get(name))

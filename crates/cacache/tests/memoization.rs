@@ -60,6 +60,34 @@ fn optional_memo_on_put() {
     }
 }
 
+// npm/cacache v21.0.1 test/get.js "get.byDigest with memoization" and
+// "get with memoization". Size applies to cold reads only.
+#[test]
+fn bulk_size_failure_does_not_populate_either_memo_namespace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let digest = put(cache, KEY, CONTENT, Default::default()).unwrap();
+    let mut memo = Memo::default();
+    let bad = Some(CONTENT.len() as u64 + 1);
+    let direct = index::get_with_size(cache, KEY, bad).unwrap_err();
+    let keyed = memo.get_with_size(cache, KEY, bad).unwrap_err();
+    let hashed = memo.by_digest_with_size(cache, &digest, bad).unwrap_err();
+    for error in [direct, keyed, hashed] {
+        assert!(error.to_string().starts_with("EBADSIZE"));
+    }
+    assert!(memo.cached(cache, KEY).is_none());
+    assert!(memo.cached_digest(cache, &digest).is_none());
+
+    let data = memo.by_digest_with_size(cache, &digest, Some(0)).unwrap();
+    assert_eq!(data.as_ref(), CONTENT);
+    assert_eq!(memo.by_digest_with_size(cache, &digest, bad).unwrap(), data);
+    assert!(memo.cached(cache, KEY).is_none());
+    let record = memo.get_with_size(cache, KEY, Some(0)).unwrap();
+    assert_eq!(record.entry["size"], CONTENT.len());
+    assert_eq!(record.data, data);
+    assert_eq!(memo.get_with_size(cache, KEY, bad).unwrap(), record);
+}
+
 #[test]
 fn read_by_digest_and_key() {
     let tmp = tempfile::tempdir().unwrap();

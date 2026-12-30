@@ -281,3 +281,27 @@ fn accepted_git_ref_is_compared_with_the_original_lock() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/node.js satisfies and test/dep-valid.js
+// "links must point at intended target", with a positional alias.
+#[test]
+fn directory_selectors_resolve_relative_to_the_root_for_links_only() {
+    let package = json!({"name":"lib","version":"1.0.0"});
+    let mut link = Node::new("node_modules/alias", package.clone()).unwrap();
+    link.target = Some("lib".into());
+    let copy = Node::new("node_modules/alias", package).unwrap();
+    for request in [
+        "./lib",
+        "./lib/",
+        "file:lib",
+        "file:./lib/",
+        "alias@./lib",
+        "alias@file:lib",
+    ] {
+        assert!(link.satisfies(request), "{request}");
+        assert!(!copy.satisfies(request), "{request}");
+    }
+    for request in ["lib@./lib", "./else", "file:./else"] {
+        assert!(!link.satisfies(request), "{request}");
+    }
+}

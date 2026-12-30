@@ -1,5 +1,5 @@
 //! Root-owned declarative repairs from @npmcli/arborist/lib/package-extensions.js.
-use crate::Error;
+use crate::{node::declaration_entries, Error};
 use modpkg_node_semver::{Options, Range, SemVer};
 use serde_json::{json, Value};
 
@@ -118,7 +118,8 @@ fn validate(key: &str, extension: &Value) -> Result<(), Error> {
     };
     // Check all field shapes before inspecting entries. npm reports these
     // errors in declaration order, then checks deletions in field order.
-    for (field, value) in extension.as_object().ok_or_else(|| invalid(""))? {
+    let fields = extension.as_object().ok_or_else(|| invalid(""))?;
+    for (field, value) in declaration_entries(fields) {
         if !FIELDS.contains(&field.as_str()) {
             return Err(Error::new(
                 "EEXTENSIONFIELD",
@@ -137,7 +138,7 @@ fn validate(key: &str, extension: &Value) -> Result<(), Error> {
         let Some(entries) = extension[field].as_object() else {
             continue;
         };
-        for (name, entry) in entries {
+        for (name, entry) in declaration_entries(entries) {
             if field == "peerDependenciesMeta" {
                 if !entry.is_object() {
                     return Err(invalid(&format!(".{field}.{name}")));
@@ -185,7 +186,7 @@ impl PackageExtensions {
             .as_object()
             .ok_or_else(|| Error::new("EEXTENSIONROOT", "packageExtensions must be an object"))?;
         let mut selectors = Vec::with_capacity(rules.len());
-        for (key, extension) in rules {
+        for (key, extension) in declaration_entries(rules) {
             let (name, range) = parse_selector(key)?;
             validate(key, extension)?;
             selectors.push(Selector {
@@ -264,7 +265,8 @@ impl PackageExtensions {
                     format!("Invalid {field} on {name}"),
                 ));
             }
-            for (dep, val) in entries {
+            let mut changed = Vec::with_capacity(entries.len());
+            for (dep, val) in declaration_entries(entries) {
                 if FIELDS[..2].contains(&field) {
                     for &old in &FIELDS[..2] {
                         if next[old].get(dep).is_some() {
@@ -283,7 +285,14 @@ impl PackageExtensions {
                 }
                 if field == "peerDependenciesMeta" {
                     if next["peerDependencies"].get(dep).is_none() {
-                        return Err(Error::new("EEXTENSIONORPHANMETA",format!("No corresponding peerDependencies.{dep} after extension application")));
+                        let key = &selector.key;
+                        return Err(Error::new(
+                            "EEXTENSIONORPHANMETA",
+                            format!(
+                                "packageExtensions[\"{key}\"].peerDependenciesMeta.{dep} has no \
+                                 corresponding peerDependencies.{dep} after extension application."
+                            ),
+                        ));
                     }
                     let mut merged = next[field][dep].as_object().cloned().unwrap_or_default();
                     merged.extend(val.as_object().unwrap().clone());
@@ -291,9 +300,10 @@ impl PackageExtensions {
                 } else {
                     next[field][dep] = val.clone();
                 }
+                changed.push(Value::String(dep.clone()));
             }
-            if !entries.is_empty() {
-                applied[field] = json!(entries.keys().collect::<Vec<_>>());
+            if !changed.is_empty() {
+                applied[field] = Value::Array(changed);
             }
         }
         Ok(Some(Applied { pkg: next, applied }))
@@ -404,7 +414,7 @@ impl PackageExtensions {
                     let Some(entries) = rule.extension[field].as_object() else {
                         continue;
                     };
-                    for (dep, expected) in entries {
+                    for (dep, expected) in declaration_entries(entries) {
                         let actual = &pkg[field][dep];
                         let matches = if field == "peerDependenciesMeta" {
                             expected
@@ -475,18 +485,27 @@ impl crate::Tree {
         let rules =
             PackageExtensions::new(project.package.get("packageExtensions")).unwrap_or_default();
         let mut warnings = Vec::new();
+        let mut files = Vec::new();
         for (location, node) in self.inventory.iter() {
             if node.target.is_some() || !self.is_workspace(node) {
                 continue;
             }
-            let name = node.package_name();
-            let version = node.version.as_deref().unwrap_or("undefined");
+            // Both warning passes inspect the target's folder name, not
+            // the workspace alias used for the node_modules link.
+            let name = &node.name;
+            let version = node.version();
             if rules.hash.is_some() {
                 if node.package.get("packageExtensions").is_some() {
-                    warnings.push(format!("packageExtensions \"packageExtensions\" in workspace {name} is ignored. Define it at the workspace root."));
+                    warnings.push(format!(
+                        "packageExtensions \"packageExtensions\" in workspace {name} is ignored; \
+                         it is only honored at the workspace root"
+                    ));
                 }
                 if rules.would_match(name, version) {
-                    warnings.push(format!("packageExtensions selector matches workspace package {name}@{version}. Edit its package.json directly."));
+                    warnings.push(format!(
+                        "packageExtensions selector matches workspace package {name}@{version}; \
+                         edit its package.json directly instead of using packageExtensions"
+                    ));
                 }
             }
             let relative = std::path::Path::new(location);
@@ -495,11 +514,15 @@ impl crate::Tree {
                 .all(|p| matches!(p, std::path::Component::Normal(_)))
                 && [".npm-extension.mjs", ".npm-extension.cjs"]
                     .iter()
-                    .any(|file| root.join(relative).join(file).symlink_metadata().is_ok())
+                    .any(|file| root.join(relative).join(file).exists())
             {
-                warnings.push(format!("npm-extension \".npm-extension\" in workspace {name} is ignored. Define it at the workspace root."));
+                files.push(format!(
+                    "npm-extension \".npm-extension\" in workspace {name} is ignored; \
+                     it is only honored at the workspace root"
+                ));
             }
         }
+        warnings.extend(files);
         warnings
     }
 }

@@ -237,7 +237,10 @@ fn workspace_children_are_visible_through_one_filesystem_level() {
     let compare = |actual: &Tree, ideal: &Tree| {
         FilteredDiff::calculate(actual, ideal, &[], Path::new(".")).unwrap()
     };
-    assert_eq!(compare(&direct, &direct).unchanged, ["node_modules/inner", a]);
+    assert_eq!(
+        compare(&direct, &direct).unchanged,
+        ["node_modules/inner", a]
+    );
     assert_eq!(
         compare(&nested, &nested).unchanged,
         ["node_modules/inner", "node_modules/outer", z]

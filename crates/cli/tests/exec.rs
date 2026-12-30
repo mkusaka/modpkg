@@ -152,6 +152,53 @@ fn exec_resolves_relative_node_gyp_from_the_invoking_directory() {
     assert_eq!(parent, root.canonicalize().unwrap());
 }
 
+// npm/cli 7acc3775 config definitions os, cpu and libc are nullable
+// strings. run.js and exec.js use the same config before spawning a child.
+#[test]
+fn platform_choices_reach_scripts_without_consuming_child_flags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "os=linux\ncpu=arm64\nlibc=musl\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"show":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_os, e.npm_config_cpu, e.npm_config_libc,
+  ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    for command in ["run", "exec"] {
+        for (os, cpu, libc, expected) in [
+            ("darwin", "x64", "glibc", ["darwin", "x64", "glibc"]),
+            ("null", "false", "", ["", "", ""]),
+        ] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+            cmd.current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .args(["--os", os, command, "--silent", "--cpu", cpu])
+                .arg(format!("--libc={libc}"));
+            let mut values = expected.to_vec();
+            if command == "run" {
+                cmd.args(["show", "--", "--os", "literal"]);
+                values.extend(["--os", "literal"]);
+            } else {
+                cmd.arg("--call=node show.cjs");
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(
+                serde_json::from_slice::<Vec<String>>(&out.stdout).unwrap(),
+                values
+            );
+        }
+    }
+}
+
 fn fixture() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -262,6 +309,19 @@ fn exec_consumes_interleaved_options_only_before_the_separator() {
         vec!["tool", "arg", "--loglevel", "silent", "--", "--offline"],
         vec!["-d", "tool", "arg", "--", "--offline"],
         vec!["tool", "arg", "--verbose", "--", "--offline"],
+        vec!["tool", "--before", "2021-01-01", "arg", "--", "--offline"],
+        vec!["tool", "arg", "--min-release-age=2", "--", "--offline"],
+        vec!["tool", "--cpu", "x64", "arg", "--", "--offline"],
+        vec!["tool", "arg", "--os=linux", "--", "--offline"],
+        vec!["tool", "arg", "--libc=musl", "--", "--offline"],
+        vec![
+            "tool",
+            "--min-release-age-exclude",
+            "exec",
+            "arg",
+            "--",
+            "--offline",
+        ],
         // npm/cli 7acc3775 workspaces/config/lib/definitions/index.js
         // maps quiet and silent to log levels before libnpmexec receives argv.
         vec!["tool", "arg", "--quiet", "--", "--offline"],
@@ -1093,6 +1153,48 @@ require('fs').writeFileSync('output.json', JSON.stringify({value, args: process.
         fs::remove_file(output).unwrap();
         assert!(!root.join("cli170-marker").exists());
         assert!(!root.join("node_modules").exists());
+    }
+
+    // npm/cli 7acc3775 lib/commands/exec.js passes flatOptions through
+    // libnpmexec to pacote. Only the first exclusion matches the package.
+    #[test]
+    fn exec_applies_release_cutoffs_before_installing_cached_packages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = seed(root, "create-index", "1.0.0");
+        let packument = json!({
+            "name":NAME, "dist-tags":{"latest":"1.0.0"},
+            "time":{"1.0.0":"2023-01-01T00:00:00Z"},
+            "versions":{"1.0.0":pkg}
+        });
+        record(
+            root,
+            "https://registry.invalid/@npmcli%2fcreate-index",
+            packument.to_string().as_bytes(),
+        );
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["--before", "2021-01-01", "exec", "--yes", "--offline"])
+            .args(["--", NAME])
+            .env("npm_config_registry", "https://registry.invalid/")
+            .env("npm_config_cache", root.join("cache"))
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(!root.join("output.json").exists());
+        execute(
+            root,
+            &[
+                "--before=2021-01-01",
+                "--min-release-age-exclude",
+                "@npmcli/*",
+                "--min-release-age-exclude=other",
+            ],
+            "1.0.0",
+            &["--before", "literal"],
+        );
     }
 
     #[test]

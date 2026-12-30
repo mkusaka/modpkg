@@ -302,6 +302,12 @@ impl<'a> Explainer<'a> {
             };
         }
         let tree = self.tree;
+        // A linked project has two project roots. The physical target
+        // reports its own path without traversing the incoming root link.
+        if tree.is_project_root(node) {
+            let path = self.base.join(&node.location);
+            return Ok(self.decorate(node, json!({"location":path})));
+        }
         // Node.isTop uses the attached parent. A physical package inside
         // another package or an orphaned child slot may have no parent.
         let name = if tree.is_top_for_peers(node) {
@@ -423,7 +429,7 @@ impl<'a> Explainer<'a> {
                 let error = tree.edge_error(edge).filter(|error| {
                     details || *error != "INVALID" || !node.inspection_root_tarball(self.base, edge)
                 });
-                if error.is_some() && !source.is_empty() {
+                if error.is_some() && !tree.is_project_root(parent) {
                     continue;
                 }
                 let from = self.visit(parent, seen, None, details, Some(node))?;

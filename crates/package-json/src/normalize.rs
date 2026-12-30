@@ -499,6 +499,16 @@ fn fix_version(
 }
 
 impl PackageJson {
+    /// Property key used by pacote when synthesizing a local packument.
+    /// This is JavaScript string coercion, independent of semver validation.
+    pub fn version_key(content: &Value) -> Result<std::borrow::Cow<'_, str>, String> {
+        match content.get("version") {
+            None => Ok("undefined".into()),
+            Some(Value::Null) => Ok("null".into()),
+            Some(value) => field_label(value),
+        }
+    }
+
     /// The synchronous normalization path preserves upstream metadata.
     pub fn sync_normalize(&mut self) -> Result<(), String> {
         self.normalize_steps(SYNC_STEPS, None)

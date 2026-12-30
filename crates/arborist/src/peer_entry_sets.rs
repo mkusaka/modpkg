@@ -40,16 +40,28 @@ impl Tree {
         };
         let mut entries = Vec::new();
         for peer in self.peer_closure(&node.location, true) {
-            for (from, name) in &self.inventory.nodes[peer].edges_in {
+            let incoming = &self.inventory.nodes[peer].edges_in;
+            let mut roots = incoming.iter().filter_map(|(from, name)| {
                 let source = &self.inventory.nodes[from];
                 let edge = &source.edges_out[name];
-                if self.edge_valid(edge) && (!edge.peer() || self.is_top_for_peers(source)) {
-                    let subset = self.peer_closure(peer, false);
-                    if subset.contains(location) {
-                        entries.push((edge, subset));
-                    }
-                }
+                ((!edge.peer() || self.is_top_for_peers(source)) && self.edge_valid(edge))
+                    .then_some(edge)
+            });
+            let Some(mut entry) = roots.next() else {
+                continue;
+            };
+            // All valid entries into one peer share its forward closure.
+            // Walk it once and move the set into the last result, avoiding
+            // a clone entirely for the common single-entry case.
+            let subset = self.peer_closure(peer, false);
+            if !subset.contains(location) {
+                continue;
             }
+            for next in roots {
+                entries.push((entry, subset.clone()));
+                entry = next;
+            }
+            entries.push((entry, subset));
         }
         entries
     }

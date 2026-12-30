@@ -24,6 +24,9 @@ class Reports(unittest.TestCase):
                 (root / path).write_text("{}")
             original = bench["directory_ids"](root, retained)
             files = bench["observed"](root, retained, "asset.bin")
+            state = bench["retained_state"]
+            initial = state(root, retained, "asset.bin")
+            locked = state(root, retained, "asset.bin", locks=True)
             leaf = root / "node_modules/@scope/leaf"
             saved = root / "saved"
             leaf.rename(saved)
@@ -31,6 +34,13 @@ class Reports(unittest.TestCase):
             for path in saved.iterdir():
                 path.rename(leaf / path.name)
             self.assertEqual(files, bench["observed"](root, retained, "asset.bin"))
+            self.assertNotEqual(initial, state(root, retained, "asset.bin"))
+            self.assertNotEqual(locked, state(root, retained, "asset.bin", locks=True))
+            unchanged = state(root, retained, "asset.bin")
+            prior = state(root, retained, "asset.bin", locks=True)
+            (root / "node_modules/.package-lock.json").write_text('{"changed": true}')
+            self.assertEqual(unchanged, state(root, retained, "asset.bin"))
+            self.assertNotEqual(prior, state(root, retained, "asset.bin", locks=True))
             current = bench["directory_ids"](root, retained)
             self.assertEqual(original[0], current[0])
             self.assertNotEqual(original[1], current[1])

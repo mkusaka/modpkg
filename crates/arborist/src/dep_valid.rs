@@ -62,7 +62,18 @@ impl Node {
 
     /// Check a pre-parsed positional argument against this node.
     pub fn satisfies_spec(&self, spec: &PackageSpec) -> bool {
-        spec.name.as_deref().is_none_or(|name| name == self.name) && self.valid_spec(spec)
+        if spec.name.as_deref().is_some_and(|name| name != self.name) {
+            return false;
+        }
+        // Node.satisfies creates a synthetic requestor at the root.
+        // Only positional queries have this base. Installed dependencies
+        // use their own requestor and directory permissions separately.
+        if spec.kind == Kind::Directory {
+            if let Some(dir) = crate::arborist::local::directory_request("", &spec.raw_spec) {
+                return self.directory_valid(&dir, false, false);
+            }
+        }
+        self.valid_spec(spec)
     }
 
     pub fn dep_valid(&self, requested: &str) -> bool {

@@ -699,6 +699,33 @@ fn dedupe_is_local() {
     );
 }
 
+// npm/cli 7acc3775 lib/commands/update.js logs --depth before
+// resolveAllowScripts, Arborist construction and request validation.
+#[test]
+fn update_warns_before_policy_and_global_request_errors() {
+    let tmp = removal(true);
+    let root = tmp.path();
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    for (flags, error) in [
+        (vec!["--allow-scripts=a"], "EALLOWSCRIPTS"),
+        (vec!["-g", "a@1"], "EUPDATEARGS"),
+        (vec!["-g", "--package-lock-only", "a@1"], "ESHRINKWRAPGLOBAL"),
+    ] {
+        let mut args = vec!["up", "--depth=2", "--prefix", root.to_str().unwrap()];
+        args.extend(flags);
+        let out = run(root, &args, false);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let (before, _) = stderr.split_once(error).unwrap_or_else(|| panic!("{stderr}"));
+        assert_eq!(before.matches("See RFC0019.").count(), 1, "{stderr}");
+        args.push("--loglevel=error");
+        let out = run(root, &args, false);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains(error), "{stderr}");
+        assert!(!stderr.contains("See RFC0019."), "{stderr}");
+    }
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+}
+
 #[test]
 fn edit_argument_json_and_update_depth_warning() {
     let temp = removal(true);
@@ -721,6 +748,25 @@ fn edit_argument_json_and_update_depth_warning() {
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
         json!({"error":{"summary":"Must provide a package name to remove","detail":""}})
     );
+    // npm/cli 7acc3775 test/lib/commands/update.js "update --depth=<number>".
+    // nopt validates only the final nullable Number before update checks it.
+    for (flags, warning, invalid) in [
+        (vec!["--depth"], true, false),
+        (vec!["--depth="], false, false),
+        (vec!["--depth=bad"], false, true),
+        (vec!["--depth=bad", "--depth=2"], true, false),
+        (vec!["--depth=2", "--depth=bad"], false, true),
+        (vec!["--depth=2", "--no-depth"], false, false),
+        (vec!["--depth=2", "--depth=false"], false, false),
+    ] {
+        let mut args = vec!["up", "a@1"];
+        args.extend(flags);
+        let out = run(root, &args, false);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.contains("See RFC0019."), warning, "{stderr}");
+        assert_eq!(stderr.contains("invalid config depth="), invalid, "{stderr}");
+        assert!(stderr.contains("EUPDATEARGS"), "{stderr}");
+    }
     // npm/cli 7acc3775 update.js checks the truthiness of a Number.
     for (depth, expected) in [
         ("1", true),

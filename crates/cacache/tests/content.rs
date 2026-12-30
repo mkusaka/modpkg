@@ -37,6 +37,27 @@ fn content_by_digest() {
         }
     );
 }
+// npm/cacache v21.0.1 test/content/read.js "read: errors if content size
+// does not match size option". The public option and the index record
+// have distinct meanings for zero.
+#[test]
+fn zero_size_option_uses_stat_while_an_indexed_zero_remains_exact() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    for data in [&b"data"[..], &b""[..]] {
+        let key = sri(data, "sha512");
+        write(cache, &key, data).unwrap();
+        assert_eq!(read_with_size(cache, &key, Some(0)).unwrap(), data);
+        let item = serde_json::json!({"size":0,"integrity":key.to_string()});
+        let result = modpkg_cacache::entry_index::read_entry(cache, &item);
+        if data.is_empty() {
+            assert!(result.unwrap().is_empty());
+        } else {
+            assert!(result.unwrap_err().to_string().starts_with("EBADSIZE"));
+        }
+    }
+}
+
 #[test]
 fn alternate_digest() {
     let d = tempfile::tempdir().unwrap();

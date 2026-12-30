@@ -70,7 +70,13 @@ fn read_content(mut file: impl Read, size: u64) -> Result<Vec<u8>> {
 pub fn read(cache: &Path, sri: &Integrity) -> Result<Vec<u8>> {
     read_with_size(cache, sri, None)
 }
+/// npm/cacache lib/content/read.js uses stat for a missing or zero size
+/// option. Index records pass their exact size to read_checked instead.
 pub fn read_with_size(cache: &Path, sri: &Integrity, size: Option<u64>) -> Result<Vec<u8>> {
+    read_checked(cache, sri, size.filter(|&n| n != 0))
+}
+
+pub(crate) fn read_checked(cache: &Path, sri: &Integrity, size: Option<u64>) -> Result<Vec<u8>> {
     with_content_sri(sri, |hash| {
         let file = fs::File::open(content_path(cache, hash))?;
         let length = file.metadata()?.len();
@@ -82,9 +88,8 @@ pub fn read_with_size(cache: &Path, sri: &Integrity, size: Option<u64>) -> Resul
             file.read_to_end(&mut data)?;
             data
         };
-        if let Some(expected) = size
-            && expected != data.len() as u64
-        {
+        let expected = size.unwrap_or(length);
+        if expected != data.len() as u64 {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 format!("EBADSIZE: expected {expected} bytes, got {}", data.len()),

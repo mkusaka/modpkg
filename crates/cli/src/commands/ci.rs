@@ -141,7 +141,18 @@ pub(super) fn config_from_flags(
             "-B" => "--save-bundle",
             _ => key,
         };
-        if crate::utils::cmd_list::reset_install_choice(arg) {
+        if key == "--depth" {
+            let raw = value.or_else(|| iter.next().map(String::as_str));
+            let depth = match raw.map(str::trim) {
+                None => "1",
+                Some("") => "0",
+                Some("false") => "null",
+                Some(raw) => raw,
+            };
+            typed.record("depth", Some(depth));
+            continue;
+        }
+        if arg == "--no-depth" || crate::utils::cmd_list::reset_install_choice(arg) {
             typed.record(&arg[5..], Some("null"));
             continue;
         }
@@ -268,7 +279,8 @@ pub(super) fn config_from_flags(
             _ => return Err(format!("EUSAGE: unsupported ci argument {arg}")),
         };
         let key = &key[2..];
-        if modpkg_config::Config::script_number(key) {
+        if modpkg_config::Config::script_number(key) || matches!(key, "before" | "min-release-age")
+        {
             typed.record(key, Some(value));
         } else if matches!(key, "min-release-age-exclude" | "allow-scripts") {
             let list = cli.entry(key.to_string()).or_default();
