@@ -647,6 +647,13 @@ fn drain_filtered(mut reader: impl io::Read, size: u64) -> io::Result<()> {
     Ok(())
 }
 
+// Extraction and strict retained-install checks must apply the same
+// default when an entry has no explicit mode.
+#[cfg(unix)]
+fn package_mode(header: &tar::Header) -> io::Result<u32> {
+    Ok(tar_mode(header)?.unwrap_or_default())
+}
+
 /// Read the optional mode for package listings and extraction. node-tar
 /// header.js leaves a field with no initial octal digits undefined and
 /// read-entry.js masks file type bits. Keep malformed numerals as errors.
@@ -983,7 +990,7 @@ fn visit_entries(
             let mut bits = if mode.is_checkout() {
                 entry.header().mode()?
             } else {
-                tar_mode(entry.header())?.unwrap_or_default()
+                package_mode(entry.header())?
             };
             // pacote/lib/fetcher.js #entryMode uses the already loaded
             // package manifest. Match the original tar name before any

@@ -285,8 +285,11 @@ require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
     assert!(err.lines().any(|s| s == "mod error code 7"), "{err}");
     assert!(err.lines().any(|s| s == "mod error command failed"), "{err}");
     assert!(err.contains("mod error path "), "{err}");
-    let command = err.lines().find(|s| s.contains("init-create")).unwrap();
-    assert!(command.starts_with("mod error command "), "{command}");
+    // The same bin can also appear in a preceding run notice.
+    let command = err
+        .lines()
+        .find(|s| s.starts_with("mod error command ") && s.contains("init-create"))
+        .unwrap_or_else(|| panic!("{err}"));
     assert!(command.contains("fail"), "{command}");
 }
 
