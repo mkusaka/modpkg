@@ -160,9 +160,9 @@ impl Tree {
             })
     }
 
-    pub fn is_workspace(&self, node: &Node) -> bool {
+    pub(super) fn workspace_edge_for(&self, node: &Node) -> Option<&crate::Edge> {
         if node.location.is_empty() {
-            return false;
+            return None;
         }
         let target = node
             .target
@@ -186,6 +186,10 @@ impl Tree {
                 })
             })
             .filter(|edge| edge.workspace())
+    }
+
+    pub fn is_workspace(&self, node: &Node) -> bool {
+        self.workspace_edge_for(node)
             .and_then(|edge| edge.to.as_deref())
             .and_then(|loc| self.inventory.get(loc))
             .is_some_and(|link| {

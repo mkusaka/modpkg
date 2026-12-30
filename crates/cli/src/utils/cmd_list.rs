@@ -224,6 +224,7 @@ pub(crate) fn exec_config_value(flag: &str) -> bool {
             | "--user-agent"
             | "--node-gyp"
             | "--audit-level"
+            | "--lockfile-version"
             | "--install-strategy"
     )
 }
@@ -326,6 +327,7 @@ fn exec_config_switch(key: &str) -> bool {
         "progress"
             | "foreground-scripts"
             | "if-present"
+            | "init-private"
             | "global-style"
             | "legacy-bundling"
             | "workspaces-update"
@@ -385,7 +387,7 @@ pub(crate) fn reset_install_choice(arg: &str) -> bool {
 // A missing choice is validated as true by nopt. Never consume -- as
 // the value or interpret the following child arguments as npm switches.
 pub(crate) fn exec_missing_choice(arg: &str, tail: &[String]) -> bool {
-    dependency_choice(arg) && tail.first().is_none_or(|next| next == "--")
+    install_choice(arg) && tail.first().is_none_or(|next| next == "--")
 }
 
 // nopt scalar String options do not consume the next switch as data.
@@ -534,6 +536,7 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, S
         let key = arg.split('=').next().unwrap();
         if scope
             || dependency_choice(key)
+            || reset_install_choice(arg)
             || exec_config_value(key)
             || (matches!(arg.as_str(), "--package" | "--call" | "-c" | "--loglevel")
                 && width == 2
@@ -725,6 +728,9 @@ fn install_operand(arg: &str) -> bool {
     matches!(
         arg,
         "--install-strategy"
+            | "--os"
+            | "--cpu"
+            | "--libc"
             | "--before"
             | "--depth"
             | "--min-release-age"
@@ -944,6 +950,7 @@ fn project_boolean(flag: &str) -> bool {
                     | "workspaces"
                     | "include-workspace-root"
                     | "if-present"
+                    | "init-private"
                     | "ignore-scripts"
                     | "foreground-scripts"
                     | "workspaces-update"
@@ -1616,7 +1623,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     });
                 i += 2;
             }
-            "--no-only" | "--no-also" => i += 1,
+            arg if reset_install_choice(arg) => i += 1,
             "--location" => {
                 leading_location.get_or_insert(i);
                 i += 2;
@@ -1853,7 +1860,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_install
-        && !((run || family == Some("init")) && args[index] == "--install-strategy")
+        && !(run && args[index] == "--install-strategy")
+        && !(family == Some("init")
+            && matches!(
+                args[index].as_str(),
+                "--install-strategy" | "--os" | "--cpu" | "--libc"
+            ))
         && (!read || args[index] != "--before")
         && family != Some("outdated")
         && !install
@@ -1960,7 +1972,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
-            if install || command == "init" {
+            if run || install || matches!(command.as_str(), "exec" | "init") {
                 normalize_lockfile_choice(&mut args[end..]);
             }
             if (run || install || matches!(family, Some("ls" | "ll" | "exec" | "init")))
@@ -2015,8 +2027,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             }
             bind_workspace_switch(args, end);
             if command == "exec" {
-                if matches!(args[end].as_str(), "--yes" | "--no-yes" | "-y" | "--no" | "-n")
-                    && args.get(end + 1).is_some_and(|value| value == "null")
+                if matches!(
+                    args[end].as_str(),
+                    "--yes" | "--no-yes" | "-y" | "--no" | "-n"
+                ) && args.get(end + 1).is_some_and(|value| value == "null")
                 {
                     args[end] = "--yes=null".into();
                     args.remove(end + 1);
@@ -2787,6 +2801,9 @@ fn leading_install_options_bind_before_alias_resolution() {
     ] {
         for (flag, normalized, value) in [
             ("--install-strategy", "--install-strategy", "nested"),
+            ("--os", "--os", "linux"),
+            ("--cpu", "--cpu", "arm64"),
+            ("--libc", "--libc", "musl"),
             ("--enjoy-by", "--before", "2025-01-01"),
             ("--min-release-age", "--min-release-age", "30"),
             (

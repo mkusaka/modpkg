@@ -227,7 +227,7 @@ impl Task {
         // link path for bin placement and cleanup, but use the member path
         // for npm_package_json and the order of node_modules/.bin in PATH.
         let mut opts = arb.script_options(&self.path, event, &self.manifest);
-        let mut local_target = false;
+        let mut local_target = None;
         if self.link {
             if let Some(target) = tree
                 .inventory
@@ -247,7 +247,7 @@ impl Task {
                     return Err(Error::new("EINVALIDLOCATION", &self.location));
                 }
                 opts.path = member;
-                local_target = true;
+                local_target = Some(target);
             }
         }
         // A bin invoked by a store package runs at its own real path.
@@ -288,7 +288,7 @@ impl Task {
             // npm passes null source fields to spawn, overriding any
             // inherited value with the literal string "null". A local
             // link's file: policy key does not describe its target.
-            let value = if local_target {
+            let value = if local_target.is_some() {
                 "null"
             } else {
                 self.metadata[key].as_str().unwrap_or("null")
@@ -299,6 +299,9 @@ impl Task {
             opts.env.insert("NODE_ENV".into(), "production".into());
         }
         let command = script_command(&opts, &self.manifest).unwrap_or_default();
+        // npm logs node.target.location, while scripts_run retains the
+        // logical package slot used by the rebuild queue.
+        let location = local_target.unwrap_or(&self.location);
         let identity = capture.as_ref().map(|_| {
             let name = self.manifest["name"].as_str().unwrap_or(&self.location);
             match self.manifest["version"].as_str() {
@@ -312,7 +315,7 @@ impl Task {
                 "run",
                 id,
                 event,
-                self.location,
+                location,
                 command
             ]));
         }
@@ -332,7 +335,7 @@ impl Task {
                 }
                 report.script_results.push(serde_json::json!({
                     "pkg":pkg, "event":event, "cmd":command, "code":result.code,
-                    "signal":result.signal, "location":self.location, "inherit":opts.inherit,
+                    "signal":result.signal, "location":location, "inherit":opts.inherit,
                     "stdout":String::from_utf8_lossy(&result.stdout).trim_end_matches(['\r','\n']),
                     "stderr":String::from_utf8_lossy(&result.stderr).trim_end_matches(['\r','\n'])
                 }));

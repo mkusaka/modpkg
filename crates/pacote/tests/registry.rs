@@ -147,6 +147,59 @@ fn unqualified_registry_package() {
     }
 }
 
+// npm/pacote v22.0.1 test/registry.js "scoped, no tag or version"
+// and lib/registry.js manifest() with @npmcli/package-json normalization.
+#[test]
+fn registry_manifest_normalizes_a_copy_after_identity_checks() {
+    let f = fixture(SCOPED, "1.2.3", ABBREV, false, &[], |pack| {
+        let record = &mut pack["versions"]["1.2.3"];
+        record["dependencies"] = json!({"bar":"1","opt":"2"});
+        record["optionalDependencies"] = json!({"opt":"3"});
+        record["bundledDependencies"] = true.into();
+        record["funding"] = "https://example.test".into();
+        record["scripts"] = json!({"test":"ok","bad":123});
+        record["bin"] = "./cli.js".into();
+    });
+    let mut source = RegistryFetcher::new(&f.config, SCOPED, "", None).unwrap();
+    let pkg = source.manifest().unwrap();
+    assert_eq!(pkg["_id"], format!("{SCOPED}@1.2.3"));
+    assert_eq!(pkg["_test"], true);
+    assert_eq!(pkg["bundleDependencies"], json!(["bar", "opt"]));
+    assert!(pkg.get("bundledDependencies").is_none());
+    assert_eq!(pkg["dependencies"], json!({"bar":"1"}));
+    assert_eq!(pkg["optionalDependencies"], json!({"opt":"3"}));
+    assert_eq!(pkg["funding"], json!({"url":"https://example.test"}));
+    assert_eq!(pkg["scripts"], json!({"test":"ok"}));
+    assert_eq!(pkg["bin"], json!({"namespace-test":"cli.js"}));
+    let raw = &source.packument().unwrap()["versions"]["1.2.3"];
+    assert_eq!(raw["dependencies"]["opt"], "2");
+    assert_eq!(raw["funding"], "https://example.test");
+    assert_eq!(raw["scripts"]["bad"], 123);
+    f.server.join().unwrap();
+}
+
+// npm/pacote v22.0.1 lib/registry.js manifest() checks the original
+// value's truthiness even when Date.parse coerced it during selection.
+#[test]
+fn publication_time_keeps_the_selected_json_value() {
+    for (time, present) in [
+        (json!(2021), true),
+        (json!(["2021-01-01"]), true),
+        (json!(0), false),
+        (json!(""), false),
+    ] {
+        let f = fixture("demo", "1.2.3", ABBREV, false, &[], |pack| {
+            pack["time"] = json!({"1.2.3":time});
+        });
+        let mut fetcher = RegistryFetcher::new(&f.config, "demo", "1.2.3", None)
+            .unwrap()
+            .with_full_metadata();
+        let record = fetcher.manifest().unwrap();
+        assert_eq!(record.get("_time"), present.then_some(&time));
+        f.server.join().unwrap();
+    }
+}
+
 // npm/pacote v22.0.1 test/registry.js "underscore, no tag or version"
 // and lib/registry.js manifest() with the full packument's time map.
 #[test]

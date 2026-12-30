@@ -1786,7 +1786,17 @@ pub(super) fn run_with_config(
         inferred = ".".to_owned();
         specs.push(&inferred);
     } else if specs.is_empty() && cmd == "uninstall" {
-        let root = super::prefix::local_prefix()?;
+        // npm's loadLocalPrefix honors a CLI --prefix even in global
+        // mode. An inherited prefix only selects the global store.
+        let root = if let Some(path) = prefix {
+            let path = Path::new(path);
+            if !path.is_absolute() || path.is_symlink() {
+                return Err("Expected an absolute global prefix without symlinks".into());
+            }
+            path.to_owned()
+        } else {
+            super::prefix::local_prefix()?
+        };
         if root
             .join("package.json")
             .symlink_metadata()

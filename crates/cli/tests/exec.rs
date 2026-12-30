@@ -10,6 +10,53 @@ fn run(dir: &Path, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
+// lockfile-version accepts numbers and null, including lifecycle commands.
+#[test]
+fn lockfile_choice_reaches_children_without_changing_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".npmrc"), "lockfile-version=2\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"show":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        r#"const values = [process.env.npm_config_lockfile_version, ...process.argv.slice(2)]
+console.log(JSON.stringify(values))"#,
+    )
+    .unwrap();
+    let call = "--call=node show.cjs";
+    let direct = [
+        "run",
+        "show",
+        "--lockfile-version=1",
+        "--",
+        "--lockfile-version=3",
+    ];
+    for (args, expected) in [
+        (&direct[..], r#"["1","--lockfile-version=3"]"#),
+        (&["exec", "--lockfile-version", "3", call], r#"["3"]"#),
+        (&["run", "show", "--no-lockfile-version"], r#"[""]"#),
+        (&["exec", "--lockfile-version=4", call], r#"["2"]"#),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .arg("--silent")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(stdout.trim(), expected, "{args:?}");
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
 // npm/cli 7acc3775 workspaces/config/test/index.js "exclusive options
 // conflict". Config validation precedes both lifecycle and exec spawns.
 #[test]

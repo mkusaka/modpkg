@@ -101,12 +101,6 @@ fn create(
     let mut opts = modpkg_run_script::RunOptions::new(dir, "npx");
     opts.env = super::script_env::script_env(cfg, root, "init");
     opts.script_shell = cfg.script_shell().map(Into::into);
-    if cfg.source("init-private") != Some(modpkg_config::Source::Default)
-        && let Some(value @ ("true" | "false")) = cfg.get("init-private")
-    {
-        opts.env
-            .insert("npm_config_init_private".into(), value.into());
-    }
     // Keep the logical bin selected by libnpmexec, not the local shim path.
     let mut command = String::new();
     let mut banner = |line: &str| {
@@ -221,6 +215,8 @@ pub fn init(
         let key = match flag {
             "-y" | "--no" | "-n" => "yes",
             "-f" => "force",
+            "-l" => "long",
+            "-p" => "parseable",
             "-S" => "save",
             "-E" => "save-exact",
             "-B" => "save-bundle",
@@ -251,6 +247,11 @@ pub fn init(
                 | "engine-strict"
                 | "color"
                 | "json"
+                | "long"
+                | "parseable"
+                | "progress"
+                | "unicode"
+                | "update-notifier"
                 | "include-workspace-root"
                 | "workspaces"
                 | "workspaces-update"
@@ -332,6 +333,9 @@ pub fn init(
             | "--script-shell"
             | "--node-gyp"
             | "--registry"
+            | "--os"
+            | "--cpu"
+            | "--libc"
             | "--cache"
             | "--allow-git"
             | "--allow-scripts"
@@ -526,6 +530,9 @@ pub fn init(
             "bin-links",
             "install-links",
             "install-strategy",
+            "os",
+            "cpu",
+            "libc",
             "audit-level",
             "save",
             "save-exact",
@@ -543,6 +550,10 @@ pub fn init(
             "globalconfig",
             "loglevel",
             "color",
+            "long",
+            "progress",
+            "unicode",
+            "update-notifier",
             "strict-allow-scripts",
             "ignore-scripts",
             "registry",

@@ -184,6 +184,7 @@ pub(super) fn config_from_flags(
                     | "force"
                     | "ignore-scripts"
                     | "if-present"
+                    | "init-private"
                     | "offline"
                     | "prefer-dedupe"
                     | "prefer-offline"
@@ -211,11 +212,13 @@ pub(super) fn config_from_flags(
             }
         }
         let value = match key {
-            "--script-shell" => match value.or_else(|| iter.next().map(String::as_str)) {
-                Some("false") => "null",
-                Some(value) => value,
-                None => return Err("EUSAGE: missing value".into()),
-            },
+            "--script-shell" | "--os" | "--cpu" | "--libc" => {
+                match value.or_else(|| iter.next().map(String::as_str)) {
+                    Some("false") => "null",
+                    Some(value) => value,
+                    None => return Err("EUSAGE: missing value".into()),
+                }
+            }
             "--save-prefix" | "--scope" | "--tag" | "--user-agent" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
@@ -292,6 +295,28 @@ pub(super) fn strategy(
         }
     }
     "hoisted".parse().map_err(|e: Error| e.to_string())
+}
+
+// npm/cli 7acc3775 node_modules/npm-install-checks/lib/index.js
+// checkPlatform falls back to currentEnv for falsy overrides.
+#[test]
+fn platform_choice_resets_prefer_the_host_over_project_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let settings = "os=other-os\ncpu=other-cpu\nlibc=other-libc\n";
+    std::fs::write(root.join(".npmrc"), settings).unwrap();
+    let host = modpkg_npm_install_checks::Environment::current();
+    for flags in [
+        ["--os=null", "--cpu=false", "--libc="],
+        ["--os=", "--cpu=null", "--libc=false"],
+    ] {
+        let args = flags.map(String::from);
+        let cfg = config_at(&args, root).unwrap();
+        let actual = options(&cfg, false).platform.unwrap();
+        assert_eq!(actual.os, host.os);
+        assert_eq!(actual.cpu, host.cpu);
+        assert_eq!(actual.libc, host.libc);
+    }
 }
 
 #[test]
@@ -1455,13 +1480,14 @@ pub fn options(
     run_root_scripts: bool,
 ) -> modpkg_arborist::ReifyOptions<'_> {
     let host = modpkg_npm_install_checks::Environment::current();
-    let os = cfg.get("os").unwrap_or(host.os);
+    let platform = |key| cfg.get(key).filter(|v| !matches!(*v, "" | "null" | "false"));
+    let os = platform("os").unwrap_or(host.os);
     let omitted = cfg.omitted_dependencies();
     modpkg_arborist::ReifyOptions {
         platform: Some(modpkg_npm_install_checks::Environment {
             os,
-            cpu: cfg.get("cpu").unwrap_or(host.cpu),
-            libc: cfg.get("libc").or(host.libc.filter(|_| os == "linux")),
+            cpu: platform("cpu").unwrap_or(host.cpu),
+            libc: platform("libc").or(host.libc.filter(|_| os == "linux")),
         }),
         dependency_engines: Some(modpkg_arborist::arborist::EnginePolicy {
             node_version: super::run_script::engines::node_runtime,

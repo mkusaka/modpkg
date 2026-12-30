@@ -142,6 +142,28 @@ fn patched_dependencies() {
     }
 }
 
+// npm/pacote v22.0.1 test/dir-patched-dependencies.js
+// "strips patchedDependencies from the packed package.json, preserving formatting".
+#[test]
+fn stripping_patches_uses_the_parsed_newline_and_indent() {
+    let crlf = "{\r\n\r\n\t\"name\": \"demo\"\r\n\r\n}\r\n\r\n";
+    for (space, expected) in [
+        ("\r  ", "{\"name\":\"demo\"}"),
+        ("\n  \n  ", "{\n  \n  \"name\": \"demo\"\n}\n"),
+        ("\r\n\r\n\t", crlf),
+        ("\n            ", "{\n          \"name\": \"demo\"\n}\n"),
+    ] {
+        let raw = format!(r#"{{{space}"name":"demo","patchedDependencies":null}}"#);
+        let tmp = package(&raw);
+        let fetcher = DirFetcher::open(tmp.path(), "file:demo", opts()).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        fetcher.extract(dest.path()).unwrap();
+        let read = |dir: &Path| fs::read_to_string(dir.join("package.json")).unwrap();
+        assert_eq!(read(dest.path()), expected);
+        assert_eq!(read(tmp.path()), raw);
+    }
+}
+
 #[test]
 fn forwards_global_ignore_file() {
     for path in [None, Some(Path::new("/some/path/to/.npmignore"))] {
@@ -256,6 +278,43 @@ fn tar_create_options() {
     let mut array_mode = 0o640;
     assert!(tar.filter(&array, "package/bin/cli.js", &mut array_mode));
     assert_eq!(array_mode, 0o751);
+}
+
+// npm/pacote v22.0.1 test/dir.js "exposes tarCreateOptions method"
+// and npm/cli 7acc3775 node-tar mode-fix.js portable file permissions.
+#[cfg(unix)]
+#[test]
+fn portable_tar_modes_preserve_private_files_and_mark_bins() {
+    use flate2::read::GzDecoder;
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = package(r#"{"name":"demo","bin":{"tool":"tool.js"}}"#);
+    let cases = [
+        ("private", 0o600, 0o600),
+        ("group", 0o640, 0o640),
+        ("normal", 0o664, 0o644),
+        ("executable", 0o750, 0o750),
+        ("readonly", 0o444, 0o644),
+        ("tool.js", 0o600, 0o711),
+    ];
+    for (name, mode, _) in cases {
+        let path = tmp.path().join(name);
+        fs::write(&path, "data").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let source = DirFetcher::open(tmp.path(), "file:demo", opts()).unwrap();
+    let bytes = source.tarball().unwrap();
+    let mut archive = tar::Archive::new(GzDecoder::new(bytes.as_slice()));
+    let mut modes = BTreeMap::new();
+    for entry in archive.entries().unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path().unwrap().into_owned();
+        modes.insert(path, entry.header().mode().unwrap());
+    }
+    for (name, _, expected) in cases {
+        assert_eq!(modes[&Path::new("package").join(name)], expected);
+    }
 }
 
 #[test]

@@ -174,6 +174,12 @@ fn workspace_prepare_creates_bin_before_linking() {
             ("node_modules/b".to_owned(), "prepare".to_owned()),
         ]
     );
+    // npm/cli 7acc3775 rebuild.js #runScripts logs the physical
+    // location, even when both entries came from the link queue.
+    assert_eq!(report.run_log[0][4], "a");
+    assert_eq!(report.run_log[2][4], "b");
+    assert_eq!(report.script_results[0]["location"], "a");
+    assert_eq!(report.script_results[1]["location"], "b");
     assert!(root.join("node_modules/a/foo").is_file());
     assert!(root.join("node_modules/.bin/a").is_file());
 }

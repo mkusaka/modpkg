@@ -179,7 +179,7 @@ pub fn exec(
                 yes = None;
                 cli.insert("yes".into(), "null".into());
             }
-            "--no-only" | "--no-also" | "--no-audit-level" => {
+            flag if crate::utils::cmd_list::reset_install_choice(flag) => {
                 typed.record(&arg[5..], Some("null"));
             }
             "--production=null" | "--optional=null" => {
@@ -225,7 +225,7 @@ pub fn exec(
                     (&s[2..], value.as_str())
                 };
                 if modpkg_config::Config::script_number(key)
-                    || matches!(key, "audit-level" | "install-strategy")
+                    || matches!(key, "audit-level" | "install-strategy" | "lockfile-version")
                 {
                     typed.record(key, Some(value.trim()));
                 } else {

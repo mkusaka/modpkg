@@ -178,12 +178,16 @@ impl<'a> DirFetcher<'a> {
             } else {
                 fs::read(source)?
             };
-            let mut mode = 0o644;
+            // node-tar mode-fix.js portable mode requires owner read/write
+            // and removes group/other writes. Never add read access for
+            // those classes or carry special mode bits into the archive.
             #[cfg(unix)]
-            {
+            let mut mode = {
                 use std::os::unix::fs::PermissionsExt;
-                mode |= meta.permissions().mode() & 0o111;
-            }
+                (meta.permissions().mode() & 0o755) | 0o600
+            };
+            #[cfg(not(unix))]
+            let mut mode = 0o644;
             let entry = format!("{}{path}", tar_options.prefix);
             if !tar_options.filter(&self.package, &entry, &mut mode) {
                 continue;

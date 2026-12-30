@@ -2561,6 +2561,26 @@ fn platform_options_apply_to_install_and_ci_without_rewriting_the_lock() {
     let installed = root.join("node_modules/target/package.json");
     assert!(installed.is_file());
     let lock = fs::read(root.join("package-lock.json")).unwrap();
+    // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js:
+    // os, cpu and libc bind independently of their position before an alias.
+    for (command, cpu, selected) in [("ci", "other", false), ("i", "target-cpu", true)] {
+        invoke(
+            root,
+            &[
+                "--os",
+                "target-os",
+                "--cpu",
+                cpu,
+                "--libc",
+                "target-libc",
+                command,
+                "--no-audit",
+                registry,
+            ],
+        );
+        assert_eq!(installed.is_file(), selected, "{command} {cpu}");
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    }
     for (cmd, libc, expected) in [
         ("ci", "--libc=other", false),
         ("ci", "--libc=target-libc", true),

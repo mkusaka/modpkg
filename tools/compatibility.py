@@ -1726,6 +1726,36 @@ def init_workspace_switches(root):
     print("Matched init workspace switch handling without explicit member paths")
 
 
+def lifecycle_init_and_lock_defaults(root):
+    """npm/cli 7acc3775 config/set-envs.js: absent, inherited and explicitly reset options."""
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({"name": "demo", "scripts": {"show": "node env.js"}}))
+    (root / "env.js").write_text("""
+        const env = process.env
+        console.log(JSON.stringify([env.npm_config_init_private, env.npm_config_lockfile_version,
+          process.argv.slice(2)]))
+    """)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    project = "init-private=true\nlockfile-version=3\n"
+    forwarded = ["--init-private", "--lockfile-version=2"]
+    for config, opts, private, version in (
+        ("", [], None, None),
+        ("", ["--init-private", "--lockfile-version=2"], "true", "2"),
+        (project, [], "true", "3"),
+        (project, ["--no-init-private", "--lockfile-version=null"], "", ""),
+        (project, ["--init-private=false", "--lockfile-version", "1"], "", "1"),
+    ):
+        (root / ".npmrc").write_text(config)
+        wanted = json.dumps([private, version, forwarded], separators=(",", ":")).encode() + b"\n"
+        for command in (oracle, [binary]):
+            result = subprocess.run([*command, "run", "show", "--silent", *opts, "--", *forwarded],
+                                    cwd=root, env=env, timeout=20, capture_output=True)
+            assert (result.returncode, result.stdout, result.stderr) == (0, wanted, b""), result
+            assert (root / ".npmrc").read_text() == config
+            assert not (root / "package-lock.json").exists()
+
+
 def lifecycle_default_resets(root):
     """Reset project defaults in each hook without exporting if-present."""
     home = root / "home"
@@ -3660,6 +3690,7 @@ with tempfile.TemporaryDirectory() as alias_root:
         (lifecycle_exit_json, "script-failure"),
         (lifecycle_omit_options, "omit-hooks"),
         (lifecycle_default_resets, "reset-hooks"),
+        (lifecycle_init_and_lock_defaults, "init-lock-hooks"),
         (lifecycle_config_paths, "config-hooks"),
     ))
 # Alias completion writes a parent package.json. Keep uninitialized projects

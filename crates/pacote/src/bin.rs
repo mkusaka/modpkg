@@ -4,6 +4,7 @@ use crate::{
     fetcher::{FetchSource, Fetcher},
     file::{FileEvent, FileFetcher, FileOptions},
     registry::RegistryFetcher,
+    truthy,
 };
 use modpkg_config::Config;
 use modpkg_npm_package_arg::npa;
@@ -124,15 +125,6 @@ pub struct MainOutput {
     pub stdout: Option<Value>,
     pub stderr: Vec<String>,
     pub exit_code: Option<u8>,
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null | Value::Bool(false) => false,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    }
 }
 
 fn wants_help(conf: &Value) -> bool {

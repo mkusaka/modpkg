@@ -201,7 +201,7 @@ pub struct EnginePolicy {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReifyOptions<'a> {
-    /// The install target can differ from the host running the CLI.
+    /// Optional dependencies can target a different platform from the host.
     pub platform: Option<Environment<'a>>,
     pub dependency_engines: Option<EnginePolicy>,
     pub ignore_scripts: bool,
@@ -321,10 +321,9 @@ impl Tree {
         flags: &indexmap::IndexMap<&str, Flags>,
         failures_only: bool,
     ) -> Result<IndexSet<String>, Error> {
-        let environment = match options.platform {
-            Some(platform) => platform,
-            None => Environment::current(),
-        };
+        // npm checks required dependencies on the running host. Only
+        // optional packages use the requested os, cpu and libc overrides.
+        let host = Environment::current();
         // npm checks optional failures in build-ideal-tree before diff.js
         // marks omitted nodes inert. An omitted consumer still protects its
         // shared descendants during optionalSet, regardless of lock order.
@@ -349,13 +348,10 @@ impl Tree {
                 continue;
             }
             if let Some(policy) = options.dependency_engines {
-                // The CLI checks the root separately. Avoid duplicate
-                // warnings for required local dependencies, but optional
-                // targets own outgoing edges that the link cannot prune.
-                if !location.is_empty()
-                    && (optional || !node.is_top())
-                    && node.package["engines"].is_object()
-                {
+                // The CLI checks the project root separately. npm visits
+                // both a local link and its target. Omitting the link does
+                // not exempt a non-workspace physical top from engine checks.
+                if !location.is_empty() && node.package["engines"].is_object() {
                     let version = if node.package["engines"]["node"].is_string() {
                         (policy.node_version)()
                     } else {
@@ -380,7 +376,9 @@ impl Tree {
                                 err.required
                             ),
                         );
-                        if policy.strict && !policy.force {
+                        // check_engine already applies force to engines.node.
+                        // A remaining engines.npm mismatch still obeys strict.
+                        if policy.strict {
                             return Err(error);
                         }
                         if let Some(warn) = policy.warn {
@@ -390,6 +388,11 @@ impl Tree {
                 }
             }
             let force = options.dependency_engines.is_some_and(|p| p.force) && !optional;
+            let environment = if optional {
+                options.platform.unwrap_or(host)
+            } else {
+                host
+            };
             if let Err(err) = check_platform(&node.package, force, environment) {
                 if !optional {
                     return Err(Error::new(

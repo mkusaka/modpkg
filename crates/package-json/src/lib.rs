@@ -32,25 +32,34 @@ pub fn parse(input: &str) -> Result<Value, String> {
     Ok(value)
 }
 
+fn split_newlines(input: &str) -> (&str, &str) {
+    let mut line = input;
+    while let Some(rest) = line.strip_prefix("\r\n").or_else(|| line.strip_prefix('\n')) {
+        line = rest;
+    }
+    (&input[..input.len() - line.len()], line)
+}
+
 fn format(input: &str) -> (&str, &str) {
     let source = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let tail = source.trim_start().strip_prefix('{').unwrap_or_default();
-    let line = tail.trim_start_matches(['\r', '\n']);
-    let nl = &tail[..tail.len() - line.len()];
-    if source.is_empty() || source.trim() == "{}" {
-        return (
-            "  ",
-            if source.contains("\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            },
-        );
+    // json-parse-even-better-errors uses the EMPTY pattern only for
+    // exactly {} followed by zero or more complete LF or CRLF sequences.
+    if source.is_empty() || source == "{}" {
+        return ("  ", "\n");
     }
+    if let Some(suffix) = source.strip_prefix("{}")
+        && split_newlines(suffix).1.is_empty()
+    {
+        return ("  ", suffix);
+    }
+    let tail = source.trim_start().strip_prefix('{').unwrap_or_default();
+    let (nl, line) = split_newlines(tail);
     if nl.is_empty() {
         return ("", "");
     }
-    let length = line.len() - line.trim_start_matches([' ', '\t']).len();
+    // JSON permits only these four ASCII whitespace characters. As in
+    // JSON.stringify, at most ten indent characters are significant.
+    let length = line.len() - line.trim_start_matches([' ', '\t', '\r', '\n']).len();
     (&line[..length.min(10)], nl)
 }
 
@@ -225,6 +234,22 @@ impl PackageJson {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cli 7acc3775 json-parse-even-better-errors EMPTY and FORMAT
+    // captures are preserved by @npmcli/package-json v8.0.0 save().
+    #[test]
+    fn formatting_keeps_complete_newline_runs_and_whitespace() {
+        for nl in ["\n", "\r\n", "\n\n", "\r\n\r\n", "\n\r\n"] {
+            let raw = format!("{{}}{nl}");
+            assert_eq!(format(&raw), ("  ", nl));
+        }
+        for raw in [" {}", "{} ", "{}\t\n", "{}\r", "{\r  \"name\":\"x\"}"] {
+            assert_eq!(format(raw), ("", ""));
+        }
+        assert_eq!(format("{}"), ("  ", "\n"));
+        assert_eq!(format("{\n  \n  \"name\":\"x\"}"), ("  \n  ", "\n"));
+        assert_eq!(format("{\r\n\t\"name\":\"x\"}"), ("\t", "\r\n"));
+    }
 
     // @npmcli/package-json v8.0.0 lib/read-package.js decodes as UTF-8.
     // Keep the native write guard and the separate lockfile reader strict.

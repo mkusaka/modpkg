@@ -321,3 +321,79 @@ fn versionless_optional_failure_excludes_link_and_target_before_omit() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/arborist/build-ideal-tree.js #checkEngineAndPlatform
+// and test/arborist/build-ideal-tree.js omit cases, with a local target.
+#[test]
+fn engine_checks_run_on_local_targets_even_when_the_link_is_omitted() {
+    use modpkg_arborist::Shrinkwrap;
+    static WARNINGS: AtomicUsize = AtomicUsize::new(0);
+    for field in ["devDependencies", "peerDependencies"] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"project",(field):{"lib":"file:lib"}},
+                "lib":{"name":"lib","version":"1.0.0","engines":{"node":"<0.0.1"}},
+                "node_modules/lib":{"link":true,"resolved":"lib"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for omit in [false, true] {
+            let mut opts = options(Flags {
+                dev: omit && field == "devDependencies",
+                peer: omit && field == "peerDependencies",
+                ..Default::default()
+            });
+            assert_eq!(tree.inert(opts).unwrap_err().code, "EBADENGINE");
+            let policy = opts.dependency_engines.as_mut().unwrap();
+            policy.strict = false;
+            policy.warn = Some(|err| {
+                assert_eq!(err.code, "EBADENGINE");
+                WARNINGS.fetch_add(1, Ordering::Relaxed);
+            });
+            let inert = tree.inert(opts).unwrap();
+            assert_eq!(inert.contains("node_modules/lib"), omit);
+            assert!(!inert.contains("lib"));
+            let expected = if omit { 1 } else { 2 };
+            assert_eq!(WARNINGS.swap(0, Ordering::Relaxed), expected);
+            opts.dependency_engines.as_mut().unwrap().force = true;
+            assert_eq!(tree.inert(opts).unwrap(), inert);
+            assert_eq!(WARNINGS.load(Ordering::Relaxed), 0);
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/arborist/build-ideal-tree.js #checkEngineAndPlatform
+// passes force into checkEngine before deciding whether to warn or fail.
+#[test]
+fn force_skips_only_the_node_version_in_strict_engine_checks() {
+    for (engine, required) in [("node", false), ("npm", true)] {
+        for optional in [false, true] {
+            let field = if optional {
+                "optionalDependencies"
+            } else {
+                "dependencies"
+            };
+            let project = json!({"name":"project",(field):{"pkg":"1"}});
+            let tree = Arborist::build_ideal_tree(project, |edge| {
+                Ok(json!({
+                    "name":edge.name,"version":"1.0.0","engines":{(engine):"<0.0.1"}
+                }))
+            })
+            .unwrap();
+            for force in [false, true] {
+                let mut opts = options(Flags::default());
+                opts.dependency_engines.as_mut().unwrap().force = force;
+                let result = tree.inert(opts);
+                if optional {
+                    assert!(result.unwrap().contains("node_modules/pkg"));
+                } else if required || !force {
+                    assert_eq!(result.unwrap_err().code, "EBADENGINE");
+                } else {
+                    assert!(result.unwrap().is_empty());
+                }
+            }
+        }
+    }
+}

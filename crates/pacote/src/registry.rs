@@ -202,6 +202,23 @@ fn select_manifest(
     Ok(selected)
 }
 
+// npm/pacote lib/registry.js uses normalizeSteps without _attributes.
+// pick_manifest_with_key already normalized bin, and a registry record
+// has no local directory from which to discover more executables.
+fn normalize_record(record: Value, pack: &Value) -> Result<Value, String> {
+    let mut package = modpkg_package_json::PackageJson::from_content(record)?;
+    package.sync_normalize()?;
+    // Keep the original JSON value after pick-manifest has accepted the
+    // publication date. Verification checks the registry record separately.
+    if let Some(version) = package.content["version"].as_str() {
+        let time = &pack["time"][version];
+        if crate::truthy(time) {
+            package.content["_time"] = time.clone();
+        }
+    }
+    Ok(package.content)
+}
+
 /// In-memory packuments scoped to a single immutable configuration. A
 /// different registry credential set always gets a separate cache.
 pub struct PackumentCache<'a> {
@@ -507,20 +524,14 @@ impl<'a> RegistryFetcher<'a> {
         ] {
             fields.shift_remove(key);
         }
-        Ok(record)
+        normalize_record(record, pack)
     }
 
     pub fn manifest(&mut self) -> Result<&Value, String> {
         if self.package.is_none() {
-            let mut pkg = self.select(false)?;
-            pkg["_id"] = format!("{}@{}", self.name, pkg["version"].as_str().unwrap()).into();
-            // npm/pacote lib/registry.js attaches publication metadata for the
-            // selected version and the requested spec for a distribution.
-            let version = pkg["version"].as_str().unwrap();
-            let time = &self.metadata.as_ref().unwrap()["time"][version];
-            if time.as_str().is_some_and(|s| !s.is_empty()) {
-                pkg["_time"] = time.clone();
-            }
+            // Check the supplied identity before normalization rebuilds _id.
+            let selected = self.select(false)?;
+            let mut pkg = normalize_record(selected, self.metadata.as_ref().unwrap())?;
             if pkg["dist"].is_object() {
                 pkg["_from"] = format!("{}@{}", self.name, self.spec).into();
             }

@@ -143,6 +143,31 @@ fn empty_file_options_use_fetcher_defaults() {
     }
 }
 
+// npm/pacote v22.0.1 lib/file.js packument() and test/file.js "basic".
+// Standalone metadata inspection does not install an unversioned dependency.
+#[test]
+fn local_packuments_distinguish_absent_and_null_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cache = root.join("cache");
+    for (pkg, key, tags) in [
+        (json!({}), "undefined", json!({})),
+        (json!({"name":"demo"}), "undefined", json!({})),
+        (json!({"version":null}), "null", json!({"beta":null})),
+        (json!({"version":"1.2"}), "1.2", json!({"beta":"1.2"})),
+    ] {
+        fs::write(root.join("demo.tgz"), archive(pkg.clone())).unwrap();
+        let source = modpkg_pacote::open_file(root, "demo.tgz", &cache).unwrap();
+        let pack = source.packument("beta").unwrap();
+        assert_eq!(pack.get("name"), pkg.get("name"));
+        assert_eq!(pack["dist-tags"], tags);
+        let version = &pack["versions"][key];
+        assert_eq!(version.get("version"), pkg.get("version"));
+        assert_eq!(version["dist"]["integrity"], source.manifest()["_integrity"]);
+        assert!(manifest(root, "demo.tgz").is_err());
+    }
+}
+
 #[test]
 fn file_manifest_and_integrity() {
     let tmp = tempfile::tempdir().unwrap();

@@ -116,12 +116,49 @@ fn local_removal_requires_name() {
 fn global(root: &Path, ok: bool) -> Output {
     let prefix = root.join("global");
     fs::create_dir_all(&prefix).unwrap();
-    run(
-        root,
-        &["uninstall", "-g", "--prefix", prefix.to_str().unwrap()],
-        ok,
-    )
+    // An inherited store keeps localPrefix rooted in the caller's project.
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("PREFIX", &prefix)
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", &prefix)
+        .args(["uninstall", "-g", "--offline", "--ignore-scripts"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), ok, "{out:?}");
+    out
 }
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "no args global" and
+// "no args global but no package.json", with an explicit CLI localPrefix.
+#[test]
+fn global_uninstall_infers_the_name_from_an_explicit_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    manifest(root, json!({"name":"caller"}));
+    for name in ["caller", "selected"] {
+        let data = json!({"name":name,"version":"1.0.0"});
+        manifest(&modules.join(name), data);
+    }
+    let args = ["uninstall", "-g", "--prefix", prefix.to_str().unwrap()];
+    let missing = run(root, &args, false);
+    let err = String::from_utf8_lossy(&missing.stderr);
+    assert!(err.contains("mod uninstall"), "{err}");
+    assert!(modules.join("caller/package.json").is_file());
+    assert!(modules.join("selected/package.json").is_file());
+
+    manifest(&prefix, json!({"name":"selected"}));
+    run(root, &args, true);
+    assert!(!modules.join("selected").exists());
+    assert!(modules.join("caller/package.json").is_file());
+    assert_eq!(read(root, "package.json")["name"], "caller");
+    assert_eq!(read(&prefix, "package.json")["name"], "selected");
+}
+
 #[test]
 fn global_removal_infers_local_project() {
     let tmp = tempfile::tempdir().unwrap();

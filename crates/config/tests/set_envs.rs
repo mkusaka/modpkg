@@ -246,3 +246,39 @@ fn scope_is_exported_before_flattening_with_resets_and_interpolation_guards() {
         );
     }
 }
+
+// npm/cli 7acc3775 workspaces/config/test/set-envs.js "boolean edition"
+// and test/lib/commands/init.js "false init-private is forwarded".
+#[test]
+fn init_private_exports_the_effective_boolean_only_when_needed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let key = "npm_config_init_private";
+    let disabled = [("init-private", "false")];
+    for cli in [&[][..], &disabled] {
+        let mut child = Env::new();
+        load(root, &[], cli).set_script_config(&mut child);
+        assert!(!child.contains_key(key));
+    }
+    fs::write(root.join(".npmrc"), "init-private=true\n").unwrap();
+    let mut child = Env::new();
+    load(root, &[], &[]).set_script_config(&mut child);
+    assert_eq!(child[key], "true");
+    let mut reset = Env::new();
+    load(root, &[], &disabled).set_script_config(&mut reset);
+    assert_eq!(reset[key], "");
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/set-envs.js serializes numeric
+// choices and explicitly resets inherited settings with an empty string.
+#[test]
+fn lockfile_version_exports_choices_and_null_resets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".npmrc"), "lockfile-version=2\n").unwrap();
+    for (choice, expected) in [("3", "3"), ("null", "")] {
+        let mut child = Env::new();
+        load(root, &[], &[("lockfile-version", choice)]).set_script_config(&mut child);
+        assert_eq!(child["npm_config_lockfile_version"], expected);
+    }
+}

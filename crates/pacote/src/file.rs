@@ -510,20 +510,30 @@ pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
     // pacote/lib/fetcher.js defaults an empty defaultTag to latest.
     let tag = if tag.is_empty() { "latest" } else { tag };
     let mut version = package.clone();
-    let number = package["version"]
-        .as_str()
-        .ok_or("missing tarball package version")?;
+    // FileFetcher.packument constructs a computed property even when
+    // version is absent. JSON.stringify omits undefined object values.
+    let number = match package.get("version") {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::String(text)) => text.as_str(),
+        Some(_) => return Err("missing tarball package version".into()),
+    };
     let path = package["_resolved"]
         .as_str()
         .ok_or("invalid tarball path")?;
     version["dist"] = serde_json::json!({
         "tarball":format!("file:{path}"), "integrity":package["_integrity"]
     });
-    Ok(serde_json::json!({
-        "name":package["name"],
-        "dist-tags":{(tag):number},
-        "versions":{(number):version}
-    }))
+    let mut result = serde_json::json!({});
+    if let Some(name) = package.get("name") {
+        result["name"] = name.clone();
+    }
+    result["dist-tags"] = serde_json::json!({});
+    if let Some(value) = package.get("version") {
+        result["dist-tags"][tag] = value.clone();
+    }
+    result["versions"] = serde_json::json!({(number):version});
+    Ok(result)
 }
 
 #[cfg(test)]

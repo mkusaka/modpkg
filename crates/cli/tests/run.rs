@@ -800,6 +800,47 @@ console.log(JSON.stringify([e.npm_config_all, e.npm_config_format_package_lock,
     );
 }
 
+// npm/cli 7acc3775 workspaces/config/test/set-envs.js "boolean edition"
+// across owner scripts, direct runs, and exec calls.
+#[test]
+fn explicit_init_private_is_available_to_script_children() {
+    let direct = ["run", "show", "--init-private", "--", "--no-init-private"];
+    for args in [
+        &direct[..],
+        &["exec", "--init-private", "true", "--call=node show.cjs"],
+        &["install", "--offline", "--init-private=true"],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","scripts":{"show":"node show.cjs","preinstall":"node show.cjs"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("show.cjs"),
+            r#"const values = [process.env.npm_config_init_private, ...process.argv.slice(2)]
+require('fs').writeFileSync('observed', JSON.stringify(values))"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let data = fs::read_to_string(root.join("observed")).unwrap();
+        let expected = if args[0] == "run" {
+            r#"["true","--no-init-private"]"#
+        } else {
+            r#"["true"]"#
+        };
+        assert_eq!(data, expected, "{args:?}");
+    }
+}
+
 // npm/cli 7acc3775 test/lib/commands/run.js "run silent", with nullable
 // booleans from workspaces/config/lib/definitions/definitions.js.
 #[test]

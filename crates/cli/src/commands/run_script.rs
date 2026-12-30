@@ -245,11 +245,7 @@ pub fn run(
             "--no-color" | "--no-color=true" | "--color=false" => {
                 cli.insert("color".into(), "false".into());
             }
-            flag if matches!(
-                flag.split('=').next(),
-                Some("--omit" | "--include" | "--install-strategy" | "--audit-level")
-            ) =>
-            {
+            flag if crate::utils::cmd_list::install_choice(flag.split('=').next().unwrap()) => {
                 let (key, kind) = match flag[2..].split_once('=') {
                     Some((key, value)) => (key, Some(value)),
                     None => (
@@ -320,7 +316,7 @@ pub fn run(
                     continue;
                 }
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
-                if matches!(key, "only" | "also" | "audit-level") {
+                if matches!(key, "only" | "also" | "audit-level" | "lockfile-version") {
                     let value = if flag != key {
                         Some("null")
                     } else {

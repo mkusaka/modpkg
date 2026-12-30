@@ -41,6 +41,8 @@ fn init(root: &std::path::Path, args: &[&str], ok: bool) -> String {
         .current_dir(root)
         .env("HOME", root)
         .env("USERPROFILE", root)
+        .env_remove("npm_config_init_private")
+        .env_remove("NPM_CONFIG_INIT_PRIVATE")
         .env_remove("npm_config_prefer_offline")
         .env_remove("NPM_CONFIG_PREFER_OFFLINE")
         .env_remove("npm_config_prefer_online")
@@ -853,6 +855,47 @@ fn init_sets_color_for_local_initializers_without_consuming_child_options() {
         assert_eq!(result, format!("{expected} --color=always"));
         fs::remove_file(root.join("result")).unwrap();
     }
+    // npm/cli 7acc3775 lib/commands/init.js execCreate passes the
+    // flattened config, while post-separator switches belong to the child.
+    fs::write(
+        &bin,
+        r#"#!/bin/sh
+printf '%s\n' "$npm_config_long" "$npm_config_parseable" "$@" > display
+"#,
+    )
+    .unwrap();
+    for args in [
+        &["demo", "-l", "-p", "--no-progress"][..],
+        &["--long", "true", "--parseable", "demo", "--unicode"],
+    ] {
+        let mut flags = vec!["--offline", "--no-update-notifier"];
+        flags.extend_from_slice(args);
+        flags.extend(["--", "--no-parseable", "--no-long"]);
+        init(root, &flags, true);
+        let text = fs::read_to_string(root.join("display")).unwrap();
+        assert_eq!(text, "true\ntrue\n--no-parseable\n--no-long\n");
+    }
+    // An explicit false is still an initializer option. The child receives
+    // an empty env value only when it resets a non-default inherited value.
+    fs::write(
+        &bin,
+        r#"#!/bin/sh
+printf '%s' "${npm_config_init_private-unset}" > private
+"#,
+    )
+    .unwrap();
+    for (inherited, flag, expected) in [
+        (false, "--init-private", "true"),
+        (false, "--no-init-private", "unset"),
+        (true, "--init-private=false", ""),
+    ] {
+        if inherited {
+            fs::write(root.join(".npmrc"), "init-private=true\n").unwrap();
+        }
+        init(root, &["--offline", "demo", flag], true);
+        let private = fs::read_to_string(root.join("private")).unwrap();
+        assert_eq!(private, expected, "{flag}");
+    }
     assert!(!root.join("package.json").exists());
 }
 
@@ -1169,6 +1212,7 @@ fn init_workspace_forwards_lock_and_link_settings_to_install() {
         ),
         (["--package-lock-only", "true"], true, false, false),
         (["--lockfile-version", "2"], true, true, true),
+        (["--cpu", "arm64"], true, true, true),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();

@@ -50,6 +50,16 @@ pub fn tarball_with_config(url: &str, sri: &str, c: &modpkg_config::Config) -> i
         modpkg_npm_registry_fetch::get_with_config(url, c)
     })
 }
+fn truthy(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
 fn cached_tarball(
     sri: &str,
     cache: &Path,

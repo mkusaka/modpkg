@@ -109,6 +109,64 @@ fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<usize> {
     Ok(need)
 }
 
+// With HCLEN=0 the only symbols are 0, 16, 17 and 18. None can
+// introduce a nonzero width, so there is no possible end-of-block code.
+// RFC 1951 section 3.2.7: consume at most 316 widths to distinguish
+// truncation or a bad repeat before reporting the missing end code.
+fn zero_run_error(mut source: impl Read) -> io::Result<&'static str> {
+    let mut header = [0; 4];
+    source.read_exact(&mut header)?;
+    let total = 258 + usize::from(header[0] >> 3) + usize::from(header[1] & 31);
+    let table = u16::from_le_bytes([header[2], header[3]]) >> 1;
+    // Canonical symbol order, after check_alphabet validated the table.
+    let widths = [table >> 9, table, table >> 3, table >> 6].map(|n| n & 7);
+    let mut bits = u16::from(header[3] >> 5);
+    let mut available = 3;
+    let mut take = |count: u32| -> io::Result<usize> {
+        if available < count {
+            let mut byte = [0];
+            source.read_exact(&mut byte)?;
+            bits |= u16::from(byte[0]) << available;
+            available += 8;
+        }
+        let value = bits & ((1 << count) - 1);
+        bits >>= count;
+        available -= count;
+        Ok(usize::from(value))
+    };
+    let mut filled = 0;
+    while filled < total {
+        let mut code = 0;
+        let mut symbol = None;
+        // A complete alphabet of at most four symbols needs at most three bits.
+        'decode: for width in 1..=3 {
+            code = code * 2 + take(1)?;
+            for (index, &length) in widths.iter().enumerate() {
+                if length != width {
+                    continue;
+                }
+                if code == 0 {
+                    symbol = Some(index);
+                    break 'decode;
+                }
+                code -= 1;
+            }
+        }
+        let run = match symbol {
+            Some(0) => 1,
+            Some(1) => 3 + take(2)?,
+            Some(2) => 3 + take(3)?,
+            Some(3) => 11 + take(7)?,
+            _ => return Ok("invalid code lengths set"),
+        };
+        if (symbol == Some(1) && filled == 0) || filled + run > total {
+            return Ok("invalid bit length repeat");
+        }
+        filled += run;
+    }
+    Ok("invalid code -- missing end-of-block")
+}
+
 // flate2 reports a generic deflate error. At the first block boundary
 // RFC 1951 gives us enough information for more specific zlib errors.
 fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
@@ -137,15 +195,16 @@ fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
             prefix.set_position(9);
         }
         2 => {
-            let (need, consumed) = if let Some(bytes) = source.fill_buf()?.get(..11) {
-                (check_alphabet(bytes, dynamic_counts(bytes)?)?, 0)
+            let (need, consumed, count) = if let Some(bytes) = source.fill_buf()?.get(..11) {
+                let count = dynamic_counts(bytes)?;
+                (check_alphabet(bytes, count)?, 0, count)
             } else {
                 let bytes = prefix.get_mut();
                 source.read_exact(&mut bytes[..3])?;
                 let count = dynamic_counts(bytes)?;
                 let len = (17 + 3 * count).div_ceil(8);
                 source.read_exact(&mut bytes[3..len])?;
-                (check_alphabet(&bytes[..len], count)?, len)
+                (check_alphabet(&bytes[..len], count)?, len, count)
             };
             if need > 11 {
                 // Only an empty alphabet exceeds the replay window. At most
@@ -157,10 +216,13 @@ fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
                 let bytes = prefix.get_mut();
                 if need > consumed {
                     source.read_exact(&mut bytes[consumed..need])?;
-                    check_alphabet(&bytes[..need], dynamic_counts(bytes)?)?;
+                    check_alphabet(&bytes[..need], count)?;
                 }
                 bytes.copy_within(..need, 11 - need);
                 prefix.set_position((11 - need) as u64);
+            }
+            if count == 4 {
+                return Err(invalid(zero_run_error(prefix.chain(source))?));
             }
         }
         3 => return Err(invalid("invalid block type")),
@@ -409,6 +471,58 @@ mod tests {
                 let err = failure(&data);
                 assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
                 assert_eq!(err.to_string(), "invalid code -- missing end-of-block");
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js delegates gzip to minizlib.
+    // These streams agree through their first long zero run.
+    #[test]
+    fn zero_runs_distinguish_truncation_overflow_and_missing_end_code() {
+        for capacity in [1, 2, 4, 6, 64] {
+            let mut data = PLAIN.to_vec();
+            data.extend([5, 0, 128, 36, 255]);
+            let decode = |bytes: &[u8]| {
+                let reader = BufReader::with_capacity(capacity, bytes);
+                ArchiveDecoder::new(reader).err().unwrap()
+            };
+            assert_eq!(archive_error_code(&decode(&data)), "Z_BUF_ERROR");
+            data.push(31);
+            assert_eq!(decode(&data).to_string(), "invalid bit length repeat");
+            data.truncate(PLAIN.len() + 4);
+            data.extend([191, 27]);
+            assert_eq!(
+                decode(&data).to_string(),
+                "invalid code -- missing end-of-block"
+            );
+            // Add trailing bytes to exercise the contiguous prefix path.
+            data.extend([0; 8]);
+            assert_eq!(
+                decode(&data).to_string(),
+                "invalid code -- missing end-of-block"
+            );
+        }
+    }
+
+    // RFC 1951 section 3.2.7 and npm/cli 7acc3775 node-tar parse.js.
+    // Widths 0:1, 16:2, 17:3, 18:3 exercise all four canonical symbols.
+    // The first 155 zeros come from runs of 138, 10, 6 and a single zero.
+    #[test]
+    fn mixed_zero_runs_observe_the_combined_literal_and_distance_limit() {
+        for (last, reason) in [
+            (157, "invalid code -- missing end-of-block"),
+            (189, "invalid bit length repeat"),
+        ] {
+            let mut data = stream(b"first");
+            data.extend_from_slice(PLAIN);
+            data.extend([5, 0, 180, 229, 255, 189, last, 11]);
+            for capacity in [1, 3, 5, 64] {
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let mut decoder = ArchiveDecoder::new(reader).unwrap();
+                let mut bytes = Vec::new();
+                let err = decoder.read_to_end(&mut bytes).unwrap_err();
+                assert_eq!(bytes, b"first");
+                assert_eq!(err.to_string(), reason);
             }
         }
     }

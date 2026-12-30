@@ -587,19 +587,18 @@ impl PackageJson {
         }
         if has("optionalDedupe")
             && let Some(mut names) = data.get("optionalDependencies").and_then(dependency_keys)
+            && let Some(deps) = data.get_mut("dependencies").and_then(Value::as_object_mut)
         {
-            if let Some(deps) = data.get_mut("dependencies").and_then(Value::as_object_mut) {
-                if changes.is_some() {
-                    names.sort_by_key(|name| object_key_index(name));
-                }
-                for name in names {
-                    change!(changes, r#"optionalDependencies."{name}" was removed"#);
-                    deps.shift_remove(&name);
-                }
-                if deps.is_empty() {
-                    change!(changes, r#"Empty "optionalDependencies" was removed"#);
-                    data.shift_remove("dependencies");
-                }
+            if changes.is_some() {
+                names.sort_by_key(|name| object_key_index(name));
+            }
+            for name in names {
+                change!(changes, r#"optionalDependencies."{name}" was removed"#);
+                deps.shift_remove(&name);
+            }
+            if deps.is_empty() {
+                change!(changes, r#"Empty "optionalDependencies" was removed"#);
+                data.shift_remove("dependencies");
             }
         }
         if has("scripts") || has("scriptpath") {
