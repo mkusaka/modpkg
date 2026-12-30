@@ -22,14 +22,18 @@ fn node_arch(arch: &str, little_endian: bool) -> &str {
     }
 }
 
+fn node_os(os: &str) -> &str {
+    match os {
+        "macos" => "darwin",
+        "windows" => "win32",
+        "solaris" | "illumos" => "sunos",
+        other => other,
+    }
+}
+
 impl Environment<'static> {
     pub fn current() -> Self {
-        let os = match std::env::consts::OS {
-            "macos" => "darwin",
-            "windows" => "win32",
-            "solaris" => "sunos",
-            other => other,
-        };
+        let os = node_os(std::env::consts::OS);
         let cpu = node_arch(std::env::consts::ARCH, cfg!(target_endian = "little"));
         static CACHE: LibcDetector = LibcDetector::new();
         let libc = CACHE.detect(
@@ -133,6 +137,23 @@ pub fn family_from_report(report: &serde_json::Value) -> Option<&'static str> {
         Some("musl")
     } else {
         None
+    }
+}
+
+// npm/npm-install-checks 510a6fff lib/current-env.js os() reads
+// process.platform. Node v24.12.0 tools/gyp/pylib/gyp/common.py maps
+// SunOS (including SmartOS) to solaris and node.gypi emits "sunos".
+#[test]
+fn os_names_match_the_node_platform() {
+    for (os, expected) in [
+        ("illumos", "sunos"),
+        ("solaris", "sunos"),
+        ("macos", "darwin"),
+        ("windows", "win32"),
+        ("linux", "linux"),
+        ("freebsd", "freebsd"),
+    ] {
+        assert_eq!(node_os(os), expected);
     }
 }
 

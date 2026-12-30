@@ -372,6 +372,12 @@ fn rebuild_log_level_controls_warnings_without_authorizing_scripts() {
         canvas(&base);
         for (args, warn) in [
             (&["--quiet"][..], true),
+            // lib/commands/rebuild.js uses output.standard even in JSON mode.
+            (&["--json"], true),
+            (&["--silent", "--json"], false),
+            (&["--long", "--parseable"], true),
+            (&["--no-json", "--no-foreground-scripts"], true),
+            (&["--no-rebuild-bundle", "--no-ignore-scripts"], true),
             (&["--color", "always"], true),
             (&["--loglevel=error"], false),
             (&["--silent"], false),
@@ -398,5 +404,54 @@ fn rebuild_log_level_controls_warnings_without_authorizing_scripts() {
             assert_eq!(out.stdout, b"rebuilt dependencies successfully\n");
             assert!(!base.join("node_modules/canvas/ran").exists());
         }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/rebuild.js
+// "rebuild <name> never targets a bundled dependency". The same inBundle
+// guard precedes directory matching in Rebuild.isNode.
+#[test]
+fn rebuild_never_selects_a_bundled_package_directly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let parent = root.join("node_modules/parent");
+    let bundled = parent.join("node_modules/bcrypt");
+    fs::create_dir_all(&bundled).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"host","version":"1.0.0","dependencies":{"parent":"1.0.0"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        parent.join("package.json"),
+        serde_json::json!({
+            "name":"parent","version":"1.0.0",
+            "bundleDependencies":["bcrypt"],"dependencies":{"bcrypt":"1.0.0"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        bundled.join("package.json"),
+        serde_json::json!({
+            "name":"bcrypt","version":"1.0.0","bin":"index.js",
+            "scripts":{"install":"echo ran > ran"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(bundled.join("index.js"), "#!/usr/bin/env node\n").unwrap();
+    for spec in ["bcrypt", "file:node_modules/parent/node_modules/bcrypt"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["rebuild", spec])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{spec} {out:?}");
+        assert!(!bundled.join("ran").exists());
+        assert!(!parent.join("node_modules/.bin/bcrypt").exists());
+        assert!(!parent.join("node_modules/.bin/bcrypt.cmd").exists());
     }
 }

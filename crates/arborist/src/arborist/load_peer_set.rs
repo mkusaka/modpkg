@@ -416,6 +416,11 @@ impl Tree {
                     (false, _) => (b, a),
                     _ => continue,
                 };
+                // #loadPeerSet checks each peer against the parent's
+                // explicit provider before placement can separate them.
+                if strict && self.original.is_none() {
+                    return Err(Error::new("ERESOLVE", "could not resolve"));
+                }
                 moves.insert(provider, local);
                 moves.insert(
                     inner.from.clone(),
@@ -861,6 +866,12 @@ impl Tree {
 }
 
 impl crate::Arborist {
+    // build-ideal-tree.js conflictOK: force takes precedence over
+    // strictPeerDeps during lookahead and final edge validation.
+    pub(super) fn strict_peer_conflicts(&self) -> bool {
+        self.strict_peer_deps && !self.force_peer_deps
+    }
+
     pub(super) fn check_peer_override(&self, tree: &Tree, edge: &Edge) -> Result<bool, Error> {
         if tree.workspace_peer_won(edge) || self.force_peer_deps && tree.project_peer_override(edge)
         {
@@ -869,7 +880,7 @@ impl crate::Arborist {
         if !tree.overridden_peer(edge) {
             return Ok(false);
         }
-        if self.strict_peer_deps {
+        if self.strict_peer_conflicts() {
             return Err(Error::new(
                 "ERESOLVE",
                 format!(

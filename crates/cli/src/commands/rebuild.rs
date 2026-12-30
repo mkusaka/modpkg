@@ -11,7 +11,12 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
     let mut cli = BTreeMap::from([("global".into(), "true".to_string())]);
     let mut iter = flags.iter();
     while let Some(arg) = iter.next() {
-        let arg = if arg == "-f" { "--force" } else { arg.as_str() };
+        let arg = match arg.as_str() {
+            "-f" => "--force",
+            "-p" => "--parseable",
+            "-l" => "--long",
+            other => other,
+        };
         let (key, value) = arg
             .split_once('=')
             .map_or((arg, None), |(k, v)| (k, Some(v)));
@@ -31,12 +36,25 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
                 (key, level.ok_or("EUSAGE: missing loglevel")?)
             }
             "color" | "no-color" if value == Some("always") => ("color", "always"),
-            "no-color" if matches!(value, None | Some("true")) => ("color", "false"),
-            "no-color" if value == Some("false") => ("color", "true"),
-            "no-bin-links" if matches!(value, None | Some("true")) => ("bin-links", "false"),
-            "no-bin-links" if value == Some("false") => ("bin-links", "true"),
+            "no-color"
+            | "no-bin-links"
+            | "no-json"
+            | "no-long"
+            | "no-parseable"
+            | "no-rebuild-bundle"
+            | "no-foreground-scripts"
+            | "no-ignore-scripts"
+                if matches!(value, None | Some("true" | "false")) =>
+            {
+                let enabled = value == Some("false");
+                (&key[3..], if enabled { "true" } else { "false" })
+            }
             "bin-links"
             | "color"
+            | "json"
+            | "long"
+            | "parseable"
+            | "rebuild-bundle"
             | "offline"
             | "force"
             | "ignore-scripts"
@@ -174,6 +192,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
         modpkg_arborist::Arborist::new(&root)
             .with_allow_all_scripts(explicit)
             .with_global_scripts()
+            .with_rebuild_bundle(cfg.get("rebuild-bundle") != Some("false"))
             .with_script_policy(policy)
             .with_script_options(
                 env,

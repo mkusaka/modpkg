@@ -5097,85 +5097,112 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):
         assert actual == wanted, (i, actual, wanted)
     multi["1.0.1"] = archive("multi", "1.0.1")
-    # The same valid graph exercises two independent paths. An explicit
-    # exact install re-places the root version even though it already matches.
-    for operation in [("dedupe",), ("install", "prune-parent@1.0.1", "--save-exact")]:
-        label = "chain-" + operation[0]
-        expected = dedupe_chain(Path(d) / ("npm-" + label), oracle, registry, operation)
-        found = dedupe_chain(Path(d) / ("mod-" + label), [binary], registry, operation)
-        for step, actual, reference in zip(("install", operation, "ci --offline"),
-                                           found, expected, strict=True):
-            assert actual == reference, (label, step, actual, reference)
-        print("Matched npm duplicate subtree removal and shared dependency retention:", *operation)
-    expected = named_peer_update(Path(d) / "npm-peer-update", oracle, registry)
-    found = named_peer_update(Path(d) / "mod-peer-update", [binary], registry)
-    for key, wanted in expected.items():
-        labels = ("package-lock.json", "node_modules/.package-lock.json", "installed files")
-        for label, actual, reference in zip(labels, found[key], wanted, strict=True):
-            assert actual == reference, (key, label, actual, reference)
-    print("Matched npm named peer updates, byte-identical locks and replay for six placements and three shared providers")
-    expected = repair(Path(d) / "npm-repair", oracle, registry)
-    found = repair(Path(d) / "mod-repair", [binary], registry)
-    assert found == expected, (found, expected)
-    print("Matched audit fix and offline replay including all installed files and both locks")
-    expected = filtered_update(Path(d) / "npm-filtered", oracle, registry)
-    found = filtered_update(Path(d) / "mod-filtered", [binary], registry)
-    assert found == expected, (found, expected)
-    print("Matched npm workspace ranges for all four filtered updates")
-    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
-    installs = {}
 
-    def compare_install(label, project, step):
-        state = snapshot(project)
-        assert "node_modules/.package-lock.json" in state, (label, step)
-        if label == "npm":
-            installs[step] = state
-        else:
-            assert state == installs[step], (step, state, installs[step])
+    def compare_duplicate_chains(base):
+        base.mkdir()
+        # The same valid graph exercises two independent paths. An explicit
+        # exact install re-places the root version even though it already matches.
+        for operation in [("dedupe",), ("install", "prune-parent@1.0.1", "--save-exact")]:
+            label = "chain-" + operation[0]
+            expected = dedupe_chain(base / ("npm-" + label), oracle, registry, operation)
+            found = dedupe_chain(base / ("mod-" + label), [binary], registry, operation)
+            for step, actual, reference in zip(("install", operation, "ci --offline"),
+                                               found, expected, strict=True):
+                assert actual == reference, (label, step, actual, reference)
+            print("Matched npm duplicate subtree removal and shared dependency retention:", *operation)
 
-    for label, command in [("npm", oracle), ("mod", [binary])]:
-        project = Path(d) / (label + "-omit-resolved")
-        project.mkdir()
-        (project / "package.json").write_text('{"name":"app","version":"1.0.0"}')
-        options = ["--registry", registry, "--cache", str(project / "cache"),
-                   "--ignore-scripts", "--no-audit", "--no-fund"]
-        subprocess.run(command + ["install", "multi@1.0.0", "--omit-lockfile-registry-resolved"]
-                       + options, cwd=project, check=True, timeout=30, stdout=subprocess.PIPE)
-        path = project / "package-lock.json"
-        saved = json.loads(path.read_text())
-        meta = saved["packages"]["node_modules/multi"]
-        assert "resolved" not in meta and meta["integrity"].startswith("sha512-")
-        if label == "npm":
-            reference = saved
-        else:
-            assert saved == reference, (saved, reference)
-        compare_install(label, project, "omit resolved install")
-        # Prime the metadata representation requested by ci separately from install.
-        subprocess.run(command + ["ci"] + options, cwd=project, check=True,
-                       timeout=30, stdout=subprocess.PIPE)
-        compare_install(label, project, "omit resolved ci")
-        subprocess.run(command + ["ci", "--offline"] + options, cwd=project, check=True,
-                       timeout=30, stdout=subprocess.PIPE)
-        assert json.loads(path.read_text()) == saved
-        compare_install(label, project, "omit resolved offline")
-    # Distribution fields may both be absent in an npm-generated lock.
-    for label, command in [("npm", oracle), ("mod", [binary])]:
-        project = Path(d) / (label + "-minimal")
-        project.mkdir()
-        root = {"name": "app", "version": "1.0.0", "dependencies": {"multi": "*"}}
-        lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
-                "packages": {"": root, "node_modules/multi": {"version": "1.0.0"}}}
-        (project / "package.json").write_text(json.dumps(root))
-        path = project / "package-lock.json"
-        path.write_text(json.dumps(lock))
-        for extra in [[], ["--prefer-offline"], ["--offline"]]:
-            subprocess.run(command + ["ci", "--registry", registry, "--ignore-scripts", "--no-audit",
-                           "--cache", str(project / "cache")] + extra, cwd=project,
-                           check=True, timeout=30, stdout=subprocess.PIPE)
-            assert path.read_text() == json.dumps(lock)
-            assert json.loads((project / "node_modules/multi/package.json").read_text())["version"] == "1.0.0"
-            compare_install(label, project, ("minimal", *extra))
-    print("Matched installed files and both locks in six installs with missing distribution metadata")
+    def compare_peer_updates(base):
+        base.mkdir()
+        expected = named_peer_update(base / "npm-peer-update", oracle, registry)
+        found = named_peer_update(base / "mod-peer-update", [binary], registry)
+        for key, wanted in expected.items():
+            labels = ("package-lock.json", "node_modules/.package-lock.json", "installed files")
+            for label, actual, reference in zip(labels, found[key], wanted, strict=True):
+                assert actual == reference, (key, label, actual, reference)
+        print("Matched npm named peer updates, byte-identical locks and replay for six placements and three shared providers")
+
+    def compare_audit_repair(base):
+        base.mkdir()
+        expected = repair(base / "npm-repair", oracle, registry)
+        found = repair(base / "mod-repair", [binary], registry)
+        assert found == expected, (found, expected)
+        print("Matched audit fix and offline replay including all installed files and both locks")
+
+    def compare_filtered_ranges(base):
+        base.mkdir()
+        expected = filtered_update(base / "npm-filtered", oracle, registry)
+        found = filtered_update(base / "mod-filtered", [binary], registry)
+        assert found == expected, (found, expected)
+        print("Matched npm workspace ranges for all four filtered updates")
+
+    def compare_distribution_fields(base):
+        base.mkdir()
+        snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+        installs = {}
+
+        def compare_install(label, project, step):
+            state = snapshot(project)
+            assert "node_modules/.package-lock.json" in state, (label, step)
+            if label == "npm":
+                installs[step] = state
+            else:
+                assert state == installs[step], (step, state, installs[step])
+
+        for label, command in [("npm", oracle), ("mod", [binary])]:
+            project = base / (label + "-omit-resolved")
+            project.mkdir()
+            (project / "package.json").write_text('{"name":"app","version":"1.0.0"}')
+            options = ["--registry", registry, "--cache", str(project / "cache"),
+                       "--ignore-scripts", "--no-audit", "--no-fund"]
+            subprocess.run(command + ["install", "multi@1.0.0", "--omit-lockfile-registry-resolved"]
+                           + options, cwd=project, check=True, timeout=30, stdout=subprocess.PIPE)
+            path = project / "package-lock.json"
+            saved = json.loads(path.read_text())
+            meta = saved["packages"]["node_modules/multi"]
+            assert "resolved" not in meta and meta["integrity"].startswith("sha512-")
+            if label == "npm":
+                reference = saved
+            else:
+                assert saved == reference, (saved, reference)
+            compare_install(label, project, "omit resolved install")
+            # Prime the metadata representation requested by ci separately from install.
+            subprocess.run(command + ["ci"] + options, cwd=project, check=True,
+                           timeout=30, stdout=subprocess.PIPE)
+            compare_install(label, project, "omit resolved ci")
+            subprocess.run(command + ["ci", "--offline"] + options, cwd=project, check=True,
+                           timeout=30, stdout=subprocess.PIPE)
+            assert json.loads(path.read_text()) == saved
+            compare_install(label, project, "omit resolved offline")
+        # Distribution fields may both be absent in an npm-generated lock.
+        for label, command in [("npm", oracle), ("mod", [binary])]:
+            project = base / (label + "-minimal")
+            project.mkdir()
+            root = {"name": "app", "version": "1.0.0", "dependencies": {"multi": "*"}}
+            lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
+                    "packages": {"": root, "node_modules/multi": {"version": "1.0.0"}}}
+            (project / "package.json").write_text(json.dumps(root))
+            path = project / "package-lock.json"
+            path.write_text(json.dumps(lock))
+            for extra in [[], ["--prefer-offline"], ["--offline"]]:
+                subprocess.run(command + ["ci", "--registry", registry, "--ignore-scripts", "--no-audit",
+                               "--cache", str(project / "cache")] + extra, cwd=project,
+                               check=True, timeout=30, stdout=subprocess.PIPE)
+                assert path.read_text() == json.dumps(lock)
+                assert json.loads((project / "node_modules/multi/package.json").read_text())["version"] == "1.0.0"
+                compare_install(label, project, ("minimal", *extra))
+        print("Matched installed files and both locks in six installs with missing distribution metadata")
+
+    # All five cases use separate projects and caches. Publish the patch
+    # version above before starting either worker. Keep the shared registry
+    # read-only until both workers finish, including offline replays.
+    compare_group("Registry installs and replays", d, (
+        (compare_peer_updates, "peer-updates"),
+        (compare_duplicate_chains, "duplicate-chains"),
+        (compare_distribution_fields, "distribution-fields"),
+        (compare_audit_repair, "audit-repair"),
+        (compare_filtered_ranges, "filtered-ranges"),
+    ))
+
     # An explicit global prefix owns top-level bins. Exercise both
     # implementations independently without writing into the user's prefix.
     global_bins = {}

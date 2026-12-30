@@ -30,23 +30,41 @@ fn broad_root_peer_allows_narrower_dev_requirement() {
 fn split_groups(major: u8, hoisted: &str, nested: &str, root_version: &str, nested_version: &str) {
     let name = |n: &str| format!("@isaacs/peer-dep-conflict-infinite-loop-{n}");
     let root = json!({"dependencies":{(name("a")):major.to_string()}});
-    let tree = Arborist::build_ideal_tree(root.clone(), |edge| {
+    let registry = |edge: &modpkg_arborist::Edge| {
         let suffix = edge.name.rsplit_once('-').unwrap().1;
         let manifest = match suffix {
             "a" => {
                 let mut dependencies = json!({(name("x")):"",(name("y")):""});
-                if major != 4 { dependencies[name("j")] = major.to_string().into(); }
+                if major != 4 {
+                    dependencies[name("j")] = major.to_string().into();
+                }
                 json!({"name":edge.name,"version":format!("{major}.0.0"),"dependencies":dependencies})
             }
             "x" | "y" => {
-                let range = if suffix == "x" {"1"} else {"2"};
+                let range = if suffix == "x" { "1" } else { "2" };
                 json!({"name":edge.name,"version":"1.0.0","peerDependencies":{(name("j")):range}})
             }
             "j" => json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)}),
             _ => panic!("{edge:?}"),
         };
         Ok(manifest)
-    }).unwrap();
+    };
+    let tree = Arborist::build_ideal_tree(root.clone(), registry).unwrap();
+    // npm/cli 7acc3775 #loadPeerSet and npm/arborist #325. A direct
+    // provider conflicts even if placement can separate both groups.
+    // Without that request, strict mode can still nest the second peer.
+    for force in [false, true] {
+        let result = Arborist::new(".")
+            .with_strict_peer_deps(true)
+            .with_force_peer_deps(force)
+            .build_ideal_tree_at(root.clone(), None, &[], registry);
+        if !force && major != 4 {
+            assert_eq!(result.unwrap_err().code, "ERESOLVE");
+        } else {
+            let forced = result.unwrap();
+            assert_eq!(forced.lockfile_v3().unwrap(), tree.lockfile_v3().unwrap());
+        }
+    }
     let a = format!("node_modules/{}/", name("a"));
     assert_eq!(tree.inventory.iter().len(), 6);
     assert_eq!(

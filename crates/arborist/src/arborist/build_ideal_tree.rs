@@ -661,7 +661,7 @@ impl Arborist {
                         &mut tree,
                         &from,
                         &dep,
-                        self.strict_peer_deps,
+                        self.strict_peer_conflicts(),
                         &mut pending,
                     )?
                 {
@@ -714,7 +714,7 @@ impl Arborist {
                     mutated = true;
                     continue;
                 }
-                if !self.strict_peer_deps
+                if !self.strict_peer_conflicts()
                     && self.install_strategy == crate::InstallStrategy::Hoisted
                     && tree.hoist_competing_consumer(&mut placed, &mut peer_queue, &mut pending)
                 {
@@ -806,7 +806,7 @@ impl Arborist {
                 && tree.split_sibling_peers(
                     &from,
                     first_peer,
-                    self.strict_peer_deps && !self.force_peer_deps,
+                    self.strict_peer_conflicts(),
                     &mut peers,
                     &mut peer_queue,
                     &mut pending,
@@ -853,7 +853,7 @@ impl Arborist {
                             || tree.pending_metadata_link(edge).is_some())
                     || tree.workspace_peer_won(edge)
                     || self.force_peer_deps && tree.project_peer_override(edge)
-                    || !self.strict_peer_deps && tree.overridden_peer(edge)
+                    || !self.strict_peer_conflicts() && tree.overridden_peer(edge)
                     || tree.locked_optional_peer(edge)
                     || tree.trust_optional_peers && edge.kind == crate::EdgeType::PeerOptional)
             }) {
