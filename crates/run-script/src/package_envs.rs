@@ -9,11 +9,18 @@ pub fn array_index(key: &str) -> Option<u32> {
     key.parse::<u32>().ok().filter(|&n| n != u32::MAX)
 }
 
+pub(super) fn append_number(n: &serde_json::Number, text: &mut String) {
+    if let Some(number) = n.as_f64() {
+        text.push_str(ryu_js::Buffer::new().format_finite(number));
+    } else {
+        text.push_str(&n.to_string());
+    }
+}
+
 pub(super) fn number_text(n: &serde_json::Number) -> String {
-    n.as_f64().map_or_else(
-        || n.to_string(),
-        |number| ryu_js::Buffer::new().format_finite(number).to_owned(),
-    )
+    let mut text = String::new();
+    append_number(n, &mut text);
+    text
 }
 
 // Keep one UTF-8 prefix for a traversal. Only emitted environment
@@ -30,17 +37,30 @@ fn flatten(value: &Value, key: &mut String, env: &mut BTreeMap<String, String>) 
             }
         }
         Value::Object(object) => {
-            // Object.entries visits array indices before other keys. Distinct
-            // indices cannot collide after flattening, so no sort is needed.
-            // A later string key like "0_mode" can replace a nested "0.mode".
-            for indices in [true, false] {
-                for (k, item) in object {
-                    if array_index(k).is_some() == indices {
-                        key.push('_');
-                        key.push_str(k);
-                        flatten(item, key, env);
-                        key.truncate(prefix);
+            // Only a flattened key with an indexed prefix (e.g. "0_mode")
+            // can collide with a child of an array-index property. Ordinary
+            // config and bin maps can stay in their source order.
+            let indexed = object.keys().any(|k| {
+                k.split_once('_')
+                    .is_some_and(|(prefix, _)| array_index(prefix).is_some())
+            });
+            let mut visit = |k: &str, item: &Value| {
+                key.push('_');
+                key.push_str(k);
+                flatten(item, key, env);
+                key.truncate(prefix);
+            };
+            if indexed {
+                for indices in [true, false] {
+                    for (k, item) in object {
+                        if array_index(k).is_some() == indices {
+                            visit(k, item);
+                        }
                     }
+                }
+            } else {
+                for (k, item) in object {
+                    visit(k, item);
                 }
             }
         }
@@ -50,7 +70,8 @@ fn flatten(value: &Value, key: &mut String, env: &mut BTreeMap<String, String>) 
                 // npm uses String(val) after converting JSON numbers to binary64.
                 Value::Number(n) => number_text(n),
                 Value::String(s) => s.clone(),
-                _ => value.to_string(),
+                Value::Bool(true) => "true".into(),
+                Value::Array(_) | Value::Object(_) => unreachable!(),
             };
             env.insert(key.clone(), text);
         }
@@ -92,6 +113,25 @@ mod tests {
         assert_eq!(env["npm_package_config_c"], "");
         assert_eq!(env["npm_package_engines_node"], ">=20");
         assert_eq!(env["npm_package_bin_0"], "cli");
+    }
+
+    // npm/cli 7acc3775 @npmcli/run-script/lib/package-envs.js recurses
+    // into each object separately before resolving flattened collisions.
+    #[test]
+    fn numeric_and_ordinary_parent_keys_keep_independent_order() {
+        let pkg = serde_json::json!({
+            "config":{
+                "tool":{"1_name":"flat","1":{"name":"nested"}},
+                "tool_x":"first","tool_x_extra":"later",
+                "a_b":"first","a":{"b":"last"},
+                "unrelated":{"2":[true,false]}
+            }
+        });
+        let env = package_envs(&pkg);
+        assert_eq!(env["npm_package_config_tool_1_name"], "flat");
+        assert_eq!(env["npm_package_config_a_b"], "last");
+        assert_eq!(env["npm_package_config_unrelated_2_0"], "true");
+        assert_eq!(env["npm_package_config_unrelated_2_1"], "");
     }
 
     #[test]

@@ -141,18 +141,26 @@ fn search(flat: &mut Options, key: &str, value: &Value) {
         *search = json!({"limit":20});
     }
     let field = key.strip_prefix("search").unwrap_or(key);
+    if field == "exclude" && let Some(text) = value.as_str() {
+        search[field] = text.to_lowercase().into();
+        return;
+    }
     if field != "opts" {
         search[field] = value.clone();
         return;
     }
     let mut opts = Options::new();
-    for (key, value) in
-        url::form_urlencoded::parse(value.as_str().unwrap_or_default().as_bytes()).take(1000)
-    {
+    // Node's querystring.parse decrements maxKeys on every separator,
+    // including empty fields. The form decoder skips those fields.
+    let query = value.as_str().unwrap_or_default();
+    let limit = query.match_indices('&').nth(999);
+    let end = limit.map_or(query.len(), |(i, _)| i);
+    for (key, value) in url::form_urlencoded::parse(&query.as_bytes()[..end]) {
+        let value = Value::String(value.into_owned());
         match opts.entry(key.into_owned()).or_insert(Value::Null) {
-            v @ Value::Null => *v = json!(value),
-            Value::Array(a) => a.push(json!(value)),
-            v => *v = json!([v, value]),
+            v @ Value::Null => *v = value,
+            Value::Array(a) => a.push(value),
+            v => *v = Value::Array(vec![v.take(), value]),
         }
     }
     search["opts"] = Value::Object(opts);
@@ -398,7 +406,10 @@ fn flatten_with(
                 let cutoff = if days == 0.0 {
                     Value::Null
                 } else {
-                    json!(now.saturating_sub((86_400_000.0 * days) as i64))
+                    // new Date(now - age) truncates the final timestamp,
+                    // not the elapsed duration. A fractional millisecond
+                    // can therefore change which release meets the cutoff.
+                    json!((now as f64 - 86_400_000.0 * days) as i64)
                 };
                 ("before", cutoff)
             }
@@ -418,8 +429,8 @@ fn flatten_with(
                 flat.insert("npxCache".into(), json!(dir.join("_npx")));
                 ("cache", json!(dir.join("_cacache")))
             }
-            "cache-max" if val.as_i64().is_some_and(|n| n <= 0) => ("preferOnline", json!(true)),
-            "cache-min" if val.as_i64().is_some_and(|n| n >= 9999) => {
+            "cache-max" if val.as_f64().is_some_and(|n| n <= 0.0) => ("preferOnline", json!(true)),
+            "cache-min" if val.as_f64().is_some_and(|n| n >= 9999.0) => {
                 ("preferOffline", json!(true))
             }
             "cache-max" | "cache-min" => continue,
@@ -570,6 +581,87 @@ fn flatten_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // npm/cli 7acc3775 config/lib/definitions/definitions.js searchopts
+    // delegates to Node v24.0.0 lib/querystring.js parse (maxKeys 1000).
+    #[test]
+    fn empty_search_fields_count_toward_the_node_pair_limit() {
+        for (empty, expected) in [
+            (998, json!({"k":["first","last"]})),
+            (999, json!({"k":"first"})),
+            (1000, json!({})),
+        ] {
+            let query = format!("{}k=first&k=last&extra=unused", "&".repeat(empty));
+            let mut flat = Options::new();
+            search(&mut flat, "searchopts", &Value::String(query));
+            assert_eq!(flat["search"]["opts"], expected);
+            assert_eq!(flat["search"]["limit"], 20);
+        }
+    }
+
+    // Node querystring.parse collects repeated decoded names in
+    // encounter order, including an empty key and values without '='.
+    #[test]
+    fn repeated_search_fields_keep_decoded_values_in_order() {
+        let query = "x=a+b&%78=b%26c&x&x=%2B&=unnamed&blank=";
+        let mut flat = Options::new();
+        search(&mut flat, "searchopts", &json!(query));
+        let expected = json!({
+            "x":["a b","b&c","","+"],
+            "":"unnamed","blank":""
+        });
+        assert_eq!(flat["search"]["opts"], expected);
+    }
+
+    // npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+    // "search options", extended to a mixed-case exclusion string.
+    #[test]
+    fn search_exclusions_are_lowercase_only_in_the_flat_view() {
+        let raw = "İSTANBUL Foo @Org/Pkg";
+        let mut obj = Options::from_iter([("searchexclude".into(), json!(raw))]);
+        let mut flat = Options::new();
+        flatten(&mut obj, &mut flat);
+        let expected = "i\u{307}stanbul foo @org/pkg";
+        assert_eq!(flat["search"]["exclude"], expected);
+        assert_eq!(flat["search"]["limit"], 20);
+        assert_eq!(obj["searchexclude"], raw);
+    }
+
+    // npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+    // "cache-min" and "cache-max" use Number comparisons.
+    #[test]
+    fn cache_aliases_compare_fractions_and_include_the_exact_threshold() {
+        for (key, option, boundary, delta) in [
+            ("cache-min", "preferOffline", 9999.0, 0.25),
+            ("cache-max", "preferOnline", 0.0, -0.25),
+        ] {
+            let values = [boundary - delta, boundary, boundary + delta];
+            for (n, enabled) in values.into_iter().zip([false, true, true]) {
+                let mut obj = Options::from_iter([(key.into(), json!(n))]);
+                let mut flat = Options::new();
+                flatten(&mut obj, &mut flat);
+                assert_eq!(flat.get(option), enabled.then_some(&Value::Bool(true)));
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 definitions.js min-release-age computes
+    // new Date(Date.now() - 86400000 * age) before applying TimeClip.
+    #[test]
+    fn release_age_truncates_after_subtraction() {
+        let now = 1_690_000_000_000;
+        for (age, expected) in [
+            (1e-8, 1_689_999_999_999_i64),
+            (1.00000001, 1_689_913_599_999),
+            (0.125000001, 1_689_989_199_999),
+            (1e-12, now),
+        ] {
+            let mut obj = Options::from_iter([("min-release-age".into(), json!(age))]);
+            let mut flat = Options::new();
+            flatten_at(&mut obj, &mut flat, now);
+            assert_eq!(flat["before"], expected);
+        }
+    }
+
     #[test]
     fn terminal_color() {
         for (color, out, err, expected, log) in [

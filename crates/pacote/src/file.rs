@@ -530,24 +530,37 @@ pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
     let path = package["_resolved"]
         .as_str()
         .ok_or("invalid tarball path")?;
-    let mut version = package.clone();
-    version["dist"] = serde_json::json!({
+    let fields = package.as_object().ok_or("invalid package manifest")?;
+    let mut version = serde_json::Map::with_capacity(fields.len() + 1);
+    // Object spread replaces dist at its original position. Reserve its
+    // slot without cloning the old tarball metadata just to discard it.
+    for (key, field) in fields {
+        let value = if key == "dist" {
+            Value::Null
+        } else {
+            field.clone()
+        };
+        version.insert(key.clone(), value);
+    }
+    let dist = serde_json::json!({
         "tarball":format!("file:{path}"), "integrity":package["_integrity"]
     });
-    let mut result = serde_json::json!({});
-    if let Some(name) = package.get("name") {
-        result["name"] = name.clone();
+    version.insert("dist".into(), dist);
+    let mut result = serde_json::Map::with_capacity(3);
+    if let Some(name) = fields.get("name") {
+        result.insert("name".into(), name.clone());
     }
-    result["dist-tags"] = serde_json::json!({});
-    if let Some(value) = package.get("version") {
-        result["dist-tags"][tag] = value.clone();
+    let mut tags = serde_json::Map::with_capacity(1);
+    if let Some(value) = fields.get("version") {
+        tags.insert(tag.into(), value.clone());
     }
+    result.insert("dist-tags".into(), Value::Object(tags));
     // The manifest spread above already owns all nested package data.
     // Move it into versions instead of serializing it a second time.
     let mut versions = serde_json::Map::with_capacity(1);
-    versions.insert(number.into_owned(), version);
-    result["versions"] = versions.into();
-    Ok(result)
+    versions.insert(number.into_owned(), Value::Object(version));
+    result.insert("versions".into(), Value::Object(versions));
+    Ok(Value::Object(result))
 }
 
 #[cfg(test)]
@@ -571,6 +584,44 @@ mod tests {
         assert_eq!(package["dependencies"]["a"], "1");
         assert_eq!(package["dist"]["extra"], true);
         assert_eq!(package["dist"]["tarball"], "old");
+    }
+
+    // npm/cli 7acc3775 pacote/lib/file.js packument uses object spread
+    // and then assigns dist, retaining an existing property's position.
+    #[test]
+    fn synthetic_distribution_keeps_the_original_property_position() {
+        let package = serde_json::json!({
+            "name":"demo", "dist":{"files":["stale"]}, "version":"1.0.0", "_resolved":"a"
+        });
+        let mut absent = package.clone();
+        absent.as_object_mut().unwrap().shift_remove("dist");
+        for (input, expected) in [
+            (package, ["name", "dist", "version", "_resolved"]),
+            (absent, ["name", "version", "_resolved", "dist"]),
+        ] {
+            let result = packument(&input, "next").unwrap();
+            let version = &result["versions"]["1.0.0"];
+            let fields = version.as_object().unwrap();
+            let keys = fields.keys().map(String::as_str).collect::<Vec<_>>();
+            assert_eq!(keys, expected);
+            assert_eq!(version["dist"]["tarball"], "file:a");
+            assert!(version["dist"].get("files").is_none());
+        }
+    }
+
+    // npm/pacote v22.0.1 lib/file.js uses a computed property for the
+    // version map, but an undefined tag value is omitted by JSON.stringify.
+    #[test]
+    fn omitted_and_null_versions_have_distinct_keys_and_tag_values() {
+        let absent = serde_json::json!({"_resolved":"demo.tgz"});
+        let null = serde_json::json!({"version":null,"_resolved":"demo.tgz"});
+        let a = packument(&absent, "custom").unwrap();
+        let b = packument(&null, "custom").unwrap();
+        assert!(a.get("name").is_none());
+        assert!(a["versions"].get("undefined").is_some());
+        assert_eq!(a["dist-tags"], serde_json::json!({}));
+        assert!(b["versions"].get("null").is_some());
+        assert_eq!(b["dist-tags"], serde_json::json!({"custom":null}));
     }
 
     #[test]

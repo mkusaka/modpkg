@@ -66,35 +66,45 @@ pub fn validate_options(options: &Value) -> Result<(), TypeError> {
 // Node stringifies caller-supplied environment values at spawn time. This
 // differs from npm's recursive flattening of the manifest's package fields.
 pub(super) fn js_text(value: &Value) -> Result<String, TypeError> {
-    match value {
-        Value::String(s) => Ok(s.clone()),
-        Value::Number(n) => Ok(crate::package_envs::number_text(n)),
-        Value::Object(map) if map.contains_key("toString") => Err(ENV),
-        Value::Object(_) => Ok("[object Object]".into()),
-        Value::Array(items) => {
-            let mut text = String::new();
-            join_array(items, &mut text)?;
-            Ok(text)
-        }
-        Value::Null | Value::Bool(_) => Ok(value.to_string()),
-    }
+    let mut text = String::new();
+    append_text(value, &mut text)?;
+    Ok(text)
 }
 
-// Array.toString delegates to join. A nested array has its own separators
-// but can write into the same buffer as the containing array.
-fn join_array(items: &[Value], text: &mut String) -> Result<(), TypeError> {
-    for (index, item) in items.iter().enumerate() {
-        if index > 0 {
-            text.push(',');
+// Array.toString delegates to join. Write nested scalars directly into
+// the same buffer, preserving separators even for null and empty arrays.
+fn append_text(value: &Value, text: &mut String) -> Result<(), TypeError> {
+    match value {
+        Value::String(s) => text.push_str(s),
+        Value::Number(n) => crate::package_envs::append_number(n, text),
+        Value::Object(map) if map.contains_key("toString") => return Err(ENV),
+        Value::Object(_) => text.push_str("[object Object]"),
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    text.push(',');
+                }
+                if !item.is_null() {
+                    append_text(item, text)?;
+                }
+            }
         }
-        match item {
-            Value::Null => {}
-            Value::String(s) => text.push_str(s),
-            Value::Array(nested) => join_array(nested, text)?,
-            _ => text.push_str(&js_text(item)?),
-        }
+        Value::Null => text.push_str("null"),
+        Value::Bool(value) => text.push_str(if *value { "true" } else { "false" }),
     }
     Ok(())
+}
+
+// npm/cli 7acc3775 @npmcli/run-script/lib/make-spawn-args.js forwards
+// explicit env values for Node to stringify, including Number rounding.
+#[test]
+fn nested_spawn_values_preserve_scalar_and_join_conversion() {
+    let values = serde_json::json!([
+        "", [-0.0, 1e21, 1e-7, 9007199254740993_u64], true, null, {}, [false, []]
+    ]);
+    let expected = ",0,1e+21,1e-7,9007199254740992,true,,[object Object],false,";
+    assert_eq!(js_text(&values).unwrap(), expected);
+    assert_eq!(js_text(&Value::Null).unwrap(), "null");
 }
 
 // npm/run-script v11.0.0 test/make-spawn-args.js "provided env",

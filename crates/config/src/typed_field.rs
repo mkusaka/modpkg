@@ -20,8 +20,36 @@ pub struct Parser<'a> {
 }
 
 pub fn timestamp(s: &str) -> Option<i64> {
+    let normalized;
+    let s = if matches!(s.as_bytes().get(10), Some(b'T' | b't'))
+        && let Some((minute, rest)) = s.split_at_checked(16)
+        && let Some(offset) = rest.find(['Z', 'z', '+', '-'])
+    {
+        // ECMAScript permits omitted seconds and compact numeric offsets.
+        // Keep a zone mandatory here so host time zones cannot affect CI.
+        let (seconds, zone) = rest.split_at(offset);
+        let compact = zone.len() == 5 && zone.starts_with(['+', '-']) && zone.is_ascii();
+        if !compact && !matches!(zone, "Z" | "z") && zone.as_bytes().get(3) != Some(&b':') {
+            return None;
+        }
+        if seconds.is_empty() || compact {
+            let seconds = if seconds.is_empty() { ":00" } else { seconds };
+            normalized = if compact {
+                let (hour, mins) = zone.split_at(3);
+                format!("{minute}{seconds}{hour}:{mins}")
+            } else {
+                format!("{minute}{seconds}{zone}")
+            };
+            normalized.as_str()
+        } else {
+            s
+        }
+    } else {
+        s
+    };
     if let Ok(d) = DateTime::parse_from_rfc3339(s).or_else(|_| DateTime::parse_from_rfc2822(s)) {
-        return Some(d.timestamp_millis());
+        // chrono represents leap seconds with an extra billion nanos.
+        return (d.timestamp_subsec_nanos() < 1_000_000_000).then(|| d.timestamp_millis());
     }
     let date = match s.len() {
         4 => format!("{s}-01-01"),
@@ -34,9 +62,13 @@ pub fn timestamp(s: &str) -> Option<i64> {
         .map(|d| d.and_utc().timestamp_millis())
 }
 
+pub(super) fn js_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
 /// Convert a finite npm numeric field, including hexadecimal and radix prefixes.
 pub fn number(raw: &str) -> Option<Number> {
-    let raw = raw.trim();
+    let raw = raw.trim_matches(js_space);
     if raw.is_empty() {
         return Some(0.into());
     }
@@ -48,6 +80,11 @@ pub fn number(raw: &str) -> Option<Number> {
             _ => None,
         };
         if let Some(radix) = radix {
+            // from_str_radix allows a leading plus sign, while Number
+            // accepts only radix digits after the JavaScript prefix.
+            if raw[2..].starts_with('+') {
+                return None;
+            }
             return u64::from_str_radix(&raw[2..], radix).ok().map(Number::from);
         }
     }
@@ -57,24 +94,38 @@ pub fn number(raw: &str) -> Option<Number> {
     raw.parse::<f64>().ok().and_then(Number::from_f64)
 }
 
+// npm/cli 7acc3775 workspaces/config/lib/parse-field.js uses +f for
+// numeric definitions after JavaScript String.trim and isNaN checks.
+#[test]
+fn numeric_fields_trim_ecmascript_spaces_and_reject_signed_radix_digits() {
+    for raw in ["\u{feff}0x10", "0B10000\u{a0}", "0o20", "+16"] {
+        assert_eq!(number(raw), Some(Number::from(16)), "{raw}");
+    }
+    for raw in ["\u{85}16", "0x+10", "0B+10000", "0o+20", "-0x10"] {
+        assert_eq!(number(raw), None, "{raw}");
+    }
+}
+
 impl Parser<'_> {
     pub fn parse(&self, key: &str, value: Value) -> Field {
         if !LISTS.contains(&key) {
             return self.scalar(key, value);
         }
+        let parse_item = |item| match self.scalar(key, item) {
+            Field::Value(v) => v,
+            Field::Undefined => Value::Null,
+            Field::Date(_) => unreachable!("no list-valued dates"),
+        };
         let items = match value {
-            Value::Array(items) => items,
-            Value::String(s) => s.trim().split("\n\n").map(Value::from).collect(),
+            Value::Array(items) => items.into_iter().map(parse_item).collect(),
+            Value::String(s) => s
+                .trim_matches(js_space)
+                .split("\n\n")
+                .map(Value::from)
+                .map(parse_item)
+                .collect(),
             other => return Field::Value(other),
         };
-        let items = items
-            .into_iter()
-            .map(|item| match self.scalar(key, item) {
-                Field::Value(v) => v,
-                Field::Undefined => Value::Null,
-                Field::Date(_) => unreachable!("no list-valued dates"),
-            })
-            .collect();
         Field::Value(Value::Array(items))
     }
 
@@ -82,7 +133,7 @@ impl Parser<'_> {
         let Value::String(text) = item else {
             return Field::Value(item);
         };
-        let text = text.trim();
+        let text = text.trim_matches(js_space);
         if !STRINGS.contains(&key) && !PATHS.contains(&key) && !NUMBERS.contains(&key) {
             match text {
                 "true" => return Field::Value(Value::Bool(true)),

@@ -104,7 +104,7 @@ impl Platform {
         global: bool,
     ) -> io::Result<Vec<String>> {
         let normalized;
-        let path = if self.is_windows() {
+        let path = if self.is_windows() && path.contains('\\') {
             normalized = path.replace('\\', "/");
             normalized.as_str()
         } else {
@@ -113,15 +113,16 @@ impl Platform {
         self.get_paths(Path::new(path), pkg, top, global)?
             .into_iter()
             .map(|p| {
-                let Some(path) = p.to_str() else {
-                    return Err(io::Error::other("invalid link path"));
-                };
+                let path = p
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| io::Error::other("invalid link path"))?;
                 Ok(if self.is_windows() {
                     path.replace('/', "\\")
                 } else if cfg!(windows) {
                     path.replace('\\', "/")
                 } else {
-                    path.to_owned()
+                    path
                 })
             })
             .collect()
@@ -148,31 +149,88 @@ impl Platform {
         if let Some(root) = self.man_target(path, top)?
             && let Some(man) = pkg["man"].as_array()
         {
-            let mut pages = Vec::new();
+            let bins = result.len();
+            result.reserve(man.len());
             for value in man {
-                let Some(page) = value.as_str() else {
-                    return Ok(result);
+                let Some(page) = value.as_str().and_then(|s| legacy_man_path(&root, s)) else {
+                    result.truncate(bins);
+                    break;
                 };
-                // npm validates the complete path before extracting the basename.
-                let name = page.strip_suffix(".gz").unwrap_or(page);
-                let Some((stem, section)) = name.rsplit_once('.') else {
-                    return Ok(result);
-                };
-                if stem.is_empty()
-                    || stem.ends_with(['\n', '\r', '\u{2028}', '\u{2029}'])
-                    || section.is_empty()
-                    || !section.bytes().all(|c| c.is_ascii_digit())
-                {
-                    return Ok(result);
-                }
-                // extname(".3") is empty even though "docs/.3" passed the regexp.
-                let section = if stem.ends_with('/') { "" } else { section };
-                let base = page.rsplit('/').next().unwrap_or(page);
-                pages.push(root.join(format!("man{section}")).join(base));
+                result.push(page);
             }
-            result.extend(pages);
         }
         Ok(result)
+    }
+}
+
+// npm/cli 7acc3775 bin-links/lib/get-paths.js groups the plain,
+// cmd and PowerShell paths for every Windows command.
+#[test]
+fn windows_paths_accept_both_separator_styles_for_scoped_packages() {
+    let pkg = serde_json::json!({"bin":{"one":"a.js","two":"b.js"}});
+    let slash = "C:/pkg/node_modules/@scope/demo";
+    let backslash = r"C:\pkg\node_modules\@scope\demo";
+    for root in [slash, backslash] {
+        let paths = Platform::Windows
+            .rendered_paths(root, &pkg, false, false)
+            .unwrap();
+        assert_eq!(
+            paths,
+            [
+                r"C:\pkg\node_modules\.bin\one",
+                r"C:\pkg\node_modules\.bin\one.cmd",
+                r"C:\pkg\node_modules\.bin\one.ps1",
+                r"C:\pkg\node_modules\.bin\two",
+                r"C:\pkg\node_modules\.bin\two.cmd",
+                r"C:\pkg\node_modules\.bin\two.ps1",
+            ]
+        );
+    }
+}
+
+fn legacy_man_path(root: &Path, page: &str) -> Option<PathBuf> {
+    // npm validates the complete path before extracting the basename.
+    let name = page.strip_suffix(".gz").unwrap_or(page);
+    let (stem, section) = name.rsplit_once('.')?;
+    if stem.is_empty()
+        || stem.ends_with(['\n', '\r', '\u{2028}', '\u{2029}'])
+        || section.is_empty()
+        || !section.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    // extname(".3") is empty even though "docs/.3" passed the regexp.
+    let section = if stem.ends_with('/') { "" } else { section };
+    let base = page.rsplit('/').next().unwrap_or(page);
+    Some(root.join(format!("man{section}")).join(base))
+}
+
+// npm/cli 7acc3775 bin-links/lib/get-paths.js returns only the
+// original binSet when even the last manual page is invalid.
+#[test]
+fn one_invalid_manual_page_removes_all_pages_but_keeps_command_paths() {
+    let pkg_path = "/prefix/lib/node_modules/@org/pkg";
+    let mut pkg = serde_json::json!({
+        "bin":{"tool":"cli.js"},
+        "man":["docs/tool.1","docs/tool.12.gz","docs/.3.gz"]
+    });
+    let paths = |pkg: &Value| {
+        Platform::Posix
+            .rendered_paths(pkg_path, pkg, true, true)
+            .unwrap()
+    };
+    assert_eq!(
+        paths(&pkg),
+        [
+            "/prefix/bin/tool",
+            "/prefix/share/man/man1/tool.1",
+            "/prefix/share/man/man12/tool.12.gz",
+            "/prefix/share/man/man/.3.gz",
+        ]
+    );
+    for bad in ["tool.x", "tool.1.GZ", ".3", "tool.1\n"] {
+        pkg["man"][2] = bad.into();
+        assert_eq!(paths(&pkg), ["/prefix/bin/tool"]);
     }
 }
 

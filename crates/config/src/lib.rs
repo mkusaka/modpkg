@@ -644,20 +644,16 @@ impl Config {
     pub fn prefer_offline(&self) -> bool {
         for values in self.layers.values().rev() {
             let value = |key: &str| values.get(key).and_then(|v| v.last()).map(String::as_str);
+            let number = |key| value(key).and_then(typed_field::number)?.as_f64();
             if value("prefer-online") == Some("true")
-                || value("cache-max")
-                    .and_then(|s| s.parse::<i64>().ok())
-                    .is_some_and(|max| max <= 0)
+                || number("cache-max").is_some_and(|max| max <= 0.0)
             {
                 return false;
             }
             if let Some(flag) = value("prefer-offline") {
                 return flag == "true";
             }
-            if value("cache-min")
-                .and_then(|v| v.parse::<u64>().ok())
-                .is_some_and(|n| n >= 9999)
-            {
+            if number("cache-min").is_some_and(|n| n >= 9999.0) {
                 return true;
             }
         }
@@ -749,6 +745,20 @@ mod tests {
         );
         assert_eq!(cfg.get("prefix"), Some("/prefix/env"));
     }
+    // npm/cli 7acc3775 config/lib/parse-field.js converts Number
+    // before cache-min and cache-max are flattened by definitions.js.
+    #[test]
+    fn cache_preferences_recognize_numeric_spelling_across_layers() {
+        let mut config = Config::default();
+        let min = Layer::from([("cache-min".into(), vec!["9.99925e3".into()])]);
+        config.insert_layer(Source::User, min).unwrap();
+        assert!(config.prefer_offline());
+        let max = Layer::from([("cache-max".into(), vec!["-0.25".into()])]);
+        config.insert_layer(Source::Cli, max).unwrap();
+        assert!(!config.prefer_offline());
+        assert!(!config.offline());
+    }
+
     #[test]
     fn source_chain() {
         // Rust represents npm's prototype chain by ordered layers.

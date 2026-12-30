@@ -49,7 +49,7 @@ impl Config {
                     "maxsockets" | "fetch-retries" | "fetch-timeout" | "depth" | "searchlimit"
                 ) && layer[key]
                     .iter()
-                    .any(|v| v != "null" && !v.parse::<f64>().is_ok_and(f64::is_finite))
+                    .any(|v| v != "null" && crate::typed_field::number(v).is_none())
                 {
                     out.errors
                         .push(format!("invalid config {key}: must be a numeric value"));
@@ -69,6 +69,23 @@ impl Config {
         }
         out
     }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/parse-field.js coerces
+// numeric fields before invalid-config diagnostics run.
+#[test]
+fn diagnostics_accept_the_same_radix_values_as_typed_fields() {
+    let mut cfg = Config::default();
+    let layer = crate::Layer::from([
+        ("searchlimit".into(), vec!["0x10".into()]),
+        ("depth".into(), vec!["0b11".into()]),
+        ("fetch-retries".into(), vec!["0o3".into()]),
+        ("fetch-timeout".into(), vec!["0x+1".into()]),
+    ]);
+    cfg.insert_layer(Source::Cli, layer).unwrap();
+    let diagnostics = cfg.diagnostics();
+    let expected = "invalid config fetch-timeout: must be a numeric value";
+    assert_eq!(diagnostics.errors(), [expected]);
 }
 
 impl Diagnostics {
@@ -143,7 +160,7 @@ impl Diagnostics {
     /// Call only for a positional value that is safe to display.
     pub fn unknown_flag(&mut self, key: &str, next: Option<&str>) {
         self.check_unknown(Origin::Config(Source::Cli), key);
-        if let Some(value) = next {
+        if let Some(value) = next.filter(|value| !value.is_empty()) {
             self.queue_warning(
                 &format!("unknown:{value}"),
                 &format!("{value:?} is being parsed as a normal command line argument."),
@@ -158,6 +175,23 @@ impl Diagnostics {
     pub fn remove_unknown_positional(&mut self, value: &str) {
         self.remove_warning(&format!("unknown:{value}"));
     }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js unknownHandler
+// queues positional warnings only for truthy next arguments.
+#[test]
+fn empty_positionals_do_not_enqueue_or_remove_unknown_flags() {
+    let mut warnings = Diagnostics::default();
+    for next in [None, Some(""), Some("0"), Some(" "), Some("0")] {
+        warnings.unknown_flag("unrecognized-example", next);
+    }
+    let args = warnings.unknown_positionals().collect::<Vec<_>>();
+    assert_eq!(args, ["0", " ", "0"]);
+    warnings.remove_unknown_positional("0");
+    assert_eq!(warnings.unknown_positionals().collect::<Vec<_>>(), [" "]);
+    assert_eq!(warnings.unknown(None).count(), 5);
+    assert_eq!(warnings.take_warnings().len(), 1);
+    assert!(warnings.take_warnings().is_empty());
 }
 
 // @npmcli/config loadCLI and nopt's resolveShort. Leave unknown names for

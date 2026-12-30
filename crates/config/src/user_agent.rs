@@ -1,6 +1,6 @@
 //! npm config's user-agent flattener. Keep runtime data outside the static
 //! template and only update the supplied child process environment.
-use crate::{Config, Env};
+use crate::{Config, Env, typed_field::js_space};
 use serde_json::{Map, Value};
 
 #[derive(Clone, Copy)]
@@ -21,11 +21,14 @@ fn ci_token(runtime: Runtime<'_>, env: &Env) -> String {
     if (name == "github-actions" || env.get("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty()))
         && let Some(url) = env
             .get("GITHUB_SERVER_URL")
-            .and_then(|url| url::Url::parse(url.trim()).ok())
+            .and_then(|url| url::Url::parse(url.trim_matches(js_space)).ok())
         && let Some(host) = url.host_str()
     {
+        let runner = env
+            .get("RUNNER_ENVIRONMENT")
+            .map(|s| s.trim_matches(js_space));
         let subtype = match host {
-            "github.com" => match env.get("RUNNER_ENVIRONMENT").map(|s| s.trim()) {
+            "github.com" => match runner {
                 Some("github-hosted") => "dotcom-hosted",
                 Some("self-hosted") => "dotcom-selfhosted",
                 _ => "dotcom",
@@ -92,30 +95,82 @@ pub(crate) fn render(
     child: &Env,
 ) -> String {
     let ci = ci_token(runtime, child);
-    let mut result = String::new();
+    let substitutions = [
+        ("node-version}", runtime.node_version),
+        ("npm-version}", runtime.npm_version),
+        ("platform}", runtime.platform),
+        ("arch}", runtime.arch),
+        ("ci}", ci.as_str()),
+        ("workspaces}", if workspaces { "true" } else { "false" }),
+    ];
+    let mut result = String::with_capacity(template.len());
     let mut rest = template;
     while let Some((head, tail)) = rest.split_once('{') {
         result.push_str(head);
-        let Some((name, after)) = tail.split_once('}') else {
+        let token = substitutions.iter().find(|(pattern, _)| {
+            tail.get(..pattern.len())
+                .is_some_and(|name| name.eq_ignore_ascii_case(pattern))
+        });
+        if let Some((pattern, value)) = token {
+            result.push_str(value);
+            rest = &tail[pattern.len()..];
+        } else {
+            // An unknown opening brace must not consume a later token.
             result.push('{');
             rest = tail;
-            break;
-        };
-        match name.to_ascii_lowercase().as_str() {
-            "node-version" => result.push_str(runtime.node_version),
-            "npm-version" => result.push_str(runtime.npm_version),
-            "platform" => result.push_str(runtime.platform),
-            "arch" => result.push_str(runtime.arch),
-            "ci" => result.push_str(&ci),
-            "workspaces" => result.push_str(if workspaces { "true" } else { "false" }),
-            _ => {
-                result.push('{');
-                result.push_str(name);
-                result.push('}');
-            }
         }
-        rest = after;
     }
     result.push_str(rest);
-    result.trim().to_owned()
+    let start = result.len() - result.trim_start_matches(js_space).len();
+    if start > 0 {
+        result.drain(..start);
+    }
+    result.truncate(result.trim_end_matches(js_space).len());
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runtime() -> Runtime<'static> {
+        Runtime {
+            node_version: "v24.0.0",
+            npm_version: "11.0.0",
+            platform: "linux",
+            arch: "arm64",
+            ci_name: None,
+        }
+    }
+
+    // npm/cli 7acc3775 user-agent flatten trims URL, runner environment
+    // and the final substituted template with String.prototype.trim.
+    #[test]
+    fn user_agent_trims_ecmascript_spaces_after_replacement() {
+        let mut env = Env::new();
+        let mut node = runtime();
+        let raw = "\u{feff} {arch} {ci}\u{feff}";
+        assert_eq!(render(raw, false, node, &env), "arm64");
+        let raw = "\u{85} {arch} \u{85}";
+        assert_eq!(render(raw, false, node, &env), "\u{85} arm64 \u{85}");
+
+        node.ci_name = Some("GitHub Actions");
+        let server = "\u{feff}https://github.com";
+        env.insert("GITHUB_SERVER_URL".into(), server.into());
+        env.insert("RUNNER_ENVIRONMENT".into(), "self-hosted\u{feff}".into());
+        let expected = "ci/github-actions/dotcom-selfhosted";
+        assert_eq!(render("{ci}", false, node, &env), expected);
+    }
+
+    // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
+    // replaces each user-agent token globally, including nested braces.
+    #[test]
+    fn literal_braces_do_not_hide_known_user_agent_tokens() {
+        let env = Env::new();
+        let template = "{{ArCh}} {custom:{Node-Version}} {unknown} {ARCH} {";
+        let expected = "{arm64} {custom:v24.0.0} {unknown} arm64 {";
+        assert_eq!(render(template, false, runtime(), &env), expected);
+        let nested = "{前置{PLATFORM}/{workspaces}";
+        assert_eq!(render(nested, true, runtime(), &env), "{前置linux/true");
+    }
 }

@@ -20,12 +20,25 @@ fn typed_fields() {
         ("a", json!({"a":1}), json!({"a":1})),
         ("global", json!(""), json!(true)),
         ("global", json!("true"), json!(true)),
+        ("global", json!("\u{feff}false"), json!(false)),
+        ("message", json!("\u{feff}x\u{feff}"), json!("x")),
+        ("message", json!("\u{85}x\u{85}"), json!("\u{85}x\u{85}")),
+        (
+            "workspace",
+            json!("\u{feff}a\n\n\u{feff}b\n\n\u{85}c\u{85}"),
+            json!(["a", "b", "\u{85}c\u{85}"]),
+        ),
         ("global", json!("false"), json!(false)),
         ("access", json!("null"), json!(null)),
         ("access", json!("blerg"), json!("blerg")),
         ("message", json!("blerg"), json!("blerg")),
         ("global", json!([]), json!([])),
         ("omit", json!([" dev "]), json!(["dev"])),
+        (
+            "workspace",
+            json!(["\u{feff}a", "\u{85}b\u{85}", [" c "]]),
+            json!(["a", "\u{85}b\u{85}", [" c "]]),
+        ),
         ("omit", json!("dev\n\noptional"), json!(["dev", "optional"])),
         (
             "userconfig",
@@ -45,6 +58,23 @@ fn typed_fields() {
         parser.parse("before", json!("2020")),
         Field::Date(Some(1_577_836_800_000))
     );
+    // npm/cli 7acc3775 workspaces/config/lib/parse-field.js uses
+    // new Date for before, including minute precision and basic offsets.
+    for raw in [
+        "2026-03-01T00:00Z",
+        "2026-03-01T05:30+05:30",
+        "2026-02-28T19:00-0500",
+    ] {
+        let parsed = parser.parse("before", json!(raw));
+        assert_eq!(parsed, Field::Date(Some(1_772_323_200_000)), "{raw}");
+    }
+    assert_eq!(
+        parser.parse("before", json!("2026-03-01T00:00:00.456+0000")),
+        Field::Date(Some(1_772_323_200_456))
+    );
+    for raw in ["2016-12-31T23:59:60Z", "2026-03-01T05:30+05"] {
+        assert_eq!(parser.parse("before", json!(raw)), Field::Date(None));
+    }
     let windows = Parser {
         windows: true,
         ..parser
