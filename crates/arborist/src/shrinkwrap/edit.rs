@@ -384,8 +384,9 @@ impl LockfileEditor {
                     .try_fold(&mut self.data, |obj, key| {
                         obj.get_mut("dependencies")?.get_mut(key)
                     });
-                if let Some(meta) = entry.and_then(Value::as_object_mut)
-                    && meta.get("resolved") == Some(&url)
+                if let Some(meta) = entry
+                    .and_then(Value::as_object_mut)
+                    .filter(|meta| meta.get("resolved") == Some(&url))
                 {
                     meta.shift_remove("resolved");
                 }

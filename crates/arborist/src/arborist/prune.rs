@@ -402,9 +402,7 @@ impl Arborist {
                 .and_then(|ideal| ideal.pruned_hidden(&tree, &removals))
         };
         let cache = if let Some(mut data) = data {
-            if self.omit_registry_resolved
-                && let Some(ideal) = &baseline
-            {
+            if let Some(ideal) = baseline.as_ref().filter(|_| self.omit_registry_resolved) {
                 ideal.omit_registry_urls(&mut data);
             }
             let reference = fs::read(root.join("package.json")).map_err(io_error)?;
