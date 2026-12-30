@@ -85,11 +85,12 @@ pub(super) fn install_for(
     dry: bool,
     link_project: Option<&Path>,
 ) -> Result<(String, bool), String> {
-    install_tree(cfg, base, spec, dry, link_project, Refresh::None, None)
+    let action = Refresh::Install("install");
+    install_tree(cfg, base, spec, dry, link_project, action, None)
 }
 
 enum Refresh {
-    None,
+    Install(&'static str),
     // Read-only first pass of a strict multi-package install.
     Preflight,
     Upgrade(modpkg_node_semver::SemVer),
@@ -311,7 +312,7 @@ fn install_tree(
                 .preflight_scripts(&arb, options)
                 .map_err(|e| e.to_string())?;
         }
-    } else if (cfg.get("engine-strict") == Some("true") || !matches!(refresh, Refresh::None))
+    } else if (cfg.get("engine-strict") == Some("true") || !matches!(refresh, Refresh::Install(_)))
         && let Some(pkg) = ideal.inventory.get(&format!("node_modules/{name}"))
     {
         super::run_script::engines::check(&pkg.package, cfg, false, false)?;
@@ -889,6 +890,38 @@ fn install_tree(
         }
         return Ok((name, previous.is_some()));
     }
+    // npm/cli install.js and update.js pass flatOptions to Arborist.
+    // Lifecycle config describes the invocation, not the staging project.
+    let arb = if !options.ignore_scripts && link_project.is_none() {
+        let command = match &refresh {
+            Refresh::Install(command) => *command,
+            _ => "update",
+        };
+        let explicit = cfg.source("prefix") == Some(Source::Cli) && !cfg.interpolated("prefix");
+        let local = if explicit {
+            PathBuf::from(cfg.get("prefix").ok_or("Missing prefix")?)
+        } else {
+            std::env::current_dir().map_err(io_error)?
+        };
+        let custom = cfg.source("user-agent").is_some_and(|s| s != Source::Default);
+        let env = if custom {
+            super::script_env::script_env_for_selection(cfg, &local, command, false)
+        } else {
+            super::script_env::script_env(cfg, &local, command)
+        };
+        let arb = arb.with_script_options(
+            env,
+            cfg.script_shell().map(Into::into),
+            cfg.get("foreground-scripts") == Some("true"),
+        );
+        if !custom && cfg.launcher_node().is_none() {
+            arb.with_script_user_agent(super::script_env::native_user_agent::<false>)
+        } else {
+            arb
+        }
+    } else {
+        arb
+    };
     if !refresh_nested
         && !options.no_bin_links
         && let Some(pkg) = ideal.inventory.get(&format!("node_modules/{name}"))
@@ -2046,6 +2079,7 @@ pub(super) fn run_with_config(
         let dry = cfg.get("dry-run") == Some("true");
         let mut check_error = None;
         let requests = install_requests(specs, &cfg, &base, &mut report)?;
+        let command = if composite { "install-test" } else { "install" };
         for spec in requests {
             if let Err(error) = install_tree(
                 &cfg,
@@ -2053,7 +2087,7 @@ pub(super) fn run_with_config(
                 spec,
                 dry,
                 None,
-                Refresh::None,
+                Refresh::Install(command),
                 Some(&mut report),
             ) {
                 // A preview can finish resolving requests before reporting

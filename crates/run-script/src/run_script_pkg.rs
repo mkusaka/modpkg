@@ -133,8 +133,35 @@ pub fn command_banner(pkg: &Value, event: &str, cmd: &str, args: &[String]) -> [
     };
     // String.trim includes a byte-order mark and excludes NEXT LINE.
     let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
-    let line = format!("{} {}", cmd.trim_matches(space), args.join(" "));
-    [title, line.trim_matches(space).to_owned()]
+    let cmd = cmd.trim_matches(space);
+    let extra: usize = args.iter().map(|arg| arg.len() + 1).sum();
+    let mut line = String::with_capacity(cmd.len() + extra);
+    line.push_str(cmd);
+    for arg in args {
+        line.push(' ');
+        line.push_str(arg);
+    }
+    // The final trim also applies to arguments when the command is blank.
+    if cmd.is_empty() {
+        let skip = line.len() - line.trim_start_matches(space).len();
+        line.drain(..skip);
+    }
+    line.truncate(line.trim_end_matches(space).len());
+    [title, line]
+}
+
+// npm/cli 7acc3775 @npmcli/run-script/lib/run-script-pkg.js uses
+// cmd.trim() and args.join(' ') before trimming the complete notice.
+#[test]
+fn lifecycle_notices_trim_the_edges_but_keep_empty_arguments() {
+    let args = ["", "  arg", "", "more\u{85}\u{feff}"].map(String::from);
+    for (cmd, expected) in [
+        ("\u{feff} run  ", "run    arg  more\u{85}"),
+        (" \t", "arg  more\u{85}"),
+    ] {
+        let lines = command_banner(&Value::Null, "test", cmd, &args);
+        assert_eq!(lines, ["test", expected]);
+    }
 }
 
 /// Execute a top-level command whose process should exit like its foreground

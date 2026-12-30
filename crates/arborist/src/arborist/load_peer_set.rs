@@ -416,8 +416,13 @@ impl Tree {
         if edge.kind == crate::EdgeType::Peer && self.project_advisory_conflict(edge) {
             return true;
         }
+        // A mandatory parent peer constrains its child even in a
+        // depth-limited tree. --no-save skips advisory repairs only.
+        if self.project_peer_wins(edge) {
+            return !edge.optional() || !self.trust_optional_peers;
+        }
         let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
-            return self.project_peer_wins(edge);
+            return false;
         };
         if !parent.starts_with("node_modules/") {
             return false;
@@ -653,6 +658,7 @@ impl Tree {
                 .and_then(|to| self.inventory.get(to))
                 .is_some_and(|provider| {
                     self.project_peer_conflict(&self.inventory.nodes[&edge.from], edge, provider)
+                        || !self.trust_optional_peers && self.shared_child_provider(edge)
                         || !self.edge_valid(edge)
                             && self.forced_peer_group(&edge.from, edge, provider)
                 })
@@ -689,7 +695,7 @@ impl crate::Arborist {
         let strict = self.strict_peer_conflicts();
         let advisory = strict
             && edge.kind == crate::EdgeType::PeerOptional
-            && tree.project_advisory_conflict(edge);
+            && (tree.project_advisory_conflict(edge) || tree.shared_child_provider(edge));
         if !advisory && !tree.accepted_peer_override(edge) {
             return Ok(false);
         }

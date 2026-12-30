@@ -388,3 +388,67 @@ fn frozen_install_requires_the_missing_optional_registry_slot() {
         assert_eq!(error.message, "Missing: missing@ from lock file");
     }
 }
+
+// npm/cli 7acc3775 #nodeFromSpec (#9342) + #loadPeerSet. A manifest
+// missing its version becomes a failure node before any of its peers
+// can be followed. The optional boundary belongs to the plugin.
+#[test]
+fn incomplete_peer_manifest_stops_lookahead_at_the_failed_provider() {
+    for via_pacote in [false, true] {
+        for field in ["dependencies", "optionalDependencies"] {
+            let root = json!({"name":"root","dependencies":{"group":"1"}});
+            let result = Arborist::build_ideal_tree(root, |edge| match edge.name.as_str() {
+                "group" => Ok(json!({"name":"group","version":"1.0.0",(field):{"plugin":"1"}})),
+                "plugin" => Ok(json!({
+                    "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}
+                })),
+                "x" if via_pacote => {
+                    Err(Error::new("EFETCH", "EMANIFESTMISMATCH: missing version"))
+                }
+                "x" => Ok(json!({"name":"x","peerDependencies":{"unreachable":"1"}})),
+                _ => panic!("unexpected request for {}", edge.name),
+            });
+            if field == "dependencies" {
+                assert_eq!(result.unwrap_err().code, "EINCOMPLETEMANIFEST");
+                continue;
+            }
+            let tree = result.unwrap();
+            assert!(!tree.inventory.get("node_modules/group").unwrap().inert());
+            assert!(tree.inventory.get("node_modules/plugin").unwrap().inert());
+            let provider = tree.inventory.get("node_modules/x").unwrap();
+            assert!(provider.inert());
+            assert_eq!(provider.errors[0].code, "EINCOMPLETEMANIFEST");
+            let lock = tree.lockfile_v3().unwrap();
+            assert!(lock["packages"].get("node_modules/x").is_none());
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/arborist/build-ideal-tree.js
+// 'optional dependency failures' and 'prod dependency failures'. An empty
+// registry versions map makes npm-pick-manifest raise ENOVERSIONS.
+// The required branch still propagates the exact fetch error.
+#[test]
+fn empty_registry_versions_follow_the_optional_failure_boundary() {
+    for (code, message) in [
+        ("ENOVERSIONS", "No versions available for x"),
+        ("EFETCH", "ENOVERSIONS: No versions available for x"),
+    ] {
+        for field in ["dependencies", "optionalDependencies"] {
+            let root = json!({(field):{"x":"^1"}});
+            let result = Arborist::build_ideal_tree(root, |_| Err(Error::new(code, message)));
+            if field == "dependencies" {
+                let err = result.unwrap_err();
+                assert_eq!(err.code, code);
+                assert_eq!(err.message, message);
+                continue;
+            }
+            let tree = result.unwrap();
+            let failed = tree.inventory.get("node_modules/x").unwrap();
+            assert!(failed.inert());
+            assert_eq!(failed.errors[0].code, code);
+            let lock = tree.lockfile_v3().unwrap();
+            assert!(lock["packages"].get("node_modules/x").is_none());
+        }
+    }
+}

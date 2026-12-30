@@ -263,6 +263,14 @@ impl Node {
         let Some(fields) = package.as_object_mut() else {
             return Err(Error::new("EINVALIDPACKAGEDATA", location));
         };
+        // PackageJson.syncNormalize drops invalid and empty top-level
+        // overrides before graph inspection and placement consult the manifest.
+        if fields
+            .get("overrides")
+            .is_some_and(|value| value.as_object().is_none_or(serde_json::Map::is_empty))
+        {
+            fields.shift_remove("overrides");
+        }
         // PackageJson.syncNormalize also exposes a string funding URL
         // as an object to selectors before the first inventory insertion.
         let funding = fields.get("funding").and_then(Value::as_str);

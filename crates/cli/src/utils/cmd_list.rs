@@ -309,7 +309,6 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
                 | "parseable"
                 | "offline"
                 | "prefer-offline"
-                | "strict-allow-scripts"
         )
     {
         return None;
@@ -351,6 +350,8 @@ fn exec_config_switch(key: &str) -> bool {
             | "unicode"
             | "prefer-online"
             | "legacy-peer-deps"
+            | "strict-allow-scripts"
+            | "strict-npmrc"
             | "strict-peer-deps"
             | "bin-links"
             | "package-lock"
@@ -3434,5 +3435,19 @@ fn terminal_fetch_numbers_distinguish_missing_from_empty_values() {
             Vec::from([action, "--fetch-retries=", "--", "--fetch-retries"].map(String::from));
         normalize(&mut args).unwrap();
         assert_eq!(args, [action, "--fetch-retries=0", "--", "--fetch-retries"]);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exec_strict_flags_stop_at_the_separator() {
+    for flag in ["--strict-allow-scripts", "--strict-npmrc"] {
+        let mut args = Vec::from(["exec", "tool", flag, "true"].map(String::from));
+        normalize(&mut args).unwrap();
+        let expected = format!("{flag}=true");
+        assert_eq!(args, ["exec", expected.as_str(), "tool"]);
+        let mut args = Vec::from(["exec", "--", "tool", flag, "true"].map(String::from));
+        normalize(&mut args).unwrap();
+        assert_eq!(args, ["exec", "--", "tool", flag, "true"]);
     }
 }

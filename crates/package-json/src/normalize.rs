@@ -38,7 +38,9 @@ macro_rules! change {
 
 #[path = "normalize_data.rs"]
 mod normalize_data;
-pub(crate) use normalize_data::{description, normalize_keywords, normalize_people, present};
+pub(crate) use normalize_data::{
+    description, indexed_length, normalize_keywords, normalize_people, present,
+};
 pub(super) fn normalize_bin(
     data: &mut Value,
     root: Option<&Path>,

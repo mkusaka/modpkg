@@ -316,3 +316,54 @@ fn depth_exports_numeric_zero_and_explicit_resets() {
         assert_eq!(child["npm_config_depth"], expected);
     }
 }
+
+// npm/cli 7acc3775 workspaces/config/test/set-envs.js "boolean edition".
+// Strictness is exported, while allow-scripts itself has envExport: false.
+#[test]
+fn strict_settings_reach_children_without_the_approval_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for key in ["strict-allow-scripts", "strict-npmrc"] {
+        let name = format!("npm_config_{}", key.replace('-', "_"));
+        let mut child = Env::new();
+        let flags = [(key, "true"), ("allow-scripts", "demo")];
+        load(root, &[], &flags).set_script_config(&mut child);
+        assert_eq!(child[&name], "true");
+        assert!(!child.contains_key("npm_config_allow_scripts"));
+        let mut reset = Env::new();
+        fs::write(root.join(".npmrc"), format!("{key}=true\n")).unwrap();
+        load(root, &[], &[(key, "false")]).set_script_config(&mut reset);
+        assert_eq!(reset[&name], "");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/set-envs.js exports changed
+// template settings and CLI resets, but skips unchanged npm defaults.
+#[test]
+fn initializer_fields_follow_npmrc_and_command_line_precedence() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let defaults = [
+        ("init-license", ""),
+        ("init-type", "commonjs"),
+        ("init-version", "1.0.0"),
+    ];
+    let mut child = Env::new();
+    load(root, &[], &defaults).set_script_config(&mut child);
+    for (key, _) in defaults {
+        let name = format!("npm_config_{}", key.replace('-', "_"));
+        assert!(!child.contains_key(&name), "{name}");
+    }
+    let config = "init-license=MIT\ninit-type=module\ninit-version=2.3.4\n";
+    fs::write(root.join(".npmrc"), config).unwrap();
+    load(root, &[], &[]).set_script_config(&mut child);
+    assert_eq!(child["npm_config_init_license"], "MIT");
+    assert_eq!(child["npm_config_init_type"], "module");
+    assert_eq!(child["npm_config_init_version"], "2.3.4");
+    let mut reset = Env::new();
+    load(root, &[], &defaults).set_script_config(&mut reset);
+    for (key, value) in defaults {
+        let name = format!("npm_config_{}", key.replace('-', "_"));
+        assert_eq!(reset[&name], value, "{name}");
+    }
+}

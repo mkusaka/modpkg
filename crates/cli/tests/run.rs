@@ -2574,7 +2574,8 @@ fn implicit_restart_consumes_nested_reporting_and_lock_switches() {
         r#"const e = process.env
 console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_rebuild_bundle,
   e.npm_config_audit, e.npm_config_fund, e.npm_config_update_notifier,
-  e.npm_config_omit_lockfile_registry_resolved, ...process.argv.slice(2)]))"#,
+  e.npm_config_omit_lockfile_registry_resolved, e.npm_config_strict_allow_scripts,
+  e.npm_config_strict_npmrc, e.npm_config_offline, ...process.argv.slice(2)]))"#,
     )
     .unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
@@ -2584,6 +2585,9 @@ console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_rebuild_bundle,
         "fund",
         "update_notifier",
         "omit_lockfile_registry_resolved",
+        "strict_allow_scripts",
+        "strict_npmrc",
+        "offline",
     ] {
         let name = format!("npm_config_{key}");
         cmd.env_remove(&name).env_remove(name.to_ascii_uppercase());
@@ -2600,6 +2604,10 @@ console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_rebuild_bundle,
             "--update-notifier",
             "false",
             "--omit-lockfile-registry-resolved",
+            "--strict-allow-scripts",
+            "true",
+            "--strict-npmrc=true",
+            "--offline",
             "--",
             "--no-fund",
         ])
@@ -2610,8 +2618,8 @@ console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_rebuild_bundle,
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),
         [
-            r#"["stop",null,null,null,null,null]"#,
-            r#"["start","","","","","true","--no-fund"]"#
+            r#"["stop",null,null,null,null,null,null,null,null]"#,
+            r#"["start","","","","","true","true","true","true","--no-fund"]"#
         ]
     );
     assert!(!root.join("package-lock.json").exists());
@@ -2824,4 +2832,48 @@ console.log(JSON.stringify([e.npm_lifecycle_event,e.NODE_ENV,e.npm_config_omit,
         &["--omit", "invalid", "tail"],
         r#"["start",null,null,null,"tail"]"#,
     );
+}
+
+// npm/cli 7acc3775 definitions.js and set-envs.js pass these boolean
+// options into child scripts without consuming flags after the separator.
+#[test]
+fn strict_config_is_visible_to_run_test_and_install_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = serde_json::json!({"name":"app","scripts":{
+        "test":"node probe.cjs","preinstall":"node probe.cjs"
+    }});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    let hook = r#"const e = process.env
+const row = [e.npm_config_strict_allow_scripts, e.npm_config_strict_npmrc, ...process.argv.slice(2)]
+require('fs').writeFileSync('observed', JSON.stringify(row))"#;
+    fs::write(root.join("probe.cjs"), hook).unwrap();
+    for command in ["run", "test", "install"] {
+        let mut args = vec![command, "--strict-allow-scripts", "true", "--strict-npmrc"];
+        if command == "install" {
+            args.extend(["--offline", "--package-lock-only"]);
+        } else {
+            if command == "run" {
+                args.push("test");
+            }
+            args.extend(["--", "--no-strict-allow-scripts"]);
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let observed = root.join("observed");
+        let actual = fs::read_to_string(&observed).unwrap();
+        fs::remove_file(observed).unwrap();
+        let expected = if command == "install" {
+            r#"["true","true"]"#
+        } else {
+            r#"["true","true","--no-strict-allow-scripts"]"#
+        };
+        assert_eq!(actual, expected, "{args:?}");
+    }
 }

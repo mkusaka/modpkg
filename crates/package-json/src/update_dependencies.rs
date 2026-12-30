@@ -49,15 +49,73 @@ pub fn update_dependencies(next: &mut Value, original: &Value, changes: &Value) 
             deps.extend(items);
         }
     }
-    if let Some(peers) = original["peerDependencies"].as_object() {
-        for name in peers.keys() {
-            if original["dependencies"].get(name).is_some()
-                && (next["dependencies"].is_null() || next["dependencies"].is_object())
-                && let Some(new) = next["peerDependencies"].get(name).cloned()
-            {
-                next["dependencies"][name] = new;
+    let production = &original["dependencies"];
+    let peers = &original["peerDependencies"];
+    if !crate::normalize::present(production) || !crate::normalize::present(peers) {
+        return;
+    }
+    if !next["peerDependencies"].is_object()
+        || !matches!(next["dependencies"], Value::Null | Value::Object(_))
+    {
+        return;
+    }
+    // Legacy arrays and strings have index properties too. String indices
+    // count UTF-16 units. The old values are never copied into the result.
+    let length = crate::normalize::indexed_length(production);
+    let restore = |next: &mut Value, name: &str| {
+        let exists = match length {
+            Some(len) => {
+                name == "length" || (crate::normalize::object_key_index(name) as usize) < len
             }
+            None => production.get(name).is_some(),
+        };
+        if exists && let Some(new) = next["peerDependencies"].get(name).cloned() {
+            next["dependencies"][name] = new;
         }
+    };
+    if let Some(fields) = peers.as_object() {
+        for name in fields.keys() {
+            restore(next, name);
+        }
+    } else if let Some(len) = crate::normalize::indexed_length(peers) {
+        // Avoid materializing one index per character of a legacy string.
+        let names: Vec<_> = next["peerDependencies"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|key| (crate::normalize::object_key_index(key) as usize) < len)
+            .cloned()
+            .collect();
+        for name in names {
+            restore(next, &name);
+        }
+    }
+}
+
+// npm/package-json v8.0.0 lib/update-dependencies.js restores the new
+// peer value when Object.keys(origPeer) also has an entry in origProd.
+#[test]
+fn legacy_peer_sections_restore_only_overlapping_indices() {
+    use serde_json::json;
+
+    let changes = json!({
+        "dependencies":{"x":"kept"},
+        "peerDependencies":{"0":"new0","1":"new1","2":"new2","01":"not-index"}
+    });
+    let object = json!({"0":"old","1":"old","2":"old"});
+    let array = json!(["first", "second"]);
+    let string = json!("😀");
+    for (prod, peer) in [
+        (&object, &array),
+        (&object, &string),
+        (&string, &object),
+        (&array, &array),
+    ] {
+        let original = json!({"dependencies":prod,"peerDependencies":peer});
+        let mut pkg = crate::PackageJson::from_content(original).unwrap();
+        pkg.update(&changes).unwrap();
+        let expected = json!({"0":"new0","1":"new1","x":"kept"});
+        assert_eq!(pkg.content["dependencies"], expected);
     }
 }
 

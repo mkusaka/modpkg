@@ -364,9 +364,16 @@ impl Pattern {
         })
     }
 
+    fn comment(&self) -> bool {
+        self.full.glob().glob().starts_with('#')
+    }
+
     fn lock_match(&self, key: &str) -> bool {
+        if self.comment() {
+            return false;
+        }
         if key.is_empty() {
-            return self.full.glob().glob() == "**";
+            return matches!(self.full.glob().glob(), "" | "**");
         }
         !self.directory_only && self.full.is_match(key) && self.visible(key, true)
     }
@@ -811,12 +818,22 @@ fn map_with_reader(
         if !patterns.negated.iter().any(|n| n.ignore_match(&key))
             && let Some(full) = positive.iter().position(|p| p.directory_match(&key))
         {
-            // Only earlier partial matches can change the first full
-            // match's position. Do not repeat any directory glob tests.
-            let order = positive[..full]
-                .iter()
-                .position(|p| p.prefix_match(&key, false))
-                .unwrap_or(full);
+            // glob treats a leading hash literally. The minimatch pass
+            // that orders discovered directories treats it as a comment,
+            // so only another pattern can admit that directory.
+            let order = if positive[full].comment() {
+                let Some(index) = positive.iter().position(|p| {
+                    !p.comment() && (p.prefix_match(&key, false) || p.directory_match(&key))
+                }) else {
+                    continue;
+                };
+                index
+            } else {
+                positive[..full]
+                    .iter()
+                    .position(|p| !p.comment() && p.prefix_match(&key, false))
+                    .unwrap_or(full)
+            };
             matches.push((order, key, entry.into_path()));
         }
     }
@@ -1369,6 +1386,49 @@ mod tests {
                 let names = result.into_keys().collect::<Vec<_>>();
                 assert_eq!(names, expected, "{pattern}");
             }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses
+    // minimatch defaults for both ordering and virtual package keys.
+    #[test]
+    fn leading_hash_is_a_comment_unless_quoted_by_a_class() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["#dev", "b"]);
+        let pkg = json!({"name":"dev"});
+        fs::write(root.join("#dev/package.json"), pkg.to_string()).unwrap();
+        lock["packages"]["#dev"] = pkg;
+        for (patterns, expected) in [
+            (json!(["#dev", "b"]), vec!["b"]),
+            (json!(["#dev", "b", "[#]dev"]), vec!["b", "dev"]),
+            (json!(["[#]dev", "b"]), vec!["dev", "b"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 map-workspaces.virtual keeps the empty package
+    // key. appendNegatedPatterns strips a leading slash or "./" before
+    // minimatch tests an empty pattern against that exact key.
+    #[test]
+    fn empty_virtual_patterns_match_only_the_lockfile_root() {
+        let mut lock = json!({"packages":{"":{"name":"root"},"a":{"name":"a"}}});
+        for (patterns, expected) in [
+            (json!([""]), vec!["root"]),
+            (json!(["./"]), vec!["root"]),
+            (json!(["/", "*"]), vec!["root", "a"]),
+            (json!(["**", "!./"]), vec!["a"]),
+            (json!(["*"]), vec!["a"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let result = map_virtual(&lock, Path::new("repo")).unwrap();
+            assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
         }
     }
 

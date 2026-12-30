@@ -231,10 +231,13 @@ fn installed_workspace_initializer() {
 if (process.argv[2]==='fail') process.exit(7)
 const e = process.env
 const args = process.argv.slice(2)
-const values = args[0] === 'display'
-  ? [e.npm_config_parseable, e.npm_config_all, e.npm_config_long,
-     e.npm_config_rebuild_bundle, e.npm_config_if_present, ...args.slice(1)]
-  : [e.npm_config_init_private, ...args]
+const values = args[0] === 'template'
+  ? [e.npm_config_init_license, e.npm_config_init_type, e.npm_config_init_version, ...args.slice(1)]
+  : args[0] === 'display'
+    ? [e.npm_config_parseable, e.npm_config_all, e.npm_config_long,
+       e.npm_config_rebuild_bundle, e.npm_config_if_present,
+       e.npm_config_strict_npmrc, ...args.slice(1)]
+    : [e.npm_config_init_private, ...args]
 require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
 "#,
     )
@@ -267,15 +270,29 @@ require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
     }
     // npm/cli 7acc3775 test/lib/commands/init.js "init pkg - installed
     // workspace package": export configuration and preserve the literal tail.
+    let template = [
+        "@npmcli",
+        "--init-license=MIT",
+        "--init-type=module",
+        "--init-version=2.3.4",
+        "--",
+        "template",
+        "--init-license=ISC",
+    ];
+    invoke(root, &template, true);
+    assert_eq!(
+        read(root, "npm-init-test-success"),
+        json!(["MIT", "module", "2.3.4", "--init-license=ISC"])
+    );
     let long = ["--all", "--parseable", "--long"];
     for flags in [["-a", "-p", "-l"], long] {
         let mut args = vec!["@npmcli", "--if-present", "--no-rebuild-bundle"];
         args.extend(flags);
-        args.extend(["--", "display", "-l", "--all"]);
+        args.extend(["--strict-npmrc", "true", "--", "display", "-l", "--all"]);
         invoke(root, &args, true);
         assert_eq!(
             read(root, "npm-init-test-success"),
-            json!(["true", "true", "true", "", null, "-l", "--all"])
+            json!(["true", "true", "true", "", null, "true", "-l", "--all"])
         );
     }
     let out = invoke(root, &["@npmcli", "--", "fail"], false);

@@ -322,6 +322,22 @@ impl Arborist {
             tree.prune_for_install(true);
         }
 
+        // #nodeFromSpec (#9342): validate before #loadPeerSet walks a
+        // manifest's peers. Local packages may legitimately omit a version.
+        let mut fetch = |edge: &Edge| match fetch(edge) {
+            Ok(ref pkg)
+                if pkg["version"].as_str().is_none_or(str::is_empty) && edge.registry_request() =>
+            {
+                Err(Error::new("EINCOMPLETEMANIFEST", &edge.name))
+            }
+            Err(ref err)
+                if err.code == "EFETCH" && err.message == "EMANIFESTMISMATCH: missing version" =>
+            {
+                Err(Error::new("EINCOMPLETEMANIFEST", &edge.name))
+            }
+            other => other,
+        };
+
         // A stale nested dependency can shadow a valid hoisted copy. Remove
         // it before indexing requests, but only if every consumer can reuse
         // the ancestor (including consumers other than the direct parent).
@@ -584,23 +600,6 @@ impl Arborist {
                     continue;
                 }
                 let fetched = peers.take(&edge).map_or_else(|| fetch(&edge), Ok);
-                // #nodeFromSpec checks spec.registry, including tags and
-                // aliases. Local packages may legitimately omit a version.
-                let fetched = match fetched {
-                    Ok(ref pkg)
-                        if pkg["version"].as_str().is_none_or(str::is_empty)
-                            && edge.registry_request() =>
-                    {
-                        Err(Error::new("EINCOMPLETEMANIFEST", &name))
-                    }
-                    Err(ref err)
-                        if err.code == "EFETCH"
-                            && err.message == "EMANIFESTMISMATCH: missing version" =>
-                    {
-                        Err(Error::new("EINCOMPLETEMANIFEST", &name))
-                    }
-                    other => other,
-                };
                 let manifest = match fetched {
                     Err(e) if displaced || retry_private => return Err(e),
                     Err(e)
@@ -736,8 +735,14 @@ impl Arborist {
                     // A cycle link refers to an ancestor already processed.
                     continue;
                 }
-                if !self.strict_peer_conflicts()
-                    && self.install_strategy == crate::InstallStrategy::Hoisted
+                if self.install_strategy == crate::InstallStrategy::Hoisted
+                    && (!self.strict_peer_conflicts()
+                        || tree.trust_optional_peers
+                            && tree.inventory.nodes[&placed]
+                                .edges_out
+                                .values()
+                                .filter(|edge| edge.peer())
+                                .all(|peer| peer.kind == crate::EdgeType::PeerOptional))
                     && tree.hoist_competing_consumer(&mut placed, &mut peer_queue, &mut pending)
                 {
                     requests = crate::place_dep::Requests::default();
@@ -924,9 +929,14 @@ impl Error {
 
     pub(super) fn optional_resolution_failure(&self) -> bool {
         self.offline_cache_miss()
-            || matches!(self.code, "ETARGET" | "E404" | "EINCOMPLETEMANIFEST")
+            || matches!(
+                self.code,
+                "ETARGET" | "E404" | "ENOVERSIONS" | "EINCOMPLETEMANIFEST"
+            )
             || self.code == "EFETCH"
-                && (self.message.starts_with("ETARGET:") || self.message.starts_with("E404:"))
+                && (self.message.starts_with("ETARGET:")
+                    || self.message.starts_with("E404:")
+                    || self.message.starts_with("ENOVERSIONS:"))
     }
 }
 

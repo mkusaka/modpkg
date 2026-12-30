@@ -63,6 +63,19 @@ pub fn timestamp(date: &str) -> Option<i64> {
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
+    // V8 also accepts slash-separated legacy dates with an explicit
+    // zone. Keep the ISO-only T separator and two-digit years out.
+    let slash_date;
+    let date = if date.as_bytes().get(4) == Some(&b'/')
+        && date.as_bytes().get(7) == Some(&b'/')
+        && matches!(date.as_bytes().get(10), Some(b' ' | b'Z' | b'z'))
+        && !date.starts_with("00")
+    {
+        slash_date = date.replacen('/', "-", 2);
+        slash_date.as_str()
+    } else {
+        date
+    };
     // ISO expanded years in the ordinary 0000..9999 range have the
     // same calendar as their four-digit form, including partial dates.
     let date = date
@@ -212,6 +225,22 @@ fn legacy_zone(zone: &str, has_clock: bool) -> Option<std::borrow::Cow<'_, str>>
         return Some(offset.into());
     }
     Some(format!("{sign}{hours:0>2}:{minutes:0>2}").into())
+}
+
+// npm/npm-pick-manifest 32e5062c lib/index.js isBefore compares
+// Date.parse(verTimes[ver]) against the inclusive millisecond cutoff.
+#[test]
+fn legacy_slash_dates_keep_the_explicit_zone() {
+    for (legacy, iso) in [
+        ("2026/02/28 13:04 UTC", "2026-02-28T13:04:00Z"),
+        ("2026/02/28 13:04:05 +0530", "2026-02-28T07:34:05Z"),
+        ("2026/02/28 1:04 PM EST", "2026-02-28T18:04:00Z"),
+        ("2026/02/28 GMT", "2026-02-28T00:00:00Z"),
+        ("2026/02/31 13:04 UTC", "2026-03-03T13:04:00Z"),
+    ] {
+        assert_eq!(publication_time(legacy), timestamp(iso), "{legacy}");
+    }
+    assert_eq!(publication_time("2026/02/28T13:04Z"), None);
 }
 
 fn iso_day_fields(day: &str) -> bool {

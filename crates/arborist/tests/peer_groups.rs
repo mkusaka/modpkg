@@ -2889,3 +2889,245 @@ fn check_advisory_owner(strategy: modpkg_arborist::InstallStrategy, child: &str,
         assert!(tree.calc_dep_flags(Default::default())["node_modules/k"].peer);
     }
 }
+
+// npm/cli 7acc3775 #loadPeerSet, #8726. Reverse the roles. The
+// parent's mandatory provider is already present, and --no-save skips
+// rechecking the child's advisory peer even with strict mode enabled.
+#[test]
+fn mandatory_parent_peer_keeps_precedence_over_both_child_peer_types() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    for strategy in [Hoisted, Nested, Shallow] {
+        for save in [false, true] {
+            check_child_of_mandatory_peer(strategy, save, true);
+            check_child_of_mandatory_peer(strategy, save, false);
+        }
+    }
+}
+
+fn check_child_of_mandatory_peer(
+    strategy: modpkg_arborist::InstallStrategy,
+    save: bool,
+    optional: bool,
+) {
+    let root = json!({"dependencies":{"a":"1"}});
+    for (strict, force) in [(false, false), (true, false), (true, true)] {
+        let result = Arborist::new(".")
+            .with_install_strategy(strategy)
+            .with_save(save)
+            .with_strict_peer_deps(strict)
+            .with_force_peer_deps(force)
+            .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                match edge.name.as_str() {
+                    "a" => {
+                        pkg["dependencies"] = json!({"j":"1"});
+                        pkg["peerDependencies"] = json!({"k":"2"});
+                    }
+                    "j" => {
+                        pkg["peerDependencies"] = json!({"k":"1"});
+                        pkg["peerDependenciesMeta"] = json!({"k":{"optional":optional}});
+                    }
+                    "k" => {}
+                    _ => panic!("{edge:?}"),
+                }
+                Ok(pkg)
+            });
+        if (save || !optional) && strict && !force {
+            assert_eq!(result.unwrap_err().code, "ERESOLVE");
+            continue;
+        }
+        let tree = result.unwrap();
+        let slot = if strategy == modpkg_arborist::InstallStrategy::Hoisted {
+            "node_modules/j"
+        } else {
+            "node_modules/a/node_modules/j"
+        };
+        let edge = &tree.inventory.get(slot).unwrap().edges_out["k"];
+        assert_eq!(edge.to.as_deref(), Some("node_modules/k"));
+        assert!(!tree.edge_valid(edge));
+        assert_eq!(tree.inventory.get("node_modules/k").unwrap().version(), "2.0.0");
+        assert_eq!(tree.inventory.query("name", Some("k")).count(), 1);
+    }
+}
+
+// npm/cli 7acc3775 #8726 and PlaceDep.replaceOldDep. A direct
+// advisory visited after both branches can displace their shared
+// provider. Each branch then has its own provider and valid peers.
+#[test]
+fn late_advisory_restores_each_independent_consumer_group() {
+    let root = json!({"dependencies":{"z":"1","b":"1","c":"1"}});
+    for direct in [false, true] {
+        let tree = Arborist::new(".")
+            .with_strict_peer_deps(true)
+            .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                match edge.name.as_str() {
+                    "z" => {
+                        pkg["peerDependencies"] = json!({"k":"2"});
+                        pkg["peerDependenciesMeta"] = json!({"k":{"optional":true}});
+                    }
+                    "b" | "c" => {
+                        let child = if edge.name == "b" { "j" } else { "x" };
+                        pkg["dependencies"] = json!({(child):"1"});
+                        if direct {
+                            pkg["dependencies"]["k"] = json!("1");
+                        }
+                    }
+                    "j" | "x" => pkg["peerDependencies"] = json!({"k":"1"}),
+                    "k" => {}
+                    _ => panic!("{edge:?}"),
+                }
+                Ok(pkg)
+            })
+            .unwrap();
+        let flags = tree.calc_dep_flags(Default::default());
+        assert!(flags["node_modules/k"].extraneous);
+        assert_eq!(tree.inventory.query("name", Some("k")).count(), 3);
+        for (owner, child) in [("b", "j"), ("c", "x")] {
+            let prefix = format!("node_modules/{owner}/node_modules");
+            let slot = format!("{prefix}/k");
+            let plugin = format!("{prefix}/{child}");
+            let edge = &tree.inventory.get(&plugin).unwrap().edges_out["k"];
+            assert_eq!(edge.to.as_deref(), Some(slot.as_str()));
+            assert!(tree.edge_valid(edge));
+            assert_eq!(flags[slot.as_str()].peer, !direct);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet and calc-dep-flags.js. A direct
+// parent's peer wins even on dev and optional branches. Both incoming
+// edges still contribute to the selected provider's flags.
+#[test]
+fn direct_peer_precedence_preserves_branch_flags() {
+    for entry in ["dependencies", "devDependencies", "optionalDependencies"] {
+        for child in ["dependencies", "optionalDependencies"] {
+            for advisory in [false, true] {
+                let root = json!({(entry):{"a":"1"}});
+                let tree = Arborist::new(".")
+                    .build_ideal_tree_at(root, None, &[], |edge| {
+                        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+                        match edge.name.as_str() {
+                            "a" => {
+                                pkg[child] = json!({"j":"1"});
+                                pkg["peerDependencies"] = json!({"k":"2"});
+                                pkg["peerDependenciesMeta"] = json!({"k":{"optional":advisory}});
+                            }
+                            "j" => pkg["peerDependencies"] = json!({"k":"1"}),
+                            "k" => pkg["version"] = json!(format!("{}.0.0", edge.spec)),
+                            _ => panic!("{edge:?}"),
+                        }
+                        Ok(pkg)
+                    })
+                    .unwrap();
+                let host = tree.inventory.get("node_modules/k").unwrap();
+                let plugin = tree.inventory.get("node_modules/j").unwrap();
+                assert_eq!(host.version(), "2.0.0");
+                assert_eq!(tree.inventory.query("name", Some("k")).count(), 1);
+                assert!(!tree.edge_valid(&plugin.edges_out["k"]));
+                let flags = tree.calc_dep_flags(Default::default());
+                let k = &flags["node_modules/k"];
+                assert!(k.peer);
+                assert_eq!(k.dev, entry == "devDependencies");
+                assert_eq!(
+                    k.optional,
+                    entry == "optionalDependencies" || advisory && child == "optionalDependencies"
+                );
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet and PlaceDep.canPlace. Two consumers
+// require the same peer. Their parent's advisory can no longer
+// displace it with --force, while --no-save skips normal repairs.
+#[test]
+fn multiple_children_can_hold_the_shared_peer_against_a_parent_advisory() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    for strategy in [Hoisted, Nested, Shallow] {
+        for save in [false, true] {
+            for (strict, force) in [(false, false), (true, false), (true, true)] {
+                let root = json!({"dependencies":{"a":"1"}});
+                let result = Arborist::new(".")
+                    .with_install_strategy(strategy)
+                    .with_save(save)
+                    .with_strict_peer_deps(strict)
+                    .with_force_peer_deps(force)
+                    .build_ideal_tree_at(root, None, &[], |edge| {
+                        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+                        match edge.name.as_str() {
+                            "a" => {
+                                pkg["dependencies"] = json!({"j":"1","x":"1"});
+                                pkg["peerDependencies"] = json!({"k":"2"});
+                                pkg["peerDependenciesMeta"] = json!({"k":{"optional":true}});
+                            }
+                            "j" | "x" => pkg["peerDependencies"] = json!({"k":"1"}),
+                            "k" => pkg["version"] = json!(format!("{}.0.0", edge.spec)),
+                            _ => panic!("{edge:?}"),
+                        }
+                        Ok(pkg)
+                    });
+                if !force && (strict || save) {
+                    assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                    continue;
+                }
+                let tree = result.unwrap();
+                let provider = tree.inventory.get("node_modules/k").unwrap();
+                assert_eq!(provider.version(), "1.0.0");
+                assert_eq!(provider.edges_in.len(), 3);
+                assert_eq!(tree.inventory.query("name", Some("k")).count(), 1);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet and PlaceDep. The ordinary child
+// of a conflicting peer consumer is resolved from the final placement.
+#[test]
+fn ordinary_dependencies_follow_the_competing_consumer() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    let nested = "node_modules/a/node_modules/j/node_modules/d";
+    let shallow = "node_modules/a/node_modules/d";
+    let owner = "node_modules/a/";
+    for (strategy, prefix, child) in [
+        (Hoisted, "", "node_modules/d"),
+        (Shallow, owner, shallow),
+        (Nested, owner, nested),
+    ] {
+        for optional in [false, true] {
+            let root = json!({"dependencies":{"a":"1"}});
+            let tree = Arborist::new(".")
+                .with_install_strategy(strategy)
+                .with_strict_peer_deps(optional)
+                .with_save(!optional)
+                .build_ideal_tree_at(root, None, &[], |edge| {
+                    let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                    match edge.name.as_str() {
+                        "a" => {
+                            pkg["dependencies"] = json!({"j":"1"});
+                            pkg["peerDependencies"] = json!({"k":"2"});
+                        }
+                        "j" => {
+                            pkg["peerDependencies"] = json!({"k":"1"});
+                            pkg["peerDependenciesMeta"] = json!({"k":{"optional":optional}});
+                            pkg["dependencies"] = json!({"d":"1"});
+                        }
+                        "k" | "d" => {}
+                        _ => panic!("{edge:?}"),
+                    }
+                    Ok(pkg)
+                })
+                .unwrap();
+            let loc = format!("{prefix}node_modules/j");
+            let plugin = tree.inventory.get(&loc).unwrap();
+            let request = &plugin.edges_out["d"];
+            assert_eq!(request.from, loc);
+            assert_eq!(request.to.as_deref(), Some(child));
+            assert!(tree.edge_valid(request));
+            assert_eq!(tree.inventory.get("node_modules/k").unwrap().version(), "2.0.0");
+        }
+    }
+}

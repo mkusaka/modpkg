@@ -60,6 +60,18 @@ pub fn entries<T>(
                 None => Vec::new(),
             };
         }
+        Value::Object(o) if canonical_keys(o) => {
+            // Unique, already-clean keys cannot collide. Validate each
+            // target exactly once, in Object.keys order, without a second
+            // names vector or hash table.
+            return o
+                .iter()
+                .filter_map(|(name, value)| {
+                    let path = target(value.as_str()?)?;
+                    Some((name.clone(), path))
+                })
+                .collect();
+        }
         Value::Object(o) => {
             // Sort before basename collisions, then enumerate the clean
             // object again below. A later alias may replace a numeric key.
@@ -178,18 +190,38 @@ fn large_bin_lists_keep_the_first_position_and_last_valid_target() {
     }
 }
 
+// npm/npm-normalize-package-bin v6.0.0 normalizeObject skips non-string
+// entries and preserves Object.keys order through target filtering.
+#[test]
+fn direct_object_entries_still_validate_each_string_target_in_order() {
+    let pkg = serde_json::json!({"bin":{"2":"first","bad":0,"drop":"skip","z":"last"}});
+    let mut calls = Vec::new();
+    let bins = entries(&pkg, false, |target| {
+        calls.push(target.to_owned());
+        (target != "skip").then_some(calls.len())
+    });
+    assert_eq!(calls, ["first", "skip", "last"]);
+    assert_eq!(bins, [("2".to_owned(), 1), ("z".to_owned(), 3)]);
+}
+
+fn canonical_keys(bins: &serde_json::Map<String, Value>) -> bool {
+    bins.keys().is_sorted_by_key(|key| index(key))
+        && bins.keys().all(|key| bin_name(key) == Some(key.as_str()))
+}
+
 // Most registry manifests already carry normalized object bins. A
 // fast path must still honor Object.keys order and reject every alias
 // or target that would be rewritten by the platform-independent pass.
 fn canonical(bins: &serde_json::Map<String, Value>) -> bool {
     !bins.is_empty()
-        && bins.keys().is_sorted_by_key(|name| index(name))
-        && bins.iter().all(|(name, value)| {
-            bin_name(name) == Some(name.as_str())
-                && value.as_str().is_some_and(|path| {
-                    !path.contains('\\')
-                        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
-                })
+        && canonical_keys(bins)
+        && bins.values().all(|value| {
+            value.as_str().is_some_and(|path| {
+                // path.join retains one trailing separator.
+                let path = path.strip_suffix('/').unwrap_or(path);
+                let normal = |part: &str| !matches!(part, "" | "." | "..");
+                !path.contains('\\') && path.split('/').all(normal)
+            })
         })
 }
 
@@ -202,6 +234,16 @@ fn canonical_objects_are_reused_without_skipping_target_or_key_cleanup() {
     let original = pkg["bin"]["tool"].as_str().unwrap().as_ptr();
     normalize(&mut pkg);
     assert_eq!(pkg["bin"]["tool"].as_str().unwrap().as_ptr(), original);
+
+    let mut pkg = json!({"bin":{"tool":"lib/bin/"}});
+    let original = pkg["bin"]["tool"].as_str().unwrap().as_ptr();
+    normalize(&mut pkg);
+    assert_eq!(pkg["bin"]["tool"].as_str().unwrap().as_ptr(), original);
+    for path in ["lib//", "./lib/", "/lib/", "lib/a/../"] {
+        let mut pkg = json!({"bin":{"tool":path}});
+        normalize(&mut pkg);
+        assert_eq!(pkg["bin"]["tool"], "lib/", "{path}");
+    }
 
     let mut pkg = json!({"bin":{"tool":"x","2":"lib/b","a:tool":"./bin/../run","bad":0}});
     normalize(&mut pkg);

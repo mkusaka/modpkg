@@ -3178,3 +3178,45 @@ fn rebuild_user_agent_operand_is_not_a_package_filter() {
         assert_eq!(actual, format!("scope/{workspace}"));
     }
 }
+
+// npm/cli 7acc3775 install.js and Arborist rebuild.js forward script
+// options for approved global dependencies, independently of staging.
+#[test]
+fn global_install_scripts_receive_invocation_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    manifest(root, json!({"name":"app"}));
+    let hook = concat!(
+        "const e=process.env;",
+        "const values=[e.npm_command,e.npm_config_user_agent,",
+        "e.npm_config_local_prefix,e.npm_config_global_prefix];",
+        "require('fs').writeFileSync('agent',JSON.stringify(values));",
+        "console.log('approved-'+e.npm_command)"
+    );
+    let install = format!("node -e \"{hook}\"");
+    seed_registry(root, "probe", json!({"scripts":{"install":install}}));
+    let args = [
+        "install",
+        "-g",
+        "--prefix",
+        prefix.to_str().unwrap(),
+        "--allow-scripts=probe",
+        "--foreground-scripts",
+        "--user-agent=global/{workspaces}",
+        "probe",
+    ];
+    let missing = prefix.join("missing-shell");
+    let mut bad = args.to_vec();
+    bad.extend(["--script-shell", missing.to_str().unwrap()]);
+    run(root, &bad, false);
+    assert!(!modules.join("probe").exists());
+    let out = run(root, &args, true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("approved-install"), "{out:?}");
+    let actual = read(&modules, "probe/agent");
+    let expected = json!(["install", "global/false", prefix, prefix]);
+    assert_eq!(actual, expected);
+}

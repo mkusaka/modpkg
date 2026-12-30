@@ -86,11 +86,27 @@ fn render_numbers<T: Serialize + ?Sized>(
         let format = JsNumbers(CompactFormatter, exact_integers);
         value.serialize(&mut Serializer::with_formatter(&mut output, format))?;
     } else {
+        // JSON.stringify limits an explicit indentation string to ten
+        // UTF-16 code units. Node replaces a split surrogate on UTF-8 output.
+        let limited = (indent.len() > 10).then(|| {
+            let units = indent.encode_utf16().take(10).collect::<Vec<_>>();
+            String::from_utf16_lossy(&units)
+        });
+        let indent = limited.as_deref().unwrap_or(indent);
         let pretty = PrettyFormatter::with_indent(indent.as_bytes());
         let format = JsNumbers(pretty, exact_integers);
         value.serialize(&mut Serializer::with_formatter(&mut output, format))?;
     }
     String::from_utf8(output).map_err(serde::ser::Error::custom)
+}
+
+fn finish_document(mut data: String, newline: &str) -> String {
+    data.push('\n');
+    if newline == "\n" {
+        data
+    } else {
+        data.replace('\n', newline)
+    }
 }
 
 struct JsNumbers<F>(F, bool);
@@ -331,7 +347,7 @@ impl PackageJson {
     pub fn render_for_pack(&self) -> Result<String, String> {
         let (indent, newline) = format(self.original.as_deref().unwrap_or_default());
         let text = render_js_json(&JsonOrder(&self.content), indent).map_err(|e| e.to_string())?;
-        Ok(format!("{text}\n").replace('\n', newline))
+        Ok(finish_document(text, newline))
     }
 
     pub fn render(&self) -> Result<String, String> {
@@ -341,23 +357,23 @@ impl PackageJson {
 
     /// Render using explicit indent and newline metadata as in npm's write-json.
     pub fn render_with_format(&self, indent: &str, newline: &str) -> Result<String, String> {
-        // JSON.stringify limits an explicit indentation string to ten
-        // UTF-16 code units. Node replaces a split surrogate on UTF-8 output.
-        let limited = (indent.len() > 10).then(|| {
-            let units = indent.encode_utf16().take(10).collect::<Vec<_>>();
-            String::from_utf16_lossy(&units)
-        });
-        let indent = limited.as_deref().unwrap_or(indent);
         let content = JsonOrder(&self.content);
         let data = render_numbers(&content, indent, true).map_err(|e| e.to_string())?;
-        Ok(format!("{data}\n").replace('\n', newline))
+        Ok(finish_document(data, newline))
     }
 
     pub fn save(&mut self) -> io::Result<()> {
+        self.save_rendered(Self::render)
+    }
+
+    fn save_rendered(
+        &mut self,
+        render: impl FnOnce(&Self) -> Result<String, String>,
+    ) -> io::Result<()> {
         if self.filename.as_os_str().is_empty() {
             return Err(io::Error::other("No package.json to save to"));
         }
-        let text = self.render().map_err(io::Error::other)?;
+        let text = render(self).map_err(io::Error::other)?;
         // An unchanged manifest does not require directory write access.
         if let Some(original) = &self.original
             && original.trim_matches(normalize::js_space) == text.trim_matches(normalize::js_space)
@@ -558,6 +574,8 @@ mod tests {
             (format!("         {pair}"), "         \u{fffd}".into()),
         ] {
             let text = pkg.render_with_format(&input, "\n").unwrap();
+            let packed = render_js_json(&pkg.content, &input).unwrap();
+            assert_eq!(packed, text.trim_end());
             assert_eq!(text, format!("{{\n{prefix}\"name\": \"x\"\n}}\n"));
         }
     }

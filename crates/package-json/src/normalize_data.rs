@@ -233,7 +233,7 @@ fn keywords(raw: &str) -> Vec<Value> {
 
 // normalize-data.js uses hasOwnProperty even on a legacy string or
 // array dependency list. String indices count UTF-16 code units.
-fn indexed_length(deps: &Value) -> Option<usize> {
+pub(crate) fn indexed_length(deps: &Value) -> Option<usize> {
     match deps {
         Value::Array(items) => Some(items.len()),
         Value::String(text) if !text.is_empty() => Some(text.encode_utf16().count()),

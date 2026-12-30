@@ -353,6 +353,13 @@ fn workspace_init_reifies_with_root_script_policy() {
 fn exec_script_approval_flags() {
     let t = fixture("canvas");
     let root = t.path();
+    // npm/cli 7acc3775 exec.js passes flatOptions to libnpmexec.
+    // nopt still parses strictness after the binary until a literal --.
+    let late = ["exec", "-y", "canvas", "--strict-allow-scripts", "true"];
+    let rejected = run(root, &late, false);
+    let err = String::from_utf8_lossy(&rejected.stderr);
+    assert!(err.contains("ESTRICTALLOWSCRIPTS"), "{err}");
+    assert!(!root.join("npm-exec-test-success").exists());
     let out = run(
         root,
         &["exec", "-y", "--strict-allow-scripts", "canvas"],

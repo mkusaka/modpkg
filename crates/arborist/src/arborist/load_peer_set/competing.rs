@@ -6,13 +6,31 @@ use modpkg_node_semver::Range;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 impl Tree {
-    fn sole_owner(&self, node: &Node) -> Option<&Node> {
+    fn sole_entry(&self, node: &Node) -> Option<(&Node, &Edge)> {
         let [(from, name)] = node.edges_in.as_slice() else {
             return None;
         };
         let owner = self.inventory.get(from)?;
         let edge = owner.edges_out.get(name)?;
-        (edge.kind == EdgeType::Prod && self.edge_valid(edge)).then_some(owner)
+        self.edge_valid(edge).then_some((owner, edge))
+    }
+
+    fn sole_owner(&self, node: &Node) -> Option<&Node> {
+        let (owner, edge) = self.sole_entry(node)?;
+        (edge.kind == EdgeType::Prod).then_some(owner)
+    }
+
+    fn project_parent(&self, child: &Node) -> Option<&Node> {
+        use EdgeType::{Dev, Optional, Prod};
+
+        let (owner, request) = self.sole_entry(child)?;
+        let (root, entry) = self.sole_entry(owner)?;
+        (root.location.is_empty()
+            && matches!(entry.kind, Prod | Dev | Optional)
+            && matches!(request.kind, Prod | Optional)
+            && owner.target.is_none()
+            && child.target.is_none())
+        .then_some(owner)
     }
 
     pub(super) fn workspace_entry(&self, node: &Node) -> bool {
@@ -27,7 +45,8 @@ impl Tree {
     }
 
     fn competing_peer(&self, edge: &Edge, other: &Node) -> bool {
-        if edge.kind != EdgeType::Peer
+        if !edge.peer()
+            || self.edge_valid(edge)
             || edge.override_key.is_some()
             || self.inventory.nodes[""].edges_out.contains_key(&edge.name)
         {
@@ -166,14 +185,41 @@ impl Tree {
             return false;
         }
         let plugin = &self.inventory.nodes[&child.from];
-        self.sole_owner(plugin).is_some_and(|owner| {
-            owner.location == parent.from
-                && owner.target.is_none()
-                && plugin.target.is_none()
-                && self
-                    .sole_owner(owner)
-                    .is_some_and(|root| root.location.is_empty())
-        })
+        self.project_parent(plugin)
+            .is_some_and(|owner| owner.location == parent.from)
+    }
+
+    // #loadPeerSet: two mandatory consumers can hold a provider
+    // against a direct parent's advisory. Unlike the single-child
+    // repair, displacing it would invalidate multiple peer sets.
+    pub(super) fn shared_child_provider(&self, edge: &Edge) -> bool {
+        if edge.kind != EdgeType::PeerOptional
+            || edge.override_key.is_some()
+            || self.edge_valid(edge)
+            || self.inventory.nodes[""].has_overrides()
+        {
+            return false;
+        }
+        let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
+            return false;
+        };
+        target.in_node_modules() == Some("")
+            && target.target.is_none()
+            && target.name == target.package_name()
+            && target.edges_out.is_empty()
+            && target.edges_in.len() >= 3
+            && target.edges_in.iter().all(|(from, key)| {
+                if from == &edge.from {
+                    return key == &edge.name;
+                }
+                let plugin = &self.inventory.nodes[from];
+                let child = &plugin.edges_out[key];
+                child.kind == EdgeType::Peer
+                    && child.override_key.is_none()
+                    && self.edge_valid(child)
+                    && modpkg_node_semver::intersects(&child.spec, &edge.spec) == Ok(false)
+                    && self.project_parent(plugin).is_some_and(|owner| owner.location == edge.from)
+            })
     }
 
     // A direct project dependency takes precedence over the peer request
@@ -182,12 +228,8 @@ impl Tree {
         let Some(child) = self.inventory.get(&edge.from) else {
             return false;
         };
-        let Some(owner) = self.sole_owner(child) else {
-            return false;
-        };
-        self.sole_owner(owner)
-            .is_some_and(|root| root.location.is_empty())
-            && self.competing_peer(edge, owner)
+        self.project_parent(child)
+            .is_some_and(|owner| self.competing_peer(edge, owner))
     }
 
     // npm chooses the child's providers for a workspace-owned package.
@@ -224,11 +266,16 @@ impl Tree {
             return false;
         }
         let child = &self.inventory.nodes[loc.as_str()];
-        if child.edges_out.is_empty()
-            || !child
-                .edges_out
-                .values()
-                .all(|edge| edge.peer() && self.project_peer_wins(edge))
+        // Relocation rewrites the owner of each pending ordinary
+        // request. Keep bound or bundled subtrees at their original slot.
+        if !child.edges_out.values().any(Edge::peer)
+            || !child.edges_out.values().all(|edge| {
+                if edge.peer() {
+                    self.project_peer_wins(edge)
+                } else {
+                    child.pending_manifest() && pending_child(edge)
+                }
+            })
         {
             return false;
         }

@@ -321,6 +321,7 @@ pub fn init(
                 | "package-lock-only"
                 | "ignore-scripts"
                 | "strict-allow-scripts"
+                | "strict-npmrc"
                 | "offline"
                 | "prefer-offline"
                 | "prefer-online"
@@ -647,6 +648,7 @@ pub fn init(
             "unicode",
             "update-notifier",
             "strict-allow-scripts",
+            "strict-npmrc",
             "ignore-scripts",
             "registry",
             "tag",

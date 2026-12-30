@@ -328,3 +328,58 @@ fn numeric_package_rules_take_javascript_key_order_at_each_depth() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/node.js "skips loading when overrides are
+// empty" and @npmcli/package-json/lib/normalize.js syncSteps.
+// Only the constructed node is normalized. Keep the original lock intact.
+#[test]
+fn discard_empty_or_invalid_override_fields_before_placement() {
+    for invalid in [
+        json!({}),
+        json!([]),
+        json!(["foo"]),
+        json!("1"),
+        json!(false),
+        Value::Null,
+    ] {
+        let tree = graph(json!({
+            "":{"dependencies":{"a":"1"},"overrides":invalid},
+            "node_modules/a":{"version":"1.0.0","overrides":invalid}
+        }))
+        .unwrap();
+        let original = tree.loaded_lock_snapshot().unwrap();
+        for slot in ["", "node_modules/a"] {
+            let node = tree.inventory.get(slot).unwrap();
+            assert!(node.package.get("overrides").is_none());
+            assert!(!node.has_overrides());
+            assert_eq!(original.packages[slot].get("overrides"), Some(&invalid));
+        }
+    }
+    let node = root(conflicting_package());
+    assert_eq!(node.package["overrides"]["bar"]["."], "2.0.0");
+    assert!(node.has_overrides());
+}
+
+// npm/cli 7acc3775 #loadPeerSet. An empty override map must not
+// disable hoisting a consumer of a conflicting transitive peer.
+#[test]
+fn empty_override_metadata_does_not_change_peer_placement() {
+    let pkg = json!({"dependencies":{"a":"1"},"overrides":{}});
+    let tree = Arborist::build_ideal_tree(pkg, |edge| {
+        let mut manifest = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+        match edge.name.as_str() {
+            "a" => {
+                manifest["dependencies"] = json!({"j":"1"});
+                manifest["peerDependencies"] = json!({"k":"2"});
+            }
+            "j" => manifest["peerDependencies"] = json!({"k":"1"}),
+            "k" => {}
+            _ => panic!("{edge:?}"),
+        }
+        Ok(manifest)
+    })
+    .unwrap();
+    let plugin = tree.inventory.get("node_modules/j").unwrap();
+    assert_eq!(plugin.edges_out["k"].to.as_deref(), Some("node_modules/k"));
+    assert_eq!(tree.inventory.get("node_modules/k").unwrap().version(), "2.0.0");
+}
