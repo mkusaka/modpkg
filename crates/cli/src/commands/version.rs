@@ -198,13 +198,22 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             .map(|(_, path)| path.as_path())
             .chain(std::iter::once(root))
         {
-            if let Ok(pkg) = PackageJson::load(path)
-                && let (Some(name), Some(version)) = (
-                    pkg.content["name"].as_str(),
-                    pkg.content["version"].as_str(),
-                )
+            // Version.list uses JSON.parse on the raw UTF-8 text. In
+            // particular a leading BOM causes the root read to be ignored.
+            let pkg = if path == root {
+                std::fs::read(path.join("package.json"))
+                    .ok()
+                    .and_then(|data| serde_json::from_str(&String::from_utf8_lossy(&data)).ok())
+            } else {
+                PackageJson::load(path).ok().map(|pkg| pkg.content)
+            };
+            if let Some(pkg) = pkg
+                && let Some(name) = pkg["name"].as_str()
+                && !name.is_empty()
+                && name != "__proto__"
+                && listed_version(&pkg["version"])
             {
-                result[name] = version.into();
+                result[name] = pkg["version"].clone();
             }
         }
         // Match npm's version report. The npm field is the compatibility
@@ -227,6 +236,19 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+// Version.list uses the truthiness of the raw value without converting
+// it to a string. Assigning __proto__ on the plain result adds no own key.
+fn listed_version(version: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match version {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::String(value) => !value.is_empty(),
+        Value::Number(value) => value.as_f64() != Some(0.0),
+        Value::Array(_) | Value::Object(_) => true,
+    }
 }
 
 // npm/cli lib/cli/entry.js checks the runtime already hosting npm. Only

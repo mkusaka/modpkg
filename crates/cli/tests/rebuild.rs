@@ -455,3 +455,43 @@ fn rebuild_never_selects_a_bundled_package_directly() {
         assert!(!parent.join("node_modules/.bin/bcrypt.cmd").exists());
     }
 }
+
+// npm/cli 7acc3775 lib/commands/rebuild.js and workspaces/config/lib/
+// definitions/definitions.js. Legacy selectors are config, never package filters.
+#[test]
+fn rebuild_reports_deprecated_dependency_flags_in_both_modes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    fs::write(root.join("package.json"), r#"{"name":"host"}"#).unwrap();
+    canvas(root);
+    let global = if cfg!(windows) {
+        prefix.clone()
+    } else {
+        prefix.join("lib")
+    };
+    canvas(&global);
+    for is_global in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["rebuild", "--ignore-scripts"]);
+        if is_global {
+            cmd.args(["-g", "--prefix"]).arg(&prefix);
+        }
+        let out = cmd
+            .args(["--only", "prod", "--also=dev", "--no-optional"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        for name in ["only", "also", "optional"] {
+            let warning = format!("mod warn config {name} ");
+            assert_eq!(err.matches(&warning).count(), 1, "{err}");
+        }
+        assert_eq!(out.stdout, b"rebuilt dependencies successfully\n");
+        assert!(!root.join("node_modules/canvas/ran").exists());
+        assert!(!global.join("node_modules/canvas/ran").exists());
+    }
+}

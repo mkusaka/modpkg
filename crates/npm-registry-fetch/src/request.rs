@@ -1,6 +1,7 @@
 //! Registry selection and request parameters from npm-registry-fetch/lib/index.js.
 use super::{Config, Url, checked_url, endpoint};
 use modpkg_config::Source;
+use std::collections::HashMap;
 use std::io::{self, Error, ErrorKind};
 
 /// Prefer the package's own registry, then the configured default scope.
@@ -30,11 +31,13 @@ pub fn request_url_with_query_string(
     query: &str,
 ) -> Result<Url, String> {
     let mut params = Vec::<(String, String)>::new();
+    let mut positions = HashMap::new();
     for pair in query.split('&').take(1000) {
         let Some((key, value)) = url::form_urlencoded::parse(pair.as_bytes()).next() else {
             continue;
         };
-        if let Some((_, previous)) = params.iter_mut().find(|(k, _)| k == key.as_ref()) {
+        let index = *positions.entry(key.clone()).or_insert(params.len());
+        if let Some((_, previous)) = params.get_mut(index) {
             previous.push(',');
             previous.push_str(&value);
         } else {
@@ -74,6 +77,12 @@ pub fn request_url(
         url.set_query(existing);
         url
     };
+    if let [(key, Some(value))] = query
+        && url.query().is_none()
+    {
+        url.query_pairs_mut().append_pair(key, value);
+        return Ok(url);
+    }
     if query.iter().any(|(_, v)| v.is_some()) {
         let mut pairs: Vec<_> = url.query_pairs().into_owned().collect();
         // Object.keys visits array indices first. Preserve the original
@@ -82,22 +91,29 @@ pub fn request_url(
         if !query.is_sorted_by_key(|(key, _)| query_index(key)) {
             fields.to_mut().sort_by_key(|(key, _)| query_index(key));
         }
+        // URLSearchParams.set replaces the first existing occurrence and
+        // drops later ones. Scan the URL once, even for a large query.
+        let mut updates = HashMap::new();
         for &(key, value) in fields.iter() {
-            let Some(value) = value else { continue };
-            let mut found = false;
-            pairs.retain_mut(|(k, v)| {
-                if k != key {
-                    return true;
-                }
-                if found {
-                    return false;
-                }
-                *v = value.to_string();
-                found = true;
-                true
-            });
-            if !found {
-                pairs.push((key.into(), value.into()));
+            if value.is_some() {
+                updates.insert(key, value);
+            }
+        }
+        pairs.retain_mut(|(key, value)| {
+            let Some(update) = updates.get_mut(key.as_str()) else {
+                return true;
+            };
+            let Some(next) = update.take() else {
+                return false;
+            };
+            next.clone_into(value);
+            true
+        });
+        for &(key, value) in fields.iter() {
+            if value.is_some()
+                && let Some(Some(next)) = updates.remove(key)
+            {
+                pairs.push((key.into(), next.into()));
             }
         }
         url.query_pairs_mut().clear().extend_pairs(pairs);

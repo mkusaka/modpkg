@@ -74,8 +74,12 @@ impl Segment {
         if let Some(body) = source.strip_prefix('{')
             && let Some((choices, suffix)) = body.split_once('}')
         {
-            for choice in choices.split(',').filter(|p| explicit_dot(p)) {
-                dotted.push(compile(&format!("{choice}{suffix}"))?);
+            for choice in choices.split(',') {
+                // An empty alternative can expose a literal dot in the
+                // suffix. Other alternatives keep their own dot rules.
+                if explicit_dot(choice) || choice.is_empty() && explicit_dot(suffix) {
+                    dotted.push(compile(&format!("{choice}{suffix}"))?);
+                }
             }
         }
         Ok(Self::Pattern { matcher, dotted })
@@ -867,6 +871,29 @@ mod tests {
             let cached = map_virtual(&lock, root).unwrap();
             for result in [disk, cached] {
                 assert_eq!(result.into_keys().collect::<Vec<_>>(), [name]);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js applies
+    // minimatch's leading-dot rule after brace expansion.
+    #[test]
+    fn empty_alternatives_can_expose_an_explicit_dot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &[".tools", "a.tools", "b.tools"]);
+        for pattern in ["{,a}.tools", "{a,}.tools", "?(a).tools", "*.tools"] {
+            let expected = if pattern == "*.tools" {
+                ["a.tools", "b.tools"]
+            } else {
+                [".tools", "a.tools"]
+            };
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                let names = result.into_keys().collect::<Vec<_>>();
+                assert_eq!(names, expected, "{pattern}");
             }
         }
     }

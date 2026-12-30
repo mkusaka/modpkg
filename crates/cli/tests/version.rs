@@ -448,3 +448,46 @@ fn version_checks_developer_engines_before_running_release_hooks() {
     assert_eq!(read(root, "package.json")["version"], "1.0.1");
     assert!(!root.join("marker").exists());
 }
+
+// npm/cli 7acc3775 lib/commands/version.js list and listWorkspaces.
+// Extend "workspace with missing name or version" to falsey fields and
+// retain the original JSON type of a truthy non-string version.
+#[test]
+fn version_report_skips_empty_fields_and_preserves_json_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    for (name, version) in [
+        ("", json!("1.0.0")),
+        ("blank", json!("")),
+        ("zero", json!(0)),
+        ("__proto__", json!("1.0.0")),
+        ("numeric", json!(2)),
+    ] {
+        let body = json!({"name":name,"version":version}).to_string();
+        fs::write(&path, &body).unwrap();
+        let report: Value = serde_json::from_str(&run(root, &["--json"], true)).unwrap();
+        if name == "numeric" {
+            assert_eq!(report[name], 2);
+        } else {
+            assert!(report.get(name).is_none(), "{report}");
+        }
+        assert!(report["npm"].is_string());
+        assert_eq!(fs::read_to_string(&path).unwrap(), body);
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/version.js "failure reading package.json".
+// JSON.parse in Version.list rejects a UTF-8 BOM even though the regular
+// manifest loader accepts it for other commands.
+#[test]
+fn version_report_ignores_a_root_manifest_with_a_bom() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("package.json");
+    let body = "\u{feff}{\"name\":\"bom\",\"version\":\"3.0.0\"}";
+    fs::write(&path, body).unwrap();
+    let report: Value = serde_json::from_str(&run(tmp.path(), &["--json"], true)).unwrap();
+    assert!(report.get("bom").is_none());
+    assert!(report["npm"].is_string());
+    assert_eq!(fs::read_to_string(path).unwrap(), body);
+}

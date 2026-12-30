@@ -9,6 +9,7 @@ use std::{
 
 fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
     let mut cli = BTreeMap::from([("global".into(), "true".to_string())]);
+    let mut typed = super::script_env::TypedOptions::default();
     let mut iter = flags.iter();
     while let Some(arg) = iter.next() {
         let arg = match arg.as_str() {
@@ -24,7 +25,17 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
             .strip_prefix("--")
             .ok_or("EUSAGE: invalid global rebuild option")?;
         let (key, value) = match key {
-            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" | "omit" | "include" => (
+            "only" | "also" | "omit" | "include" => {
+                let raw = value.or_else(|| iter.next().map(String::as_str));
+                typed.record(key, raw.map(str::trim));
+                continue;
+            }
+            "no-only" | "no-also" => {
+                typed.record(&key[3..], Some("null"));
+                continue;
+            }
+            "production" | "optional" if value == Some("null") => (key, "null"),
+            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" => (
                 key,
                 value
                     .or_else(|| iter.next().map(String::as_str))
@@ -37,6 +48,9 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
             }
             "color" | "no-color" if value == Some("always") => ("color", "always"),
             "no-color"
+            | "no-dev"
+            | "no-production"
+            | "no-optional"
             | "no-bin-links"
             | "no-json"
             | "no-long"
@@ -50,6 +64,9 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
                 (&key[3..], if enabled { "true" } else { "false" })
             }
             "bin-links"
+            | "dev"
+            | "production"
+            | "optional"
             | "color"
             | "json"
             | "long"
@@ -69,8 +86,13 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
         };
         cli.insert(key.to_string(), value.to_owned());
     }
+    let invalid = typed.apply(&mut cli);
     // Load with global already set, so project-local settings cannot affect a global rebuild.
     let cfg = Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        super::script_env::report_invalid(invalid);
+        super::config::report_dependency_sources(&cfg);
+    }
     let prefix = Path::new(cfg.get("prefix").ok_or("Missing global prefix")?);
     let root = if cfg!(windows) {
         prefix.to_path_buf()
@@ -134,11 +156,18 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
                 "--node-gyp"
                     | "--loglevel"
                     | "--script-shell"
+                    | "--only"
+                    | "--also"
                     | "--omit"
                     | "--include"
                     | "--prefix"
                     | "--allow-scripts"
             ) {
+                if matches!(arg.as_str(), "--only" | "--also" | "--omit" | "--include")
+                    && iter.peek().is_some_and(|next| next.starts_with('-'))
+                {
+                    return Err("EUSAGE: missing option value".into());
+                }
                 flags.push(iter.next().ok_or("EUSAGE: missing option value")?.clone());
             }
             continue;
@@ -150,6 +179,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     } else {
         (super::ci::config(&flags)?, cwd.clone())
     };
+    super::script_env::report_legacy(&cfg, &flags);
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;
     // Rebuild.exec validates every positional filter before selecting
@@ -265,4 +295,26 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     }
     println!("rebuilt dependencies successfully");
     Ok(())
+}
+
+// npm/cli 7acc3775 test/lib/commands/rebuild.js "global prefix" and
+// workspaces/config/lib/definitions/definitions.js buildOmitList.
+#[test]
+fn global_rebuild_retains_each_valid_dependency_choice() {
+    let prefix = tempfile::tempdir().unwrap();
+    let flags = [
+        "--prefix",
+        prefix.path().to_str().unwrap(),
+        "--omit=dev",
+        "--omit",
+        "invalid",
+        "--omit=optional",
+        "--include=dev",
+        "--include",
+        "peer",
+    ]
+    .map(String::from);
+    let (cfg, _) = global_settings(&flags).unwrap();
+    assert_eq!(cfg.get_all_at(Source::Cli, "omit"), ["dev", "optional"]);
+    assert_eq!(cfg.get_all_at(Source::Cli, "include"), ["dev", "peer"]);
 }

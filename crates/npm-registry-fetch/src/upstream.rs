@@ -155,6 +155,31 @@ fn string_queries_merge_array_values_before_setting_search_params() {
     assert_eq!(url.query(), Some("a=1&a=2&orig=1&last=ok"));
 }
 
+// npm/npm-registry-fetch v20.0.1 test/index.js "query strings" and
+// lib/index.js URLSearchParams.set, at querystring.parse's 1000-pair limit.
+#[test]
+fn large_queries_keep_untouched_duplicates_and_first_replacement_positions() {
+    let c = settings(&[("registry", BASE)]);
+    let uri = "/hello?a=old&u=1&a=old&u=2&b=x";
+    let mut parts: Vec<_> = (0..997).map(|i| format!("a{i}={i}")).collect();
+    parts.push("b=last&a=one&%61=two&extra=gone".into());
+    let url = request_url_with_query_string(uri, None, &c, &parts.join("&")).unwrap();
+    let query = url.query().unwrap();
+    assert!(query.starts_with("a=one%2Ctwo&u=1&u=2&b=last&a0=0&"));
+    assert!(query.ends_with("&a995=995&a996=996"));
+    assert_eq!(url.query_pairs().count(), 1001);
+
+    let fields = [
+        ("x", None),
+        ("y", Some("1")),
+        ("x", Some("2")),
+        ("y", None),
+        ("y", Some("3")),
+    ];
+    let url = request_url("/hello", None, &c, &fields).unwrap();
+    assert_eq!(url.query(), Some("y=3&x=2"));
+}
+
 #[test]
 fn query_strings() {
     let c = settings(&[("registry", BASE)]);

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 pub(super) struct PeerSet {
     manifests: HashMap<(String, String), Value>,
     displaced: HashMap<String, String>,
+    after_provider: HashMap<String, BTreeMap<String, String>>,
 }
 
 impl PeerSet {

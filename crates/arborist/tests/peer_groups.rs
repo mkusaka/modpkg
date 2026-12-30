@@ -192,12 +192,12 @@ fn repeated_consumers_share_the_same_nested_peer_provider() {
     }
 }
 
-// npm/cli 7acc3775 #325, with a third sibling requiring a third
-// disjoint release. npm 11.21.3 warns on z.
+// npm/cli 7acc3775 #325. npm 11.21.3 warns on z even when the
+// root version would have satisfied it before nesting.
 #[test]
 fn a_later_sibling_cannot_bypass_the_private_provider() {
     let root = json!({"dependencies":{"a":"1"}});
-    for spec in ["3", "4"] {
+    for spec in ["1", "3", "4"] {
         for (strict, force) in [(false, false), (true, false), (true, true)] {
             let result = Arborist::new(".")
                 .with_strict_peer_deps(strict)
@@ -228,6 +228,48 @@ fn a_later_sibling_cannot_bypass_the_private_provider() {
                 Some("node_modules/a/node_modules/j")
             );
             assert_eq!(tree.inventory.query("name", Some("j")).count(), 2);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #325. The owner's j@1 remains private alongside
+// every compatible consumer, even if a consumer sorts before j.
+#[test]
+fn explicit_parent_provider_splits_interleaved_siblings_by_range() {
+    let root = json!({"dependencies":{"a":"1"}});
+    for provider in ["j", "zz"] {
+        for specs in [["1", "2", "1"], ["2", "1", "2"], ["2", "1", "3"]] {
+            let names = ["w", "x", "y"];
+            for strict in [false, true] {
+                let result = Arborist::new(".")
+                    .with_strict_peer_deps(strict)
+                    .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                        let mut pkg = json!({
+                            "name":edge.name,"version":format!("{}.0.0",edge.spec)
+                        });
+                        if edge.name == "a" {
+                            pkg["dependencies"] = json!({"w":"1","x":"1","y":"1",(provider):"1"});
+                        } else if edge.name != provider {
+                            let index = names.iter().position(|name| *name == edge.name).unwrap();
+                            pkg["peerDependencies"] = json!({(provider):specs[index]});
+                        }
+                        Ok(pkg)
+                    });
+                if strict {
+                    assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                    continue;
+                }
+                let tree = result.unwrap();
+                assert_eq!(tree.inventory.query("name", Some(provider)).count(), 2);
+                for (name, spec) in names.into_iter().zip(specs) {
+                    let prefix = if spec == "2" { "" } else { "node_modules/a/" };
+                    let path = format!("{prefix}node_modules/{name}");
+                    let node = tree.inventory.get(&path).unwrap();
+                    let peer = &node.edges_out[provider];
+                    assert_eq!(tree.edge_valid(peer), spec != "3");
+                    assert_eq!(peer.to, Some(format!("{prefix}node_modules/{provider}")));
+                }
+            }
         }
     }
 }
