@@ -13,6 +13,36 @@ use indexmap::IndexMap;
 use serde_json::Value;
 use std::sync::Arc;
 
+pub(crate) fn inspected_package(package: Value, live: bool) -> Result<Value, Error> {
+    let needs_steps = package.get("bundleDependencies").is_some()
+        || package.get("bundledDependencies").is_some()
+        || package["optionalDependencies"].is_object()
+        || live && package.get("bin").is_some();
+    if !needs_steps {
+        return Ok(package);
+    }
+    // PackageJson.syncNormalize expands bundle declarations against
+    // the original production keys before optionalDedupe removes any.
+    let mut pkg = modpkg_package_json::PackageJson::from_content(package)
+        .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
+    // Only PackageJson.normalize expands a live bin field. A virtual
+    // entry uses syncNormalize and keeps its original bin declaration.
+    // Directory reads still go through the separate filesystem checks.
+    let steps: &[&str] = if live {
+        &[
+            "bundledDependencies",
+            "bundleDependencies",
+            "optionalDedupe",
+            "bin",
+        ]
+    } else {
+        &["bundledDependencies", "bundleDependencies", "optionalDedupe"]
+    };
+    pkg.normalize_steps(steps, None)
+        .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
+    Ok(pkg.content)
+}
+
 // Object.entries and Object.keys enumerate canonical array indices first.
 // Keep the borrowed iterator when JSON input is already in that order.
 pub(crate) fn declaration_entries(

@@ -567,6 +567,73 @@ mod store {
         }
     }
 
+    // npm/cli 7acc3775 #findMissingEdges. The shared store directory
+    // comes after the package slot, before a hoisted root provider.
+    #[test]
+    fn display_scans_consider_the_shared_store_only_after_private_copies() {
+        for store in [".pnpm", ".store"] {
+            for (near, direct) in [(false, false), (true, false), (false, true), (true, true)] {
+                let tmp = tempdir().unwrap();
+                let root = tmp.path();
+                let base = format!("node_modules/{store}");
+                let slot = format!("{base}/a@1/node_modules");
+                let owner = format!("{slot}/a");
+                let shared = format!("{base}/node_modules/x");
+                let sibling = format!("{slot}/x");
+                let child = format!("{owner}/node_modules/x");
+                package(root, "", json!({"name":"root","dependencies":{"a":"1"}}));
+                package(
+                    root,
+                    &owner,
+                    json!({"name":"a","version":"1.0.0","optionalDependencies":{"x":"2"}}),
+                );
+                symlink(root.join(&owner), root.join("node_modules/a")).unwrap();
+                package(root, &shared, json!({"name":"x","version":"2.0.0"}));
+                package(root, "node_modules/x", json!({"name":"x","version":"1.0.0"}));
+                if near {
+                    package(root, &sibling, json!({"name":"x","version":"4.0.0"}));
+                }
+                if direct {
+                    package(root, &child, json!({"name":"x","version":"3.0.0"}));
+                }
+                let tree = Arborist::new(root).load_actual_force().unwrap();
+                let edge = &tree.inventory.get(&owner).unwrap().edges_out["x"];
+                let expected = if direct {
+                    &child
+                } else if near {
+                    &sibling
+                } else {
+                    &shared
+                };
+                assert_eq!(edge.to.as_ref(), Some(expected));
+                assert_eq!(tree.inventory.get(&shared).is_none(), near || direct);
+                assert_eq!(tree.inventory.get(&sibling).is_some(), near && !direct);
+            }
+        }
+    }
+
+    // A new intermediate lookup does not grant access to other trees.
+    #[test]
+    fn display_workspace_lookup_checks_only_the_requested_external_link() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let external = tempdir().unwrap();
+        package(root, "", json!({"name":"root","workspaces":["packages/a"]}));
+        package(root, "packages/a", json!({"name":"a","dependencies":{"ok":"1"}}));
+        package(root, "packages/node_modules/ok", json!({"version":"1.0.0"}));
+        symlink(external.path(), root.join("packages/node_modules/out")).unwrap();
+        let arb = Arborist::new(root);
+        let tree = arb.load_actual_force().unwrap();
+        assert!(tree.inventory.get("packages/node_modules/ok").is_some());
+        assert!(tree.inventory.get("packages/node_modules/out").is_none());
+        package(
+            root,
+            "packages/a",
+            json!({"name":"a","optionalDependencies":{"out":"1"}}),
+        );
+        assert_eq!(arb.load_actual_force().unwrap_err().code, "EINVALIDLOCATION");
+    }
+
     #[test]
     fn reject_external_sibling() {
         let tmp = tempdir().unwrap();
@@ -820,5 +887,118 @@ fn display_scan_resolves_transitive_dependencies_at_their_own_parent() {
             assert_eq!(edge.to.as_deref(), Some(if local { private } else { shared }));
             assert_eq!(tree.inventory.get(shared).is_none(), local);
         }
+    }
+}
+
+// npm/cli 7acc3775 #findMissingEdges and case-insensitive-map.js.
+// A private scoped child shadows both ancestors, even when invalid.
+// Unrelated requests keep searching independently past that directory.
+#[test]
+fn display_workspace_lookup_resolves_each_name_at_its_nearest_ancestor() {
+    for (mid, own) in [(false, false), (true, false), (false, true), (true, true)] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let member = "packages/sub/a";
+        package(root, "", json!({"name":"root","workspaces":[member]}));
+        package(
+            root,
+            member,
+            json!({"name":"a","optionalDependencies":{"@scope/x":"2","y":"1"}}),
+        );
+        let far = "packages/node_modules/@scope/x";
+        let near = "packages/sub/node_modules/@scope/x";
+        let child = "packages/sub/a/node_modules/@SCOPE/X";
+        let other = "packages/node_modules/y";
+        package(root, far, json!({"name":"@scope/x","version":"2.0.0"}));
+        package(root, other, json!({"name":"y","version":"1.0.0"}));
+        if mid {
+            package(root, near, json!({"name":"@scope/x","version":"3.0.0"}));
+        }
+        if own {
+            package(root, child, json!({"name":"@scope/x","version":"3.0.0"}));
+        }
+        let tree = Arborist::new(root).load_actual_force().unwrap();
+        let node = tree.inventory.get(member).unwrap();
+        let expected = if own {
+            child
+        } else if mid {
+            near
+        } else {
+            far
+        };
+        assert_eq!(node.edges_out["@scope/x"].to.as_deref(), Some(expected));
+        assert_eq!(node.edges_out["y"].to.as_deref(), Some(other));
+        assert_eq!(tree.inventory.get(far).is_none(), mid || own);
+        assert_eq!(tree.inventory.get(near).is_some(), mid && !own);
+    }
+}
+
+// npm/cli 7acc3775 load-actual.js #loadFSNode, PackageJson.normalize.
+// Bundle expansion uses the original keys, including the optional copy.
+#[test]
+fn actual_display_normalizes_bundles_before_optional_dedupe() {
+    for (declaration, expected) in [
+        (json!(true), json!(["x", "y"])),
+        (json!(false), json!([])),
+        (json!(["x"]), json!(["x"])),
+        (json!({"x":true}), json!(["x"])),
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let data = json!({
+            "name":"a","version":"1.0.0",
+            "dependencies":{"x":"1","y":"2"},
+            "optionalDependencies":{"x":"3"},
+            "bundledDependencies":declaration
+        });
+        package(root, "", data.clone());
+        package(root, "node_modules/a", data);
+        let arb = Arborist::new(root);
+        let (cached, _) = arb.load_actual_with_cache_status().unwrap();
+        for tree in [cached, arb.load_actual_force().unwrap()] {
+            for location in ["", "node_modules/a"] {
+                let node = tree.inventory.get(location).unwrap();
+                assert_eq!(node.package["bundleDependencies"], expected);
+                assert!(node.package.get("bundledDependencies").is_none());
+                assert_eq!(node.package["dependencies"], json!({"y":"2"}));
+                assert_eq!(node.edges_out["x"].kind, EdgeType::Optional);
+                assert_eq!(node.edges_out["x"].spec, "3");
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadFSNode and #loadNode use different defaults.
+// npm 11.21.3 normalizes live bins while preserving locked declarations.
+#[test]
+fn displayed_bins_distinguish_live_manifests_from_lock_records() {
+    for (raw, normalized) in [
+        (json!("./foo"), json!({"a":"foo"})),
+        (
+            json!(["bin/one", "bin/two"]),
+            json!({"one":"bin/one","two":"bin/two"}),
+        ),
+        (json!({"@s/name":"bin/cli"}), json!({"name":"bin/cli"})),
+        (json!(42), Value::Null),
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let data = json!({"name":"@s/a","version":"1.0.0","bin":raw});
+        let slot = "node_modules/@s/a";
+        package(root, "", data.clone());
+        package(root, slot, data.clone());
+        let arb = Arborist::new(root);
+        let actual = arb.load_actual_force().unwrap();
+        for location in ["", slot] {
+            let package = &actual.inventory.get(location).unwrap().package;
+            assert_eq!(package["bin"], normalized);
+        }
+        let lock = modpkg_arborist::Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{"":data,(slot):data}
+        }))
+        .unwrap();
+        let tree = arb.load_inspection_tree(lock, Some(data)).unwrap();
+        assert_eq!(tree.root().unwrap().package["bin"], normalized);
+        assert_eq!(tree.inventory.get(slot).unwrap().package["bin"], raw);
     }
 }

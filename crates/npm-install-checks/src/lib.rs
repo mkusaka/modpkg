@@ -52,20 +52,37 @@ impl Error {
             ("cpu", Some(environment.cpu)),
             ("libc", environment.libc),
         ] {
-            let value = match &self.required[key] {
-                Value::String(s) => s.clone(),
-                Value::Array(items) if !items.is_empty() => items
-                    .iter()
-                    .map(|v| v.as_str().unwrap_or_default())
-                    .collect::<Vec<_>>()
-                    .join(","),
-                _ => continue,
+            let Some(field) = self.required.get(key) else {
+                continue;
             };
-            expected.insert(key.to_string(), Value::String(value.clone()));
-            if let Some(v) = current {
+            let value = match field {
+                Value::Array(items) if items.is_empty() => continue,
+                Value::Array(items) => Value::String(
+                    items
+                        .iter()
+                        .map(|v| v.as_str().unwrap_or_default())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                _ => field.clone(),
+            };
+            let detail = match &value {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            expected.insert(key.to_string(), value);
+            // current-env.js returns null for failed Linux detection
+            // and undefined on other hosts. Only null survives %j.
+            let display = if let Some(v) = current {
                 actual.insert(key.to_string(), Value::String(v.to_owned()));
-            }
-            fields.push((key, value, current.unwrap_or("undefined")));
+                v
+            } else if environment.os == "linux" {
+                actual.insert(key.to_string(), Value::Null);
+                "null"
+            } else {
+                "undefined"
+            };
+            fields.push((key, detail, display));
         }
         let longest = fields
             .iter()
@@ -140,10 +157,16 @@ pub fn check_platform(pkg: &Value, force: bool, env: Environment<'_>) -> Result<
         ("libc", env.libc),
     ] {
         if truthy(&pkg[name]) && !current.is_some_and(|v| check_list(v, &pkg[name])) {
+            // Undefined requirements disappear from JSON. An explicit
+            // null still belongs to the diagnostic when another rule fails.
+            let mut required = serde_json::Map::new();
+            for key in ["os", "cpu", "libc"] {
+                if let Some(value) = pkg.get(key) {
+                    required.insert(key.to_owned(), value.clone());
+                }
+            }
             return Err(Error {
-                required: Box::new(
-                    serde_json::json!({"os":pkg["os"],"cpu":pkg["cpu"],"libc":pkg["libc"]}),
-                ),
+                required: Box::new(Value::Object(required)),
                 code: "EBADPLATFORM",
                 message: "Unsupported platform",
             });

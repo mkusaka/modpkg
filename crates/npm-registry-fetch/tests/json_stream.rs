@@ -4,6 +4,58 @@ use modpkg_npm_registry_fetch::json_stream::{
 };
 use serde_json::json;
 
+// npm/npm-registry-fetch v20.0.1 test/json-stream.js "JSONStream.end".
+// End flushes no selection until a token has been read. JSON whitespace
+// may be split across writes, but invalid tokens still fail.
+#[test]
+fn zero_item_streams_accept_empty_chunks_and_json_whitespace() {
+    for input in ["", " ", "\r\n\t ", " [ ", " {\t"] {
+        let chunks = input.as_bytes().chunks(1).map(Chunk::Buffer);
+        select_chunks(chunks, &[Selector::Any], |_, _| panic!()).unwrap();
+    }
+    for input in ["\u{a0}", " [1,", " {\"k\":", " not json"] {
+        let chunks = input.as_bytes().chunks(1).map(Chunk::Buffer);
+        let error = select_chunks(chunks, &[Selector::Any], |_, _| {}).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+    let empty = [Chunk::Buffer(b""), Chunk::Buffer(b" \n")];
+    select_chunks(empty, &[Selector::Any], |_, _| panic!()).unwrap();
+    // The single-document reader must still reject a missing document.
+    let document = [Chunk::Buffer(b"\t")];
+    assert!(select_chunks(document, &[], |_, _| panic!()).is_err());
+}
+
+// npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onValue constructs
+// actualPath from the parser stack before mapJSON and emitKey.
+#[test]
+fn mapped_paths_keep_array_indices_distinct_from_numeric_object_keys() {
+    use modpkg_npm_registry_fetch::json_stream::map_json_reader;
+
+    let input = br#"{"0":[{"1":"a"},[null,"b","skip"]]}"#;
+    let path = [Selector::Any, Selector::Any, Selector::EmitKey];
+    let mut items = Vec::new();
+    map_json_reader(
+        input.as_slice(),
+        &path,
+        |value, keys| {
+            assert!(!value.is_null());
+            if value == "skip" {
+                return serde_json::Value::Null;
+            }
+            json!([value, keys])
+        },
+        |item| items.push(item),
+    )
+    .unwrap();
+    assert_eq!(
+        json!(items),
+        json!([
+            {"value":["a",["0",0,"1"]],"key":"1"},
+            {"value":["b",["0",1,1]],"key":1}
+        ])
+    );
+}
+
 #[test]
 fn numerical_write_is_a_type_error() {
     let number = json!(5);

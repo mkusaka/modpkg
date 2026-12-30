@@ -121,6 +121,7 @@ impl Arborist {
             .collect();
         let mut incoming = Vec::new();
         let mut scratch = ManifestScratch {
+            inspect: true,
             legacy_peer_deps: self.legacy_peer_deps,
             ..Default::default()
         };

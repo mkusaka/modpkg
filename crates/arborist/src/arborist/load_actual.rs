@@ -60,6 +60,7 @@ struct ManifestScratch {
     path: PathBuf,
     data: Vec<u8>,
     legacy_peer_deps: bool,
+    inspect: bool,
 }
 
 #[cfg(test)]
@@ -98,6 +99,9 @@ fn load_with_scratch(
         *data = Vec::new();
     }
     match manifest.and_then(|mut pkg| {
+        if scratch.inspect {
+            pkg = crate::node::inspected_package(pkg, true)?;
+        }
         // An install slot can supply a missing dependency name. Preserve
         // the absence of a project name separately from an explicit "".
         let name = match pkg.get("name") {
@@ -434,11 +438,13 @@ fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>,
 }
 
 // A nested dependency starts at its package parent. Further ancestors
-// of a workspace can be directories without a package.json. Store
-// lookups retain their own rules and never escape the project root.
+// of a workspace or physical store can lack package.json. Ordinary
+// root node_modules trees are already enumerated by the main scan.
 pub(super) fn display_parent(location: &str) -> Option<&str> {
-    if location.starts_with("node_modules/") || location.contains("/node_modules/.") {
-        return None;
+    if let Some(rest) = location.strip_prefix("node_modules/") {
+        if !rest.starts_with(".store/") && !rest.starts_with(".pnpm/") {
+            return None;
+        }
     }
     crate::node::package_parent(location)
         .or_else(|| location.rsplit_once('/').map(|(base, _)| base))
@@ -649,6 +655,7 @@ impl Arborist {
         let mut queue = vec![root.to_owned()];
         let mut ancestors = AncestorPackages::default();
         let mut scratch = ManifestScratch {
+            inspect: matches!(&links, LinkPolicy::Display | LinkPolicy::Inspect(_)),
             legacy_peer_deps: self.legacy_peer_deps,
             ..Default::default()
         };
@@ -779,7 +786,11 @@ impl Arborist {
             // The store itself is intentionally excluded from the root
             // scan. Follow declared sibling edges only, including optional
             // dependencies which do not report "missing" when unresolved.
-            let slot = node.sibling_slot();
+            // In display mode the ancestor walk below also visits
+            // store siblings, in order, after checking direct children.
+            let slot = node
+                .sibling_slot()
+                .filter(|_| !matches!(&links, LinkPolicy::Display));
             let mut siblings = None;
             if let Some(slot) = slot.filter(|_| !node.edges_out.is_empty()) {
                 let start = queue.len();

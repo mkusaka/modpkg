@@ -114,45 +114,58 @@ impl Arborist {
                 updates.insert(loc, node);
             }
         }
-        // Direct file: links can change independently of the lock too.
-        // Require the exact target declared by the project, and use the
-        // same project-local directory checks as an ordinary file install.
-        if let Some(root) = tree.root() {
+        // A direct file: dependency of a live workspace can also change
+        // independently of the lock. Only the project and its validated
+        // members contribute declarations, never a locked or newly read
+        // file: package. Ignored legacy peers have no authorizing edge.
+        let mut requested = indexmap::IndexSet::new();
+        for owner in tree.root().into_iter().chain(updates.values()) {
             use crate::arborist::local::directory_request;
-            // A direct peer can name a file: target too. Workspace paths
-            // use the separately validated map above. Ignored legacy
-            // peers never create an edge and cannot authorize a read.
-            for edge in root.edges_out.values() {
+            let mut validated = owner.location.is_empty();
+            for edge in owner.edges_out.values() {
                 if edge.workspace() || edge.spec != edge.raw_spec {
                     continue;
                 }
-                let Some(loc) = directory_request("", &edge.raw_spec) else {
+                let Some(loc) = directory_request(&owner.location, &edge.raw_spec) else {
                     continue;
                 };
-                let target = edge
-                    .to
-                    .as_deref()
-                    .and_then(|path| tree.inventory.get(path))
+                // Live member edges are not yet attached to the tree.
+                // A private link shadows the hoisted slot just as in
+                // #resolveLinks. It cannot authorize a different target.
+                let target = tree
+                    .resolve(&owner.location, &edge.name)
+                    .and_then(|path| tree.inventory.get(&path))
                     .and_then(|node| node.target.as_ref());
                 if target != Some(&loc) || updates.contains_key(&loc) {
                     continue;
                 }
-                let Ok((_, path)) = self.local_path(&edge.raw_spec) else {
-                    continue;
-                };
-                let file = path.join("package.json");
-                if !file.symlink_metadata().is_ok_and(|entry| entry.is_file()) {
-                    continue;
+                // A normal workspace without file: dependencies needs
+                // no additional canonicalization during inspection.
+                if !validated {
+                    if self.local_path(&owner.location).is_err() {
+                        break;
+                    }
+                    validated = true;
                 }
-                let Ok(mut pkg) = PackageJson::load(&path) else {
-                    continue;
-                };
-                if pkg.normalize().is_err() {
-                    continue;
-                }
-                let node = refreshed_node(&loc, pkg.content, None, self.legacy_peer_deps)?;
-                updates.insert(loc, node);
+                requested.insert(loc);
             }
+        }
+        for loc in requested {
+            let Ok((_, path)) = self.local_path(&loc) else {
+                continue;
+            };
+            let file = path.join("package.json");
+            if !file.symlink_metadata().is_ok_and(|entry| entry.is_file()) {
+                continue;
+            }
+            let Ok(mut pkg) = PackageJson::load(&path) else {
+                continue;
+            };
+            if pkg.normalize().is_err() {
+                continue;
+            }
+            let node = refreshed_node(&loc, pkg.content, None, self.legacy_peer_deps)?;
+            updates.insert(loc, node);
         }
         if updates.is_empty() && members.is_empty() {
             return Ok(tree);
@@ -803,5 +816,99 @@ fn live_workspace_refresh_keeps_edges_created_before_a_bad_spec() {
         assert!(alias.edges_out.is_empty());
         assert_eq!(alias.version(), "2.0.0");
         assert_eq!(Node::new(target, live).unwrap_err().code, "EINVALIDSPEC");
+    }
+}
+
+// npm/cli 7acc3775 #resolveLinks. npm 11.21.3 refreshes a member's
+// live file: dependency in both private and hoisted slots. Only its
+// target receives the new manifest; the first Link keeps its snapshot.
+#[cfg(test)]
+#[test]
+fn inspection_refreshes_workspace_file_links_from_live_declarations() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    let member = "packages/a";
+    let root = json!({"name":"root","workspaces":[member]});
+    fs::create_dir_all(path.join(member)).unwrap();
+    fs::create_dir(path.join("lib")).unwrap();
+    let live = json!({"name":"lib","version":"2.0.0","dependencies":{"fresh":"2"}});
+    fs::write(path.join("lib/package.json"), live.to_string()).unwrap();
+    let arb = Arborist::new(path);
+    for field in [
+        "dependencies",
+        "optionalDependencies",
+        "devDependencies",
+        "peerDependencies",
+    ] {
+        let data = json!({"name":"a","version":"1.0.0",(field):{"lib":"file:../../lib"}});
+        fs::write(path.join(member).join("package.json"), data.to_string()).unwrap();
+        for link in ["node_modules/lib", "packages/a/node_modules/lib"] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":root,
+                    (member):{"name":"a","version":"1.0.0"},
+                    "node_modules/a":{"link":true,"resolved":member},
+                    "lib":{"name":"lib","version":"1.0.0"},
+                    (link):{"link":true,"resolved":"lib"}
+                }
+            }))
+            .unwrap();
+            let tree = arb.load_inspection_tree(lock, Some(root.clone())).unwrap();
+            let owner = tree.inventory.get(member).unwrap();
+            let edge = &owner.edges_out["lib"];
+            assert_eq!(edge.to.as_deref(), Some(link));
+            assert!(tree.edge_valid(edge));
+            let target = tree.inventory.get("lib").unwrap();
+            assert_eq!(target.version(), "2.0.0");
+            assert_eq!(target.edges_out["fresh"].spec, "2");
+            let alias = tree.inventory.get(link).unwrap();
+            assert_eq!(alias.version(), "2.0.0");
+            assert_eq!(alias.package["version"], "1.0.0");
+        }
+    }
+}
+
+// The project must still name the workspace, the live member must
+// declare the exact local directory and its resolved Link must agree.
+// Neither a locked spec nor an unrelated hoisted Link authorizes a read.
+#[cfg(test)]
+#[test]
+fn workspace_file_inspection_requires_an_exact_live_request_and_slot() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    let root = json!({"name":"root","workspaces":["packages/a"]});
+    let request = json!({"name":"a","dependencies":{"lib":"file:../../lib"}});
+    fs::create_dir_all(path.join("packages/a")).unwrap();
+    fs::create_dir(path.join("lib")).unwrap();
+    let fresh = json!({"name":"lib","version":"2.0.0"});
+    fs::write(path.join("lib/package.json"), fresh.to_string()).unwrap();
+    for (manifest, live, shadowed) in [
+        (root.clone(), json!({"name":"a"}), false),
+        (root.clone(), request.clone(), true),
+        (json!({"name":"root"}), request.clone(), false),
+    ] {
+        fs::write(path.join("packages/a/package.json"), live.to_string()).unwrap();
+        let mut packages = json!({
+            "":root,
+            "packages/a":request,
+            "node_modules/a":{"link":true,"resolved":"packages/a"},
+            "lib":{"name":"lib","version":"1.0.0"},
+            "node_modules/lib":{"link":true,"resolved":"lib"}
+        });
+        if shadowed {
+            packages["other"] = json!({"name":"lib","version":"3.0.0"});
+            packages["packages/a/node_modules/lib"] = json!({"link":true,"resolved":"other"});
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let tree = Arborist::new(path)
+            .load_inspection_tree(lock.unwrap(), Some(manifest))
+            .unwrap();
+        assert_eq!(tree.inventory.get("lib").unwrap().version(), "1.0.0");
     }
 }

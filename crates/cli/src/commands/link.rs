@@ -170,6 +170,32 @@ fn file_spec(root: &Path, source: &Path) -> Result<String, String> {
     Ok(format!("file:{spec}"))
 }
 
+// reify-output.js counts the full reachable tree, including pre-existing
+// dependencies. Inspect only sibling paths supplied by the reviewed plan,
+// never external paths inferred from a lock or an installed symlink.
+fn saved_funding(project: &Path, sources: &[LinkInput], cfg: &Config) -> Option<u64> {
+    let root = project.canonicalize().ok()?;
+    let boundary = root.parent()?;
+    let mut approved = vec![];
+    for input in sources {
+        if input.omitted || !input.register || input.source.is_symlink() {
+            continue;
+        }
+        let dir = input.source.canonicalize().ok()?;
+        if dir.parent() == Some(boundary) && dir != root {
+            approved.push(format!("../{}", dir.file_name()?.to_str()?));
+        }
+    }
+    let locations = approved.iter().map(String::as_str).collect::<Vec<_>>();
+    let arb = modpkg_arborist::Arborist::new(project);
+    let tree = if locations.is_empty() {
+        arb.load_actual()
+    } else {
+        arb.load_actual_with_external_packages(boundary, &locations)
+    };
+    super::ci::funding_count(cfg, &tree.ok()?).ok()
+}
+
 fn global_error() -> String {
     "ELINKGLOBAL: link should never be --global.\nPlease re-run this command with --local".into()
 }
@@ -393,6 +419,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         && super::ci::strategy(&cfg)? == modpkg_arborist::InstallStrategy::Linked;
     let modules = if registration { &global } else { &local };
     let mut linked = BTreeMap::new();
+    let mut tree_funding = None;
     let mut record = |name: String, added: bool, dir: &Path| {
         let package = PackageJson::load(dir).ok();
         let version = package
@@ -625,7 +652,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 });
             }
             let write = (save || !lock_only) && cfg.get("dry-run") != Some("true");
-            if write && local.is_dir() {
+            let existing = local.is_dir();
+            if write && existing {
                 changes.snapshot_installed(project);
             }
             for (_, dir) in &selected.targets {
@@ -661,6 +689,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     .map(|(_, dir)| dir.as_path())
                     .collect::<Vec<_>>();
                 changes.save_links(project, &cfg, &owners, &sources, save, isolated)?;
+                if existing && save && !dry && cfg.get("fund") != Some("false") {
+                    tree_funding = saved_funding(project, &sources, &cfg);
+                }
             }
             Ok(())
         })?;
@@ -709,6 +740,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             details.add(package, !isolated);
         }
     }
+    let funding = tree_funding.unwrap_or(funding);
     if json {
         println!("{:#}", details.report(funding));
     } else {

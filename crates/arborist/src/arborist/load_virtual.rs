@@ -19,26 +19,12 @@ impl VirtualLoad {
         matches!(self, Self::Inspection | Self::Disk)
     }
 
-    fn package(self, package: Value) -> Result<Value, Error> {
-        if !self.reads_disk()
-            || !package.is_object()
-            || (package.get("bundleDependencies").is_none()
-                && package.get("bundledDependencies").is_none()
-                && !package["optionalDependencies"].is_object())
-        {
-            return Ok(package);
+    fn package(self, package: Value, live: bool) -> Result<Value, Error> {
+        if self.reads_disk() {
+            crate::node::inspected_package(package, live)
+        } else {
+            Ok(package)
         }
-        // PackageJson.syncNormalize expands bundle declarations against
-        // the original production keys before optionalDedupe removes any.
-        // Keep the lock itself unchanged for checkRootEdges and installs.
-        let mut pkg = modpkg_package_json::PackageJson::from_content(package)
-            .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
-        pkg.normalize_steps(
-            &["bundledDependencies", "bundleDependencies", "optionalDedupe"],
-            None,
-        )
-        .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
-        Ok(pkg.content)
     }
 
     fn link(self, meta: &Value) -> bool {
@@ -199,11 +185,13 @@ impl Arborist {
         // need mutable copies. Paths, link records and extras stay borrowed.
         let inspect = mode == VirtualLoad::Inspection;
         let has_root = lock.packages.contains_key("");
-        let replace_root = manifest.is_some() && has_root;
+        let live_root = manifest.is_some();
+        let replace_root = live_root && has_root;
         let root = manifest
             .or_else(|| lock.packages.get("").cloned())
             .unwrap_or_else(|| json!({}));
-        let mut root_node = Node::for_install("", mode.package(root)?, self.legacy_peer_deps)?;
+        let root = mode.package(root, live_root)?;
+        let mut root_node = Node::for_install("", root, self.legacy_peer_deps)?;
         if let Some(name) = folder {
             root_node.name = name;
             if !crate::node::truthy(&root_node.package["name"]) {
@@ -246,7 +234,7 @@ impl Arborist {
             if mode.link(meta) {
                 links.push((location, meta));
             } else {
-                let package = mode.package(meta.clone())?;
+                let package = mode.package(meta.clone(), false)?;
                 let mut node = Node::for_install(location, package, self.legacy_peer_deps)?;
                 // #loadNode fills a falsy name from the package folder
                 // before inventory indexing or the creation of aliases.

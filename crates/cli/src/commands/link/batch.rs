@@ -113,6 +113,7 @@ fn record_link(
 // slots changed by link and their declared edges have been re-evaluated.
 fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Result<Value, String> {
     let invalid = "EINVALIDLOCK: incompatible package table";
+    let entries = patch["packages"].as_object().ok_or(invalid)?;
     let mut lock = if let Some(raw) = raw {
         let text = raw.trim_start_matches('\u{feff}');
         let mut old: Value = serde_json::from_str(text).map_err(|e| format!("EJSONPARSE: {e}"))?;
@@ -125,7 +126,23 @@ fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Resul
             {
                 return Err(invalid.into());
             }
-            let migrated = Shrinkwrap::from_json(old.clone()).map_err(|e| e.to_string())?;
+            // A previous link --lockfile-version=1 can name a sibling.
+            // Rebuild only exact, metadata-free matches from the validated
+            // request. Never resolve an external path supplied by the lock.
+            let mut legacy = old.clone();
+            if let Some(deps) = legacy.get_mut("dependencies").and_then(Value::as_object_mut) {
+                for (slot, entry) in entries {
+                    if entry["link"] == true
+                        && let Some(name) = slot.strip_prefix("node_modules/")
+                        && let Some(path) = entry["resolved"].as_str()
+                        && path.starts_with("../")
+                        && deps.get(name) == Some(&json!({"version":format!("file:{path}")}))
+                    {
+                        deps.remove(name);
+                    }
+                }
+            }
+            let migrated = Shrinkwrap::from_json(legacy).map_err(|e| e.to_string())?;
             let target = requested.unwrap_or(3);
             old["lockfileVersion"] = target.into();
             old["packages"] = Value::Object(migrated.packages);
@@ -147,7 +164,6 @@ fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Resul
             lock.as_object_mut().unwrap().remove(key);
         }
     }
-    let entries = patch["packages"].as_object().unwrap();
     if lock["lockfileVersion"] != 3 {
         // npm's legacy table stores the file spec for the link itself.
         // The target's dev/optional/peer flags belong only to packages.

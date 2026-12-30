@@ -51,17 +51,35 @@ pub enum Selector<'a> {
     Test(fn(&str) -> bool),
 }
 
-type Callback<'a> = dyn FnMut(&[String], Value, Option<Value>) + 'a;
+// Keep the string path for existing consumers, recording only array
+// positions separately. Object keys like "0" must remain strings.
+#[derive(Default)]
+struct Keys {
+    names: Vec<String>,
+    indices: Vec<(usize, usize)>,
+}
+
+impl Keys {
+    fn actual_path(&self) -> Vec<Value> {
+        let mut path: Vec<_> = self.names.iter().cloned().map(Value::String).collect();
+        for &(depth, index) in &self.indices {
+            path[depth] = index.into();
+        }
+        path
+    }
+}
+
+type Callback<'a> = dyn FnMut(&Keys, Value, Option<Value>) + 'a;
 struct Selection<'a, 'b> {
     path: &'a [Selector<'a>],
-    keys: &'a mut Vec<String>,
+    keys: &'a mut Keys,
     emit: &'a mut Callback<'b>,
     emit_key: bool,
 }
 
 impl Selection<'_, '_> {
     fn child(&self, index: Option<usize>) -> Option<(usize, bool)> {
-        let name = self.keys.last()?;
+        let name = self.keys.names.last()?;
         // JSONStream treats a falsy array element as recursive descent.
         // A falsy element *after* that marker instead stops the match.
         let recursive = matches!(
@@ -107,7 +125,7 @@ impl<'de> DeserializeSeed<'de> for Item<'_, '_> {
                 let key = emit_key.then(|| {
                     self.index
                         .map(Value::from)
-                        .unwrap_or_else(|| Value::from(s.keys.last().unwrap().clone()))
+                        .unwrap_or_else(|| Value::from(s.keys.names.last().unwrap().clone()))
                 });
                 (s.emit)(s.keys, value, key);
             }
@@ -128,7 +146,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         while let Some(key) = map.next_key::<String>()? {
-            self.keys.push(key);
+            self.keys.names.push(key);
             map.next_value_seed(Item {
                 index: None,
                 selection: Selection {
@@ -138,13 +156,14 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                     emit_key: self.emit_key,
                 },
             })?;
-            self.keys.pop();
+            self.keys.names.pop();
         }
         Ok(())
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         for index in 0.. {
-            self.keys.push(index.to_string());
+            self.keys.indices.push((self.keys.names.len(), index));
+            self.keys.names.push(index.to_string());
             let next = seq.next_element_seed(Item {
                 index: Some(index),
                 selection: Selection {
@@ -154,7 +173,8 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                     emit_key: self.emit_key,
                 },
             })?;
-            self.keys.pop();
+            self.keys.names.pop();
+            self.keys.indices.pop();
             if next.is_none() {
                 break;
             }
@@ -222,7 +242,8 @@ pub fn map_json(
 ) -> io::Result<()> {
     request_with(raw, c, false, None, &super::GetOptions::default(), |body| {
         let reader = body.with_config().limit(256 * 1024 * 1024).reader();
-        map_reader(reader, path, &mut map, &mut emit, |_| 0)?;
+        let adapt = |value, keys: &Keys| map(value, &keys.names);
+        map_reader(reader, path, adapt, &mut emit, |_| 0)?;
         Ok(Some(()))
     })
     .map(|_| ())
@@ -305,10 +326,23 @@ pub fn select_reader(
     map_reader(input, path, |value, _| value, emit, |_| 0)
 }
 
+/// Stream mapJSON callbacks with the original JavaScript path types.
+/// Array indices are numbers and object property names are strings.
+/// As in JSONStream, mapping precedes wrapping a keyed selection.
+pub fn map_json_reader(
+    input: impl io::Read,
+    path: &[Selector<'_>],
+    mut map: impl FnMut(Value, Vec<Value>) -> Value,
+    mut emit: impl FnMut(Value),
+) -> io::Result<()> {
+    let adapt = |value, keys: &Keys| map(value, keys.actual_path());
+    map_reader(input, path, adapt, |_, value| emit(value), |_| 0)
+}
+
 fn map_reader<R: io::Read>(
     input: R,
     path: &[Selector<'_>],
-    mut map: impl FnMut(Value, &[String]) -> Value,
+    mut map: impl FnMut(Value, &Keys) -> Value,
     mut emit: impl FnMut(&[String], Value),
     chunk_start: impl FnOnce(&R) -> usize,
 ) -> io::Result<()> {
@@ -378,7 +412,7 @@ fn map_reader<R: io::Read>(
     } else {
         (&mut de).deserialize_any(Selection {
             path,
-            keys: &mut Vec::new(),
+            keys: &mut Keys::default(),
             emit: &mut |keys, mut value, key| {
                 preserve_integer_ids(&mut value);
                 let mut mapped = map(value, keys);
@@ -388,17 +422,17 @@ fn map_reader<R: io::Read>(
                 if let Some(key) = key {
                     mapped = json!({"value":mapped,"key":key});
                 }
-                emit(keys, mapped);
+                emit(&keys.names, mapped);
             },
             emit_key: false,
         })
     };
     let result = parse.and_then(|_| de.end());
-    // A selector stream has no items when it ends at a container opener.
+    // A selector stream with no tokens or only a container opener has no items.
     // Whole documents, partially read members and I/O failures stay strict.
     if !path.is_empty()
         && result.as_ref().is_err_and(serde_json::Error::is_eof)
-        && matches!(input.head[0], b'{' | b'[')
+        && (input.len == 0 || matches!(input.head[0], b'{' | b'['))
         && !input.has_more
     {
         return Ok(());

@@ -998,29 +998,39 @@ fn link_new_locks_retain_installed_and_extraneous_packages() {
     .unwrap();
     fs::write(
         local.join("other/package.json"),
-        r#"{"name":"other","version":"1.0.0","license":"ISC"}"#,
+        r#"{"name":"other","version":"1.0.0","license":"ISC","funding":"https://other.test"}"#,
     )
     .unwrap();
     fs::write(
         local.join("untracked/package.json"),
-        r#"{"name":"untracked","version":"2.0.0"}"#,
+        r#"{"name":"untracked","version":"2.0.0","funding":"https://extra.test"}"#,
     )
     .unwrap();
     fs::write(
         source.join("package.json"),
-        r#"{"name":"lib","version":"1.0.0"}"#,
+        r#"{"name":"lib","version":"1.0.0","funding":"https://lib.test"}"#,
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-        .current_dir(&project)
+    let mut link = Command::new(env!("CARGO_BIN_EXE_mod"));
+    link.current_dir(&project)
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env_remove("NPM_CONFIG_PREFIX")
         .env("npm_config_prefix", home.join("store"))
-        .args(["link", "--offline", "--save", "../lib"])
-        .output()
-        .unwrap();
+        .args(["link", "--offline", "--save", "../lib", "--json", "--fund"]);
+    // npm/cli 7acc3775 lib/utils/reify-output.js counts reachable packages
+    // even when the replay adds nothing. Extraneous packages never count.
+    for added in [1, 0] {
+        let out = link.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], added);
+        assert_eq!(report["funding"], 2);
+    }
+    let out = link.arg("--no-fund").output().unwrap();
     assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["funding"], 0);
     for path in ["package-lock.json", "node_modules/.package-lock.json"] {
         let bytes = fs::read(project.join(path)).unwrap();
         let lock: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -1226,6 +1236,56 @@ fn dry_run_needs_a_real_global_registration_for_directory_arguments() {
 
 // npm/cli 7acc3775 workspaces/arborist/lib/shrinkwrap.js load upgrades
 // v1 on write. Keep prior resolutions while adding the new local request.
+#[test]
+fn link_upgrades_its_own_legacy_sibling_without_trusting_other_external_specs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let project = home.join("app");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(home.join("lib")).unwrap();
+    fs::write(
+        home.join("lib/package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(project.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let path = project.join("package-lock.json");
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--ignore-scripts", "--save", "../lib"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["--lockfile-version=1"]);
+    assert!(out.status.success(), "{out:?}");
+    let raw = fs::read(&path).unwrap();
+    let mut old: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(old["dependencies"]["lib"]["version"], "file:../lib");
+    old["dependencies"]["lib"]["version"] = "file:../other".into();
+    let modified = old.to_string();
+    fs::write(&path, &modified).unwrap();
+    let out = run(&[]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EINVALIDLOCATION"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), modified);
+    fs::write(&path, raw).unwrap();
+    let out = run(&[]);
+    assert!(out.status.success(), "{out:?}");
+    let lock: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(lock["lockfileVersion"], 3);
+    assert!(lock.get("dependencies").is_none());
+    let packages = &lock["packages"];
+    assert_eq!(packages["node_modules/lib"]["resolved"], "../lib");
+    assert_eq!(packages["../lib"]["version"], "1.0.0");
+    assert_eq!(packages[""]["dependencies"]["lib"], "file:../lib");
+}
+
 #[test]
 fn link_upgrades_legacy_resolutions_before_recording_the_new_source() {
     let tmp = tempfile::tempdir().unwrap();

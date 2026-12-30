@@ -87,6 +87,50 @@ fn empty_platform_overrides_use_the_effective_os() {
     assert!(err.platform_message("pkg", other).contains("undefined"));
 }
 
+// npm/cli 7acc3775 test/lib/utils/error-message.js "omits keys with no
+// required value" and npm-install-checks/lib/current-env.js libc().
+#[test]
+fn platform_messages_distinguish_unknown_and_unavailable_libc() {
+    for (os, actual, label) in [
+        ("linux", r#"{"libc":null}"#, "null"),
+        ("darwin", "{}", "undefined"),
+    ] {
+        let env = Environment {
+            os,
+            cpu: "x64",
+            libc: None,
+        };
+        let pkg = json!({"libc":["musl","glibc"],"cpu":[]});
+        let error = check_platform(&pkg, false, env).unwrap_err();
+        let summary = r#"Unsupported platform for pkg: wanted {"libc":"musl,glibc"}"#;
+        assert_eq!(
+            error.platform_message("pkg", env),
+            format!("{summary} (current: {actual})\nValid libc:  musl,glibc\nActual libc: {label}")
+        );
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/error-message.js EBADPLATFORM removes
+// undefined keys and empty arrays, retaining authored falsy values.
+#[test]
+fn platform_errors_preserve_written_requirements_and_omit_missing_keys() {
+    let env = Environment {
+        os: "linux",
+        cpu: "x64",
+        libc: Some("glibc"),
+    };
+    for value in [json!(null), json!(false), json!(0), json!("")] {
+        let pkg = json!({"os":value,"cpu":"arm64","name":"demo"});
+        let error = check_platform(&pkg, false, env).unwrap_err();
+        let expected = json!({"os":value,"cpu":"arm64"});
+        assert_eq!(*error.required, expected);
+        let message = error.platform_message("demo", env);
+        assert!(message.contains(&format!("wanted {expected}")));
+        assert!(message.contains(r#"(current: {"os":"linux","cpu":"x64"})"#));
+        assert!(!message.contains("libc"));
+    }
+}
+
 #[test]
 fn overridden_environment() {
     let env = Environment {

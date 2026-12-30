@@ -4036,13 +4036,16 @@ def saved_local_link(root, command, version):
     source = root / "lib"
     prefix = root / "prefix"
     (prefix / "lib/node_modules").mkdir(parents=True)
+    events = ("predependencies", "dependencies", "postdependencies")
     for path in (app, source):
         path.mkdir()
         initial = {"name": path.name, "version": "1.0.0"}
+        if version == 3 and path == app:
+            initial["scripts"] = {event: f"echo {event} >> events" for event in events}
         (path / "package.json").write_text(json.dumps(initial, indent=2) + "\n")
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_update_notifier="false",
-               npm_config_prefix=str(prefix), npm_config_ignore_scripts="true",
+               npm_config_prefix=str(prefix), npm_config_ignore_scripts="false" if version == 3 else "true",
                npm_config_fund="false", npm_config_audit="false")
     snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
     options = [] if version == 3 else ["--lockfile-version", str(version)]
@@ -4058,6 +4061,9 @@ def saved_local_link(root, command, version):
             entry = report["add"][0]
             assert entry["path"] == str(app / "node_modules/lib"), entry
             entry["path"] = "node_modules/lib"
+        if version == 3:
+            # Only the first installation changes the physical tree.
+            assert (app / "events").read_text().splitlines() == list(events)
         public = (app / "package-lock.json").read_bytes()
         hidden = (app / "node_modules/.package-lock.json").read_bytes()
         lock = json.loads(public)
