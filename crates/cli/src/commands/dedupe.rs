@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 use std::{fs, io::IsTerminal, path::Path};
 pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     let started = std::time::Instant::now();
+    // npm ignores positional arguments here. Never let the literal
+    // tail override --dry-run or select a different project.
+    let args = ci::clean_options(args);
     if crate::utils::cmd_list::global_requested(args) {
         return Err("EDEDUPEGLOBAL: `mod dedupe` does not work in global mode.".into());
     }

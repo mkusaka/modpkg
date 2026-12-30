@@ -105,6 +105,8 @@ impl DetachedNode {
         }
         let legacy = self.node().legacy_peer_deps || tree.legacy_peer_deps;
         let mut next = Node::for_install(&location, self.node().package.clone(), legacy)?;
+        next.manifest_name = self.node().manifest_name;
+        next.manifest_name.restore(&mut next.package);
         next.errors.clone_from(&self.node().errors);
         tree.inventory.add(next);
         if tree

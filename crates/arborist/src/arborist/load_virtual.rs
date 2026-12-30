@@ -191,6 +191,10 @@ impl Arborist {
             .or_else(|| lock.packages.get("").cloned())
             .unwrap_or_else(|| json!({}));
         let root = mode.package(root, live_root)?;
+        // A live self-link reloads the root after its first snapshot.
+        // Keep absent, null and empty names distinct from folder inference.
+        let refresh_name = mode.reads_disk() && live_root && !crate::node::truthy(&root["name"]);
+        let live_name = refresh_name.then(|| root.get("name").cloned());
         let mut root_node = Node::for_install("", root, self.legacy_peer_deps)?;
         if let Some(name) = folder {
             root_node.name = name;
@@ -228,6 +232,10 @@ impl Arborist {
             .filter(|(location, pkg)| !location.is_empty() && mode.link(pkg))
             .count();
         let mut inventory = Inventory::with_virtual_capacity(count, count - link_count);
+        let mut first_self_link = None;
+        if let Some(name) = live_name.filter(|_| link_count > 0) {
+            first_self_link = inspection::refresh_self_link(&mut root_node, &lock, name)?;
+        }
         inventory.add(root_node);
         let mut links = Vec::with_capacity(link_count);
         for (location, meta) in &lock.packages {
@@ -252,7 +260,7 @@ impl Arborist {
                 // changes isTop but does not undo the initial dev edges.
                 // Install paths never trust dev specs from nested records.
                 if mode.reads_disk()
-                    && meta["devDependencies"].is_object()
+                    && matches!(meta["devDependencies"], Value::Object(_) | Value::Array(_))
                     && node
                         .in_node_modules()
                         .is_some_and(|parent| inventory.get(parent).is_none())
@@ -290,12 +298,22 @@ impl Arborist {
             if target_node.target.is_some() {
                 return Err(Error::new("EMISSINGTARGET", target));
             }
-            let link = Node::with_target_mode(
-                location,
-                target_node.package.clone(),
-                Some(target.to_owned()),
-                self.legacy_peer_deps,
-            )?;
+            // A link has no outgoing requests. Revalidating declarations
+            // at a different location can incorrectly enable target dev
+            // dependencies. Keep the separate strict install preflight.
+            let snapshot = first_self_link.take_if(|link| link.location == *location);
+            let link = if let Some(link) = snapshot {
+                link
+            } else if mode.reads_disk() {
+                crate::link::link_node(location, target_node)?
+            } else {
+                Node::with_target_mode(
+                    location,
+                    target_node.package.clone(),
+                    Some(target.to_owned()),
+                    self.legacy_peer_deps,
+                )?
+            };
             inventory.add(link);
         }
         if inspect {

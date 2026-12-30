@@ -199,6 +199,12 @@ fn preview_reports_paths_without_modifying_disk() {
             report["remove"].as_array().unwrap().len(),
             report["removed"].as_u64().unwrap() as usize
         );
+        // npm/cli 7acc3775 dedupe.js and find-dupes.js dispatch without
+        // positional arguments. Literal switches do not change the plan.
+        let literal = invoke(&["--json", "--", "--no-dry-run", "--no-json", "--global"]);
+        assert!(literal.status.success(), "{literal:?}");
+        let data: Value = serde_json::from_slice(&literal.stdout).unwrap();
+        assert_eq!(data, report);
         // npm/cli 7acc3775 dedupe.js and find-dupes.js preview npm.prefix.
         let nested = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(&child)

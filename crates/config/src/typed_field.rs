@@ -535,6 +535,58 @@ fn radix_number(digits: &str, radix: u32) -> Option<Number> {
     Number::from_f64(high as f64 * 2_f64.powi(shift))
 }
 
+// JSON has no representation for non-finite numbers. Keep their sign for
+// config get, but use JSON.stringify's null in both config list formats.
+pub fn infinite_number(raw: &str) -> Option<&'static str> {
+    let raw = raw.trim_matches(js_space);
+    match raw {
+        "Infinity" | "+Infinity" => Some("Infinity"),
+        "-Infinity" => Some("-Infinity"),
+        // JavaScript Number also accepts decimal overflow. Reject Rust's
+        // inf shorthand and case-insensitive spellings.
+        _ if raw.bytes().any(|c| c.is_ascii_digit())
+            && raw.parse::<f64>().is_ok_and(f64::is_infinite) =>
+        {
+            Some(if raw.starts_with('-') {
+                "-Infinity"
+            } else {
+                "Infinity"
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Interpret npm's maxsockets Number before the local scheduler and HTTP
+/// connection pool apply their independent limits. Keep the unrounded
+/// setting for lifecycle scripts. Rust's saturating cast makes a negative
+/// limit select the minimum and an overflowing value select the ceiling.
+pub fn max_sockets(raw: &str) -> Option<usize> {
+    if let Some(n) = number(raw) {
+        return Some((n.as_f64()? as usize).max(1));
+    }
+    infinite_number(raw).map(|s| if s == "-Infinity" { 1 } else { usize::MAX })
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js,
+// maxsockets has type Number, not a decimal integer string.
+#[test]
+fn socket_limits_accept_npm_numbers_before_local_bounds() {
+    for (raw, limit) in [
+        ("0x4", 4),
+        ("1e1", 10),
+        ("2.5", 2),
+        ("-1", 1),
+        ("0", 1),
+        ("-Infinity", 1),
+        ("+Infinity", usize::MAX),
+        ("1e400", usize::MAX),
+    ] {
+        assert_eq!(max_sockets(raw), Some(limit), "{raw}");
+    }
+    assert_eq!(max_sockets("invalid"), None);
+}
+
 /// Convert a finite npm numeric field, including hexadecimal and radix prefixes.
 pub fn number(raw: &str) -> Option<Number> {
     let raw = raw.trim_matches(js_space);

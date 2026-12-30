@@ -25,31 +25,27 @@ pub struct DetachedOptions {
     pub patched: Option<Value>,
 }
 
-fn standalone(name: String, package: Value, options: &DetachedOptions) -> Result<Node, Error> {
-    let unnamed = package.get("name").is_none();
-    let preserve_null = options.legacy_peer_deps && package.get("name") == Some(&Value::Null);
-    let mut node = if options.is_in_store {
-        // Omit declarations before loading edges so a disabled dependency
-        // cannot shadow a production edge with the same name.
-        let mut declarations = package.clone();
-        let fields = declarations.as_object_mut().unwrap();
-        fields.shift_remove("devDependencies");
-        let mut node = Node::for_install("", declarations, options.legacy_peer_deps)?;
-        node.package = package;
-        node
+fn standalone(
+    name: String,
+    package: Value,
+    options: &DetachedOptions,
+    normalize: bool,
+    load_dev: Option<bool>,
+) -> Result<Node, Error> {
+    let declared = super::ManifestName::read(&package);
+    let mut node = if normalize {
+        let mut package = super::inspected_package(package, false)?;
+        super::inspect_id(&mut package, false)?;
+        Node::without_edges("", package, None, options.legacy_peer_deps)?
     } else {
-        Node::for_install("", package, options.legacy_peer_deps)?
+        Node::from_package_object("", package, None, options.legacy_peer_deps)
     };
-    if preserve_null {
-        node.package["name"] = Value::Null;
+    if let Some(dev) = load_dev {
+        node.read_declarations(true, dev && !options.is_in_store, normalize)?;
     }
     node.name = name;
-    if unnamed {
-        // An implicit name is a property of the directory, not the manifest.
-        if let Some(pkg) = node.package.as_object_mut() {
-            pkg.shift_remove("name");
-        }
-    }
+    node.manifest_name = declared;
+    declared.restore(&mut node.package);
     Ok(node)
 }
 
@@ -87,6 +83,17 @@ impl DetachedNode {
         package: Value,
         options: DetachedOptions,
     ) -> Result<Self, Error> {
+        Self::construct(path, realpath, package, options, None, None)
+    }
+
+    fn construct(
+        path: Option<&Path>,
+        realpath: Option<&Path>,
+        package: Value,
+        options: DetachedOptions,
+        source: Option<&str>,
+        link: Option<LinkState>,
+    ) -> Result<Self, Error> {
         let pkg = if package.is_object() {
             package
         } else {
@@ -104,13 +111,16 @@ impl DetachedNode {
                 "could not detect node name from path or package",
             ));
         }
+        // Link._loadDeps is a no-op. A virtual root copies its source
+        // edges below, including dev declarations only if already loaded.
+        let load_dev = (link.is_none() && source.is_none()).then_some(path.is_some());
         Ok(Self {
-            node: standalone(name, pkg, &options)?,
+            node: standalone(name, pkg, &options, source.is_none(), load_dev)?,
             path: path.map(Path::to_owned),
-            link: None,
+            link,
             dummy: false,
             options,
-            source_reference: None,
+            source_reference: source.map(str::to_owned),
             query_context: Default::default(),
         })
     }
@@ -124,13 +134,18 @@ impl DetachedNode {
         is_store_link: bool,
     ) -> Result<Self, Error> {
         let path = base.join(&link.node().location);
-        let mut source = Self::new(Some(&path), None, package)?;
-        source.node.edges_out.clear();
-        source.link = Some(LinkState {
+        let state = LinkState {
             realpath: base.join(&link.target().location),
             is_store_link,
-        });
-        Ok(source)
+        };
+        Self::construct(
+            Some(&path),
+            None,
+            package,
+            DetachedOptions::default(),
+            None,
+            Some(state),
+        )
     }
 
     pub fn is_store_link(&self) -> Option<bool> {
@@ -141,8 +156,18 @@ impl DetachedNode {
     /// Project dev edges survive, while a dependency cannot gain dev edges
     /// merely by becoming the temporary root of a peer group.
     pub fn from_reference(path: &Path, source: &Node) -> Result<Self, Error> {
-        let mut root = Self::new(Some(path), None, source.package.clone())?;
-        root.source_reference = Some(source.location.clone());
+        let options = DetachedOptions {
+            legacy_peer_deps: source.legacy_peer_deps,
+            ..Default::default()
+        };
+        let mut root = Self::construct(
+            Some(path),
+            None,
+            source.query_manifest(false).into_owned(),
+            options,
+            Some(&source.location),
+            None,
+        )?;
         root.node.edges_out.clone_from(&source.edges_out);
         for edge in root.node.edges_out.values_mut() {
             edge.from.clear();
@@ -205,10 +230,15 @@ impl DetachedNode {
                 "setting Node.package to non-object",
             ));
         }
-        let mut next = standalone(self.node.name.clone(), package, &self.options)?;
-        if self.link.is_some() {
-            next.edges_out.clear();
-        }
+        let source = self.source_reference();
+        let load_dev = self.path.is_some() && source.and_then(super::package_parent).is_none();
+        let mut next = standalone(
+            self.node.name.clone(),
+            package,
+            &self.options,
+            false,
+            self.link.is_none().then_some(load_dev),
+        )?;
         next.errors = std::mem::take(&mut self.node.errors);
         self.node = next;
         Ok(())
@@ -264,6 +294,8 @@ impl DetachedNode {
         }
         let legacy = self.node.legacy_peer_deps || tree.legacy_peer_deps;
         let mut child = Node::for_install(&location, self.node.package, legacy)?;
+        child.manifest_name = self.node.manifest_name;
+        child.manifest_name.restore(&mut child.package);
         child.errors = self.node.errors;
         tree.inventory.add(child);
         if let Err(error) = tree.reload_edges() {
@@ -324,6 +356,36 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cli@7acc3775 lib/node.js _loadDeps and build-ideal-tree.js
+    // #virtualRoot. Replacing the package still checks the source top.
+    #[test]
+    fn virtual_dependency_skips_disabled_declarations_before_validation() {
+        for legacy in [false, true] {
+            let peer = if legacy { json!(21) } else { json!("2") };
+            let package = json!({
+                "version":"1.0.0","dependencies":{"keep":"1"},
+                "devDependencies":{"skip":42},"peerDependencies":{"peer":peer}
+            });
+            let source_path = "node_modules/source";
+            let mut source = Node::for_install(source_path, package.clone(), legacy).unwrap();
+            source.manifest_name = crate::node::ManifestName::Absent;
+            let path = Path::new("project/virtual");
+            let mut root = DetachedNode::from_reference(path, &source).unwrap();
+            assert_eq!(root.node().package, package);
+            let edges = &root.node().edges_out;
+            assert!(edges.contains_key("keep"));
+            assert!(!edges.contains_key("skip"));
+            assert_eq!(edges.contains_key("peer"), !legacy);
+            assert!(edges.values().all(|edge| edge.from.is_empty()));
+            root.set_package(json!({
+                "version":"2.0.0","devDependencies":{"no":12},"dependencies":{"after":"1"}
+            }))
+            .unwrap();
+            assert_eq!(root.node().edges_out.len(), 1);
+            assert!(root.node().edges_out.contains_key("after"));
+        }
+    }
 
     // npm/cli 7acc3775 lib/node.js _loadDeps, parent and fsParent.
     // Attaching a legacy node must not create previously disabled peers.

@@ -38,7 +38,7 @@ fn table(rows: &[Entry], long: bool, color: bool) {
         let mut line = vec![
             (row.name.as_str(), if current == wanted { 33 } else { 31 }),
             (
-                if current.is_empty() {
+                if d["current"].is_null() {
                     "MISSING"
                 } else {
                     current
@@ -96,7 +96,7 @@ fn table(rows: &[Entry], long: bool, color: bool) {
 }
 
 fn output(
-    rows: Vec<Entry>,
+    mut rows: Vec<Entry>,
     json: bool,
     long: bool,
     parseable: bool,
@@ -120,6 +120,22 @@ fn output(
     if rows.is_empty() {
         return Ok(());
     }
+    // The table uses ?? for current, while parseable uses a truthiness
+    // check before interpolation. Coerce only after the JSON branch.
+    for row in &mut rows {
+        let data = &mut row.data;
+        if parseable && !super::ls::truthy(&data["current"]) {
+            data["current"] = Value::Null;
+        }
+        for key in ["current", "homepage"] {
+            if let Some(v) = data.get_mut(key)
+                && !v.is_null()
+                && !v.is_string()
+            {
+                *v = Value::String(modpkg_package_json::field_label(v)?.into_owned());
+            }
+        }
+    }
     if !parseable {
         table(&rows, long, color);
         return Ok(());
@@ -131,7 +147,7 @@ fn output(
         let wanted = text(d, "wanted");
         let latest = text(d, "latest");
         let dependent = text(d, "dependent");
-        let current = if current.is_empty() {
+        let current = if d["current"].is_null() {
             "MISSING".into()
         } else {
             format!("{name}@{current}")
@@ -398,9 +414,8 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
                     Err(e) if matches!(e.code, "ETARGET" | "E403" | "E404") => continue,
                     Err(e) => return Err(e.to_string()),
                 };
-            let current = node.and_then(|n| n.version.as_deref());
-            if current.is_some()
-                && current == wanted["version"].as_str()
+            let current = node.and_then(|n| n.package.get("version"));
+            if current.is_some_and(|v| super::ls::truthy(v) && v == &wanted["version"])
                 && wanted["version"] == latest["version"]
             {
                 continue;
@@ -414,7 +429,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             };
             let mut data = json!({});
             if let Some(v) = current {
-                data["current"] = v.into();
+                data["current"] = v.clone();
             }
             data["wanted"] = wanted["version"].clone();
             data["latest"] = latest["version"].clone();

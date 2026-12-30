@@ -1180,3 +1180,43 @@ fn long_tree_interpolates_non_string_descriptions_only_for_text() {
     let description = &json["dependencies"]["dep"]["description"];
     assert_eq!(description, &serde_json::json!(["a", "b"]));
 }
+
+// npm/cli 7acc3775 workspaces/config/lib/parse-field.js and ls.js depth
+// cases. BOM trims away before validation, NEXT LINE remains invalid.
+#[test]
+fn inspection_options_use_javascript_whitespace_for_lists_and_numbers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"name":"app","dependencies":{"a":"*"},"devDependencies":{"c":"*"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    for name in ["a", "b", "c"] {
+        let path = root.join("node_modules").join(name);
+        fs::create_dir_all(&path).unwrap();
+        let mut pkg = serde_json::json!({"name":name,"version":"1.0.0"});
+        if name == "a" {
+            pkg["dependencies"] = serde_json::json!({"b":"*"});
+        }
+        fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+    }
+    for (space, valid) in [('\u{feff}', true), ('\u{85}', false)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env_remove("NODE_ENV")
+            .args(["ls", "--offline", "--json"])
+            .arg(format!("--omit={space}dev{space}"))
+            .arg(format!("--depth={space}1{space}"))
+            .arg(format!("--fetch-retries={space}2{space}"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let deps = &data["dependencies"];
+        assert_eq!(deps["a"]["dependencies"]["b"].is_object(), valid);
+        assert_eq!(deps.get("c").is_none(), valid);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        for key in ["omit", "depth", "fetch-retries"] {
+            let warning = format!("invalid config {key}=");
+            assert_eq!(stderr.contains(&warning), !valid, "{stderr}");
+        }
+    }
+}

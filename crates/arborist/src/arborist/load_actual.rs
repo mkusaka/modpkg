@@ -105,11 +105,7 @@ fn load_with_scratch(
         }
         // An install slot can supply a missing dependency name. Preserve
         // the absence of a project name separately from an explicit "".
-        let name = match pkg.get("name") {
-            None => ManifestName::Absent,
-            Some(Value::Null) => ManifestName::Null,
-            Some(_) => ManifestName::Declared,
-        };
+        let name = ManifestName::read(&pkg);
         let unnamed = target.is_some() && pkg["name"].as_str().is_none_or(str::is_empty);
         let target = target.map(str::to_owned);
         // #loadFSNode skips dev edges for every physical store entry,
@@ -737,12 +733,11 @@ impl Arborist {
                 }
             }
             let mut node = load_with_scratch(&target, &actual, None, &mut scratch)?;
-            if target.is_empty()
-                && matches!(&links, LinkPolicy::Inspect(_))
-                && node.errors.iter().any(|e| e.code == "ENOENT")
-            {
-                if let Some(name) = root.file_name().and_then(|s| s.to_str()) {
-                    node.name = name.to_owned();
+            // Node.name records the installation directory. The display
+            // name and pkgid still prefer a declared project name.
+            if target.is_empty() && scratch.inspect {
+                if let Some(name) = crate::node::detached::folder_name(root) {
+                    node.name = name;
                 }
             }
             if let Some(worker) = extension.as_deref_mut() {

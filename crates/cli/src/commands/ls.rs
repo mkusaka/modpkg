@@ -1,5 +1,6 @@
 //! Breadth-first listing from npm/cli lib/commands/ls.js.
 use modpkg_arborist::{Arborist, EdgeType, Flags, Node};
+use modpkg_config::typed_field::js_space;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
@@ -100,7 +101,7 @@ impl InspectionOptions {
             }
             return true;
         }
-        let value = operand.unwrap_or_default().trim();
+        let value = operand.unwrap_or_default().trim_matches(js_space);
         if super::config::invalid_requirement(key, value).is_some() {
             self.invalid
                 .push((key.into(), super::config::invalid_display(key, value)));
@@ -141,7 +142,7 @@ impl InspectionOptions {
                 if inline.is_none() && next.is_some() {
                     iter.next();
                 }
-                match next.map(str::trim) {
+                match next.map(|v| v.trim_matches(js_space)) {
                     None => "1",
                     Some("false") => "null",
                     Some(value) => value,
@@ -210,7 +211,7 @@ impl InspectionOptions {
             self.invalid.retain(|(name, _)| name != key);
         }
         let literal = next
-            .map(str::trim)
+            .map(|v| v.trim_matches(js_space))
             .filter(|v| super::config::invalid_requirement(key, v).is_none());
         let boolean = next.filter(|v| matches!(*v, "true" | "false"));
         if inline.is_none()
@@ -246,7 +247,7 @@ impl InspectionOptions {
             }
             next.map_or_else(
                 || "true".into(),
-                |value| super::config::invalid_display(key, value.trim()),
+                |value| super::config::invalid_display(key, value.trim_matches(js_space)),
             )
         };
         self.invalid.push((key.to_owned(), display));
@@ -462,7 +463,7 @@ pub(super) fn root_id(root: &Node, cwd: &std::path::Path) -> String {
     }
 }
 
-fn truthy(value: &Value) -> bool {
+pub(super) fn truthy(value: &Value) -> bool {
     !value.is_null() && value != false && value.as_f64() != Some(0.0) && value != ""
 }
 
@@ -1139,7 +1140,7 @@ pub fn ls(
             }
             // parseableOutput trims the joined block, not each path.
             let line = if included.peek().is_none() {
-                line.trim_end_matches(modpkg_config::typed_field::js_space)
+                line.trim_end_matches(js_space)
             } else {
                 line.strip_suffix('\r').unwrap_or(&line)
             };

@@ -1263,3 +1263,115 @@ fn outdated_json_preserves_the_index_zero_buffer_shape() {
     assert_eq!(data[0]["current"], "1.0.0");
     assert_eq!(data[0]["wanted"], "2.0.0");
 }
+
+// npm/cli 7acc3775 test/lib/commands/outdated.js "outdated --long",
+// "--json --long" and "--parseable --long" with raw manifest metadata.
+#[test]
+fn outdated_preserves_typed_versions_and_formats_text_by_mode() {
+    let run = |version: Value, mode: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = r#"{"name":"app","dependencies":{"dep":"*"}}"#;
+        fs::write(root.join("package.json"), pkg).unwrap();
+        let dep = root.join("node_modules/dep");
+        fs::create_dir_all(&dep).unwrap();
+        let installed = json!({"name":"dep","version":version});
+        fs::write(dep.join("package.json"), installed.to_string()).unwrap();
+        let body = json!({
+            "name":"dep", "homepage":["a","b"],
+            "dist-tags":{"latest":"2.0.0"},
+            "versions":{"2.0.0":{"name":"dep","version":"2.0.0"}}
+        });
+        let worker = local_registry(root, "GET /prefix/dep ", body);
+        let out = invoke(root, &["outdated", "--long", mode]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        worker.join().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let json: Value = serde_json::from_str(&run(json!(42), "--json")).unwrap();
+    assert_eq!(json["dep"]["current"], 42);
+    assert_eq!(json["dep"]["homepage"], json!(["a", "b"]));
+    let line = run(json!(42), "--parseable");
+    assert!(line.contains(":dep@2.0.0:dep@42:dep@2.0.0:"), "{line}");
+    assert!(line.ends_with(":dependencies:a,b:\n"), "{line}");
+    let missing = run(json!(false), "--parseable");
+    assert!(missing.contains(":MISSING:"), "{missing}");
+    let table = run(json!(false), "--no-color");
+    let row = table.lines().nth(1).unwrap();
+    assert_eq!(row.split_whitespace().nth(1), Some("false"));
+    assert!(row.ends_with("a,b"), "{table}");
+}
+
+// npm/cli 7acc3775 test/lib/commands/outdated.js min-release-age-exclude:
+// before hides the newer version, exact and glob exclusions restore it.
+#[test]
+fn outdated_before_and_release_age_exclusions_apply_to_both_picks() {
+    for pattern in [None, Some("timed"), Some("tim*")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = r#"{"name":"project","version":"1.0.0","dependencies":{"timed":"^1.0.0"}}"#;
+        fs::write(root.join("package.json"), pkg).unwrap();
+        let dep = root.join("node_modules/timed");
+        fs::create_dir_all(&dep).unwrap();
+        let child = r#"{"name":"timed","version":"1.0.0"}"#;
+        fs::write(dep.join("package.json"), child).unwrap();
+        let body = json!({
+            "name":"timed", "dist-tags":{"latest":"2.0.0"},
+            "versions":{"1.0.0":{"version":"1.0.0"},"2.0.0":{"version":"2.0.0"}},
+            "time":{
+                "1.0.0":"2020-01-01T00:00:00.000Z",
+                "2.0.0":"2020-06-01T00:00:00.000Z"
+            }
+        });
+        let worker = local_registry(root, "GET /prefix/timed ", body);
+        let mut args = vec!["outdated", "--json", "--before=2020-03-01"];
+        if let Some(pattern) = pattern {
+            args.extend(["--min-release-age-exclude", pattern]);
+        }
+        let out = invoke(root, &args);
+        let code = i32::from(pattern.is_some());
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        worker.join().unwrap();
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        if pattern.is_some() {
+            assert_eq!(data["timed"]["current"], "1.0.0");
+            assert_eq!(data["timed"]["wanted"], "1.0.0");
+            assert_eq!(data["timed"]["latest"], "2.0.0");
+        } else {
+            assert_eq!(data, json!({}));
+        }
+    }
+}
+
+// npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js clean and
+// node_modules/npm-registry-fetch/lib/index.js fetch options.
+#[test]
+fn view_accepts_integer_transport_options_in_javascript_numeric_notation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let body = json!({
+        "name":"timed", "dist-tags":{"latest":"2.0.0"},
+        "versions":{"2.0.0":{"name":"timed","version":"2.0.0"}}
+    });
+    let worker = local_registry(root, "GET /prefix/timed ", body);
+    let out = invoke(
+        root,
+        &[
+            "view",
+            "timed",
+            "version",
+            "--fetch-timeout=5e3",
+            "--maxsockets=0x4",
+            "--fetch-retries=0x1",
+            "--fetch-retry-factor=2.0",
+            "--fetch-retry-mintimeout=0b0",
+            "--fetch-retry-maxtimeout=0o10",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(out.stdout, b"2.0.0\n");
+    worker.join().unwrap();
+}

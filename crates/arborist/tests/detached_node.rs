@@ -191,3 +191,124 @@ fn changing_path_updates_install_name() {
         assert_eq!(node.node().name, name);
     }
 }
+
+// npm/cli@7acc3775 test/node.js "packageName getter" and
+// "create a node that doesnt get added to a root until later".
+// The inferred installation name never becomes a package declaration.
+#[test]
+fn attaching_preserves_absent_null_and_empty_manifest_names() {
+    let base = Path::new("project");
+    let path = base.join("lib");
+    for pkg in [
+        json!({"version":"1.0.0"}),
+        json!({"name":null,"version":"1.0.0"}),
+        json!({"name":"","version":"1.0.0"}),
+    ] {
+        for physical in [false, true] {
+            let mut tree = graph(json!({"":{"name":"root"}}));
+            let node = DetachedNode::new(Some(&path), None, pkg.clone()).unwrap();
+            assert_eq!(node.node().package, pkg);
+            let location = if physical {
+                node.attach_fs(&mut tree, base, "").unwrap()
+            } else {
+                node.attach(&mut tree, "").unwrap()
+            };
+            let attached = tree.inventory.get(&location).unwrap();
+            assert_eq!(attached.package, pkg);
+            assert_eq!(attached.pkgid(), "lib@1.0.0");
+            assert_eq!(tree.inventory.query("packageName", None).count(), 1);
+        }
+    }
+}
+
+// npm/cli@7acc3775 lib/link.js [_loadDeps] and test/link.js "link.target
+// setter". Only the physical target owns outgoing requests.
+#[test]
+fn detached_link_never_validates_shadow_dependencies() {
+    let tree = graph(json!({
+        "": {"name":"root","dependencies":{"slot":"file:packages/lib"}},
+        "node_modules/slot": {"link":true,"resolved":"packages/lib"},
+        "packages/lib": {"name":"lib","version":"1.0.0","dependencies":{"keep":"1"}}
+    }));
+    let link = tree.link("node_modules/slot").unwrap();
+    let invalid = json!({
+        "name":"shadow","dependencies":{"bad":42},
+        "peerDependencies":{"invalid":21},"devDependencies":{"skip":1}
+    });
+    let base = Path::new("project");
+    assert!(DetachedNode::new(Some(base), None, invalid.clone()).is_err());
+    let mut snapshot = DetachedNode::from_link(base, link, invalid.clone(), false).unwrap();
+    assert!(snapshot.node().edges_out.is_empty());
+    snapshot.set_package(invalid.clone()).unwrap();
+    assert_eq!(snapshot.node().package, invalid);
+    assert!(snapshot.node().edges_out.is_empty());
+    let target = tree.inventory.get("packages/lib").unwrap();
+    assert_eq!(target.edges_out.len(), 1);
+    assert_eq!(target.edges_out["keep"].spec, "1");
+}
+
+// npm/cli@7acc3775 lib/node.js [_loadDeps] skips devDependencies on
+// disconnected targets with a realpath but no canonical path.
+#[test]
+fn pathless_roots_skip_dev_before_validation_and_normalize_the_manifest() {
+    let path = Path::new("project/lib");
+    for realpath in [None, Some(path)] {
+        let pkg = json!({
+            "name":"lib","funding":"https://example.org",
+            "dependencies":{"keep":"1"},"devDependencies":{"skip":42}
+        });
+        let mut node = DetachedNode::new(None, realpath, pkg).unwrap();
+        assert_eq!(node.node().package["funding"]["url"], "https://example.org");
+        assert_eq!(node.node().package["devDependencies"]["skip"], 42);
+        assert_eq!(node.node().edges_out.len(), 1);
+        assert!(node.node().edges_out.contains_key("keep"));
+        let root = DetachedNode::from_reference(path, node.node()).unwrap();
+        assert_eq!(root.node().edges_out.len(), 1);
+        assert!(root.node().edges_out.contains_key("keep"));
+        let next = json!({"name":"lib","devDependencies":{"tool":"1"}});
+        node.set_package(next.clone()).unwrap();
+        assert!(node.node().edges_out.is_empty());
+        node.change_path(path);
+        node.set_package(next).unwrap();
+        assert!(node.node().edges_out.contains_key("tool"));
+    }
+}
+
+// npm/cli@7acc3775 lib/node.js set package and sourceReference branch.
+// npm 11.21.3 reuses the replacement object even in the virtual root.
+#[test]
+fn replacement_and_reference_skip_constructor_normalization() {
+    let path = Path::new("project/lib");
+    let mut node = DetachedNode::new(Some(path), None, json!({})).unwrap();
+    let replacement = json!({
+        "name":"two","version":"1.2.3","funding":"https://example.org",
+        "scripts":{"bad":21},"overrides":{},"dependencies":{"child":"1"}
+    });
+    node.set_package(replacement.clone()).unwrap();
+    assert_eq!(node.node().name, "lib");
+    let root = DetachedNode::from_reference(Path::new("virtual"), node.node()).unwrap();
+    for current in [node.node(), root.node()] {
+        assert_eq!(current.package, replacement);
+        assert_eq!(current.version.as_deref(), Some("1.2.3"));
+        assert_eq!(current.edges_out["child"].spec, "1");
+    }
+}
+
+// npm/cli@7acc3775 lib/node.js constructor vs set package, and test/node.js
+// "duplicated dependencies". Optional dedupe runs only on construction.
+#[test]
+fn constructor_expands_bundles_before_optional_dedupe() {
+    let path = Path::new("project/lib");
+    let pkg = json!({
+        "name":"lib","version":"1.2.3","bundledDependencies":true,
+        "dependencies":{"a":"1","b":21},"optionalDependencies":{"b":"2"}
+    });
+    let mut node = DetachedNode::new(Some(path), None, pkg.clone()).unwrap();
+    let data = &node.node().package;
+    assert_eq!(data["_id"], "lib@1.2.3");
+    assert_eq!(data["bundleDependencies"], json!(["a", "b"]));
+    assert_eq!(data["dependencies"], json!({"a":"1"}));
+    assert_eq!(node.node().edges_out["b"].spec, "2");
+    let error = node.set_package(pkg).unwrap_err();
+    assert_eq!(error.message, "must provide string spec");
+}

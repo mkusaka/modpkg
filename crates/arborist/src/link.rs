@@ -118,15 +118,11 @@ impl PendingLink {
         }
         // Link constructs its temporary target with the supplied name.
         // A realpath is not a declaration of the package's name.
-        let declared = match package.get("name") {
-            None => crate::node::ManifestName::Absent,
-            Some(Value::Null) => crate::node::ManifestName::Null,
-            Some(_) => crate::node::ManifestName::Declared,
-        };
+        let declared = crate::node::ManifestName::read(&package);
         let mut target = Node::new(realpath, package)?;
         target.name = name.to_owned();
         target.manifest_name = declared;
-        restore_package_name(&mut target);
+        target.manifest_name.restore(&mut target.package);
         Ok(Self {
             name: name.into(),
             realpath: realpath.into(),
@@ -186,7 +182,7 @@ impl PendingLink {
             target.manifest_name = node.manifest_name;
             target.manifest_resolution = node.manifest_resolution;
             if restore_name {
-                restore_package_name(&mut target);
+                target.manifest_name.restore(&mut target.package);
             }
             self.realpath.clone_from(&target.location);
             self.target = Some(target);
@@ -265,21 +261,10 @@ impl PendingLink {
     }
 }
 
-fn restore_package_name(node: &mut Node) {
-    use crate::node::ManifestName;
-    match node.manifest_name {
-        ManifestName::Absent => {
-            node.package.as_object_mut().unwrap().shift_remove("name");
-        }
-        ManifestName::Null => node.package["name"] = Value::Null,
-        ManifestName::Declared => {}
-    }
-}
-
 pub(crate) fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
-    // Link._loadDeps is a no-op. Validate declarations without building a
-    // second outgoing edge map whose capacity survives clear().
-    let mut link = Node::with_target_mode(
+    // Link._loadDeps is a no-op. The target already validated its own
+    // declarations, and the alias may have a different package parent.
+    let mut link = Node::without_edges(
         location,
         target.package.clone(),
         Some(target.location.clone()),
@@ -289,7 +274,7 @@ pub(crate) fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
     // name and lock resolution are not declared manifest attributes.
     link.manifest_name = target.manifest_name;
     link.manifest_resolution = target.manifest_resolution;
-    restore_package_name(&mut link);
+    link.manifest_name.restore(&mut link.package);
     Ok(link)
 }
 
@@ -417,6 +402,29 @@ mod tests {
         }
         assert!(graph.links_in("one").is_empty());
         assert_eq!(graph.links_in("two").len(), 2);
+    }
+
+    // npm/cli@7acc3775 lib/link.js [_loadDeps], test/link.js "get root
+    // from various places". A top-level alias cannot enable dev requests
+    // which were disabled on its physical dependency.
+    #[test]
+    fn alias_of_installed_target_does_not_validate_disabled_dev_specs() {
+        let mut graph = tree(json!({"":{"name":"root"}}));
+        let package = json!({
+            "name":"leaf","devDependencies":{"skip":21},"dependencies":{"keep":"1"}
+        });
+        let location = "node_modules/leaf";
+        let child = Node::new(location, package.clone()).unwrap();
+        graph.inventory.add(child);
+        graph.reload_edges().unwrap();
+        let target = graph.inventory.get(location).unwrap();
+        let (link, root) = graph.link_from_target("aliases/slot", target).unwrap();
+        assert!(std::ptr::eq(root, graph.root().unwrap()));
+        assert_eq!(link.target.as_deref(), Some(location));
+        assert_eq!(link.package, package);
+        assert!(link.edges_out.is_empty());
+        assert_eq!(target.edges_out.len(), 1);
+        assert!(target.edges_out.contains_key("keep"));
     }
 
     #[test]

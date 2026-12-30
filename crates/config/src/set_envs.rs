@@ -281,7 +281,14 @@ impl Config {
             {
                 continue;
             }
-            if let Some(value) = text(value) {
+            let export = if crate::typed_field::npm_number(key)
+                && let Some(n) = value.as_str().and_then(crate::typed_field::infinite_number)
+            {
+                Some(n.to_owned())
+            } else {
+                text(value)
+            };
+            if let Some(value) = export {
                 if key == "node-options" && !value.is_empty() {
                     env.insert("NODE_OPTIONS".into(), value.clone());
                 }

@@ -190,3 +190,36 @@ fn only_installed_packages_can_receive_extensions() {
     let dep = tree.inventory.get("node_modules/dep").unwrap();
     assert_eq!(dep.edges_out["added"].spec, "1");
 }
+
+// npm/cli@7acc3775 lib/arborist/load-actual.js #loadFSNode and lib/node.js
+// constructor. A scoped root's folder identity survives a declared name.
+#[test]
+fn inspection_uses_the_scoped_root_folder_as_inventory_name() {
+    for (package, display, id) in [
+        (
+            json!({"name":"published","version":"1.2.3"}),
+            "published",
+            "published@1.2.3",
+        ),
+        (
+            json!({"version":"1.2.3"}),
+            "@scope/folder",
+            "@scope/folder@1.2.3",
+        ),
+        (Value::Null, "@scope/folder", "@scope/folder@"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("@scope").join("folder");
+        write_package(&dir, "", &package);
+        let arb = Arborist::new(&dir);
+        let (cached, _) = arb.load_actual_with_cache_status().unwrap();
+        for tree in [cached, arb.load_actual_force().unwrap()] {
+            let node = tree.root().unwrap();
+            assert_eq!(node.name, "@scope/folder");
+            assert_eq!(node.project_name(&dir), display);
+            assert_eq!(node.pkgid(), id);
+            let slots = tree.inventory.query("name", Some("@scope/folder"));
+            assert_eq!(slots.count(), 1);
+        }
+    }
+}

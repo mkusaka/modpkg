@@ -7,7 +7,7 @@ mod interrupt;
 mod interrupt;
 use crate::utils::validate_lockfile::extension_state;
 use modpkg_arborist::{Arborist, Error};
-use modpkg_config::typed_field::js_space;
+use modpkg_config::typed_field::{js_space, max_sockets};
 use std::{collections::BTreeMap, path::Path};
 // Split separate operands before collecting package specifications. Both
 // install strategies and ci must agree about which flags consume a value.
@@ -1208,9 +1208,8 @@ pub(super) fn reify_selected(
         (tree, false) => {
             let limit = cfg
                 .get("maxsockets")
-                .map(str::parse::<usize>)
-                .transpose()
-                .map_err(|_| "Invalid maxsockets")?
+                .map(|raw| max_sockets(raw).ok_or("Invalid maxsockets"))
+                .transpose()?
                 .unwrap_or_else(|| {
                     let cpus = std::thread::available_parallelism().map_or(1, usize::from);
                     if cfg.offline() {

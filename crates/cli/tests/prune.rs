@@ -23,6 +23,14 @@ fn dry_run_preserves_files() {
     fs::write(root.join("package.json"), r#"{"name":"fixture"}"#).unwrap();
     assert!(run(&["--dry-run"]).status.success());
     assert!(pkg.exists());
+    // npm/cli 7acc3775 lib/commands/prune.js exec takes no operands.
+    let out = run(&["--dry-run", "--json", "--", "--no-dry-run", "--no-json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["removed"], 1);
+    assert_eq!(report["remove"][0]["name"], "unused");
+    assert!(pkg.join("package.json").is_file());
+    assert!(!root.join("package-lock.json").exists());
     assert!(run(&[]).status.success());
     assert!(!pkg.exists());
 }
@@ -341,5 +349,57 @@ fn nested_prune_previews_and_removes_only_from_the_discovered_project() {
         assert_eq!(unused.exists(), dry);
         assert!(!caller.join("package-lock.json").exists());
         assert!(!caller.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/prune.js and Arborist build-ideal-tree.js.
+// Global prune passes no add/rm/update operation, even for dry runs.
+#[test]
+fn global_prune_never_retires_local_packages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let local = root.join("local");
+    let prefix = root.join("global");
+    let modules = if cfg!(windows) {
+        prefix.join("node_modules")
+    } else {
+        prefix.join("lib/node_modules")
+    };
+    let global = modules.join("dep");
+    let unused = local.join("node_modules/unused");
+    for dir in [&unused, &global] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("package.json"), r#"{"version":"1.0.0"}"#).unwrap();
+    }
+    fs::write(local.join("package.json"), r#"{"name":"local"}"#).unwrap();
+    for (env, value, flags) in [
+        ("npm_config_global", "true", &[][..]),
+        ("npm_config_location", "global", &["--dry-run"][..]),
+        ("npm_config_global", "false", &["-g"][..]),
+        ("npm_config_global", "false", &["--location", "global"][..]),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&local)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", &prefix)
+            .env(env, value)
+            .args(["prune", "--json", "--silent", "--offline"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{flags:?} {out:?}");
+        let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            data["error"],
+            serde_json::json!({
+                "summary":"global requires add, rm, or update option",
+                "detail":""
+            })
+        );
+        assert!(unused.join("package.json").is_file());
+        assert!(global.join("package.json").is_file());
+        assert!(!local.join("package-lock.json").exists());
+        assert!(!local.join("node_modules/.package-lock.json").exists());
     }
 }

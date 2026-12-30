@@ -109,8 +109,16 @@ pub fn get(raw: &str) -> io::Result<Vec<u8>> {
 }
 fn setting(c: &Config, key: &str, default: u64) -> io::Result<u64> {
     c.get(key).map_or(Ok(default), |s| {
-        s.parse::<u64>()
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, format!("invalid {key}")))
+        if let Ok(n) = s.parse::<u64>() {
+            return Ok(n);
+        }
+        // npm accepts numeric notation before passing retry counts and
+        // timeouts to fetch. Require an integer in range at this boundary.
+        modpkg_config::typed_field::number(s)
+            .and_then(|n| n.as_f64())
+            .filter(|n| n.fract() == 0.0 && (0.0..u64::MAX as f64).contains(n))
+            .map(|n| n as u64)
+            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, format!("invalid {key}")))
     })
 }
 fn load_roots(path: &str) -> io::Result<ureq::tls::RootCerts> {
@@ -135,7 +143,12 @@ fn load_roots(path: &str) -> io::Result<ureq::tls::RootCerts> {
 
 fn new_agent(url: &Url, c: &Config) -> io::Result<ureq::Agent> {
     let timeout = setting(c, "fetch-timeout", 300_000)?;
-    let idle = setting(c, "maxsockets", 15)?.clamp(1, 128) as usize;
+    let idle = match c.get("maxsockets") {
+        Some(raw) => modpkg_config::typed_field::max_sockets(raw)
+            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid maxsockets"))?
+            .min(128),
+        None => 15,
+    };
     let mut cfg = ureq::Agent::config_builder()
         .max_idle_connections(idle)
         .max_idle_connections_per_host(idle)
@@ -802,6 +815,22 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         Config::load_from(d.path(), &env, &cli, None).unwrap()
+    }
+    #[test]
+    fn retry_numbers_must_still_fit_the_transport_counter() {
+        for raw in ["-1", "0.5", "1e400", "Infinity", "0x10000000000000000"] {
+            let cfg = settings(&[("fetch-retries", raw)]);
+            let err = setting(&cfg, "fetch-retries", 2).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidInput, "{raw}");
+        }
+    }
+    #[test]
+    fn registry_pool_accepts_npm_numeric_maxsockets() {
+        let url = Url::parse("http://127.0.0.1/").unwrap();
+        for raw in ["0x4", "1e1", "2.5", "-1", "Infinity"] {
+            let config = settings(&[("maxsockets", raw)]);
+            assert!(new_agent(&url, &config).is_ok(), "{raw}");
+        }
     }
     #[test]
     fn unsupported() {

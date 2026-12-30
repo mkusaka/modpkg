@@ -21,7 +21,10 @@ impl Node {
     // A project without a name still has an installation identity. It is not
     // an enumerable manifest field in npm query or the short JSON listing.
     pub fn project_name(&self, cwd: &Path) -> String {
-        if self.name.is_empty() {
+        let declared = self.declared_name().filter(|name| !name.is_empty());
+        if let Some(name) = declared.filter(|_| self.location.is_empty()) {
+            name.to_owned()
+        } else if self.name.is_empty() {
             super::detached::folder_name(cwd).unwrap_or_default()
         } else {
             self.name.clone()
@@ -88,15 +91,7 @@ impl Node {
             return Cow::Borrowed(&self.package);
         }
         let mut data = self.package.clone();
-        match self.manifest_name {
-            super::ManifestName::Declared => {}
-            super::ManifestName::Absent => {
-                if let Some(map) = data.as_object_mut() {
-                    map.shift_remove("name");
-                }
-            }
-            super::ManifestName::Null => data["name"] = Value::Null,
-        }
+        self.manifest_name.restore(&mut data);
         // Query attributes read the manifest. The command appends the
         // resolved URL separately after path and realpath in the result.
         if !lock_only {
@@ -124,7 +119,9 @@ impl Node {
         package.content = self.query_manifest(lock_only).into_owned();
         // loadVirtual.#loadNode supplies nameFromFolder before the synchronous
         // normalizer derives _id, even when the root manifest is empty.
-        if lock_only && self.location.is_empty() && self.package_name().is_empty() {
+        // A live self-link can have restored an intentionally empty name
+        // after folder inference. Only fill a genuinely unnamed root here.
+        if lock_only && self.location.is_empty() && self.name.is_empty() {
             package.content["name"] = json!(self.project_name(cwd));
         }
         if !lock_only || self.location.is_empty() {

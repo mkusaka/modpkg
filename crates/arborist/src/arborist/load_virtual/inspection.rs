@@ -6,6 +6,36 @@ use modpkg_package_json::PackageJson;
 use serde_json::Value;
 use std::collections::HashSet;
 
+// #resolveLinks creates the first link before assigning the normalized
+// live package. Prepare both values before indexing to avoid replacing
+// the root in the inventory or reading a path supplied by the lock.
+pub(super) fn refresh_self_link(
+    root: &mut Node,
+    lock: &Shrinkwrap,
+    name: Option<Value>,
+) -> Result<Option<Node>, Error> {
+    let first = lock.packages.iter().find(|(location, meta)| {
+        !location.is_empty()
+            && crate::node::truthy(&meta["link"])
+            && meta["resolved"]
+                .as_str()
+                .is_some_and(|path| Shrinkwrap::link_target_key(path).is_empty())
+    });
+    let Some((location, _)) = first else {
+        return Ok(None);
+    };
+    let snapshot = crate::link::link_node(location, root)?;
+    let fields = root.package.as_object_mut().unwrap();
+    fields.shift_remove("_id");
+    if let Some(name) = name {
+        fields.insert("name".into(), name);
+    } else {
+        fields.shift_remove("name");
+    }
+    root.manifest_name = crate::node::ManifestName::read(&root.package);
+    Ok(Some(snapshot))
+}
+
 // #loadNode supplies a name for lock metadata. #resolveLinks later
 // assigns a normalized manifest without that fallback, and the next
 // alias sees this same manifest rather than a synthesized alias name.
@@ -15,13 +45,7 @@ fn refreshed_node(
     target: Option<String>,
     legacy: bool,
 ) -> Result<Node, Error> {
-    use crate::node::ManifestName;
-
-    let name = match package.get("name") {
-        None => ManifestName::Absent,
-        Some(Value::Null) => ManifestName::Null,
-        Some(_) => ManifestName::Declared,
-    };
+    let name = crate::node::ManifestName::read(&package);
     let mut node = Node::without_edges(location, package, target, legacy)?;
     // #resolveLinks catches failures from the package setter. It has
     // already replaced the manifest and attached every earlier edge.
@@ -35,13 +59,7 @@ fn refreshed_node(
         }
     }
     node.manifest_name = name;
-    match name {
-        ManifestName::Absent => {
-            node.package.as_object_mut().unwrap().shift_remove("name");
-        }
-        ManifestName::Null => node.package["name"] = Value::Null,
-        ManifestName::Declared => {}
-    }
+    name.restore(&mut node.package);
     Ok(node)
 }
 
@@ -55,11 +73,7 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         // #loadNode applies nameFromFolder before syncNormalize builds
         // the root ID. A supplied manifest takes precedence over the lock.
-        let folder = manifest
-            .as_ref()
-            .or_else(|| lock.packages.get(""))
-            .filter(|pkg| !crate::node::truthy(&pkg["name"]))
-            .and_then(|_| super::virtual_root_folder(&self.path));
+        let folder = super::virtual_root_folder(&self.path);
         self.read_disk_virtual(lock, manifest, VirtualLoad::Inspection, folder)
     }
 
@@ -437,6 +451,48 @@ fn inspection_uses_the_parent_present_at_virtual_node_creation() {
     }
 }
 
+// npm/cli@7acc3775 lib/arborist/load-virtual.js #loadNode and lib/node.js
+// #loadDepType enumerate array indexes too. A later parent cannot undo an
+// earlier dev edge or suppress validation of a malformed dev request.
+#[cfg(test)]
+#[test]
+fn virtual_dev_arrays_observe_parent_insertion_order() {
+    use serde_json::json;
+
+    let parent = "node_modules/a";
+    let child = "node_modules/a/node_modules/b";
+    for early in [false, true] {
+        for dev in [json!(["1", "2"]), json!([42])] {
+            let mut packages = json!({"":{"name":"root"}});
+            if early {
+                packages[parent] = json!({"version":"1.0.0"});
+            }
+            packages[child] = json!({"version":"1.0.0","devDependencies":dev});
+            if !early {
+                packages[parent] = json!({"version":"1.0.0"});
+            }
+            let data = json!({"lockfileVersion":3,"packages":packages});
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            let strict = Arborist::load_from_shrinkwrap(lock.clone(), None).unwrap();
+            assert!(strict.inventory.get(child).unwrap().edges_out.is_empty());
+            let result = Arborist::new(".").load_inspection_tree(lock, None);
+            if !early && dev[0] == 42 {
+                assert_eq!(result.unwrap_err().code, "EINVALIDSPEC");
+                continue;
+            }
+            let tree = result.unwrap();
+            let edges = &tree.inventory.get(child).unwrap().edges_out;
+            if early {
+                assert!(edges.is_empty());
+            } else {
+                assert!(edges["0"].dev() && edges["1"].dev());
+                assert_eq!(edges["0"].spec, "1");
+                assert_eq!(edges["1"].spec, "2");
+            }
+        }
+    }
+}
+
 // npm/cli 7acc3775 lib/arborist/load-virtual.js #loadNode and #loadLink.
 // Folder inference must happen before the link copies the target package.
 #[cfg(test)]
@@ -555,15 +611,20 @@ fn inspection_replaces_case_variants_without_losing_later_orphans() {
 // package setter and lib/inventory.js add. An unnamed live manifest does
 // not inherit the folder name supplied for the lockfile node.
 #[test]
-fn refreshed_target_and_later_alias_keep_an_absent_manifest_name() {
+fn refreshed_target_and_later_alias_keep_falsy_manifest_names() {
     use serde_json::json;
     use std::fs;
 
-    for workspace in [false, true] {
+    for (workspace, live) in [
+        (true, json!({"version":"2.0.0"})),
+        (false, json!({"version":"2.0.0"})),
+        (false, json!({"name":null,"version":"2.0.0"})),
+        (false, json!({"name":"","version":"2.0.0"})),
+    ] {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("owner");
         fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("package.json"), r#"{"version":"2.0.0"}"#).unwrap();
+        fs::write(dir.join("package.json"), live.to_string()).unwrap();
         let root = if workspace {
             json!({"name":"root","workspaces":["owner"]})
         } else {
@@ -599,14 +660,17 @@ fn refreshed_target_and_later_alias_keep_an_absent_manifest_name() {
         assert_eq!(first.declared_name(), Some("owner"));
         assert_eq!(first.pkgid(), "owner@1.0.0");
         for node in [owner, alias] {
-            assert!(node.package.get("name").is_none());
-            assert_eq!(node.declared_name(), None);
+            assert_eq!(node.package.get("name"), live.get("name"));
+            assert_eq!(node.declared_name(), live["name"].as_str());
+            assert!(node.package.get("_id").is_none());
             assert_eq!(node.version.as_deref(), Some("2.0.0"));
         }
         assert_eq!(alias.pkgid(), "alias@2.0.0");
-        let mut unnamed = tree.inventory.query("packageName", None);
-        assert_eq!(unnamed.next().unwrap().location, alias.location);
-        assert!(unnamed.next().is_none());
+        if live.get("name").is_none() {
+            let mut unnamed = tree.inventory.query("packageName", None);
+            assert_eq!(unnamed.next().unwrap().location, alias.location);
+            assert!(unnamed.next().is_none());
+        }
     }
 }
 
@@ -917,5 +981,111 @@ fn workspace_file_inspection_requires_an_exact_live_request_and_slot() {
             .load_inspection_tree(lock.unwrap(), Some(manifest))
             .unwrap();
         assert_eq!(tree.inventory.get("lib").unwrap().version(), "1.0.0");
+    }
+}
+
+// npm/cli@7acc3775 lib/arborist/load-virtual.js #loadLink, lib/link.js
+// [_loadDeps]. A link without a package parent cannot enable target dev edges.
+#[cfg(test)]
+#[test]
+fn virtual_alias_uses_target_parent_for_dev_validation() {
+    use serde_json::json;
+    use std::fs;
+
+    for target in ["node_modules/leaf", "packages/leaf"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = json!({"name":"root"});
+        let mut packages = json!({
+            "":root,"aliases/slot":{"link":true,"resolved":target}
+        });
+        packages[target] = json!({
+            "name":"leaf","version":"1.0.0",
+            "devDependencies":{"skip":42},"dependencies":{"keep":"1"}
+        });
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":packages});
+        fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+        fs::write(tmp.path().join("package-lock.json"), data.to_string()).unwrap();
+        let arb = Arborist::new(tmp.path());
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        assert!(Arborist::load_from_shrinkwrap(lock.clone(), None).is_err());
+        let inspection = arb.load_inspection_tree(lock, Some(root));
+        for result in [inspection, arb.load_virtual()] {
+            if target == "packages/leaf" {
+                assert_eq!(result.unwrap_err().code, "EINVALIDSPEC");
+                continue;
+            }
+            let tree = result.unwrap();
+            let link = tree.link("aliases/slot").unwrap();
+            assert!(link.node().edges_out.is_empty());
+            assert_eq!(link.target().location, target);
+            assert_eq!(link.target().edges_out.len(), 1);
+            assert_eq!(link.target().edges_out["keep"].spec, "1");
+        }
+    }
+}
+
+// npm/cli@7acc3775 lib/arborist/load-virtual.js #resolveLinks. When the
+// target is the live root, only the first snapshot retains the folder ID.
+#[cfg(test)]
+#[test]
+fn self_link_refresh_restores_live_root_name_after_first_snapshot() {
+    use serde_json::json;
+    use std::fs;
+
+    for mut root in [json!({}), json!({"name":null}), json!({"name":""})] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("project");
+        fs::create_dir(&dir).unwrap();
+        root["version"] = json!("1.0.0");
+        root["dependencies"] = json!({"first":"file:.","second":"file:."});
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":root,"node_modules/first":{"link":true,"resolved":""},
+            "node_modules/second":{"link":true,"resolved":"."}
+        }});
+        fs::write(dir.join("package.json"), root.to_string()).unwrap();
+        fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+        let arb = Arborist::new(&dir);
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let inspection = arb.load_inspection_tree(lock, Some(root.clone())).unwrap();
+        for tree in [inspection, arb.load_virtual().unwrap()] {
+            let first = tree.link("node_modules/first").unwrap();
+            let second = tree.link("node_modules/second").unwrap();
+            assert_eq!(first.package()["name"], "project");
+            assert_eq!(first.package()["_id"], "project@1.0.0");
+            assert_eq!(first.target().name, "project");
+            assert_eq!(first.target().package, root);
+            let display = first.target().inspection_manifest(&dir, true).unwrap();
+            assert_eq!(display.get("name"), root.get("name"));
+            assert!(display.get("_id").is_none());
+            assert_eq!(second.package(), &root);
+        }
+    }
+}
+
+// npm/cli@7acc3775 lib/arborist/load-virtual.js #loadNode and lib/node.js
+// pkgid keep a root's install name distinct from its display name.
+#[cfg(test)]
+#[test]
+fn inspection_indexes_root_folder_but_displays_the_declared_package() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("@scope").join("folder");
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = json!({"name":"published","version":"1.0.0"});
+    let data = json!({"lockfileVersion":3,"packages":{"":root}});
+    let arb = Arborist::new(&dir);
+    for manifest in [None, Some(root)] {
+        let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+        let tree = arb.load_inspection_tree(lock, manifest).unwrap();
+        let node = tree.root().unwrap();
+        assert_eq!(node.name, "@scope/folder");
+        assert_eq!(node.project_name(&dir), "published");
+        assert_eq!(node.pkgid(), "published@1.0.0");
+        assert_eq!(node.package["_id"], "published@1.0.0");
+        let slots = tree.inventory.query("name", Some("@scope/folder"));
+        let names = tree.inventory.query("packageName", Some("published"));
+        assert_eq!(slots.count(), 1);
+        assert_eq!(names.count(), 1);
     }
 }

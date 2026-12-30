@@ -1,5 +1,10 @@
 //! Port of npm/cli lib/commands/config.js.
-use modpkg_config::{Config, Source, typed_field::timestamp, valid_option};
+pub(super) use modpkg_config::typed_field::infinite_number;
+use modpkg_config::{
+    Config, Source,
+    typed_field::{js_space, number, timestamp},
+    valid_option,
+};
 mod deprecated;
 mod editor;
 mod fix;
@@ -297,10 +302,10 @@ fn read_flag_ordered(
         // Browser is [null, Boolean, String]. nopt consumes a string
         // operand, then the first matching validator coerces it.
         let value = if key == "browser" {
-            match value.trim() {
+            match value.trim_matches(js_space) {
                 "null" => "null",
                 "" | "false" => "false",
-                s if s.parse::<f64>() == Ok(0.0) => "false",
+                s if number(s).and_then(|n| n.as_f64()) == Some(0.0) => "false",
                 _ => "true",
             }
         } else {
@@ -772,7 +777,8 @@ fn parse_with_loader(
                 // nopt checks each list member, retaining valid siblings and
                 // reporting even duplicate invalid entries in key order.
                 let mut valid = Vec::new();
-                for (index, item) in value.split("\n\n").map(str::trim).enumerate() {
+                for (index, item) in value.split("\n\n").enumerate() {
+                    let item = item.trim_matches(js_space);
                     if let Some(reason) = invalid_requirement(key, item) {
                         let display = choice_booleans
                             .get(&(key.as_str(), index))
@@ -798,6 +804,7 @@ fn parse_with_loader(
                 }
                 continue;
             }
+            let value = value.trim_matches(js_space);
             if let Some(requirement) = invalid_requirement(key, value) {
                 if !matches!(
                     fields.first().map(String::as_str),
@@ -1160,10 +1167,8 @@ fn list_json(
         }
         public.extend(layer);
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&public).map_err(|e| e.to_string())?
-    );
+    let json = modpkg_package_json::render_js_json(&public, "  ").map_err(|e| e.to_string())?;
+    println!("{}", crate::utils::error_message::terminal_json(&json));
     Ok(())
 }
 
@@ -1236,7 +1241,7 @@ fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
                         .map(|s| Value::String(s).to_string())
                         .unwrap_or_else(|| "(protected)".to_owned())
                 } else {
-                    value.to_string()
+                    modpkg_package_json::render_js_value(&value, "").map_err(|e| e.to_string())?
                 };
                 let line = if effective == source {
                     format!("{key} = {display}")
@@ -1261,7 +1266,7 @@ fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
             "; \"{}\" config from {}\n\n{}",
             source_name(source),
             source_description(cfg, source),
-            lines.join("\n")
+            crate::utils::error_message::terminal_lines(&lines.join("\n"))
         );
         if !long || groups.peek().is_some() {
             println!();
@@ -1279,6 +1284,9 @@ fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
 fn get_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
+        Value::Number(_) => modpkg_package_json::field_label(value)
+            .unwrap_or_default()
+            .into_owned(),
         Value::Array(items) => items
             .iter()
             .map(|item| {
@@ -1411,28 +1419,6 @@ pub(super) fn dependency_requirement(key: &str) -> &'static str {
     }
 }
 
-// JSON has no representation for non-finite numbers. Keep their sign for
-// config get, but use JSON.stringify's null in both config list formats.
-pub(super) fn infinite_number(raw: &str) -> Option<&'static str> {
-    let raw = raw.trim();
-    match raw {
-        "Infinity" | "+Infinity" => Some("Infinity"),
-        "-Infinity" => Some("-Infinity"),
-        // JavaScript Number also accepts decimal overflow. Reject Rust's
-        // inf shorthand and case-insensitive spellings.
-        _ if raw.bytes().any(|c| c.is_ascii_digit())
-            && raw.parse::<f64>().is_ok_and(f64::is_infinite) =>
-        {
-            Some(if raw.starts_with('-') {
-                "-Infinity"
-            } else {
-                "Infinity"
-            })
-        }
-        _ => None,
-    }
-}
-
 pub(super) fn invalid_requirement(key: &str, value: &str) -> Option<String> {
     // Date.parse also accepts legacy dates outside the ISO/RFC forms used
     // for rendering. Only reject operands that cannot contain a date here.
@@ -1518,8 +1504,15 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
         } else {
             (arg.as_str(), iter.next().map_or("", String::as_str))
         };
-        let key = key.trim();
-        let value = value.trim();
+        // config.js keyValues trims assignments, but del passes the exact
+        // argument to config.delete. A padded key must not delete its
+        // unpadded counterpart in the npmrc.
+        let trimmed = key.trim_matches(js_space);
+        if delete && key != trimmed {
+            continue;
+        }
+        let key = trimmed;
+        let value = value.trim_matches(js_space);
         if !delete {
             if !valid_option(key) {
                 // Echo ordinary option names, never a registry credential,
@@ -1543,6 +1536,9 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
         if changes.insert(key.to_owned(), value.to_owned()).is_none() {
             order.push(key);
         }
+    }
+    if changes.is_empty() {
+        return Ok(());
     }
     cfg.save_ordered(source, &changes, &order)
         .map_err(|e| e.to_string())?;
@@ -1654,7 +1650,8 @@ pub fn config(caller: &str, args: &[String], ordinary_command: Option<&str>) -> 
             value
         })
     }
-    println!("{}", lines.join("\n"));
+    let output = lines.join("\n");
+    println!("{}", crate::utils::error_message::terminal_lines(&output));
     Ok(())
 }
 

@@ -1963,3 +1963,94 @@ fn developer_engines_block_config_writes_and_reads_before_dispatch() {
     assert_eq!(ok(root, &["get", "tag", "--global"]).trim(), "latest");
     assert_eq!(fs::read_to_string(rc).unwrap(), original);
 }
+
+// npm/cli 7acc3775 lib/commands/config.js keyValues and del, extending
+// test/lib/commands/config.js "config delete multiple keys".
+#[test]
+fn config_trims_assignments_but_deletes_only_literal_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let user = root.join(".npmrc");
+    let assignment = "\u{feff}tag\u{feff}=\u{feff}beta\u{feff}";
+    let audit = "\u{feff}false\u{feff}";
+    ok(root, &["set", assignment, "audit", audit]);
+    let original = fs::read(&user).unwrap();
+    let values = ok(root, &["get", "tag", "audit"]);
+    assert_eq!(values, "tag=beta\naudit=false\n");
+    let padded = "\u{feff}audit\u{feff}";
+    ok(root, &["delete", " tag ", padded]);
+    assert_eq!(fs::read(&user).unwrap(), original);
+    ok(root, &["delete", "tag", padded]);
+    assert_eq!(fs::read_to_string(user).unwrap(), "audit=false\n");
+}
+
+// npm/cli 7acc3775 nopt-lib.js clean, config.js get and display.js.
+// The CLI trims BOM but preserves NEXT LINE inside a string option.
+#[test]
+fn config_get_normalizes_mixed_and_list_options_before_terminal_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = |c: char| {
+        let browser = format!("--browser={c}false{c}");
+        let depth = format!("--depth={c}Infinity{c}");
+        let omit = format!("--omit={c}dev{c}");
+        let kind = format!("--init-type={c}module{c}");
+        let mut args = vec!["get", "browser", "depth", "omit", "init-type"];
+        args.extend([browser.as_str(), &depth, &omit, &kind]);
+        invoke(tmp.path(), &args)
+    };
+    let bom = run('\u{feff}');
+    assert!(bom.status.success(), "{bom:?}");
+    assert!(bom.stderr.is_empty(), "{bom:?}");
+    assert_eq!(
+        bom.stdout.as_slice(),
+        b"browser=false\ndepth=Infinity\nomit=dev\ninit-type=module\n"
+    );
+    let nel = run('\u{85}');
+    assert!(nel.status.success(), "{nel:?}");
+    let stderr = String::from_utf8(nel.stderr).unwrap();
+    assert!(stderr.contains("invalid config depth="), "{stderr}");
+    assert!(stderr.contains("invalid config omit="), "{stderr}");
+    assert_eq!(
+        nel.stdout.as_slice(),
+        b"browser=true\ndepth=null\nomit=\ninit-type=^Emodule^E\n"
+    );
+}
+
+// npm/cli 7acc3775 nopt type-defs.js validateBoolean, config.js get
+// and list. JSON.stringify and String use the same finite numbers.
+#[test]
+fn config_reads_use_javascript_numbers_and_escape_list_controls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = |action: &[&str]| {
+        let mut args = action.to_vec();
+        args.extend([
+            "--browser=0x0",
+            "--fetch-retries=1e-7",
+            "--depth=1e21",
+            "--logs-max=-0.0",
+            "--init-type=x\u{85}y",
+        ]);
+        ok(tmp.path(), &args)
+    };
+    let keys = ["get", "browser", "fetch-retries", "depth", "logs-max"];
+    assert_eq!(
+        run(&keys),
+        "browser=false\nfetch-retries=1e-7\ndepth=1e+21\nlogs-max=0\n"
+    );
+    let list = run(&["list"]);
+    let json = run(&["list", "--json"]);
+    let data: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(data["init-type"], "x^Ey");
+    for (key, value) in [
+        ("browser", "false"),
+        ("fetch-retries", "1e-7"),
+        ("depth", "1e+21"),
+        ("logs-max", "0"),
+        ("init-type", r#""x^Ey""#),
+    ] {
+        let text = format!("{key} = {value}");
+        assert!(list.lines().any(|line| line == text), "{text}");
+        let field = format!(r#""{key}": {value}"#);
+        assert!(json.contains(&field), "{field}");
+    }
+}

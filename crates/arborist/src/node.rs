@@ -131,6 +131,30 @@ pub(crate) enum ManifestName {
     Null,
 }
 
+impl ManifestName {
+    pub(crate) fn read(package: &Value) -> Self {
+        match package.get("name") {
+            None => Self::Absent,
+            Some(Value::Null) => Self::Null,
+            Some(_) => Self::Declared,
+        }
+    }
+
+    // Node constructors can infer a name for resolution. Detached nodes,
+    // link snapshots and queries expose the actual manifest instead.
+    pub(crate) fn restore(self, package: &mut Value) {
+        match self {
+            Self::Absent => {
+                if let Some(map) = package.as_object_mut() {
+                    map.shift_remove("name");
+                }
+            }
+            Self::Null => package["name"] = Value::Null,
+            Self::Declared => {}
+        }
+    }
+}
+
 // loadActual can supply a lock URL without making it a manifest
 // attribute. Keep missing and falsy JSON states in a single discriminant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,6 +363,22 @@ impl Node {
             }
             _ => {}
         }
+        Ok(Self::from_package_object(
+            location,
+            package,
+            target,
+            legacy_peer_deps,
+        ))
+    }
+
+    // Node.package assignment and virtual source references reuse the
+    // object directly, without repeating constructor normalization.
+    fn from_package_object(
+        location: &str,
+        mut package: Value,
+        target: Option<String>,
+        legacy_peer_deps: bool,
+    ) -> Self {
         let (parent, leaf) = location.rsplit_once('/').unwrap_or(("", location));
         let scope = parent.rsplit('/').next().unwrap_or_default();
         let name = if location.is_empty() {
@@ -351,7 +391,7 @@ impl Node {
         if package["name"].is_null() {
             package["name"] = name.clone().into();
         }
-        Ok(Self {
+        Self {
             errors: Vec::new(),
             name,
             version: package["version"].as_str().map(str::to_owned),
@@ -370,7 +410,7 @@ impl Node {
             manifest_name: ManifestName::Declared,
             manifest_resolution: ManifestResolution::Declared,
             edges_in: Vec::new(),
-        })
+        }
     }
 
     pub(crate) fn ignore_peers(&mut self) {
@@ -412,6 +452,20 @@ impl Node {
     }
 
     fn read_deps(&mut self, attach_edges: bool, inspect_top: bool) -> Result<(), Error> {
+        // npm tests whether the node has a package parent. A linked
+        // directory can live inside another package without occupying
+        // a child slot. Only the actual scan sets isInStore. A virtual
+        // node built before its store parent still reads dev edges.
+        let load_dev = inspect_top || (self.in_node_modules().is_none() && !self.is_in_store());
+        self.read_declarations(attach_edges, load_dev, true)
+    }
+
+    fn read_declarations(
+        &mut self,
+        attach_edges: bool,
+        load_dev: bool,
+        normalize: bool,
+    ) -> Result<(), Error> {
         use EdgeType::*;
         // Edge detaches the old request before inserting a new one. A later
         // declaration changes both precedence and traversal order.
@@ -439,21 +493,14 @@ impl Node {
             {
                 continue;
             }
-            // npm tests whether the node has a package parent. A linked
-            // directory can live inside another package without occupying
-            // a child slot. Only the actual scan sets isInStore. A virtual
-            // node built before its store parent still reads dev edges.
-            if kind == Dev
-                && !inspect_top
-                && (self.in_node_modules().is_some() || self.is_in_store())
-            {
+            if kind == Dev && !load_dev {
                 continue;
             }
             for (key, spec) in dependency_entries(&self.package[field]) {
                 let name = key.as_ref();
                 // PackageJson.syncNormalize deletes this exact key before
                 // _loadDeps validates specs or creates production edges.
-                if kind == Prod && dependency_metadata(optional, name).is_some() {
+                if normalize && kind == Prod && dependency_metadata(optional, name).is_some() {
                     continue;
                 }
                 if matches!(kind, Peer | PeerOptional) {

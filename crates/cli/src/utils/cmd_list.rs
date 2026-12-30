@@ -2043,7 +2043,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
-    let local_only = matches!(family, Some("dedupe" | "find-dupes" | "fund" | "link"));
+    let local_only = matches!(
+        family,
+        Some("dedupe" | "find-dupes" | "prune" | "fund" | "link")
+    );
     let path_command = install
         || run
         || family == Some("init")

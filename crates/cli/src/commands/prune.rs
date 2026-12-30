@@ -4,16 +4,29 @@ use crate::utils::reify_output::diff::{Details, Package};
 use crate::utils::resolve_allow_scripts::project;
 use modpkg_package_json::PackageJson;
 use std::{collections::HashSet, io::IsTerminal, path::Path};
+
+// npm/cli 7acc3775 build-ideal-tree.js rejects global operations without
+// add, rm or update. Never fall back to pruning the invocation directory.
+const GLOBAL_ERROR: &str = "global requires add, rm, or update option";
+
 pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let started = std::time::Instant::now();
+    // npm ignores positional arguments here. Never let the literal
+    // tail override --dry-run or select a different project.
+    let args = super::ci::clean_options(args);
+    if crate::utils::cmd_list::global_requested(args) {
+        super::workspaces::global_args(args)?;
+        return Err(GLOBAL_ERROR.into());
+    }
     let selection = super::workspaces::select_implicit(args)?;
     let ignored_config = selection.ignored_config();
-    if !crate::utils::cmd_list::global_requested(args) {
-        selection.enter_install_root()?;
-    }
+    selection.enter_install_root()?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = selection.workspace_prefix.as_ref().unwrap_or(&cwd);
     let cfg = super::ci::config_at(&selection.args, root)?;
+    if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
+        return Err(GLOBAL_ERROR.into());
+    }
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &selection.args);
     crate::base_cmd::warn_force(&cfg);

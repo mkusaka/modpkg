@@ -4146,3 +4146,35 @@ fn invalid_owner_bins_fail_before_install_can_publish_a_lock() {
         assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), pkg);
     }
 }
+
+// npm/cli 7acc3775 ci.js and install.js runRootScript, config set-envs.js.
+// Worker counts are bounded independently of the value exported to scripts.
+#[test]
+fn numeric_socket_settings_survive_real_reify_and_reach_owner_hooks() {
+    for (command, raw, expected) in [
+        ("ci", "0x4", "4"),
+        ("install", "1e1", "10"),
+        ("ci", "2.5", "2.5"),
+        ("install", "-1", "-1"),
+        ("ci", "+Infinity", "Infinity"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = json!({"name":"app","scripts":{"postinstall":"node sockets.cjs"}});
+        let lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        let script = "require('fs').writeFileSync('limit', process.env.npm_config_maxsockets)";
+        fs::write(root.join("sockets.cjs"), script).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args([command, "--offline", "--no-audit", "--no-fund", "--silent"])
+            .arg(format!("--maxsockets={raw}"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{command} {raw}: {out:?}");
+        assert_eq!(fs::read_to_string(root.join("limit")).unwrap(), expected);
+    }
+}
