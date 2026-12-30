@@ -50,7 +50,8 @@ fn fixture_with_bin(name: &str, bin: serde_json::Value) -> tempfile::TempDir {
     .unwrap();
     let src = root.join("source");
     fs::create_dir(&src).unwrap();
-    let mut pkg = json!({"name":name,"version":"1.0.0","bin":bin,"scripts":{"postinstall":"node hook.js"}});
+    let mut pkg =
+        json!({"name":name,"version":"1.0.0","bin":bin,"scripts":{"postinstall":"node hook.js"}});
     fs::write(src.join("package.json"), pkg.to_string()).unwrap();
     fs::write(
         src.join("hook.js"),
@@ -728,7 +729,12 @@ fn offline_initializer_checks_the_translated_manifest_before_approval() {
         let error = json!({"code":"ENOTCACHED","summary":summary,"detail":""});
         assert_eq!(report["error"], error, "{args:?}");
     }
-    let paths = ["package.json", "package-lock.json", "node_modules", "cache/_npx"];
+    let paths = [
+        "package.json",
+        "package-lock.json",
+        "node_modules",
+        "cache/_npx",
+    ];
     for entry in paths {
         assert!(!root.join(entry).exists(), "{entry}");
     }

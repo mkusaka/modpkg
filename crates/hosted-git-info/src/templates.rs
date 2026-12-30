@@ -192,6 +192,9 @@ fn browse_fragments_lowercase_before_matching_ascii_words() {
         let base = "https://github.com/foo/bar/blob/HEAD/lib/index.js";
         assert_eq!(file, format!("{base}#{expected}"));
         let file = gist.browse(Some(input), None);
-        assert_eq!(file, format!("https://gist.github.com/123abc#file-{expected}"));
+        assert_eq!(
+            file,
+            format!("https://gist.github.com/123abc#file-{expected}")
+        );
     }
 }

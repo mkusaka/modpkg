@@ -68,7 +68,8 @@ fn initializer_args(dir: &Path, args: &[String]) -> Result<Vec<String>, String> 
             format!("{base}@{version}")
         }
     } else {
-        let spec = modpkg_npm_package_arg::npa(name, dir).map_err(super::install::argument_error)?;
+        let spec =
+            modpkg_npm_package_arg::npa(name, dir).map_err(super::install::argument_error)?;
         if spec.hosted.is_some() {
             let host = modpkg_hosted_git_info::from_url(name).ok_or_else(unsupported)?;
             let user = host.user.ok_or_else(unsupported)?;
@@ -109,7 +110,8 @@ fn create(
     let args = initializer_args(dir, args)?;
     // libnpmexec resolves the translated root request before checking
     // installation consent. Never fetch an initializer rejected by policy.
-    let spec = modpkg_npm_package_arg::npa(&args[0], dir).map_err(super::install::argument_error)?;
+    let spec =
+        modpkg_npm_package_arg::npa(&args[0], dir).map_err(super::install::argument_error)?;
     super::install::check_root_source(cfg, &spec)?;
     let mut opts = modpkg_run_script::RunOptions::new(dir, "npx");
     opts.env = super::script_env::script_env_for_selection(cfg, root, "init", workspace);

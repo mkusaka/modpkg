@@ -1325,8 +1325,8 @@ pub(super) fn install_with_config(
     // Arborist validates local tarball paths before invoking the fetch
     // callback. Apply the root policy first, including for a missing file.
     if cfg.get("allow-file") == Some("none") {
-        let owner = modpkg_arborist::Node::new("", project_manifest.clone())
-            .map_err(|e| e.to_string())?;
+        let owner =
+            modpkg_arborist::Node::new("", project_manifest.clone()).map_err(|e| e.to_string())?;
         let legacy = cfg.get("legacy-peer-deps") == Some("true");
         if owner.edges_out.values().any(|edge| {
             !(edge.optional() || legacy && edge.peer())

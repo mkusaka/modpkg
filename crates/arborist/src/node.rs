@@ -418,7 +418,15 @@ impl Node {
     pub fn pkgid(&self) -> String {
         // Link.version follows its live target, but Node.pkgid reads
         // the package snapshot captured when this link was constructed.
-        let version = self.package["version"].as_str().unwrap_or_default();
+        let mut rendered = String::new();
+        let version = match self.package.get("version") {
+            None => "",
+            Some(Value::String(s)) => s.as_str(),
+            Some(other) => {
+                append_pkgid_version(&mut rendered, other);
+                &rendered
+            }
+        };
         let package = self.package_name();
         if self.location.is_empty() && !package.is_empty() {
             format!("{package}@{version}")
@@ -439,6 +447,32 @@ impl Node {
     /// Return the package containing this immediate node_modules entry.
     pub fn in_node_modules(&self) -> Option<&str> {
         package_parent(&self.location)
+    }
+}
+
+// Node.pkgid uses template interpolation. Only a missing version defaults
+// to the empty string. Keep malformed values out of semver resolution.
+fn append_pkgid_version(id: &mut String, value: &Value) {
+    match value {
+        Value::String(s) => id.push_str(s),
+        Value::Null => id.push_str("null"),
+        Value::Bool(b) => id.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => {
+            if let Some(number) = n.as_f64() {
+                id.push_str(ryu_js::Buffer::new().format_finite(number));
+            }
+        }
+        Value::Object(_) => id.push_str("[object Object]"),
+        Value::Array(parts) => {
+            for (i, part) in parts.iter().enumerate() {
+                if i != 0 {
+                    id.push(',');
+                }
+                if !part.is_null() {
+                    append_pkgid_version(id, part);
+                }
+            }
+        }
     }
 }
 

@@ -119,7 +119,10 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
         if data.starts_with(&[0x1f, 0x8b]) {
             io::copy(&mut decoder.take(16 * 1024), &mut io::sink())?;
         }
-        return Err(Error::new(io::ErrorKind::InvalidData, "unrecognized archive"));
+        return Err(Error::new(
+            io::ErrorKind::InvalidData,
+            "unrecognized archive",
+        ));
     }
     io::copy(&mut decoder, &mut io::sink())?;
     if decoder.limit() == 0 {

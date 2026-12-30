@@ -236,7 +236,10 @@ fn disk_virtual_tree_refreshes_linked_manifests_without_rewriting_pins() {
         assert_eq!(link.package["version"], "1.0.0");
         assert!(tree.edge_valid(&owner.edges_out["fresh"]));
         assert!(!owner.edges_out.contains_key("old"));
-        assert_eq!(tree.loaded_lock_snapshot().unwrap().packages["owner"], locked);
+        assert_eq!(
+            tree.loaded_lock_snapshot().unwrap().packages["owner"],
+            locked
+        );
 
         let snapshot = arb.load_virtual_for_install().unwrap();
         let pinned = snapshot.inventory.get("owner").unwrap();

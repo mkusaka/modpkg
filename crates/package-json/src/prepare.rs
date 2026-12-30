@@ -480,7 +480,7 @@ impl PackageJson {
                 .filter(|s| !matches!(*s, "bin" | "binDir" | "binRefs"))
                 .collect();
             if !selected.is_empty() {
-                pkg.normalize_steps(&selected, None)?;
+                pkg.normalize_steps_with_warnings(&selected, None, warn)?;
             }
         } else {
             pkg.normalize_steps(SYNC, None)?;

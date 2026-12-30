@@ -263,6 +263,16 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     } else {
         cwd
     };
+    // #getWorkspacesEdges follows installed links, not every top-level
+    // directory loaded by Arborist. Named queries and --all still consult
+    // the full inventory, including unlinked members and file: targets.
+    let workspaces = tree
+        .root()
+        .into_iter()
+        .flat_map(|root| root.edges_out.values())
+        .filter(|edge| edge.kind == EdgeType::Workspace && edge.to.is_some())
+        .filter_map(|edge| edge.spec.strip_prefix("file:"))
+        .collect::<std::collections::HashSet<_>>();
     let selected = scope.outdated_dependencies(&tree);
     let flags = tree.calc_dep_flags(Default::default());
     let root_name = cwd
@@ -272,7 +282,8 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let mut docs = HashMap::new();
     let mut rows = vec![];
     for (_, source) in tree.inventory.iter() {
-        if !all && names.is_empty() && !source.is_top() {
+        let workspace = !global && workspaces.contains(source.location.as_str());
+        if !all && names.is_empty() && !source.location.is_empty() && !workspace {
             continue;
         }
         // outdated.js #trackEdge matches edge.from.target. Including root
@@ -426,7 +437,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             }
             rows.push(Entry {
                 name: label,
-                workspace: (source.is_top() && !source.location.is_empty()).then(|| source.pkgid()),
+                workspace: workspace.then(|| source.pkgid()),
                 location: node.map_or_else(|| "-".into(), |n| n.location.clone()),
                 data,
             });

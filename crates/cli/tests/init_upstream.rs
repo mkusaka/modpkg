@@ -283,7 +283,10 @@ require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
     assert_eq!(out.status.code(), Some(7), "{out:?}");
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.lines().any(|s| s == "mod error code 7"), "{err}");
-    assert!(err.lines().any(|s| s == "mod error command failed"), "{err}");
+    assert!(
+        err.lines().any(|s| s == "mod error command failed"),
+        "{err}"
+    );
     assert!(err.contains("mod error path "), "{err}");
     // The same bin can also appear in a preceding run notice.
     let command = err

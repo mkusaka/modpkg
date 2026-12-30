@@ -227,9 +227,8 @@ impl Shrinkwrap {
                         // Legacy mode never constructs peer edges. Keep
                         // checking the map shape and all active specs.
                         let ignored = legacy_peer_deps && key == "peerDependencies";
-                        m.iter().all(|(name, value)| {
-                            !name.is_empty() && (ignored || value.is_string())
-                        })
+                        m.iter()
+                            .all(|(name, value)| !name.is_empty() && (ignored || value.is_string()))
                     }) {
                         return Err(invalid(key));
                     }
@@ -902,7 +901,7 @@ mod projection {
             (
                 json!({"Tool":"3","tool":"1","a":"*"}),
                 json!({"Tool":"3","a":"*"}),
-                json!(["Tool","tool","a"]),
+                json!(["Tool", "tool", "a"]),
             ),
         ] {
             let pkg = json!({

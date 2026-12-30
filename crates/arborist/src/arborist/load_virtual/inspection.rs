@@ -407,7 +407,13 @@ fn inspection_infers_falsy_scoped_names_before_linking() {
     let target = "packages/@scope/foo";
     let slot = "node_modules/@scope/foo";
     let alias = "node_modules/alias";
-    for name in [json!(""), json!(false), json!(0), Value::Null, json!("real")] {
+    for name in [
+        json!(""),
+        json!(false),
+        json!(0),
+        Value::Null,
+        json!("real"),
+    ] {
         let lock = Shrinkwrap::from_json(json!({
             "lockfileVersion":3,"packages":{
                 "":{"name":"root","dependencies":{"alias":"file:packages/@scope/foo"}},

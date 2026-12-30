@@ -187,7 +187,10 @@ fn view_fields() {
         } else {
             assert!(err.contains("E404"), "{err}");
             assert!(err.contains("No match found for version 2"), "{err}");
-            assert!(err.contains("The requested resource 'undefined@2'"), "{err}");
+            assert!(
+                err.contains("The requested resource 'undefined@2'"),
+                "{err}"
+            );
         }
     }
     // npm/cli 7acc3775 view.js uses the workspace name as the error
@@ -341,6 +344,30 @@ fn outdated() {
     let data: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(data["example"]["type"], "dependencies");
     check(&["--", "other"], false);
+
+    // npm/cli 7acc3775 test/lib/commands/outdated.js "workspaces".
+    // Only installed workspace links contribute their direct dependencies
+    // to the default report. Other targets remain queryable by name.
+    let member = d.join("member");
+    fs::create_dir(&member).unwrap();
+    let pkg = r#"{"name":"member","version":"1.0.0","dependencies":{"example":"^1"}}"#;
+    fs::write(member.join("package.json"), pkg).unwrap();
+    let root = r#"{"name":"root","workspaces":["member"]}"#;
+    fs::write(d.join("package.json"), root).unwrap();
+    check(&[], false);
+    check(&["--all"], true);
+    check(&["example"], true);
+    let link = d.join("node_modules/member");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../member", &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&member, &link).unwrap();
+    check(&[], true);
+    let root = r#"{"name":"root","dependencies":{"member":"file:member"}}"#;
+    fs::write(d.join("package.json"), root).unwrap();
+    check(&[], false);
+    check(&["--all"], true);
+    check(&["example"], true);
     assert!(!d.join("package-lock.json").exists());
 }
 

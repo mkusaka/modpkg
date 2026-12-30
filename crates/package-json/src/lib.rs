@@ -363,8 +363,7 @@ mod tests {
     // for the temporary archive copy only, never the original manifest.
     #[test]
     fn pack_projection_uses_js_numbers_without_rounding_saved_integers() {
-        let source =
-            r#"{"numbers":[-0.0,1.0,1e-7,1e-6,1e20,1e21,9007199254740993],"text":"1e-6"}"#;
+        let source = r#"{"numbers":[-0.0,1.0,1e-7,1e-6,1e20,1e21,9007199254740993],"text":"1e-6"}"#;
         let content = parse(source).unwrap();
         let pkg = PackageJson::from_content(content).unwrap();
         let text = render_js_json(&JsonOrder(&pkg.content), "").unwrap();

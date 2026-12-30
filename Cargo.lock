@@ -1568,6 +1568,7 @@ version = "0.1.0"
 dependencies = [
  "modpkg-hosted-git-info",
  "modpkg-node-semver",
+ "modpkg-validate-npm-package-name",
  "ryu-js",
  "serde",
  "serde_json",

@@ -1123,10 +1123,9 @@ fn metadata_access_checks_accept_existing_directories() {
     let pkg = json!({"name":"demo","directories":{"bin":"bin"}});
     write(root, "package.json", &pkg.to_string());
     let steps = ["binDir", "binRefs", "fillTypes"];
-    let result = PackageJson::prepare_with_steps(root, root, Some(&steps), |_, msg| {
-        panic!("{msg}")
-    })
-    .unwrap();
+    let result =
+        PackageJson::prepare_with_steps(root, root, Some(&steps), |_, msg| panic!("{msg}"))
+            .unwrap();
     assert_eq!(result.content["types"], "./index.d.ts");
     assert_eq!(result.content["bin"]["nested"], "bin/nested");
     assert_eq!(result.content["bin"]["tool"], "bin/nested/tool");
@@ -1155,7 +1154,10 @@ fn bin_warnings_use_the_original_package_id_and_numeric_key_order() {
         })
         .unwrap();
         let expected = ["missing2", "missing10", "missingZ"];
-        assert_eq!(warnings, expected.map(|p| format!("No bin file found at {p}")));
+        assert_eq!(
+            warnings,
+            expected.map(|p| format!("No bin file found at {p}"))
+        );
     }
 }
 

@@ -425,8 +425,8 @@ pub fn exec(
                 Err(error) => {
                     // Local bin names can contain characters forbidden in a
                     // registry tag. Explicit --package values cannot.
-                    let local = packages.is_empty()
-                        && !modpkg_libnpmexec::needs_install(&path, &[], rest);
+                    let local =
+                        packages.is_empty() && !modpkg_libnpmexec::needs_install(&path, &[], rest);
                     if !local {
                         return Err(super::install::argument_error(error));
                     }

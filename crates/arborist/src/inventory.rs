@@ -239,7 +239,9 @@ impl Inventory {
             positions.dedup();
             for pair in positions.windows(2) {
                 let old = &self.nodes[pair[0]];
-                let parent = old.in_node_modules().and_then(|p| self.nodes.get_index_of(p));
+                let parent = old
+                    .in_node_modules()
+                    .and_then(|p| self.nodes.get_index_of(p));
                 if parent.is_some_and(|index| index < pair[1]) {
                     detached.insert(old.location.clone(), pair[1]);
                 }

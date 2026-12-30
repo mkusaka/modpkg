@@ -109,6 +109,22 @@ fn package_identifiers() {
             .pkgid(),
         "parent@1.2.3"
     );
+    // npm/cli 7acc3775 test/node.js "node.pkgid". npm 11.21.3
+    // interpolates a present non-string version even for aliases.
+    for (version, suffix) in [
+        (json!(null), "null"),
+        (json!(0), "0"),
+        (json!(2.0), "2"),
+        (json!(true), "true"),
+        (json!(false), "false"),
+        (json!({}), "[object Object]"),
+        (json!(["v", null, 1]), "v,,1"),
+    ] {
+        let pkg = json!({"name":"bar","version":version});
+        let root = Node::new("", pkg.clone()).unwrap();
+        assert_eq!(root.pkgid(), format!("bar@{suffix}"));
+        assert_eq!(foo(pkg).pkgid(), format!("foo@npm:bar@{suffix}"));
+    }
     assert_eq!(foo(json!({})).pkgid(), "foo@");
     assert_eq!(foo(json!({"version":"1.2.3"})).pkgid(), "foo@1.2.3");
     assert_eq!(

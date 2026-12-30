@@ -234,7 +234,10 @@ fn malformed_script_entries_are_filtered_before_initial_lock_metadata() {
             "scripts":{"install":invalid,"prepare":null,"test":"ok","postinstall":""}
         });
         let mut node = Node::new("node_modules/c", pkg.clone()).unwrap();
-        assert_eq!(node.package["scripts"], json!({"test":"ok","postinstall":""}));
+        assert_eq!(
+            node.package["scripts"],
+            json!({"test":"ok","postinstall":""})
+        );
         assert!(!node.has_install_script());
         let meta = Shrinkwrap::meta_from_node(&node, Flags::default()).unwrap();
         assert!(meta.get("hasInstallScript").is_none());

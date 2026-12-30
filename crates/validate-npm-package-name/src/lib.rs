@@ -19,6 +19,12 @@ pub enum Input<'a> {
     Name(&'a str),
 }
 
+/// Exact membership in Node's builtinModules. Package name validation
+/// separately lowercases its input before checking for a conflict.
+pub fn is_builtin_module(name: &str) -> bool {
+    builtins::MODULES.contains(&name)
+}
+
 pub fn validate(name: &str) -> Validation {
     validate_input(Input::Name(name))
 }
@@ -66,7 +72,7 @@ pub fn validate_input(input: Input<'_>) -> Validation {
     if matches!(lower.as_str(), "node_modules" | "favicon.ico") {
         errors.push(format!("{lower} is not a valid package name"));
     }
-    if builtins::MODULES.contains(&lower.as_str()) {
+    if is_builtin_module(&lower) {
         warnings.push(format!("{name} is a core module name"));
     }
     if name.encode_utf16().count() > 214 {

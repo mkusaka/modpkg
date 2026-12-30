@@ -526,6 +526,17 @@ fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<Stri
     }
 }
 
+fn warn_builtin(data: &Value, id: &str, mut warn: impl FnMut(&str, String)) {
+    if let Some(name) = data["name"].as_str()
+        && modpkg_validate_npm_package_name::is_builtin_module(name)
+    {
+        let message = format!(
+            r#"Package name "{name}" conflicts with a Node.js built-in module name"#
+        );
+        warn(id, message);
+    }
+}
+
 fn fix_name(
     next: &mut Value,
     strict: bool,
@@ -654,7 +665,15 @@ impl PackageJson {
     pub fn normalize_steps(
         &mut self,
         steps: &[&str],
+        changes: Option<&mut Vec<String>>,
+    ) -> Result<(), String> {
+        self.normalize_steps_with_warnings(steps, changes, |_, _| {})
+    }
+    pub fn normalize_steps_with_warnings(
+        &mut self,
+        steps: &[&str],
         mut changes: Option<&mut Vec<String>>,
+        warn: impl FnMut(&str, String),
     ) -> Result<(), String> {
         let has = |name: &str| steps.contains(&name);
         if !self.content.is_object() {
@@ -662,7 +681,7 @@ impl PackageJson {
         }
         // syncSteps captures pkgId before fixing the fields, then checks
         // whether the resulting name and version are still present.
-        let id = if has("_id") {
+        let id = if has("_id") || has("fixName") {
             Some(package_id(&self.content)?)
         } else {
             check_id_fields(&self.content)?;
@@ -697,6 +716,11 @@ impl PackageJson {
         if full || has("fixName") || has("fixNameField") {
             fix_name(&mut self.content, false, false, changes.as_deref_mut())?;
         }
+        if has("fixName")
+            && let Some(id) = id.as_deref()
+        {
+            warn_builtin(&self.content, id, warn);
+        }
         if full || has("fixVersionField") {
             fix_version(&mut self.content, false, changes.as_deref_mut())?;
         }
@@ -714,7 +738,8 @@ impl PackageJson {
                 }
             });
         }
-        if let Some(id) = id
+        if has("_id")
+            && let Some(id) = id
             && data.get("name").is_some_and(present)
             && data.get("version").is_some_and(present)
         {
@@ -797,15 +822,25 @@ impl PackageJson {
         &mut self,
         strict: bool,
         allow_legacy_case: bool,
+        changes: Option<&mut Vec<String>>,
+    ) -> Result<(), String> {
+        self.fix_with_warnings(strict, allow_legacy_case, changes, |_, _| {})
+    }
+    pub fn fix_with_warnings(
+        &mut self,
+        strict: bool,
+        allow_legacy_case: bool,
         mut changes: Option<&mut Vec<String>>,
+        warn: impl FnMut(&str, String),
     ) -> Result<(), String> {
         let mut next = self.content.clone();
         if !next.is_object() {
             return Err("Can not normalize without content".into());
         }
-        check_id_fields(&next)?;
+        let id = package_id(&next)?;
         normalize_bin(&mut next, None, changes.as_deref_mut())?;
         fix_name(&mut next, strict, allow_legacy_case, changes.as_deref_mut())?;
+        warn_builtin(&next, &id, warn);
         fix_version(&mut next, strict, changes.as_deref_mut())?;
         let data = next.as_object_mut().unwrap();
         bundles(data, false, changes.as_deref_mut());

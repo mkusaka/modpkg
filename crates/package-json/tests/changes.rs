@@ -201,6 +201,49 @@ fn normalization_changes() {
     assert_eq!(tested, snapshots.as_object().unwrap().len());
 }
 
+// npm/package-json v8.0.0 test/fix.js "warning for builtin module name".
+// The warning uses the original package ID and does not enter changes.
+#[test]
+fn builtin_module_warning_reports_the_original_id() {
+    let message = r#"Package name "fs" conflicts with a Node.js built-in module name"#;
+    for (name, step, expected) in [
+        ("fs", "fixName", true),
+        (" fs ", "fixName", true),
+        ("FS", "fixName", false),
+        ("fs", "fixNameField", false),
+    ] {
+        let input = json!({"name":name,"version":"v1.0.0"});
+        let mut pkg = PackageJson::from_content(input).unwrap();
+        let steps = [step, "fixVersionField"];
+        let mut warnings = Vec::new();
+        pkg.normalize_steps_with_warnings(&steps, None, |id, msg| {
+            warnings.push((id.to_owned(), msg));
+        })
+        .unwrap();
+        if expected {
+            let id = format!("{name}@v1.0.0");
+            assert_eq!(warnings, [(id, message.to_owned())]);
+        } else {
+            assert!(warnings.is_empty());
+        }
+        assert!(pkg.content.get("_id").is_none());
+        assert_eq!(pkg.content["version"], "1.0.0");
+    }
+
+    let data = json!({"name":"fs","version":"1.0.0"});
+    let mut pkg = PackageJson::from_content(data).unwrap();
+    let mut changes = Vec::new();
+    let mut warnings = Vec::new();
+    pkg.fix_with_warnings(true, true, Some(&mut changes), |id, msg| {
+        assert_eq!(id, "fs@1.0.0");
+        warnings.push(msg);
+    })
+    .unwrap();
+    assert_eq!(warnings, [message]);
+    assert!(changes.is_empty());
+    assert_eq!(pkg.content["name"], "fs");
+}
+
 #[test]
 fn strict_name_and_version() {
     let fix = |value, legacy| {

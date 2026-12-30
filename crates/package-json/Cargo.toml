@@ -19,4 +19,5 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tempfile = "3"
 modpkg-hosted-git-info = { path = "../hosted-git-info" }
 modpkg-node-semver = { path = "../node-semver" }
+modpkg-validate-npm-package-name = { path = "../validate-npm-package-name" }
 walkdir = "2"
