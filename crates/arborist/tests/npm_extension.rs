@@ -62,11 +62,17 @@ fn discovery() {
             .format,
         "mjs"
     );
-    for bad in ["../escape.mjs", "tools/ext.js", "tools/missing.mjs"] {
-        assert_eq!(
-            discover(root, Some(Path::new(bad))).unwrap_err().code,
-            "ENPMEXTENSIONPATH"
-        );
+    // npm/cli 7acc3775 lib/npm-extension.js discover reports the
+    // configured spelling, checking the project boundary before format.
+    for (bad, reason) in [
+        ("../escape.mjs", "must resolve inside the project root"),
+        ("../escape.js", "must resolve inside the project root"),
+        ("tools/ext.js", "must use a .mjs or .cjs extension"),
+        ("tools/missing.mjs", "was not found"),
+    ] {
+        let error = discover(root, Some(Path::new(bad))).unwrap_err();
+        assert_eq!(error.code, "ENPMEXTENSIONPATH");
+        assert_eq!(error.message, format!("extension-file \"{bad}\" {reason}"));
     }
     fs::remove_file(root.join(".npm-extension.mjs")).unwrap();
     fs::create_dir(root.join(".npm-extension.mjs")).unwrap();
@@ -266,7 +272,12 @@ fn invalid_output() {
         let (mut ext, _dir) = loaded("cjs", body);
         let mut input = foo();
         input["scripts"] = json!({});
-        assert_eq!(ext.apply(&input, true).unwrap_err().code, code, "{body}");
+        let error = ext.apply(&input, true).unwrap_err();
+        assert_eq!(error.code, code, "{body}");
+        assert!(error.message.contains("foo@1.0.0"), "{error:?}");
+        assert!(error
+            .message
+            .starts_with(".npm-extension transformManifest"));
     }
 }
 #[test]
@@ -299,4 +310,31 @@ fn input_unchanged() {
     let input = json!({"name":"foo","version":"1.0.0","dependencies":{"keep":"2"}});
     ext.apply(&input, true).unwrap();
     assert_eq!(input["dependencies"], json!({"keep":"2"}));
+}
+
+// npm/cli 7acc3775 test/npm-extension.js "apply: rejects invalid
+// transform output". Keep the field and entry that failed validation.
+#[test]
+fn invalid_transform_identifies_the_first_entry_and_package() {
+    for (body, field) in [
+        ("return {dependencies:null}", "dependencies"),
+        (
+            "return {optionalDependencies:{z:false,9:false}}",
+            "optionalDependencies.9",
+        ),
+        (
+            "return {peerDependenciesMeta:{x:null}}",
+            "peerDependenciesMeta.x",
+        ),
+    ] {
+        let (mut ext, _dir) = loaded("cjs", body);
+        let error = ext.apply(&foo(), true).unwrap_err();
+        assert_eq!(error.code, "ENPMEXTENSIONVALUE");
+        assert_eq!(
+            error.message,
+            format!(
+                ".npm-extension transformManifest set {field} to an invalid value on foo@1.0.0"
+            )
+        );
+    }
 }

@@ -20,7 +20,7 @@ pub use run_script_pkg::{
 
 use std::{
     collections::BTreeMap,
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -79,6 +79,18 @@ pub struct ScriptResult {
 
 pub fn run_script(opts: &RunOptions) -> io::Result<ScriptResult> {
     opts.validate()?;
-    let pkg = serde_json::from_slice(&fs::read(opts.path.join("package.json"))?)?;
-    run_script_pkg(opts, &pkg)
+    // @npmcli/run-script lib/run-script.js normalizes only the local
+    // package. run_script_pkg receives its caller's manifest as supplied.
+    let mut pkg = modpkg_package_json::PackageJson::load(&opts.path).map_err(|error| {
+        let kind = if error.starts_with("ENOENT:") {
+            io::ErrorKind::NotFound
+        } else if error.starts_with("EJSONPARSE:") {
+            io::ErrorKind::InvalidData
+        } else {
+            io::ErrorKind::Other
+        };
+        io::Error::new(kind, error)
+    })?;
+    pkg.normalize().map_err(io::Error::other)?;
+    run_script_pkg(opts, &pkg.content)
 }

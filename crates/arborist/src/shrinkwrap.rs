@@ -128,13 +128,14 @@ impl Shrinkwrap {
     }
 
     pub(crate) fn validate_install_format(&self) -> Result<(), Error> {
-        self.validate_install_locations(|_| false)
+        self.validate_install_locations(false, |_| false)
     }
 
     // Only an explicit directory argument for this install may name a
     // sibling. General lock loading and frozen CI keep the default policy.
     pub(crate) fn validate_install_locations(
         &self,
+        legacy_peer_deps: bool,
         authorized: impl Fn(&str) -> bool,
     ) -> Result<(), Error> {
         let extension_hash = self
@@ -223,8 +224,12 @@ impl Shrinkwrap {
             ] {
                 if let Some(deps) = fields.get(key) {
                     if !deps.as_object().is_some_and(|m| {
-                        m.iter()
-                            .all(|(name, value)| !name.is_empty() && value.is_string())
+                        // Legacy mode never constructs peer edges. Keep
+                        // checking the map shape and all active specs.
+                        let ignored = legacy_peer_deps && key == "peerDependencies";
+                        m.iter().all(|(name, value)| {
+                            !name.is_empty() && (ignored || value.is_string())
+                        })
                     }) {
                         return Err(invalid(key));
                     }
@@ -397,6 +402,27 @@ const PACKAGE_FIELDS: &[&str] = &[
     "workspaces",
 ];
 
+// npm calls PackageJson.syncNormalize before Shrinkwrap.metaFromNode.
+// Keep this projection independent of archive extraction and validation.
+fn bundle_metadata(pkg: &Value) -> Option<Value> {
+    let declaration = pkg
+        .get("bundleDependencies")
+        .unwrap_or(&pkg["bundledDependencies"]);
+    let fields = match declaration {
+        Value::Array(items) if !items.is_empty() => return Some(declaration.clone()),
+        Value::Object(map) => map,
+        Value::Bool(true) => pkg["dependencies"].as_object()?,
+        _ => return None,
+    };
+    if fields.is_empty() {
+        return None;
+    }
+    let names = crate::node::declaration_entries(fields)
+        .map(|(name, _)| Value::String(name.clone()))
+        .collect();
+    Some(Value::Array(names))
+}
+
 fn meaningful(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -436,6 +462,14 @@ impl Shrinkwrap {
     }
 
     pub fn meta_from_node(node: &crate::Node, flags: crate::Flags) -> Result<Value, Error> {
+        Self::meta_with_tree(node, flags, None)
+    }
+
+    fn meta_with_tree(
+        node: &crate::Node,
+        flags: crate::Flags,
+        tree: Option<&crate::Tree>,
+    ) -> Result<Value, Error> {
         if let Some(target) = &node.target {
             return Ok(serde_json::json!({"resolved":target,"link":true}));
         }
@@ -450,6 +484,12 @@ impl Shrinkwrap {
             meta.insert("name".to_owned(), name.into());
         }
         for &key in PACKAGE_FIELDS {
+            if key == "bundleDependencies" {
+                if let Some(bundled) = bundle_metadata(pkg) {
+                    meta.insert(key.into(), bundled);
+                }
+                continue;
+            }
             let value = &pkg[key];
             if key == "license" {
                 // npm uses a truthy type, otherwise it retains the full
@@ -486,11 +526,15 @@ impl Shrinkwrap {
                 meta.insert(key.trim_start_matches('_').into(), value.clone());
             }
         }
-        // Match Node::read_deps for linked filesystem tops below an
-        // installed package, excluding isolated store payloads.
-        if node.in_node_modules().is_none()
+        // npm Node.isTop checks the package parent, not the path alone.
+        // A partial lock may only have a filesystem ancestor. Standalone
+        // metadata has no inventory to distinguish these orphaned slots.
+        if pkg["devDependencies"].is_object()
             && !node.is_in_store()
-            && pkg["devDependencies"].is_object()
+            && tree.map_or_else(
+                || node.in_node_modules().is_none(),
+                |tree| tree.is_top_for_peers(node),
+            )
         {
             meta.insert("devDependencies".into(), pkg["devDependencies"].clone());
         }
@@ -517,6 +561,17 @@ impl Shrinkwrap {
                 if flag {
                     meta.insert(field.into(), true.into());
                 }
+            }
+        }
+        // PackageJson.syncNormalize expands bundleDependencies first, then
+        // removes exact optional names from the production declaration.
+        if let (Some(optional), Some(deps)) = (
+            pkg["optionalDependencies"].as_object(),
+            meta.get_mut("dependencies").and_then(Value::as_object_mut),
+        ) {
+            deps.retain(|name, _| !optional.contains_key(name));
+            if deps.is_empty() {
+                meta.shift_remove("dependencies");
             }
         }
         meta.sort_keys();
@@ -644,11 +699,19 @@ impl crate::Tree {
         lock.insert("requires".into(), true.into());
         let mut packages = Map::with_capacity(capacity);
         let mut aliased_targets = Vec::new();
+        // The hidden table omits the root record, but the root still
+        // participates in Node.getBundler.
+        let mut has_bundles = root.package.get("bundleDependencies").is_some()
+            || root.package.get("bundledDependencies").is_some();
         for (loc, node) in self.inventory.iter() {
             let Some(flags) = include(loc) else {
                 continue;
             };
-            if node.inert() {
+            // Shrinkwrap.commit omits a failed, versionless placeholder.
+            // Its inert but resolved optional owners still carry valid
+            // public pins. The hidden lock describes installed nodes only.
+            let hidden = matches!(table, PackageTable::Hidden);
+            if node.inert() && (hidden || node.version().is_empty()) {
                 continue;
             }
             if let Some(err) = node.errors.first() {
@@ -675,13 +738,13 @@ impl crate::Tree {
             // A hidden lock keeps the project header but never packages[""].
             // Check the same root metadata errors without cloning all of the
             // project's declarations or sorting and then discarding its row.
-            if loc.is_empty() && matches!(table, PackageTable::Hidden) {
+            if loc.is_empty() && hidden {
                 if node.target.is_none() {
                     Shrinkwrap::extension_metadata(node)?;
                 }
                 continue;
             }
-            let mut meta = Shrinkwrap::meta_from_node(node, flags)?;
+            let mut meta = Shrinkwrap::meta_with_tree(node, flags, Some(self))?;
             // Legacy tarball pins on embedded nodes describe the original
             // packages. Modern locks use only the enclosing archive's pin.
             if self.original.as_ref().is_some_and(|lock| lock.version == 1)
@@ -691,7 +754,15 @@ impl crate::Tree {
                 fields.shift_remove("resolved");
                 fields.shift_remove("integrity");
             }
+            has_bundles |= meta.get("bundleDependencies").is_some();
             packages.insert(loc.into(), meta);
+        }
+        if has_bundles {
+            for loc in self.bundle_members(false) {
+                if let Some(meta) = packages.get_mut(loc).filter(|m| m["link"] != true) {
+                    meta["inBundle"] = true.into();
+                }
+            }
         }
         // A link installed under an alias needs the original package name
         // even when the target folder itself already has that name.
@@ -793,6 +864,106 @@ impl crate::Tree {
 #[cfg(test)]
 mod projection {
     use super::*;
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js metaFromNode and lib/node.js
+    // isTop, exercised via loadVirtual + commit with a partial package table.
+    #[test]
+    fn dev_metadata_requires_a_top_in_the_current_inventory() {
+        use serde_json::json;
+
+        let slot = "node_modules/outer/node_modules/inner";
+        for attached in [false, true] {
+            let mut packages = json!({"":{"name":"root"}});
+            if attached {
+                packages["node_modules/outer"] = json!({"version":"1.0.0"});
+            }
+            packages[slot] = json!({"version":"1.0.0","devDependencies":{"tool":"1"}});
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            let tree = crate::Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+            for lock in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+                let entry = &lock["packages"][slot];
+                assert_eq!(entry["version"], "1.0.0");
+                assert_eq!(entry.get("devDependencies").is_some(), !attached);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/node.js PackageJson.syncNormalize followed by
+    // lib/shrinkwrap.js metaFromNode, including the boolean bundle shorthand.
+    #[test]
+    fn optional_names_shadow_exact_production_keys_after_bundle_expansion() {
+        use serde_json::json;
+
+        for (deps, expected, bundled) in [
+            (json!({"tool":"1"}), Value::Null, json!(["tool"])),
+            (
+                json!({"Tool":"3","tool":"1","a":"*"}),
+                json!({"Tool":"3","a":"*"}),
+                json!(["Tool","tool","a"]),
+            ),
+        ] {
+            let pkg = json!({
+                "name":"inner","version":"1.0.0","dependencies":deps,
+                "optionalDependencies":{"tool":"2"},"devDependencies":{"tool":"3"},
+                "bundleDependencies":true
+            });
+            for slot in ["", "node_modules/inner"] {
+                let node = crate::Node::new(slot, pkg.clone()).unwrap();
+                let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
+                assert_eq!(meta["dependencies"], expected);
+                assert_eq!(meta.get("dependencies").is_none(), expected.is_null());
+                assert_eq!(meta["optionalDependencies"]["tool"], "2");
+                assert_eq!(meta["bundleDependencies"], bundled);
+                assert_eq!(meta.get("devDependencies").is_some(), slot.is_empty());
+                assert_eq!(node.package["dependencies"], deps);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js metaFromNode after normalization.
+    #[test]
+    fn bundle_metadata_uses_canonical_nonempty_arrays() {
+        use serde_json::json;
+
+        for field in ["bundleDependencies", "bundledDependencies"] {
+            for (declaration, expected) in [
+                (json!(true), json!(["a", "b"])),
+                (json!({"a":false,"b":null}), json!(["a", "b"])),
+                (json!(["b"]), json!(["b"])),
+                (json!([]), Value::Null),
+                (json!({}), Value::Null),
+                (json!(false), Value::Null),
+            ] {
+                let package = json!({"dependencies":{"a":"1","b":"1"},(field):declaration});
+                let node = crate::Node::new("", package).unwrap();
+                let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
+                assert_eq!(meta.get("bundleDependencies").is_none(), expected.is_null());
+                assert_eq!(meta["bundleDependencies"], expected);
+                assert!(meta.get("bundledDependencies").is_none());
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js receives Object.keys order from
+    // package normalization for true and object declarations, not arrays.
+    #[test]
+    fn numeric_bundle_keys_follow_dependency_order_but_arrays_keep_input_order() {
+        use serde_json::json;
+
+        let deps = json!({"b":"1","9":"1","01":"1","1":"1","a":"1"});
+        let keys = json!(["1", "9", "b", "01", "a"]);
+        let list = json!(["b", "9", "01", "1", "a"]);
+        for (declaration, expected) in [
+            (json!(true), &keys),
+            (deps.clone(), &keys),
+            (list.clone(), &list),
+        ] {
+            let pkg = json!({"dependencies":deps,"bundleDependencies":declaration});
+            let node = crate::Node::new("", pkg).unwrap();
+            let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
+            assert_eq!(&meta["bundleDependencies"], expected);
+        }
+    }
 
     // npm/cli 7acc3775 shrinkwrap.js metaFieldFromPkg.
     #[test]

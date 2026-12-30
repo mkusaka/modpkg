@@ -37,9 +37,12 @@ fn selected<'a>(
                     "invalid filterNode: outside idealTree/actualTree",
                 )
             })?;
-        // Only select a root link if a root dependency actually points to it.
+        // The project's outgoing edges belong to its physical target
+        // when the root is itself a link. Only a declared dependency
+        // selects a link when the filter names its target.
         if let Some(root) = owner.root() {
-            for edge in root.edges_out.values() {
+            let project = owner.link("").map_or(root, |link| link.target());
+            for edge in project.edges_out.values() {
                 let to = edge.to.as_deref().and_then(|loc| owner.inventory.get(loc));
                 let Some(child) = to else {
                     continue;
@@ -80,18 +83,78 @@ fn selected<'a>(
     }
 
     // Include direct extraneous children without following their dependencies.
-    let flags = actual.calc_dep_flags(Flags::default());
+    // Most children of a visited package are already selected by an
+    // edge. Compute flags only for an unmarked, unselected candidate.
+    let mut flags = None;
     for (loc, node) in actual.inventory.iter() {
-        if node.in_node_modules().is_some_and(|p| visited.contains(p))
-            && (node.package["extraneous"] == true || flags[loc].extraneous)
-        {
-            locations.insert(loc);
+        let candidate = node.in_node_modules().is_some_and(|p| visited.contains(p));
+        if !candidate || locations.contains(loc) {
+            continue;
         }
+        if node.package["extraneous"] != true {
+            let all = flags.get_or_insert_with(|| actual.calc_dep_flags(Flags::default()));
+            if !all[loc].extraneous {
+                continue;
+            }
+        }
+        locations.insert(loc);
     }
     Ok(locations)
 }
 
+// Diff.allChildren visits package children of the owner and of each
+// immediate fsChild. It does not recurse through another filesystem top.
+// Decide visibility per tree: adding a workspace can change the physical
+// parent of an existing workspace without changing its dependency paths.
+pub(super) fn visible_child(tree: &Tree, node: &Node, blocked: impl Fn(&Node) -> bool) -> bool {
+    let mut current = node;
+    while let Some(parent) = current.in_node_modules() {
+        if parent.is_empty() {
+            return true;
+        }
+        let Some(owner) = tree.inventory.get(parent) else {
+            return false;
+        };
+        if owner.in_node_modules().is_some() {
+            // diffNode discards an inert ideal parent before descending.
+            // Its actual children still participate as removals.
+            if blocked(owner) {
+                return false;
+            }
+            current = owner;
+            continue;
+        }
+        if tree.is_project_root(owner) {
+            return true;
+        }
+        let Some(container) = tree.fs_parent_of(parent) else {
+            return false;
+        };
+        if tree.is_project_root(container) {
+            return true;
+        }
+        // allChildren flattens one physical directory. Its package
+        // container still has to survive the filter and ideal omissions.
+        if blocked(container) {
+            return false;
+        }
+        current = container;
+    }
+    false
+}
+
 fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Result<bool, Error> {
+    changed_with_metadata(actual, ideal, a, b, dir, &a.package)
+}
+
+pub(super) fn changed_with_metadata(
+    actual: &Tree,
+    ideal: &Tree,
+    a: &Node,
+    b: &Node,
+    dir: &Path,
+    metadata: &serde_json::Value,
+) -> Result<bool, Error> {
     // The project root is a traversal container, never an install action.
     if a.location.is_empty() && b.location.is_empty() {
         return Ok(false);
@@ -100,9 +163,9 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
     let new = ideal.link(&b.location).map_or(b, |link| link.target());
     if old.version() != new.version()
         || a.target != b.target
-        || a.package["patched"]["integrity"] != b.package["patched"]["integrity"]
+        || super::patch_integrity(metadata) != super::patch_integrity(&b.package)
         || b.package["patchRemoved"] == true
-        || (b.target.is_none() && !super::same_source(&a.package, &b.package))
+        || (b.target.is_none() && !super::same_diff_source(a, b))
     {
         return Ok(true);
     }
@@ -141,7 +204,7 @@ fn retained_bundle(
     ideal: &Tree,
     node: &Node,
     dir: &Path,
-    omitted: &impl Fn(&Node) -> bool,
+    blocked: &impl Fn(&Node) -> bool,
 ) -> Result<bool, Error> {
     if !has_bundle_ancestor(ideal, node) {
         return Ok(false);
@@ -156,14 +219,19 @@ fn retained_bundle(
         .package
         .get("bundleDependencies")
         .unwrap_or(&next.package["bundledDependencies"]);
-    let bundled = declarations == true
-        || declarations
-            .as_array()
-            .is_some_and(|items| !items.is_empty());
+    // npm checks the length after PackageJson.syncNormalize. A true
+    // declaration expands to dependency names, which may be empty.
+    let bundled = match declarations {
+        serde_json::Value::Bool(true) => next.package["dependencies"]
+            .as_object()
+            .is_some_and(|deps| !deps.is_empty()),
+        serde_json::Value::Array(items) => !items.is_empty(),
+        serde_json::Value::Object(map) => !map.is_empty(),
+        _ => false,
+    };
     Ok(!owner.location.is_empty()
-        && !owner.inert()
-        && !next.inert()
-        && !omitted(next)
+        && !blocked(next)
+        && visible_child(ideal, next, blocked)
         && bundled
         && !changed(actual, ideal, owner, next, dir)?)
 }
@@ -230,43 +298,54 @@ impl FilteredDiff {
         } else {
             Some(selected(actual, ideal, filters, |_| false)?)
         };
+        let excluded = |node: &Node| {
+            scope
+                .as_ref()
+                .is_some_and(|set| !set.contains(node.location.as_str()))
+        };
+        let blocked = |node: &Node| excluded(node) || node.inert() || omitted(node);
         let paths: BTreeSet<_> = actual
             .inventory
             .iter()
             .chain(ideal.inventory.iter())
-            .filter(|(loc, node)| {
-                node.in_node_modules().is_some()
-                    && scope.as_ref().is_none_or(|set| {
-                        // npm descends into a physical package only after
-                        // that package passes the filter. A selected nested
-                        // node cannot reopen an excluded branch. Filesystem
-                        // tops such as workspace folders have no diff action.
-                        set.contains(*loc)
-                            && loc.match_indices("/node_modules/").all(|(i, _)| {
-                                let parent = &loc[..i];
-                                set.contains(parent)
-                                    || actual
-                                        .inventory
-                                        .get(parent)
-                                        .or_else(|| ideal.inventory.get(parent))
-                                        .is_none_or(|node| node.in_node_modules().is_none())
-                            })
-                    })
-            })
+            .filter(|(_, node)| node.in_node_modules().is_some() && !excluded(node))
             .map(|(loc, _)| loc)
             .collect();
         let mut result = Self::default();
         for loc in paths {
-            let old = actual.inventory.get(loc).filter(|n| !n.inert());
-            let desired = ideal.inventory.get(loc);
+            let old = actual
+                .inventory
+                .get(loc)
+                .filter(|n| visible_child(actual, n, excluded));
+            let desired = ideal
+                .inventory
+                .get(loc)
+                .filter(|n| visible_child(ideal, n, blocked));
             let new = desired.filter(|node| !node.inert() && !omitted(node));
             let bucket = match (old, new) {
                 (None, None) => continue,
-                (Some(node), None)
-                    if desired.is_none()
-                        && retained_bundle(actual, ideal, node, dir, &omitted)? =>
+                (Some(node), next)
+                    if (desired.is_none() || next.is_some())
+                        && retained_bundle(actual, ideal, node, dir, &blocked)? =>
                 {
-                    &mut result.unchanged
+                    // diffNode moves the actual child before comparing
+                    // slots. It replaces even an existing ideal child.
+                    // A moved child no longer bundled by its new parent
+                    // becomes an addition if no sibling can require it.
+                    let unbundled = node
+                        .in_node_modules()
+                        .and_then(|parent| ideal.inventory.get(parent))
+                        .is_some_and(|parent| {
+                            let loc = &parent.location;
+                            !parent.bundles(&node.name)
+                                && node.edges_in.iter().all(|(from, _)| from == loc)
+                                && !ideal.in_dependency_bundle(parent)
+                        });
+                    if unbundled {
+                        &mut result.added
+                    } else {
+                        &mut result.unchanged
+                    }
                 }
                 (Some(_), None) => &mut result.removed,
                 (None, Some(node)) if ideal.in_dependency_bundle(node) => &mut result.unchanged,
@@ -313,24 +392,41 @@ impl FilteredDiff {
     pub fn branches_in_install_order(&self, actual: &Tree, ideal: &Tree) -> Vec<DiffBranch<'_>> {
         let mut children: HashMap<&str, indexmap::IndexSet<&str>> = HashMap::new();
         for tree in [actual, ideal] {
-            for direct in [true, false] {
-                for (loc, node) in tree.inventory.iter() {
-                    let Some(parent) = node.in_node_modules() else {
+            let project = tree
+                .link("")
+                .map_or("", |root| root.target().location.as_str());
+            let mut indirect: HashMap<&str, Vec<&str>> = HashMap::new();
+            for (loc, node) in tree.inventory.iter() {
+                let Some(parent) = node.in_node_modules() else {
+                    continue;
+                };
+                if parent == project {
+                    children.entry("").or_default().insert(loc);
+                } else if tree
+                    .inventory
+                    .get(parent)
+                    .is_some_and(|n| n.in_node_modules().is_some())
+                {
+                    children.entry(parent).or_default().insert(loc);
+                } else {
+                    indirect.entry(parent).or_default().push(loc);
+                }
+            }
+            // allChildren appends each fsChild's packages as a group,
+            // even when the lock lists those packages in another order.
+            if !indirect.is_empty() {
+                for (loc, _) in tree.inventory.iter() {
+                    let Some(packages) = indirect.remove(loc) else {
                         continue;
                     };
-                    let installed = |path: &str| {
-                        tree.inventory
-                            .get(path)
-                            .is_some_and(|n| n.in_node_modules().is_some())
-                    };
-                    if direct != (parent.is_empty() || installed(parent)) {
-                        continue;
+                    if let Some(parent) = tree.fs_parent_of(loc) {
+                        let owner = if tree.is_project_root(parent) {
+                            ""
+                        } else {
+                            parent.location.as_str()
+                        };
+                        children.entry(owner).or_default().extend(packages);
                     }
-                    let mut owner = parent;
-                    while !owner.is_empty() && !installed(owner) {
-                        owner = owner.rsplit_once('/').map_or("", |(dir, _)| dir);
-                    }
-                    children.entry(owner).or_default().insert(loc);
                 }
             }
         }
@@ -423,5 +519,104 @@ impl FilteredDiff {
             }
         }
         nodes
+    }
+}
+
+// npm/cli 7acc3775 test/diff.js "check versions (even if all other
+// metadata is missing)" with lib/diff.js diffNode's inert parent case.
+#[cfg(test)]
+mod inert_tests {
+    use super::{FilteredDiff, Path};
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    // npm/cli 7acc3775 lib/diff.js allChildren and diffNode. A selected
+    // fsChild does not reopen a filtered or inert package container.
+    #[test]
+    fn physical_child_dependencies_follow_their_package_container() {
+        let host = "node_modules/host";
+        let physical = "node_modules/host/physical";
+        let leaf = "node_modules/host/physical/node_modules/leaf";
+        let alias = "node_modules/alias";
+        let make = |populated: bool| {
+            let mut packages = json!({"":{"name":"project"}});
+            if populated {
+                packages[""]["dependencies"] = json!({"alias":format!("file:{physical}")});
+                packages[host] = json!({"version":"1.0.0"});
+                packages[physical] = json!({
+                    "name":"physical","version":"1.0.0","dependencies":{"leaf":"1"}
+                });
+                packages[leaf] = json!({"version":"1.0.0"});
+                packages[alias] = json!({"link":true,"resolved":physical});
+            }
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap()
+        };
+        let dir = Path::new(".");
+        let empty = make(false);
+        let actual = make(true);
+        let mut ideal = make(true);
+        let filters = [ideal.inventory.get(alias).unwrap()];
+        let selected = FilteredDiff::calculate(&actual, &ideal, &filters, dir).unwrap();
+        assert_eq!(selected.unchanged, [alias]);
+        let added = FilteredDiff::calculate(&empty, &ideal, &filters, dir).unwrap();
+        assert_eq!(added.added, [alias]);
+
+        ideal.inventory.nodes[physical].failed_optional = true;
+        let pass = FilteredDiff::calculate(&actual, &ideal, &[], dir).unwrap();
+        assert_eq!(pass.unchanged, [alias, host, leaf]);
+        ideal.inventory.nodes[host].failed_optional = true;
+        let remove = FilteredDiff::calculate(&actual, &ideal, &[], dir).unwrap();
+        assert_eq!(remove.removed, [host, leaf]);
+        let add = FilteredDiff::calculate(&empty, &ideal, &[], dir).unwrap();
+        assert_eq!(add.added, [alias]);
+    }
+
+    #[test]
+    fn only_inert_ideal_nodes_hide_their_branch() {
+        let parent = "node_modules/foo";
+        let child = "node_modules/foo/node_modules/bar";
+        let make = |inert, version: &str| {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{
+                    "":{"name":"project","dependencies":{"foo":"*"}},
+                    (parent):{"version":version,"dependencies":{"bar":"*"}},
+                    (child):{"version":"1.0.0"}
+                }
+            }))
+            .unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            tree.inventory
+                .nodes
+                .get_mut(parent)
+                .unwrap()
+                .failed_optional = inert;
+            tree
+        };
+        for old in [false, true] {
+            let actual = make(old, "1.0.0");
+            for next in [false, true] {
+                for version in ["1.0.0", "2.0.0"] {
+                    let ideal = make(next, version);
+                    let diff = FilteredDiff::calculate(&actual, &ideal, &[], Path::new("."));
+                    let diff = diff.unwrap();
+                    assert!(diff.added.is_empty());
+                    if next {
+                        assert_eq!(diff.removed, [parent, child]);
+                        assert!(diff.unchanged.is_empty());
+                        assert!(diff.changed.is_empty());
+                    } else if version == "1.0.0" {
+                        assert_eq!(diff.unchanged, [parent, child]);
+                        assert!(diff.removed.is_empty());
+                        assert!(diff.changed.is_empty());
+                    } else {
+                        assert_eq!(diff.changed, [parent]);
+                        assert_eq!(diff.unchanged, [child]);
+                        assert!(diff.removed.is_empty());
+                    }
+                }
+            }
+        }
     }
 }

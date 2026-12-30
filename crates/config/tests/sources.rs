@@ -266,3 +266,21 @@ fn double_load_redacts_expanded_path() {
     assert!(!error.to_string().contains("private-fixture"));
     assert!(error.to_string().contains("(protected)"));
 }
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js checks each key as
+// declared, including explicitly false values and repeated INI keys.
+#[test]
+fn exclusive_file_flags_report_the_first_conflict_in_declaration_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let peer = "save-peer=true\nsave-peer=false\nsave-dev=true\nsave-prod=true\n";
+    let optional = "save-optional=false\nsave-dev=true\nsave-peer=false\n";
+    for (contents, first) in [(peer, "save-peer"), (optional, "save-optional")] {
+        fs::write(root.join(".npmrc"), contents).unwrap();
+        let err = Config::load_from(root, &env(root), &Options::new(), None).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("--save-dev cannot be provided when using --{first}")
+        );
+    }
+}

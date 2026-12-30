@@ -21,17 +21,20 @@ mod diff;
 mod inc;
 mod truncate;
 pub use diff::diff;
-pub use inc::{inc, inc_with};
-pub use truncate::truncate;
+pub use inc::{inc, inc_input, inc_with};
+pub use truncate::{truncate, truncate_with};
 mod coerce;
 pub use coerce::{CoerceInput, coerce, coerce_input, coerce_with};
 mod cmp;
 pub use cmp::*;
 pub fn clean(s: &str) -> Option<String> {
-    valid(
-        s.trim_matches(crate::internal::constants::whitespace)
-            .trim_start_matches(['=', 'v']),
-    )
+    clean_with(s, Options::default())
+}
+pub fn clean_with(s: &str, options: Options) -> Option<String> {
+    let raw = s
+        .trim_matches(crate::internal::constants::whitespace)
+        .trim_start_matches(['=', 'v']);
+    valid_with(raw, options)
 }
 pub fn major(s: &str) -> Result<u64, Error> {
     major_with(s, Options::default())
@@ -57,4 +60,18 @@ pub fn prerelease(s: &str) -> Option<Vec<String>> {
 pub fn prerelease_with(s: &str, o: Options) -> Option<Vec<String>> {
     let pre = SemVer::parse_with(s, o).ok()?.prerelease;
     (!pre.is_empty()).then_some(pre)
+}
+
+// npm/node-semver 10745038 test/functions/clean.js, "clean tests".
+#[test]
+fn clean_applies_options_after_removing_the_prefix() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let raw = "  =v01.02.03rc2+build  ";
+    assert_eq!(clean(raw), None);
+    assert_eq!(clean_with(raw, loose).as_deref(), Some("1.2.3-rc2"));
+    assert_eq!(clean_with("=v1.2.x", loose), None);
+    assert_eq!(clean("  =v1.2.3   ").as_deref(), Some("1.2.3"));
 }

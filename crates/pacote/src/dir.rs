@@ -2,7 +2,7 @@
 //! and lifecycle runner, avoiding a cycle between Arborist and pacote.
 use flate2::{Compression, write::GzEncoder};
 use modpkg_package_json::PackageJson;
-use modpkg_ssri::{Integrity, from_data};
+use modpkg_ssri::Integrity;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -49,7 +49,8 @@ pub fn is_package_bin(package: &Value, path: &str) -> bool {
         .filter(|(prefix, _)| !prefix.contains('\\'))
         .map_or(path, |(_, rest)| rest);
     match &package["bin"] {
-        Value::String(bin) => bin == relative,
+        Value::String(bin) => !bin.is_empty() && bin == relative,
+        Value::Array(bins) => bins.iter().any(|bin| bin.as_str() == Some(relative)),
         Value::Object(bins) => bins.values().any(|bin| bin.as_str() == Some(relative)),
         _ => false,
     }
@@ -69,6 +70,7 @@ pub struct DirFetcher<'a> {
     root: PathBuf,
     package: Value,
     options: Options<'a>,
+    allow_git_ignore: bool,
 }
 
 fn read_manifest(root: &Path) -> io::Result<PackageJson> {
@@ -85,6 +87,27 @@ fn read_manifest(root: &Path) -> io::Result<PackageJson> {
     PackageJson::load(root).map_err(Error::other)
 }
 
+// Match node-tar write-entry.js: stream regular files and reject a
+// changed length. tar::Builder does not check the declared size for us.
+// Sizes are capped by the caller, so a one-byte lookahead is bounded.
+fn append_source(
+    tar: &mut Builder<impl io::Write>,
+    header: &mut Header,
+    entry: &str,
+    source: impl io::Read,
+) -> io::Result<()> {
+    let mut input = source.take(header.size()? + 1);
+    tar.append_data(header, entry, &mut input)?;
+    match input.limit() {
+        1 => Ok(()),
+        0 => Err(Error::other("did not encounter expected EOF")),
+        _ => Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "encountered unexpected EOF",
+        )),
+    }
+}
+
 impl<'a> DirFetcher<'a> {
     pub const TYPES: [&'static str; 1] = ["directory"];
     pub fn tar_create_options(root: &Path) -> TarCreateOptions<'_> {
@@ -97,22 +120,32 @@ impl<'a> DirFetcher<'a> {
         }
     }
     pub fn open(dir: &Path, from: &str, options: Options<'a>) -> io::Result<Self> {
-        let root = std::path::absolute(dir)?;
+        // npm-package-arg resolves dot segments before the first read.
+        // Canonicalize separately below for validating packlist sources.
+        let root = modpkg_npm_package_arg::node_resolve(dir)?;
         let mut pkg = read_manifest(&root)?;
         pkg.normalize().map_err(Error::other)?;
         let mut package = pkg.content;
+        package["_integrity"] = options.integrity.into();
         package["_resolved"] = root
             .to_str()
             .ok_or_else(|| Error::other("invalid package path"))?
             .into();
         package["_from"] = from.into();
-        package["_integrity"] = options.integrity.into();
         Ok(Self {
             root: root.canonicalize()?,
             package,
             options,
+            allow_git_ignore: false,
         })
     }
+
+    /// Preserve .gitignore when the caller's packlist includes it.
+    pub fn with_git_ignore(mut self, allow: bool) -> Self {
+        self.allow_git_ignore = allow;
+        self
+    }
+
     pub fn manifest(&self) -> &Value {
         &self.package
     }
@@ -136,13 +169,20 @@ impl<'a> DirFetcher<'a> {
             run(
                 &self.root,
                 &self.package,
-                opts.script_shell,
+                opts.script_shell.filter(|shell| !shell.is_empty()),
                 opts.foreground_scripts,
             )?;
         }
         // prepare can modify package.json or create new files.
+        let files = list(
+            &self.root,
+            &read_manifest(&self.root)?.content,
+            opts.global_ignore_file,
+        )?;
+        // pacote/lib/dir.js builds tar options after packlist resolves.
+        // Strip the on-disk manifest selected for packing, even if the
+        // caller updated it while enumerating files.
         let mut current = read_manifest(&self.root)?;
-        let files = list(&self.root, &current.content, opts.global_ignore_file)?;
         let strip = current
             .content
             .as_object_mut()
@@ -168,21 +208,26 @@ impl<'a> DirFetcher<'a> {
                     "invalid packlist source",
                 ));
             }
+            let rewritten = if path == "package.json" && strip {
+                Some(current.render().map_err(Error::other)?)
+            } else {
+                None
+            };
+            let size = rewritten.as_ref().map_or(meta.len(), |s| s.len() as u64);
             total = total
-                .checked_add(meta.len())
+                .checked_add(size.max(meta.len()))
                 .filter(|n| *n <= 1024 * 1024 * 1024)
                 .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
-            let data = if path == "package.json" && strip {
-                current.render().map_err(Error::other)?.into_bytes()
-            } else {
-                fs::read(source)?
-            };
-            let mut mode = 0o644;
+            // node-tar mode-fix.js portable mode requires owner read/write
+            // and removes group/other writes. Never add read access for
+            // those classes or carry special mode bits into the archive.
             #[cfg(unix)]
-            {
+            let mut mode = {
                 use std::os::unix::fs::PermissionsExt;
-                mode |= meta.permissions().mode() & 0o111;
-            }
+                (meta.permissions().mode() & 0o755) | 0o600
+            };
+            #[cfg(not(unix))]
+            let mut mode = 0o644;
             let entry = format!("{}{path}", tar_options.prefix);
             if !tar_options.filter(&self.package, &entry, &mut mode) {
                 continue;
@@ -190,8 +235,12 @@ impl<'a> DirFetcher<'a> {
             let mut header = Header::new_ustar();
             header.set_mode(mode);
             header.set_mtime(tar_options.mtime);
-            header.set_size(data.len() as u64);
-            tar.append_data(&mut header, entry, data.as_slice())?;
+            header.set_size(size);
+            if let Some(text) = rewritten {
+                tar.append_data(&mut header, entry, text.as_bytes())?;
+            } else {
+                append_source(&mut tar, &mut header, &entry, fs::File::open(source)?)?;
+            }
         }
         let bytes = tar.into_inner()?.finish()?;
         if let Some(sri) = opts.integrity {
@@ -201,10 +250,30 @@ impl<'a> DirFetcher<'a> {
     }
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
         let bytes = self.tarball()?;
-        let digest = from_data(&bytes, "sha512")?.to_string();
-        super::extract(&bytes, dest)?;
-        Ok(
-            json!({"integrity":digest,"from":self.package["_from"],"resolved":self.package["_resolved"]}),
-        )
+        let digest = super::registry::download_integrity(&bytes, &self.package["_integrity"])
+            .map_err(Error::other)?;
+        let mode = super::ArchiveMode::extraction(self.allow_git_ignore);
+        super::extract_with_mode(&bytes, dest, mode)?;
+        Ok(json!({
+            "resolved":self.package["_resolved"],
+            "integrity":digest,
+            "from":self.package["_from"]
+        }))
     }
+}
+
+// npm/cli 7acc3775 node-tar write-entry.js checks for early and late
+// EOF. Use a fixed stream to simulate changes between stat and read.
+#[test]
+fn packed_source_must_match_its_header() {
+    let pack = |bytes: &[u8]| {
+        let mut tar = Builder::new(Vec::new());
+        let mut header = Header::new_ustar();
+        header.set_size(3);
+        append_source(&mut tar, &mut header, "package/sample", bytes)
+    };
+    pack(b"abc").unwrap();
+    assert_eq!(pack(b"ab").unwrap_err().kind(), ErrorKind::UnexpectedEof);
+    let err = pack(b"abcd").unwrap_err();
+    assert_eq!(err.to_string(), "did not encounter expected EOF");
 }

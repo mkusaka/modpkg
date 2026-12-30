@@ -77,7 +77,9 @@ fn remove_multiple_libraries_without_manifest() {
     for name in ["a", "b"] {
         assert!(!root.join("node_modules").join(name).exists());
     }
-    assert!(!root.join("package.json").exists());
+    // npm/cli 7acc3775 Arborist saves an empty owner manifest even
+    // when the removed package was present only in node_modules.
+    assert_eq!(read(root, "package.json"), json!({}));
 }
 #[test]
 fn reject_versioned_edit_args_before_removing_any_package() {
@@ -113,15 +115,149 @@ fn local_removal_requires_name() {
         "{out:?}"
     );
 }
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "no args local"
+// follows workspaces/config/test/index.js "exclusive options conflict".
+#[test]
+fn local_uninstall_loads_config_before_reporting_a_missing_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"app"}));
+    fs::write(root.join(".npmrc"), "save-peer=false\n").unwrap();
+    let out = run(root, &["uninstall", "--save-dev", "--json"], false);
+    let conflict = "--save-peer cannot be provided when using --save-dev";
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(conflict), "{err}");
+    assert!(!err.contains("Must provide a package name"), "{err}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+
+    let out = run(root, &["rm", "--lockfile-version=4", "--json"], false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let message = "Must provide a package name to remove";
+    let (warnings, _) = err.split_once(message).unwrap();
+    assert!(
+        warnings.contains("invalid config lockfile-version"),
+        "{err}"
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report, json!({"error":{"summary":message,"detail":""}}));
+    assert_eq!(read(root, "package.json"), json!({"name":"app"}));
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/index.js rejects
+// unsupported configured versions before constructing the virtual tree.
+#[test]
+fn loaded_lockfile_version_errors_preserve_the_tree_and_json_shape() {
+    for (command, value, rendered) in [("install", "4", "4"), ("ci", "bad", "NaN")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        manifest(root, json!({"name":"app"}));
+        let settings = format!("lockfile-version={value}\n");
+        fs::write(root.join(".npmrc"), settings).unwrap();
+        let marker = root.join("node_modules/installed");
+        fs::create_dir(root.join("node_modules")).unwrap();
+        fs::write(&marker, "retained").unwrap();
+        let args = [command, "--json", "--ignore-scripts"];
+        let out = run(root, &args, false);
+        let err = String::from_utf8_lossy(&out.stderr);
+        let reason = format!("Invalid lockfileVersion config: {rendered}");
+        assert!(err.contains("invalid config lockfile-version"), "{err}");
+        assert!(err.contains(&reason), "{err}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report, json!({"error":{"summary":reason,"detail":""}}));
+        assert_eq!(fs::read_to_string(marker).unwrap(), "retained");
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js loadProjectConfig
+// skips the project layer in global mode. The global file follows prefix.
+#[test]
+fn global_edits_use_the_prefix_config_and_skip_project_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    let prefix = tmp.path().join("prefix");
+    manifest(&project, json!({"name":"app","version":"1.0.0"}));
+    fs::create_dir_all(global_modules(&prefix)).unwrap();
+    fs::create_dir_all(prefix.join("etc")).unwrap();
+    let setting = "package-lock-only=true\n";
+    fs::write(project.join(".npmrc"), setting).unwrap();
+    for configured in [false, true] {
+        if configured {
+            fs::write(prefix.join("etc/npmrc"), setting).unwrap();
+        }
+        for args in [
+            &["install", "-g"][..],
+            &["up", "--location=global"],
+            &["uninstall", "-g", "app"],
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(&project)
+                .env("HOME", tmp.path())
+                .env("USERPROFILE", tmp.path())
+                .args(args)
+                .arg("--prefix")
+                .arg(&prefix)
+                .args(["--offline", "--dry-run", "--ignore-scripts"])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), !configured, "{args:?} {out:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(stderr.contains("ESHRINKWRAPGLOBAL"), configured, "{stderr}");
+        }
+    }
+    assert!(!global_modules(&prefix).join("app").exists());
+    assert!(!project.join("package-lock.json").exists());
+}
+
 fn global(root: &Path, ok: bool) -> Output {
     let prefix = root.join("global");
     fs::create_dir_all(&prefix).unwrap();
-    run(
-        root,
-        &["uninstall", "-g", "--prefix", prefix.to_str().unwrap()],
-        ok,
-    )
+    // An inherited store keeps localPrefix rooted in the caller's project.
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("PREFIX", &prefix)
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", &prefix)
+        .args(["uninstall", "-g", "--offline", "--ignore-scripts"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), ok, "{out:?}");
+    out
 }
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "no args global" and
+// "no args global but no package.json", with an explicit CLI localPrefix.
+#[test]
+fn global_uninstall_infers_the_name_from_an_explicit_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    manifest(root, json!({"name":"caller"}));
+    for name in ["caller", "selected"] {
+        let data = json!({"name":name,"version":"1.0.0"});
+        manifest(&modules.join(name), data);
+    }
+    let args = ["uninstall", "-g", "--prefix", prefix.to_str().unwrap()];
+    let missing = run(root, &args, false);
+    let err = String::from_utf8_lossy(&missing.stderr);
+    assert!(err.contains("mod uninstall"), "{err}");
+    assert!(modules.join("caller/package.json").is_file());
+    assert!(modules.join("selected/package.json").is_file());
+
+    manifest(&prefix, json!({"name":"selected"}));
+    run(root, &args, true);
+    assert!(!modules.join("selected").exists());
+    assert!(modules.join("caller/package.json").is_file());
+    assert_eq!(read(root, "package.json")["name"], "caller");
+    assert_eq!(read(&prefix, "package.json")["name"], "selected");
+}
+
 #[test]
 fn global_removal_infers_local_project() {
     let tmp = tempfile::tempdir().unwrap();
@@ -205,16 +341,15 @@ fn update_completion_lists_installed_packages() {
 }
 
 fn registry(root: &Path, name: &str) {
-    seed_registry(root, name, None);
+    seed_registry(root, name, json!({}));
 }
-fn seed_registry(root: &Path, name: &str, engine: Option<&str>) {
+fn seed_registry(root: &Path, name: &str, fields: serde_json::Value) {
     let mut packument = json!({"name":name,"dist-tags":{"latest":"1.1.0"},"versions":{}});
     for version in ["1.0.0", "1.1.0"] {
         let src = root.join("src").join(name).join(version);
-        let mut pkg = json!({"name":name,"version":version});
-        if let Some(range) = engine {
-            pkg["engines"] = json!({"node":range});
-        }
+        let mut pkg = fields.clone();
+        pkg["name"] = json!(name);
+        pkg["version"] = json!(version);
         if name == "canvas" {
             pkg["scripts"] = json!({"postinstall":"node hook.js"});
         }
@@ -393,6 +528,41 @@ fn global_modules(prefix: &Path) -> std::path::PathBuf {
     }
 }
 
+// npm/cli 7acc3775 test/lib/commands/install.js "should not install invalid
+// global package name" and uninstall.js "no args global but no package.json".
+#[test]
+fn global_usage_errors_precede_global_lock_and_archive_checks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    fs::create_dir(&prefix).unwrap();
+    for (command, specs, syntax) in [
+        (
+            "install",
+            &["./missing.tgz", ""][..],
+            "mod install [<package-spec> ...]",
+        ),
+        ("uninstall", &[], "mod uninstall [<@scope>/]<pkg>..."),
+    ] {
+        for lock_only in [false, true] {
+            let mut args = vec![command, "-g", "--prefix", prefix.to_str().unwrap()];
+            args.extend(["--silent", "--json"]);
+            if lock_only {
+                args.push("--package-lock-only");
+            }
+            args.extend_from_slice(specs);
+            let out = run(root, &args, false);
+            let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let error = &json["error"];
+            assert_eq!(error["code"], "EUSAGE", "{json}");
+            let summary = error["summary"].as_str().unwrap();
+            assert!(summary.contains(syntax), "{summary}");
+            assert!(summary.contains("Options:"), "{summary}");
+            assert!(!global_modules(&prefix).exists());
+        }
+    }
+}
+
 #[test]
 fn self_install_and_empty_global() {
     let tmp = tempfile::tempdir().unwrap();
@@ -436,6 +606,142 @@ fn local_engine_precedence() {
     check("warn EBADDEVENGINES", "EBADENGINE");
 }
 
+// npm/cli 7acc3775 lib/npm.js and lib/base-cmd.js checkDevEngines
+// run before command-specific validation, unlike ordinary engines.
+#[test]
+fn developer_engines_precede_edit_errors_and_warn_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let runtime = json!({"name":"node","version":"0.0.1"});
+    let mut app = json!({"name":"app","devEngines":{"runtime":runtime}});
+    manifest(root, app.clone());
+    for (args, absent) in [
+        (&["uninstall"][..], "Must provide a package name"),
+        (&["update", "foo@1", "--depth=1"], "EUPDATEARGS"),
+        (&["install", "--allow-scripts=foo"], "EALLOWSCRIPTS"),
+    ] {
+        let out = run(root, args, false);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("EBADDEVENGINES"), "{stderr}");
+        assert!(!stderr.contains(absent), "{stderr}");
+        assert!(!stderr.contains("See RFC0019."), "{stderr}");
+    }
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+    app["devEngines"]["runtime"]["onFail"] = json!("warn");
+    manifest(root, app);
+    let out = run(root, &["install", "--ignore-scripts"], true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let intro = "The developer of this package has specified";
+    assert_eq!(stderr.matches(intro).count(), 1, "{stderr}");
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
+// checkEngineAndPlatform: force bypasses Node, never the npm version.
+#[test]
+fn engine_policy_uses_the_launcher_and_filters_only_warnings() {
+    let node = json!({"node":"0.0.1"});
+    let npm = json!({"npm":"0.0.1"});
+    let compatible = json!({"node":"22.1.0"});
+    let strict = &["--force", "--engine-strict"][..];
+    for (engines, args, ok, warning) in [
+        (&node, &["--loglevel=error"][..], true, false),
+        (&node, strict, true, false),
+        (&npm, &["--force"], true, true),
+        (&npm, strict, false, false),
+        (&compatible, &["--engine-strict"], true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        manifest(root, json!({"name":"alpha","engines":engines}));
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("MODPKG_LAUNCHER_NODE_VERSION", "v22.1.0")
+            .args(["install", "--offline", "--ignore-scripts", "--no-audit"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.contains("warn EBADENGINE"), warning, "{stderr}");
+        if !ok {
+            assert!(stderr.contains("EBADENGINE"), "{stderr}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/npm.js flat.nodeVersion and Arborist's
+// #checkEngineAndPlatform apply the launching runtime to dependencies.
+#[test]
+fn dependency_engine_checks_use_the_launching_runtime() {
+    for (version, level, strict, ok, warning) in [
+        ("v22.1.0", "warn", true, true, false),
+        ("v21.0.0", "warn", false, true, true),
+        ("v21.0.0", "error", false, true, false),
+        ("v21.0.0", "error", true, false, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({"name":"app","dependencies":{"alpha":"1.1.0"}});
+        manifest(root, app);
+        seed_registry(root, "alpha", json!({"engines":{"node":"22.1.0"}}));
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("MODPKG_LAUNCHER_NODE_VERSION", version)
+            .env("npm_config_cache", root.join("cache"))
+            .env("npm_config_registry", "https://registry.invalid/")
+            .env("npm_config_engine_strict", strict.to_string())
+            .args(["install", "--offline", "--ignore-scripts", "--no-audit"])
+            .args(["--loglevel", level])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.contains("EBADENGINE"), !ok || warning, "{stderr}");
+        assert_eq!(root.join("node_modules/alpha/package.json").is_file(), ok);
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #checkEngineAndPlatform checks
+// the entire request before linking any directories into the prefix.
+#[test]
+fn forced_strict_global_batch_checks_npm_before_linking() {
+    for (engine, ok) in [("node", true), ("npm", false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        let alpha = json!({"name":"alpha","version":"1.0.0"});
+        manifest(&root.join("alpha"), alpha);
+        let mut beta = json!({"name":"beta","version":"1.0.0"});
+        beta["engines"][engine] = json!("0.0.1");
+        manifest(&root.join("beta"), beta);
+        let out = run(
+            root,
+            &[
+                "install",
+                "-g",
+                "--force",
+                "--engine-strict",
+                "--ignore-scripts",
+                "--prefix",
+                prefix.to_str().unwrap(),
+                "./alpha",
+                "./beta",
+            ],
+            ok,
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.contains("EBADENGINE"), !ok, "{stderr}");
+        for name in ["alpha", "beta"] {
+            assert_eq!(global_modules(&prefix).join(name).exists(), ok);
+        }
+    }
+}
+
 #[test]
 fn global_directory_ignores_dev_engines() {
     for has_engines in [false, true] {
@@ -472,27 +778,93 @@ fn global_directory_ignores_dev_engines() {
     }
 }
 
+// npm/cli 7acc3775 build-ideal-tree.js #checkEngineAndPlatform includes
+// transitive packages before reify.js returns early for a dry run.
 #[test]
-fn global_npm_engine_check() {
-    for (range, force, ok) in [
-        (">1", false, true),
-        ("~1", false, false),
-        ("~1", true, true),
+fn global_engine_checks_cover_previews_and_warn_once() {
+    for (name, dry, strict) in [
+        ("alpha", true, true),
+        ("beta", true, false),
+        ("beta", false, false),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let prefix = root.join("global");
-        seed_registry(root, "npm", Some(range));
+        let modules = global_modules(&prefix);
+        fs::create_dir_all(&modules).unwrap();
+        seed_registry(root, "beta", json!({"engines":{"npm":"0.0.1"}}));
+        seed_registry(root, "alpha", json!({"dependencies":{"beta":"1.1.0"}}));
+        let mut args = vec!["install", "-g", "--prefix", prefix.to_str().unwrap(), name];
+        if dry {
+            args.push("--dry-run");
+        }
+        if strict {
+            args.push("--engine-strict");
+        }
+        let out = run(root, &args, !strict);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("EBADENGINE"), "{stderr}");
+        let warnings = stderr.matches("warn EBADENGINE").count();
+        assert_eq!(warnings, usize::from(!strict), "{stderr}");
+        assert_eq!(modules.join(name).exists(), !dry);
+        assert!(!modules.join("alpha").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js
+// "npm i -g npm engines check failure" precedes all Arborist mutations.
+#[test]
+fn global_npm_preflight_rejects_before_other_requests_are_installed() {
+    for spec in ["npm", "npm@1.0.0"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        let alpha = json!({"name":"alpha","version":"1.0.0"});
+        manifest(&root.join("alpha"), alpha.clone());
+        seed_registry(root, "npm", json!({"engines":{"node":"~1"}}));
+        let args = ["install", "-g", "--prefix", prefix.to_str().unwrap()];
+        for other in ["./alpha", "./missing.tgz"] {
+            let mut request = args.to_vec();
+            request.extend([other, spec]);
+            let out = run(root, &request, false);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("EBADENGINE"), "{stderr}");
+            assert!(!global_modules(&prefix).join("alpha").exists());
+            assert!(!global_modules(&prefix).join("npm").exists());
+        }
+        assert_eq!(read(root, "alpha/package.json"), alpha);
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js
+// "npm i -g npm engines check failure forced override" and lib/commands/install.js.
+#[test]
+fn global_npm_engine_check() {
+    for (engines, force, quiet, ok) in [
+        (json!({"node":">1"}), false, false, true),
+        (json!({"node":"~1"}), false, false, false),
+        (json!({"node":"~1"}), true, false, true),
+        (json!({"node":"~1"}), true, true, true),
+        (json!({"npm":"1.1.0"}), false, false, true),
+        (json!({"npm":">=12"}), false, false, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        seed_registry(root, "npm", json!({"engines":engines}));
         let mut args = vec!["install", "-g", "--prefix", prefix.to_str().unwrap(), "npm"];
         if force {
             args.push("--force");
         }
+        if quiet {
+            args.push("--loglevel=error");
+        }
         let out = run(root, &args, ok);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let warning = "Forcing global npm install with incompatible version 1.1.0 into node v";
+        assert_eq!(stderr.contains(warning), force && !quiet, "{stderr}");
         if !ok {
-            assert!(
-                String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"),
-                "{out:?}"
-            );
+            assert!(stderr.contains("EBADENGINE"), "{out:?}");
         }
         assert_eq!(
             global_modules(&prefix).join("npm/package.json").exists(),
@@ -568,6 +940,38 @@ fn dedupe_is_local() {
     );
 }
 
+// npm/cli 7acc3775 lib/commands/update.js logs --depth before
+// resolveAllowScripts, Arborist construction and request validation.
+#[test]
+fn update_warns_before_policy_and_global_request_errors() {
+    let tmp = removal(true);
+    let root = tmp.path();
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    for (flags, error) in [
+        (vec!["--allow-scripts=a"], "EALLOWSCRIPTS"),
+        (vec!["-g", "a@1"], "EUPDATEARGS"),
+        (
+            vec!["-g", "--package-lock-only", "a@1"],
+            "ESHRINKWRAPGLOBAL",
+        ),
+    ] {
+        let mut args = vec!["up", "--depth=2", "--prefix", root.to_str().unwrap()];
+        args.extend(flags);
+        let out = run(root, &args, false);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let (before, _) = stderr
+            .split_once(error)
+            .unwrap_or_else(|| panic!("{stderr}"));
+        assert_eq!(before.matches("See RFC0019.").count(), 1, "{stderr}");
+        args.push("--loglevel=error");
+        let out = run(root, &args, false);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains(error), "{stderr}");
+        assert!(!stderr.contains("See RFC0019."), "{stderr}");
+    }
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+}
+
 #[test]
 fn edit_argument_json_and_update_depth_warning() {
     let temp = removal(true);
@@ -590,6 +994,29 @@ fn edit_argument_json_and_update_depth_warning() {
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
         json!({"error":{"summary":"Must provide a package name to remove","detail":""}})
     );
+    // npm/cli 7acc3775 test/lib/commands/update.js "update --depth=<number>".
+    // nopt validates only the final nullable Number before update checks it.
+    for (flags, warning, invalid) in [
+        (vec!["--depth"], true, false),
+        (vec!["--depth="], false, false),
+        (vec!["--depth=bad"], false, true),
+        (vec!["--depth=bad", "--depth=2"], true, false),
+        (vec!["--depth=2", "--depth=bad"], false, true),
+        (vec!["--depth=2", "--no-depth"], false, false),
+        (vec!["--depth=2", "--depth=false"], false, false),
+    ] {
+        let mut args = vec!["up", "a@1"];
+        args.extend(flags);
+        let out = run(root, &args, false);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.contains("See RFC0019."), warning, "{stderr}");
+        assert_eq!(
+            stderr.contains("invalid config depth="),
+            invalid,
+            "{stderr}"
+        );
+        assert!(stderr.contains("EUPDATEARGS"), "{stderr}");
+    }
     // npm/cli 7acc3775 update.js checks the truthiness of a Number.
     for (depth, expected) in [
         ("1", true),
@@ -620,6 +1047,27 @@ fn global_install_filters_the_prefix_before_inferring_the_current_project() {
     run(root, &["install", "-g", "--prefix", path, path], true);
     let target = global_modules(&prefix).join("project");
     assert_eq!(target.canonicalize().unwrap(), root.canonicalize().unwrap());
+}
+
+// npm/cli 7acc3775 lib/commands/install.js filters resolve(arg) against
+// npm.prefix before checking for empty global operands.
+#[cfg(unix)]
+#[test]
+fn empty_global_operand_is_filtered_only_at_the_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    manifest(&root, json!({"name":"project","version":"1.0.0"}));
+    let modules = global_modules(&root);
+    fs::create_dir_all(&modules).unwrap();
+    let args = ["install", "-g", "--prefix", root.to_str().unwrap()];
+    for spec in ["", "."] {
+        let mut flags = args.to_vec();
+        flags.extend(["--ignore-scripts", "--dry-run", "--json", spec]);
+        let out = run(&root, &flags, true);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], 1);
+        assert!(!modules.join("project").exists());
+    }
 }
 
 #[cfg(unix)]
@@ -717,5 +1165,694 @@ fn edit_errors_separate_codes_and_prefix_each_terminal_line() {
             assert_eq!(lines.next().unwrap(), format!("mod error {line}"));
         }
         assert_eq!(fs::read(&lock).unwrap(), before);
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js allow-git and allow-remote,
+// plus node_modules/pacote/lib/fetcher.js canUse for local root requests.
+#[test]
+fn global_source_errors_precede_publication_and_hide_private_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let alpha = json!({"name":"alpha","version":"1.0.0"});
+    manifest(&root.join("alpha"), alpha);
+    for (kind, source) in [
+        ("file", "./unavailable.tgz"),
+        ("directory", "./unavailable"),
+        ("git", "github:example/demo"),
+        ("remote", "https://example.invalid/archive.tgz?hidden=value"),
+    ] {
+        let flag = format!("--allow-{kind}=none");
+        let code = format!("EALLOW{}", kind.to_uppercase());
+        let message = format!(r#"Fetching packages of type "{kind}" have been disabled"#);
+        for batch in [false, true] {
+            let mut args = vec!["install", "-g", "--prefix", prefix.to_str().unwrap()];
+            args.push(&flag);
+            if batch {
+                let local = kind != "directory";
+                args.push(if local { "./alpha" } else { "alpha" });
+            }
+            args.push(source);
+            let out = run(root, &args, false);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains(&code), "{stderr}");
+            assert!(stderr.contains(&message), "{stderr}");
+            assert!(!stderr.contains("hidden=value"), "{stderr}");
+            assert!(!global_modules(&prefix).join("alpha").exists());
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "no args global" with
+// a present manifest. build-ideal-tree.js passes its name to npa(name).
+#[test]
+fn global_uninstall_distinguishes_missing_and_invalid_inferred_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let installed = global_modules(&prefix).join("app");
+    manifest(&installed, json!({"name":"app","version":"1.0.0"}));
+    let undefined = "Cannot read properties of undefined (reading 'indexOf')";
+    let null_error = "Cannot read properties of null (reading 'name')";
+    for (pkg, summary) in [
+        (json!({}), undefined),
+        (json!({"name":null}), null_error),
+        (json!({"name":42}), "arg.indexOf is not a function"),
+    ] {
+        manifest(&prefix, pkg);
+        let mut args = vec!["rm", "-g", "--prefix", prefix.to_str().unwrap(), "--json"];
+        let out = run(root, &args, false);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["error"]["summary"], summary);
+        assert!(body["error"].get("code").is_none());
+        args.push("--package-lock-only");
+        let lock = run(root, &args, false);
+        let stderr = String::from_utf8_lossy(&lock.stderr);
+        assert!(stderr.contains("ESHRINKWRAPGLOBAL"), "{stderr}");
+        assert!(installed.join("package.json").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/update.js "no args" and
+// workspaces/arborist/lib/arborist/reify.js retrieveUpdatedNodes/updateNodes.
+#[test]
+fn update_save_formats_aliases_from_the_resolved_package_name() {
+    for exact in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let deps = json!({
+            "actual":"npm:actual@^1.0.0",
+            "alias":"npm:actual@1.0.0",
+            "ranged":"npm:actual@^1.0.0",
+            "narrow":"npm:actual@~1.1.0"
+        });
+        let app = json!({"name":"app","version":"1.0.0","dependencies":deps});
+        manifest(root, app);
+        let mut args = vec!["update", "--save", "--package-lock-only"];
+        if exact {
+            args.push("--save-exact");
+        }
+        run(root, &args, true);
+        let prefix = if exact { "" } else { "^" };
+        let expected = json!({
+            "actual":format!("{prefix}1.1.0"),
+            "alias":format!("npm:actual@{prefix}1.0.0"),
+            "ranged":format!("npm:actual@{prefix}1.1.0"),
+            "narrow":if exact { "npm:actual@1.1.0" } else { "npm:actual@~1.1.0" }
+        });
+        assert_eq!(read(root, "package.json")["dependencies"], expected);
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["packages"][""]["dependencies"], expected);
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js updateNodes:
+// keep compatible secondary ranges when the primary edge is a dev dependency.
+#[test]
+fn update_save_refreshes_overlapping_declarations_in_manifest_and_lock() {
+    let prod = "dependencies";
+    let dev = "devDependencies";
+    let peer = "peerDependencies";
+    let optional = "optionalDependencies";
+    for (first, second, initial, expected) in [
+        (prod, dev, "^1.0.0", "^1.1.0"),
+        (prod, peer, "^1.0.0", "^1.1.0"),
+        (dev, peer, "^1.0.0", "^1.0.0"),
+        (dev, optional, "^1.0.0", "^1.0.0"),
+        (dev, peer, "1.0.0", "^1.1.0"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let mut app = json!({"name":"app","version":"1.0.0"});
+        app[first] = json!({"actual":"^1.0.0"});
+        app[second] = json!({"actual":initial});
+        manifest(root, app);
+        run(root, &["update", "--save", "--package-lock-only"], true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        for owner in [&pkg, &lock["packages"][""]] {
+            assert_eq!(owner[first]["actual"], "^1.1.0", "{owner}");
+            assert_eq!(owner[second]["actual"], expected, "{owner}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 reify.js updateNodes and @npmcli/package-json
+// update-dependencies.js preserve a mirrored prod/peer pair on disk.
+#[test]
+fn update_save_type_changes_one_lock_section_and_preserves_the_mirror() {
+    for (flag, selected, mirror) in [
+        ("--save-prod", "dependencies", "^1.0.0"),
+        ("--save-peer", "peerDependencies", "^1.1.0"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let app = json!({
+            "name":"app","version":"1.0.0",
+            "dependencies":{"actual":"^1.0.0"},
+            "peerDependencies":{"actual":"^1.0.0"}
+        });
+        manifest(root, app);
+        let args = ["update", "--save", "--package-lock-only", flag];
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        for field in ["dependencies", "peerDependencies"] {
+            let chosen = field == selected;
+            let expected = if chosen { "^1.1.0" } else { "^1.0.0" };
+            assert_eq!(pkg[field]["actual"], mirror);
+            assert_eq!(lock["packages"][""][field]["actual"], expected);
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js updateNodes
+// assigns to the requested section. A missing section fails before saving.
+#[test]
+fn update_save_type_never_redirects_a_missing_section_to_production() {
+    for (flag, field) in [
+        ("--save-dev", "devDependencies"),
+        ("--save-peer", "peerDependencies"),
+        ("--save-optional", "optionalDependencies"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let deps = json!({"actual":"^1.0.0"});
+        let mut app = json!({"name":"app","version":"1.0.0","dependencies":deps});
+        manifest(root, app.clone());
+        let args = ["update", "actual", "--save", "--package-lock-only", flag];
+        let out = run(root, &args, false);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let message = "Cannot set properties of undefined (setting 'actual')";
+        assert!(stderr.contains(message), "{stderr}");
+        assert_eq!(read(root, "package.json"), app);
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+        if field == "devDependencies" {
+            app[field] = json!({});
+            manifest(root, app);
+            run(root, &args, true);
+            let pkg = read(root, "package.json");
+            let lock = read(root, "package-lock.json");
+            for owner in [&pkg, &lock["packages"][""]] {
+                assert_eq!(owner["dependencies"], deps);
+                assert_eq!(owner[field]["actual"], "^1.1.0");
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 reify.js updateNodes deletes an optional declaration
+// on --save-prod, after normalize.js optionalDedupe selected the sections.
+#[test]
+fn update_save_prod_moves_an_optional_dependency_only_into_a_live_section() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    registry(root, "actual");
+    let mut app = json!({
+        "name":"app","version":"1.0.0","dependencies":{},
+        "optionalDependencies":{"actual":"^1.0.0"}
+    });
+    manifest(root, app.clone());
+    let args = [
+        "update",
+        "actual",
+        "--save",
+        "--save-prod",
+        "--package-lock-only",
+    ];
+    let out = run(root, &args, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let message = "Cannot set properties of undefined";
+    assert!(stderr.contains(message), "{stderr}");
+    assert_eq!(read(root, "package.json"), app);
+    assert!(!root.join("package-lock.json").exists());
+
+    app["dependencies"]["other"] = json!("npm:actual@1.0.0");
+    manifest(root, app);
+    run(root, &args, true);
+    let pkg = read(root, "package.json");
+    let lock = read(root, "package-lock.json");
+    for owner in [&pkg, &lock["packages"][""]] {
+        assert_eq!(owner["dependencies"]["actual"], "^1.1.0");
+        assert_eq!(owner["dependencies"]["other"], "npm:actual@1.0.0");
+        assert!(owner["optionalDependencies"].get("actual").is_none());
+    }
+}
+
+// npm/cli 7acc3775 reify.js updatedTrees and package-json's orderDeps
+// normalize a saved owner even when all refreshed ranges stay unchanged.
+#[test]
+fn update_save_normalizes_only_owners_with_selected_unpinned_ranges() {
+    for (range, save, normalized) in [
+        ("~1.1.0", true, true),
+        ("~1.1.0", false, false),
+        ("1.1.0", true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "zulu");
+        registry(root, "alpha");
+        let app = json!({
+            "name":"app","version":"1.0.0",
+            "dependencies":{"zulu":range,"alpha":range},
+            "devDependencies":{}
+        });
+        manifest(root, app);
+        let mut args = vec!["update", "--package-lock-only"];
+        if save {
+            args.push("--save");
+        }
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let deps = pkg["dependencies"].as_object().unwrap();
+        let first = if normalized { "alpha" } else { "zulu" };
+        assert_eq!(deps.keys().next().unwrap(), first);
+        assert_eq!(pkg.get("devDependencies").is_none(), normalized);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/add-rm-pkg-deps.js deleteSubKey
+// warns while building the ideal tree, including for a dry run.
+#[test]
+fn install_warns_once_when_switching_dependency_sections() {
+    for (level, dry, warning) in [
+        ("warn", false, true),
+        ("warn", true, true),
+        ("error", false, false),
+        ("silent", false, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let app = json!({"name":"app","dependencies":{"actual":"^1.0.0"}});
+        manifest(root, app.clone());
+        let mut args = vec![
+            "install",
+            "--save-dev",
+            "actual",
+            "--package-lock-only",
+            "--loglevel",
+            level,
+        ];
+        if dry {
+            args.push("--dry-run");
+        }
+        let out = run(root, &args, true);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let line = "Removing dependencies.actual in favor of devDependencies.actual";
+        assert_eq!(stderr.contains("mod warn idealTree"), warning);
+        assert_eq!(stderr.matches(line).count(), usize::from(warning), "{stderr}");
+        let pkg = read(root, "package.json");
+        if dry {
+            assert_eq!(pkg, app);
+            assert!(!root.join("package-lock.json").exists());
+        } else {
+            assert_eq!(pkg["devDependencies"]["actual"], "^1.1.0");
+            assert!(pkg["dependencies"].get("actual").is_none());
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/test/add-rm-pkg-deps.js
+// "move to bundle deps" and "never bundle peerDeps", with mixed-case keys.
+#[test]
+fn save_bundle_sorts_unique_names_and_skips_implicit_peers() {
+    for (fields, expected) in [
+        (
+            json!({"bundleDependencies":["Zulu","_custom","beta","beta"]}),
+            json!(["_custom", "actual", "beta", "Zulu"]),
+        ),
+        (
+            json!({"bundledDependencies":["Zulu","beta"]}),
+            json!(["actual", "beta", "Zulu"]),
+        ),
+        (
+            json!({"bundleDependencies":{"Zulu":true,"beta":true}}),
+            json!(["actual", "beta", "Zulu"]),
+        ),
+        (json!({"peerDependencies":{"actual":"*"}}), json!(null)),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        manifest(root, fields);
+        let args = ["install", "actual", "-B", "--package-lock-only"];
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        assert_eq!(pkg["bundleDependencies"], expected);
+        assert_eq!(lock["packages"][""]["bundleDependencies"], expected);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/test/add-rm-pkg-deps.js
+// "remove foo from bundle deps too, leave bar as-is" after normalization.
+#[test]
+fn uninstall_filters_normalized_bundles_and_preserves_the_legacy_field() {
+    for (key, value, expected) in [
+        ("bundleDependencies", json!(true), json!(null)),
+        ("bundleDependencies", json!(false), json!(null)),
+        (
+            "bundleDependencies",
+            json!({"actual":true,"beta":true}),
+            json!(["beta"]),
+        ),
+        (
+            "bundledDependencies",
+            json!(["actual", "beta"]),
+            json!(["beta"]),
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut app = json!({"name":"app","dependencies":{"actual":"*"}});
+        app[key] = value.clone();
+        manifest(root, app);
+        run(root, &["uninstall", "actual", "--package-lock-only"], true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        assert!(pkg.get("dependencies").is_none());
+        assert_eq!(pkg["bundleDependencies"], expected);
+        assert_eq!(lock["packages"][""]["bundleDependencies"], expected);
+        if key == "bundledDependencies" {
+            assert_eq!(pkg[key], value);
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js
+// saves the normalized bundle list even without --save-bundle.
+#[test]
+fn install_expands_boolean_bundles_before_adding_new_dependencies() {
+    for bundle in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        manifest(root, json!({"name":"app","bundleDependencies":bundle}));
+        run(root, &["install", "actual", "--package-lock-only"], true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        assert_eq!(pkg["bundleDependencies"], json!([]));
+        assert!(lock["packages"][""].get("bundleDependencies").is_none());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js updatedTrees.
+// A default update saves the normalized bundle list only in the lock.
+#[test]
+fn update_saves_normalized_bundles_only_for_eligible_owners() {
+    for (spec, save, rewritten) in [
+        ("^1.1.0", false, false),
+        ("^1.1.0", true, true),
+        ("1.1.0", true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let mut app = json!({"name":"app","dependencies":{"actual":spec}});
+        app["bundleDependencies"] = true.into();
+        manifest(root, app.clone());
+        let mut args = vec!["update", "actual", "--package-lock-only"];
+        if save {
+            args.push("--save");
+        }
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        let names = json!(["actual"]);
+        assert_eq!(lock["packages"][""]["bundleDependencies"], names);
+        if rewritten {
+            app["bundleDependencies"] = names;
+        }
+        assert_eq!(pkg, app);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js updatedTrees:
+// a bare install has no explicit edits, even when the lock normalizes bundles.
+#[test]
+fn bare_install_normalizes_bundles_only_in_the_lock() {
+    for (key, value, expected) in [
+        ("bundleDependencies", json!(true), json!(["actual"])),
+        ("bundleDependencies", json!(false), json!(null)),
+        ("bundledDependencies", json!(["actual"]), json!(["actual"])),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let mut app = json!({"name":"app","dependencies":{"actual":"^1.1.0"}});
+        app[key] = value;
+        manifest(root, app);
+        let file = root.join("package.json");
+        let before = fs::read(&file).unwrap();
+        run(root, &["install", "--package-lock-only"], true);
+        assert_eq!(fs::read(&file).unwrap(), before);
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["packages"][""]["bundleDependencies"], expected);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js and
+// @npmcli/package-json/lib/update-dependencies.js preserve prod/peer mirrors
+// from the original manifest after add-rm-pkg-deps removes the prod edge.
+#[test]
+fn install_preserves_original_prod_peer_mirrors_only_on_disk() {
+    let cases = [("--save-dev", "*", true), ("--save-peer", "^1.1.0", false)];
+    for (flag, mirrored, optional) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let app = json!({
+            "name":"app",
+            "dependencies":{"actual":"^1.0.0"},
+            "peerDependencies":{"actual":"*"},
+            "peerDependenciesMeta":{"actual":{"optional":true}}
+        });
+        manifest(root, app);
+        let args = ["install", "actual", flag, "--package-lock-only"];
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        let owner = &lock["packages"][""];
+        assert_eq!(pkg["dependencies"]["actual"], mirrored);
+        assert_eq!(pkg["peerDependencies"]["actual"], mirrored);
+        assert_eq!(pkg["peerDependenciesMeta"]["actual"]["optional"], true);
+        assert!(owner.get("dependencies").is_none());
+        assert_eq!(owner["peerDependencies"]["actual"], mirrored);
+        assert_eq!(owner["peerDependenciesMeta"]["actual"]["optional"], optional);
+    }
+}
+
+// reify.js updates dependency fields without passing unrelated fields to
+// PackageJson.update's scripts and workspaces validators.
+#[test]
+fn install_preserves_unrelated_manifest_fields_without_revalidating_them() {
+    for mut app in [
+        json!({"name":"app","scripts":{"ignored":true}}),
+        json!({"name":"app","workspaces":{"packages":["packages/*"]}}),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        manifest(root, app.clone());
+        let args = ["install", "actual", "--ignore-scripts", "--package-lock-only"];
+        run(root, &args, true);
+        app["dependencies"] = json!({"actual":"^1.1.0"});
+        assert_eq!(read(root, "package.json"), app);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js adds explicit
+// removal requests to updatedTrees even when the dependency is absent.
+#[test]
+fn removing_an_absent_name_still_normalizes_the_owner_unless_unsaved() {
+    for flag in [None, Some("--no-save"), Some("--dry-run")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let mut app = json!({"name":"app","dependencies":{"actual":"*"}});
+        app["devDependencies"] = json!({});
+        manifest(root, app.clone());
+        let mut args = vec!["uninstall", "missing", "--package-lock-only"];
+        args.extend(flag);
+        run(root, &args, true);
+        if flag.is_none() {
+            app.as_object_mut().unwrap().shift_remove("devDependencies");
+            let lock = read(root, "package-lock.json");
+            assert_eq!(lock["packages"][""]["devDependencies"], json!({}));
+        } else {
+            assert!(!root.join("package-lock.json").exists());
+        }
+        assert_eq!(read(root, "package.json"), app);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/add-rm-pkg-deps.js and
+// reify.js updateNodes: only inferred adds narrow the compatibility copy.
+#[test]
+fn install_optional_lock_copy_follows_explicit_or_inferred_save_type() {
+    for (spec, explicit, prior, saved, copy) in [
+        ("actual", true, "latest", "^1.1.0", "latest"),
+        ("actual", true, "^1.0.0", "^1.1.0", "^1.0.0"),
+        ("actual@1", true, "^1.0.0", "^1.1.0", "1"),
+        ("actual@latest", true, "^1.0.0", "^1.1.0", "1.1.0"),
+        ("actual", false, "^1.0.0", "^1.1.0", "^1.1.0"),
+        ("actual@1", false, "^1.0.0", "^1.1.0", "^1.1.0"),
+        ("actual@1.0.0", false, "^1.0.0", "^1.0.0", "^1.0.0"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let app = json!({"name":"app","optionalDependencies":{"actual":prior}});
+        manifest(root, app);
+        let mut args = vec!["install", spec, "--package-lock-only"];
+        if explicit {
+            args.push("--save-optional");
+        }
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        let owner = &lock["packages"][""];
+        assert!(pkg.get("dependencies").is_none());
+        assert_eq!(pkg["optionalDependencies"]["actual"], saved);
+        assert_eq!(owner["optionalDependencies"]["actual"], saved);
+        assert_eq!(owner["dependencies"]["actual"], copy);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/add-rm-pkg-deps.js updates
+// optional peers for local requests as well as registry packages.
+#[test]
+fn local_install_keeps_the_edited_peer_policy_only_in_the_lock() {
+    for (flag, section, policy) in [
+        (Some("--save-prod"), "dependencies", json!(null)),
+        (Some("--save-optional"), "optionalDependencies", json!(null)),
+        (Some("--save-peer"), "peerDependencies", json!(false)),
+        (None, "peerDependencies", json!(true)),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({
+            "name":"app",
+            "peerDependencies":{"actual":"*"},
+            "peerDependenciesMeta":{"actual":{"optional":true}}
+        });
+        manifest(root, app);
+        let lib = json!({"name":"actual","version":"1.1.0"});
+        manifest(&root.join("lib"), lib);
+        let mut args = vec!["install", "./lib", "--package-lock-only"];
+        args.extend(flag);
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        let owner = &lock["packages"][""];
+        let meta = "peerDependenciesMeta";
+        assert_eq!(pkg[section]["actual"], "file:lib");
+        assert_eq!(owner[section]["actual"], "file:lib");
+        assert_eq!(pkg[meta]["actual"]["optional"], true);
+        assert_eq!(owner[meta]["actual"]["optional"], policy);
+    }
+}
+
+// npm/cli 7acc3775 init.js execCreate and build-ideal-tree.js parse
+// user requests with npm-package-arg before editing any package files.
+#[test]
+fn invalid_package_requests_keep_their_codes_and_leave_the_project_untouched() {
+    let cases = [
+        ("demo@a b", "EINVALIDTAGNAME", "Invalid tag name"),
+        ("bad?@1", "EINVALIDPACKAGENAME", "Invalid package name"),
+        (
+            "demo@unknown://name",
+            "EUNSUPPORTEDPROTOCOL",
+            "Unsupported URL Type",
+        ),
+    ];
+    for command in ["install", "update", "uninstall", "init"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({"name":"app","version":"1.0.0"});
+        manifest(root, app.clone());
+        for (spec, code, prefix) in cases {
+            let args = [command, "--silent", "--json", "--", spec];
+            let out = run(root, &args, false);
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let error = &report["error"];
+            assert_eq!(error["code"], code, "{args:?} {error}");
+            let summary = error["summary"].as_str().unwrap();
+            assert!(summary.starts_with(prefix), "{summary}");
+            assert_eq!(error["detail"], "");
+            assert_eq!(read(root, "package.json"), app);
+            assert!(!root.join("package-lock.json").exists());
+            assert!(!root.join("node_modules").exists());
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/install.js checks npm@ requests before
+// the normal global add batch. Both paths preserve package-arg codes.
+#[test]
+fn invalid_global_requests_report_the_parse_error_before_publishing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("dest");
+    let lib = root.join("lib");
+    let pkg = json!({"name":"example","version":"1.0.0","bin":{"example":"run.cjs"}});
+    manifest(&lib, pkg.clone());
+    fs::write(lib.join("run.cjs"), "#!/usr/bin/env node\n").unwrap();
+    for (spec, code) in [
+        ("demo@a b", "EINVALIDTAGNAME"),
+        ("npm@a b", "EINVALIDTAGNAME"),
+        ("bad?@1", "EINVALIDPACKAGENAME"),
+        ("demo@unknown://name", "EUNSUPPORTEDPROTOCOL"),
+    ] {
+        let args = [
+            "install",
+            "--global",
+            "--prefix",
+            prefix.to_str().unwrap(),
+            "--json",
+            "--silent",
+            "--ignore-scripts",
+            "./lib",
+            spec,
+        ];
+        let out = run(root, &args, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], code, "{spec} {report}");
+        assert!(!global_modules(&prefix).join("example").exists());
+        assert!(!prefix.join("bin/example").exists());
+        assert!(!prefix.join("example.cmd").exists());
+        assert_eq!(read(&lib, "package.json"), pkg);
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js "npm i -g npm engines
+// check failure" precedes ordinary usage and Arborist lockfile errors.
+#[test]
+fn global_npm_preflight_precedes_operand_and_lockfile_checks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let base = ["install", "-g", "--prefix", prefix.to_str().unwrap()];
+    seed_registry(root, "npm", json!({"engines":{"npm":">=12"}}));
+    for (spec, flag, expected) in [
+        ("npm", "--package-lock-only", "EBADENGINE"),
+        ("npm@1.0.0", "", "EBADENGINE"),
+        ("npm@a b", "--package-lock-only", "EINVALIDTAGNAME"),
+        ("demo@a b", "--package-lock-only", "ESHRINKWRAPGLOBAL"),
+    ] {
+        let mut args = base.to_vec();
+        args.extend([spec, flag]);
+        let out = run(root, &args, false);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(expected), "{args:?} {err}");
+        assert!(!global_modules(&prefix).join("npm").exists());
     }
 }

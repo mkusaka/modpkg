@@ -13,6 +13,21 @@ use indexmap::IndexMap;
 use serde_json::Value;
 use std::sync::Arc;
 
+// Object.entries and Object.keys enumerate canonical array indices first.
+// Keep the borrowed iterator when JSON input is already in that order.
+pub(crate) fn declaration_entries(
+    deps: &serde_json::Map<String, Value>,
+) -> impl Iterator<Item = (&String, &Value)> {
+    let order = |key: &str| modpkg_run_script::array_index(key).unwrap_or(u32::MAX);
+    let mut entries = deps.iter();
+    let mut sorted = Vec::new();
+    if deps.len() > 1 && !deps.keys().map(|key| order(key)).is_sorted() {
+        sorted.extend(entries.by_ref());
+        sorted.sort_by_key(|(key, _)| order(key));
+    }
+    sorted.into_iter().chain(entries)
+}
+
 // Most nodes have neither an explicit directory grant nor an incoming
 // workspace URL. Keep both independent capabilities out of the common
 // node layout. Neither is populated from serialized package metadata.
@@ -60,6 +75,7 @@ pub struct Node {
     pub(crate) requested_optional_peer: bool,
     pub(crate) failed_optional: bool,
     workspace_map_set: bool,
+    pub(crate) legacy_peer_deps: bool,
     pub(crate) override_context: Option<crate::override_set::Context>,
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,
@@ -71,7 +87,11 @@ pub struct Node {
 // npm/cli 7acc3775, workspaces/arborist/lib/node.js and add-rm-pkg-deps.js
 // both test the truthiness of peerDependenciesMeta[name].optional.
 pub(crate) fn optional_peer(meta: &Value) -> bool {
-    match &meta["optional"] {
+    truthy(&meta["optional"])
+}
+
+pub(crate) fn truthy(value: &Value) -> bool {
+    match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
         Value::Number(number) => number.as_f64() != Some(0.0),
@@ -124,13 +144,39 @@ impl Node {
         Self::with_target(location, package, None)
     }
 
+    pub(crate) fn for_install(
+        location: &str,
+        package: Value,
+        legacy_peer_deps: bool,
+    ) -> Result<Self, Error> {
+        Self::with_target_mode(location, package, None, legacy_peer_deps)
+    }
+
     pub(crate) fn with_target(
+        location: &str,
+        package: Value,
+        target: Option<String>,
+    ) -> Result<Self, Error> {
+        Self::with_target_mode(location, package, target, false)
+    }
+
+    pub(crate) fn with_target_mode(
         location: &str,
         mut package: Value,
         target: Option<String>,
+        legacy_peer_deps: bool,
     ) -> Result<Self, Error> {
-        if !package.is_object() {
+        let Some(fields) = package.as_object_mut() else {
             return Err(Error::new("EINVALIDPACKAGEDATA", location));
+        };
+        // PackageJson.syncNormalize strips invalid script commands when
+        // constructing a node. Assigning a new package later does not run it.
+        match fields.get_mut("scripts") {
+            Some(Value::Object(scripts)) => scripts.retain(|_, command| command.is_string()),
+            Some(Value::Bool(_) | Value::Number(_) | Value::String(_)) => {
+                fields.shift_remove("scripts");
+            }
+            _ => {}
         }
         let (parent, leaf) = location.rsplit_once('/').unwrap_or(("", location));
         let scope = parent.rsplit('/').next().unwrap_or_default();
@@ -158,17 +204,19 @@ impl Node {
             requested_optional_peer: false,
             failed_optional: false,
             workspace_map_set: false,
+            legacy_peer_deps,
             override_context: None,
             unnamed_local: false,
             manifest_name: ManifestName::Declared,
             manifest_resolution: ManifestResolution::Declared,
             edges_in: Vec::new(),
         };
-        node.read_deps(node.target.is_none())?;
+        node.read_deps(node.target.is_none(), false)?;
         Ok(node)
     }
 
     pub(crate) fn ignore_peers(&mut self) {
+        self.legacy_peer_deps = true;
         self.edges_out.retain(|_, edge| !edge.peer());
     }
 
@@ -195,10 +243,17 @@ impl Node {
     }
 
     fn load_deps(&mut self) -> Result<(), Error> {
-        self.read_deps(true)
+        self.read_deps(true, false)
     }
 
-    fn read_deps(&mut self, attach_edges: bool) -> Result<(), Error> {
+    // loadVirtual constructs the node before subsequent package records
+    // can supply a parent. Only read-only inspection uses this fallback.
+    pub(crate) fn inspect_as_top(&mut self) -> Result<(), Error> {
+        self.edges_out.clear();
+        self.read_deps(true, true)
+    }
+
+    fn read_deps(&mut self, attach_edges: bool, inspect_top: bool) -> Result<(), Error> {
         use EdgeType::*;
         // Edge detaches the old request before inserting a new one. A later
         // declaration changes both precedence and traversal order.
@@ -207,6 +262,7 @@ impl Node {
         // Filter in source order so optional peers follow every required
         // peer without allocating copies of either declaration group.
         let peer_meta = self.package["peerDependenciesMeta"].as_object();
+        let optional = self.package["optionalDependencies"].as_object();
         for (field, kind) in [
             ("peerDependencies", Peer),
             ("peerDependencies", PeerOptional),
@@ -214,29 +270,31 @@ impl Node {
             ("optionalDependencies", Optional),
             ("devDependencies", Dev),
         ] {
+            // Node._loadDeps skips the whole peer group in legacy mode,
+            // including spec and accept validation. Keep the manifest intact.
+            if self.legacy_peer_deps && matches!(kind, Peer | PeerOptional) {
+                continue;
+            }
             if kind == PeerOptional && peer_meta.is_none_or(serde_json::Map::is_empty) {
                 continue;
             }
             // npm tests whether the node has a package parent. A linked
             // directory can live inside another package without occupying
             // a child slot. Linked-store payloads remain transitive.
-            if kind == Dev && (self.in_node_modules().is_some() || self.is_in_store()) {
+            if kind == Dev
+                && (!inspect_top && self.in_node_modules().is_some() || self.is_in_store())
+            {
                 continue;
             }
             let Some(deps) = self.package[field].as_object() else {
                 continue;
             };
-            // Object.entries sorts canonical array indices before ordinary
-            // properties within each declaration group. Keep the borrowed
-            // iterator for already ordered input and leave the manifest intact.
-            let order = |key: &str| modpkg_run_script::array_index(key).unwrap_or(u32::MAX);
-            let mut entries = deps.iter();
-            let mut sorted = Vec::new();
-            if deps.len() > 1 && !deps.keys().map(|key| order(key)).is_sorted() {
-                sorted.extend(entries.by_ref());
-                sorted.sort_by_key(|(key, _)| order(key));
-            }
-            for (name, spec) in sorted.into_iter().chain(entries) {
+            for (name, spec) in declaration_entries(deps) {
+                // PackageJson.syncNormalize deletes this exact key before
+                // _loadDeps validates specs or creates production edges.
+                if kind == Prod && optional.is_some_and(|deps| deps.contains_key(name)) {
+                    continue;
+                }
                 if matches!(kind, Peer | PeerOptional) {
                     let optional = peer_meta
                         .and_then(|meta| meta.get(name))
@@ -355,29 +413,26 @@ impl Node {
     }
 
     pub fn has_install_script(&self) -> bool {
-        self.package["hasInstallScript"] == true
+        truthy(&self.package["hasInstallScript"])
             || ["preinstall", "install", "postinstall"]
                 .iter()
-                .any(|event| {
-                    self.package["scripts"][event]
-                        .as_str()
-                        .is_some_and(|s| !s.is_empty())
-                })
+                .any(|event| truthy(&self.package["scripts"][event]))
     }
 
     /// Return the package containing this immediate node_modules entry.
     pub fn in_node_modules(&self) -> Option<&str> {
-        let (base, leaf) = self.location.rsplit_once("/node_modules/").or_else(|| {
-            self.location
-                .strip_prefix("node_modules/")
-                .map(|leaf| ("", leaf))
-        })?;
-        let valid = match leaf.split_once('/') {
-            Some((scope, name)) => {
-                scope.starts_with('@') && !name.is_empty() && !name.contains('/')
-            }
-            None => !leaf.is_empty() && !leaf.starts_with('@'),
-        };
-        valid.then_some(base)
+        package_parent(&self.location)
     }
+}
+
+pub(crate) fn package_parent(location: &str) -> Option<&str> {
+    let (base, leaf) = match location.rsplit_once("/node_modules/") {
+        Some(parts) => parts,
+        None => ("", location.strip_prefix("node_modules/")?),
+    };
+    let valid = match leaf.split_once('/') {
+        Some((scope, name)) => scope.starts_with('@') && !name.is_empty() && !name.contains('/'),
+        None => !leaf.is_empty() && !leaf.starts_with('@'),
+    };
+    valid.then_some(base)
 }

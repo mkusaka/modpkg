@@ -8,7 +8,7 @@ use std::{
     borrow::Cow,
     path::{Path, PathBuf},
 };
-pub use stream::{TarballError, tarball_stream};
+pub use stream::{TarballError, tarball_stream, tarball_stream_with_preference};
 
 pub enum Fetcher<'a> {
     Registry(&'a PackageSpec),

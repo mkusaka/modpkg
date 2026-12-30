@@ -305,7 +305,6 @@ impl Package {
             .is_some();
         let mut tar = Builder::new(gzip::Encoder::new());
         let mut files = Vec::new();
-        let mut bundled = Vec::new();
         let mut unpacked = 0usize;
         let filename = self.filename();
         let dest = options.destination.join(&filename);
@@ -318,19 +317,6 @@ impl Package {
             {
                 continue;
             }
-            if let Some(relative) = path.strip_prefix("node_modules/") {
-                let mut parts = relative.split('/');
-                if let Some(first) = parts.next() {
-                    let name = if first.starts_with('@') {
-                        format!("{first}/{}", parts.next().unwrap_or_default())
-                    } else {
-                        first.to_owned()
-                    };
-                    if !bundled.contains(&name) {
-                        bundled.push(name)
-                    }
-                }
-            }
             let source = report.source(&self.root, &path)?;
             #[cfg(unix)]
             let meta = source.symlink_metadata()?;
@@ -339,12 +325,15 @@ impl Package {
             } else {
                 fs::read(&source)?
             };
+            #[cfg(not(unix))]
             let mut mode = 0o644;
             #[cfg(unix)]
-            {
+            let mut mode = {
                 use std::os::unix::fs::PermissionsExt;
-                mode |= meta.permissions().mode() & 0o111;
-            }
+                // Portable tar forces owner read/write and clears group/other
+                // writes. Keep private files private and omit special bits.
+                0o600 | (meta.permissions().mode() & 0o155)
+            };
             if bins.contains(&path) {
                 mode |= 0o111;
             }
@@ -371,6 +360,7 @@ impl Package {
             Some(&integrity),
             &reporter,
         )?;
+        let bundled = inspect::bundled_names(&files);
         crate::order::sort(&mut files);
         Ok(Archive {
             manifest: current.content,

@@ -173,15 +173,17 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
 /// Apply local bin permissions before returning relative archive diagnostics.
 pub fn extract_with_conflicts(data: &[u8], dest: &Path) -> io::Result<Vec<super::ArchiveConflict>> {
     let contents = super::extract_with_mode(data, dest, super::ArchiveMode::Extract)?;
+    // npm/pacote lib/file.js reads the unpacked manifest on every platform.
+    // Only the executable permission adjustment is Unix-specific.
+    let files = contents.files;
+    if !files.contains(Path::new("package.json")) {
+        return Err(Error::new(ErrorKind::InvalidData, "missing package.json"));
+    }
+    let mut pkg = modpkg_package_json::PackageJson::load(dest).map_err(Error::other)?;
+    pkg.normalize().map_err(Error::other)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let files = contents.files;
-        if !files.contains(Path::new("package.json")) {
-            return Err(Error::new(ErrorKind::InvalidData, "missing package.json"));
-        }
-        let mut pkg = modpkg_package_json::PackageJson::load(dest).map_err(Error::other)?;
-        pkg.normalize().map_err(Error::other)?;
         if let Some(bins) = pkg.content["bin"].as_object() {
             for relative in bins.values().filter_map(Value::as_str) {
                 let path = Path::new(relative);
@@ -211,6 +213,7 @@ pub struct FileFetcher {
     package: Value,
     registry: String,
     replace_registry_host: String,
+    allow_git_ignore: bool,
 }
 
 #[derive(Default)]
@@ -336,9 +339,10 @@ impl FileFetcher {
             let mut reason = None;
             let mut mismatch = false;
             let data = super::cached_by_digest(
-                &pin,
+                pin,
                 cache,
                 false,
+                true,
                 |kind| {
                     reason = Some(kind);
                     read(&path)
@@ -361,22 +365,23 @@ impl FileFetcher {
             } else if data.is_ok() {
                 observe(&from, FileEvent::CacheHit);
             }
-            (data.map_err(|e| e.to_string())?, pin)
+            data.map_err(|e| e.to_string())?
         } else {
             observe(&from, FileEvent::ReadSource);
             let data = read(&path).map_err(|e| e.to_string())?;
-            let digest = from_data(
-                &data,
-                options.default_integrity_algorithm.unwrap_or("sha512"),
-            )
-            .map_err(|e| e.to_string())?;
+            let algorithm = options
+                .default_integrity_algorithm
+                .filter(|name| !name.is_empty())
+                .unwrap_or("sha512");
+            let digest = from_data(&data, algorithm).map_err(|e| e.to_string())?;
             (
                 data,
                 Integrity::parse(&digest.to_string()).map_err(|e| e.to_string())?,
             )
         };
         let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        extract(&data, temp.path()).map_err(|e| format!("ETAR: {e}"))?;
+        extract(&data, temp.path())
+            .map_err(|e| format!("{}: {e}", super::archive_error_code(&e)))?;
         let mut package = if options.full_read_json {
             modpkg_package_json::PackageJson::prepare(temp.path())?.content
         } else {
@@ -387,11 +392,12 @@ impl FileFetcher {
         if options.integrity.is_none() {
             modpkg_cacache::write(cache, &integrity, &data).map_err(|e| e.to_string())?;
         }
+        package["_integrity"] = integrity.to_string().into();
         package["_resolved"] = path.to_str().ok_or("invalid tarball path")?.into();
         package["_from"] = from.into();
-        package["_integrity"] = integrity.to_string().into();
         let registry = options
             .registry
+            .filter(|value| !value.is_empty())
             .unwrap_or("https://registry.npmjs.org")
             .trim_end_matches('/')
             .to_string();
@@ -406,6 +412,7 @@ impl FileFetcher {
             package,
             registry,
             replace_registry_host,
+            allow_git_ignore: false,
         })
     }
 
@@ -460,7 +467,11 @@ impl FileFetcher {
     /// Return pacote's source metadata only after the copy has been published.
     pub fn tarball_file_with_info(&self, target: &Path) -> io::Result<Value> {
         self.tarball_file(target)?;
-        Ok(self.info())
+        Ok(serde_json::json!({
+            "integrity":self.package["_integrity"],
+            "resolved":self.package["_resolved"],
+            "from":self.package["_from"]
+        }))
     }
 
     pub fn write_tarball(&self, mut output: impl io::Write) -> io::Result<()> {
@@ -476,36 +487,48 @@ impl FileFetcher {
         packument(&self.package, tag)
     }
 
-    pub fn extract(&self, dest: &Path) -> io::Result<Value> {
-        extract(&self.data, dest)?;
-        Ok(self.info())
+    /// Preserve .gitignore alongside .npmignore during extraction.
+    pub fn with_git_ignore(mut self, allow: bool) -> Self {
+        self.allow_git_ignore = allow;
+        self
     }
 
-    fn info(&self) -> Value {
-        serde_json::json!({
+    pub fn extract(&self, dest: &Path) -> io::Result<Value> {
+        // open_checked already read the manifest from these verified bytes.
+        // Match bin names before renaming ignore files, as in lib/file.js.
+        let mode = super::ArchiveMode::with_manifest(self.allow_git_ignore, &self.package);
+        super::extract_with_mode(&self.data, dest, mode)?;
+        Ok(serde_json::json!({
+            "resolved":self.package["_resolved"],
             "integrity":self.package["_integrity"],
-            "from":self.package["_from"],
-            "resolved":self.package["_resolved"]
-        })
+            "from":self.package["_from"]
+        }))
     }
 }
 
 pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
+    // pacote/lib/fetcher.js defaults an empty defaultTag to latest.
+    let tag = if tag.is_empty() { "latest" } else { tag };
     let mut version = package.clone();
-    let number = package["version"]
-        .as_str()
-        .ok_or("missing tarball package version")?;
+    // FileFetcher.packument constructs a computed property even when
+    // version is absent. JSON.stringify omits undefined object values.
+    let number = modpkg_package_json::PackageJson::version_key(package)?;
     let path = package["_resolved"]
         .as_str()
         .ok_or("invalid tarball path")?;
     version["dist"] = serde_json::json!({
-        "integrity":package["_integrity"], "tarball":format!("file:{path}")
+        "tarball":format!("file:{path}"), "integrity":package["_integrity"]
     });
-    Ok(serde_json::json!({
-        "name":package["name"],
-        "dist-tags":{(tag):number},
-        "versions":{(number):version}
-    }))
+    let mut result = serde_json::json!({});
+    if let Some(name) = package.get("name") {
+        result["name"] = name.clone();
+    }
+    result["dist-tags"] = serde_json::json!({});
+    if let Some(value) = package.get("version") {
+        result["dist-tags"][tag] = value.clone();
+    }
+    result["versions"] = serde_json::json!({(number.into_owned()):version});
+    Ok(result)
 }
 
 #[cfg(test)]

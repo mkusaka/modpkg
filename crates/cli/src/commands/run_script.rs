@@ -36,18 +36,16 @@ pub(super) type NoticeHistory = std::sync::Arc<std::sync::Mutex<std::collections
 // npm/cli display.js sends run notices to stderr. Deduplication spans all
 // workspaces and lifecycle hooks in one command, including a nested restart.
 pub(super) fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + use<> {
-    notices(cfg, None, None)
+    notices(cfg.get("loglevel"), None, log_color(cfg))
 }
 
 fn notices(
-    cfg: &modpkg_config::Config,
+    level: Option<&str>,
     history: Option<NoticeHistory>,
-    override_level: Option<&str>,
+    color: bool,
 ) -> impl FnMut(&str) + use<> {
-    let level = override_level.or_else(|| cfg.get("loglevel"));
     let quiet = matches!(level, Some("silent" | "error" | "warn"));
     let verbose = matches!(level, Some("verbose" | "silly"));
-    let color = log_color(cfg);
     let prefix = if color {
         "\x1b[1mmod\x1b[22m \x1b[96mnotice\x1b[39m \x1b[94mrun\x1b[39m"
     } else {
@@ -78,7 +76,7 @@ pub(super) fn owner_notices(
     cfg: &modpkg_config::Config,
     history: Option<NoticeHistory>,
 ) -> impl FnMut(&RunOptions, &Value) + Send + use<> {
-    let mut notice = notices(cfg, history, None);
+    let mut notice = notices(cfg.get("loglevel"), history, log_color(cfg));
     move |opts, pkg| {
         let Some([title, line]) = script_banner(opts, pkg) else {
             return;
@@ -138,6 +136,16 @@ fn listing_style<'a>(
     output.into()
 }
 
+// A workspace can be selected by its directory name even if its manifest
+// has no name. Run diagnostics use pkg._id || pkg.name, not the selector.
+fn package_id(pkg: &Value) -> &str {
+    pkg["_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .or_else(|| pkg["name"].as_str())
+        .unwrap_or("undefined")
+}
+
 fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
     let lifecycle = [
         "prepare",
@@ -170,10 +178,7 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
         "version",
         "postversion",
     ];
-    let id = pkg["_id"]
-        .as_str()
-        .or_else(|| pkg["name"].as_str())
-        .unwrap_or("undefined");
+    let id = package_id(pkg);
     let title = |s| listing_style(s, color, "\x1b[0m\x1b[1m", "\x1b[22m\x1b[0m");
     let id = listing_style(id, color, "\x1b[36m", "\x1b[39m");
     let run = listing_style("mod run", color, "\x1b[34m", "\x1b[39m");
@@ -247,11 +252,21 @@ pub fn run(
             "--no-color" | "--no-color=true" | "--color=false" => {
                 cli.insert("color".into(), "false".into());
             }
-            flag if matches!(
-                flag.split('=').next(),
-                Some("--omit" | "--include" | "--install-strategy" | "--audit-level")
-            ) =>
-            {
+            flag if crate::utils::cmd_list::platform_operand(flag.split('=').next().unwrap()) => {
+                let (key, value) = flag[2..].split_once('=').ok_or("EUSAGE: missing value")?;
+                let value = if value == "false" { "null" } else { value };
+                cli.insert(key.into(), value.into());
+            }
+            flag if crate::utils::cmd_list::release_operand(flag.split('=').next().unwrap()) => {
+                // Release selectors affect package resolution, not the child argv.
+                let (key, value) = flag[2..].split_once('=').ok_or("EUSAGE: missing value")?;
+                if key == "min-release-age-exclude" {
+                    super::script_env::push_kind(&mut cli, key, value.trim());
+                } else {
+                    typed.record(key, Some(value.trim()));
+                }
+            }
+            flag if crate::utils::cmd_list::install_choice(flag.split('=').next().unwrap()) => {
                 let (key, kind) = match flag[2..].split_once('=') {
                     Some((key, value)) => (key, Some(value)),
                     None => (
@@ -322,7 +337,9 @@ pub fn run(
                     continue;
                 }
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
-                if matches!(key, "only" | "also" | "audit-level") {
+                if crate::utils::cmd_list::reset_install_choice(option)
+                    || matches!(key, "only" | "also" | "audit-level" | "lockfile-version")
+                {
                     let value = if flag != key {
                         Some("null")
                     } else {
@@ -336,13 +353,17 @@ pub fn run(
                 if !modpkg_config::Config::script_boolean(key) {
                     return Err(format!("EUSAGE: unsupported run option {s}"));
                 }
+                typed.check_save_type(option)?;
                 // Match nopt's lookahead for lifecycle booleans. Stop
                 // at -- so child arguments remain byte-for-byte intact.
+                let nullable = matches!(key, "production" | "optional" | "yes");
                 let value = inline.or_else(|| {
-                    it.next_if(|next| matches!(next.as_str(), "true" | "false"))
-                        .map(String::as_str)
+                    it.next_if(|next| {
+                        matches!(next.as_str(), "true" | "false") || (nullable && *next == "null")
+                    })
+                    .map(String::as_str)
                 });
-                if value == Some("null") && matches!(key, "production" | "optional") {
+                if nullable && value == Some("null") {
                     cli.insert(key.into(), "null".into());
                     continue;
                 }
@@ -408,8 +429,9 @@ pub(super) fn run_selected(
         shell: cfg.script_shell().map(PathBuf::from),
         env,
     };
-    let mut notice = notices(&cfg, history, None);
+    let mut notice = notices(cfg.get("loglevel"), history, log_color(&cfg));
     let mut aggregate = Vec::new();
+    let mut bare_root = None;
     let mut exit = 0;
     let force = cfg.get("force") == Some("true");
     if force && !matches!(cfg.get("loglevel"), Some("error" | "silent")) {
@@ -430,6 +452,39 @@ pub(super) fn run_selected(
         }
         manifest.normalize()?;
         let mut pkg = manifest.content;
+        // get-workspaces.js keys an included root by pkg.name, even if
+        // absent. run.js lists it without a wrapper or parseable prefix.
+        let unkeyed = selection.workspace_prefix.as_ref() == Some(&root)
+            && pkg["name"].as_str().is_none_or(str::is_empty);
+        if let Some(Value::Array(items)) = pkg.get_mut("scripts") {
+            // normalize.js deletes non-string entries without shifting later
+            // keys. JSON preserves the holes, Object.entries skips them.
+            let items = std::mem::take(items);
+            if pos.is_empty() && json {
+                if flags.silent {
+                    continue;
+                }
+                let scripts = Value::Array(items);
+                if unkeyed {
+                    bare_root = Some(scripts);
+                    continue;
+                }
+                if let Some(name) = workspace {
+                    aggregate.push((name, scripts));
+                    continue;
+                }
+                println!("{}", listing_json(&format!("{scripts:#}")));
+                return Ok(exit);
+            }
+            pkg["scripts"] = Value::Object(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, value)| value.is_string())
+                    .map(|(index, value)| (index.to_string(), value))
+                    .collect(),
+            );
+        }
         if pos.is_empty() {
             if flags.silent {
                 continue;
@@ -441,7 +496,9 @@ pub(super) fn run_selected(
                 .unwrap_or_default();
             super::pkg::order_properties(&mut scripts);
             if json {
-                if let Some(name) = workspace {
+                if unkeyed {
+                    bare_root = Some(Value::Object(scripts));
+                } else if let Some(name) = workspace {
                     aggregate.push((name, Value::Object(scripts)));
                 } else {
                     print_scripts(scripts)?;
@@ -455,12 +512,18 @@ pub(super) fn run_selected(
             if parseable {
                 let prefix = workspace
                     .as_ref()
-                    .map(|s| format!("{}:", listing_text(s)))
+                    .filter(|_| !unkeyed)
+                    .map(|s| format!("{s}:"))
                     .unwrap_or_default();
                 // npm trims the joined block once per package, not each line.
                 // ECMAScript trim includes BOM but excludes NEXT LINE.
                 let whitespace = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
                 for (index, (name, cmd)) in scripts.iter().enumerate() {
+                    let prefix = if index == 0 {
+                        prefix.trim_start_matches(whitespace)
+                    } else {
+                        &prefix
+                    };
                     let name = if index == 0 && prefix.is_empty() {
                         name.trim_start_matches(whitespace)
                     } else {
@@ -472,6 +535,7 @@ pub(super) fn run_selected(
                     } else {
                         command
                     };
+                    let prefix = listing_text(prefix);
                     println!("{prefix}{}:{}", listing_text(name), listing_text(command));
                 }
             } else {
@@ -484,7 +548,7 @@ pub(super) fn run_selected(
             continue;
         }
         let outcome = run_at(&root, &pkg, &pos[0], &pos[1..], &flags, &mut notice);
-        let Some(name) = workspace else {
+        if workspace.is_none() {
             let code = outcome?.map_or(0, |failure| failure.code);
             // Single-package failures reach npm's shellout error handler.
             // Workspace failures are caught in the command and only set status.
@@ -492,7 +556,7 @@ pub(super) fn run_selected(
                 crate::utils::exit_handler::report_shellout_exit(code);
             }
             return Ok(code);
-        };
+        }
         let (code, detail) = match outcome {
             Ok(None) => continue,
             Ok(Some(failure)) => (failure.code, Ok(failure.command)),
@@ -508,7 +572,7 @@ pub(super) fn run_selected(
             code
         };
         if !flags.silent {
-            let id = pkg["_id"].as_str().unwrap_or(&name);
+            let id = package_id(&pkg);
             let color = log_color(&cfg);
             let log = |key: &str, message: &str| workspace_error(color, key, message);
             log(
@@ -546,7 +610,25 @@ pub(super) fn run_selected(
         exit = code;
     }
     if json && pos.is_empty() && !flags.silent {
-        let output = modpkg_cli::display::keyed_json(aggregate);
+        // display.js merges buffered objects, but the first array wins.
+        let output = match bare_root {
+            Some(Value::Object(mut scripts)) => {
+                use modpkg_cli::display::array_index;
+                let indexed = aggregate
+                    .iter()
+                    .enumerate()
+                    .all(|(i, (key, _))| array_index(key).map(|n| n as usize) == Some(i + 1));
+                scripts.extend(aggregate);
+                super::pkg::order_properties(&mut scripts);
+                if indexed {
+                    print_scripts(scripts)?;
+                    return Ok(exit);
+                }
+                Value::Object(scripts)
+            }
+            Some(array) => array,
+            None => modpkg_cli::display::keyed_json(aggregate),
+        };
         println!("{}", listing_json(&format!("{output:#}")));
     }
     Ok(exit)
@@ -612,6 +694,11 @@ fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> 
                 .map_or(&Value::Null, |(_, value)| value);
             if value.is_null() {
                 write!(out, "\n  null")?;
+            } else if value.is_object() || value.is_array() {
+                // Numeric workspace names can make a nested script map an
+                // array item alongside an unnamed root's index keys.
+                let nested = format!("{value:#}").replace('\n', "\n  ");
+                write!(out, "\n  {}", listing_json(&nested))?;
             } else {
                 write!(out, "\n  {}", listing_json(&value.to_string()))?;
             }
@@ -689,11 +776,12 @@ fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
 }
 
 // The implicit restart runs a second npm CLI for start. Interpret only
-// lifecycle switches here, keeping the validated shell and paths intact.
-fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
+// explicit boolean and display settings, keeping the validated shell and paths intact.
+fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
+    let mut color = None;
     let mut it = std::mem::take(args).into_iter().peekable();
     let mut ignore = false;
-    let mut foreground = None;
+    let mut exported = std::collections::BTreeMap::new();
     while let Some(arg) = it.next() {
         if arg.len() >= 2 && arg.bytes().all(|b| b == b'-') {
             args.extend(it);
@@ -721,14 +809,43 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
             flags.env.insert("npm_config_loglevel".into(), level);
             continue;
         }
-        let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
-        if !matches!(
-            key,
-            Some("ignore-scripts" | "if-present" | "foreground-scripts")
-        ) {
-            args.push(arg);
+        if matches!(flag, "--color" | "--no-color") {
+            let next = it.next_if(|value| {
+                inline.is_none() && matches!(value.as_str(), "true" | "false" | "always")
+            });
+            color = match inline.or(next.as_deref()) {
+                Some("always") => Some("always"),
+                value @ (None | Some("true" | "false")) => {
+                    let enabled = (flag == "--color") != (value == Some("false"));
+                    Some(if enabled { "true" } else { "false" })
+                }
+                _ => {
+                    args.push(arg);
+                    continue;
+                }
+            };
             continue;
         }
+        let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
+        let export = match key {
+            Some("ignore-scripts" | "if-present") => None,
+            Some("foreground-scripts") => Some("npm_config_foreground_scripts"),
+            Some("all") => Some("npm_config_all"),
+            Some("dry-run") => Some("npm_config_dry_run"),
+            Some("init-private") => Some("npm_config_init_private"),
+            Some("prefer-offline") => Some("npm_config_prefer_offline"),
+            Some("prefer-online") => Some("npm_config_prefer_online"),
+            Some("json") => Some("npm_config_json"),
+            Some("parseable") => Some("npm_config_parseable"),
+            Some("long") => Some("npm_config_long"),
+            _ if flag == "-a" => Some("npm_config_all"),
+            _ if flag == "-p" => Some("npm_config_parseable"),
+            _ if flag == "-l" => Some("npm_config_long"),
+            _ => {
+                args.push(arg);
+                continue;
+            }
+        };
         let value = match inline {
             Some("true") => true,
             Some("false") => false,
@@ -747,14 +864,15 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
             }
         };
         let enabled = value != flag.starts_with("--no-");
-        match key {
-            Some("ignore-scripts") => ignore = enabled,
-            Some("if-present") => flags.if_present = enabled,
-            _ => foreground = Some(enabled),
+        if let Some(name) = export {
+            exported.insert(name, enabled);
+        } else if key == Some("ignore-scripts") {
+            ignore = enabled;
+        } else {
+            flags.if_present = enabled;
         }
     }
-    if let Some(enabled) = foreground {
-        let key = "npm_config_foreground_scripts";
+    for (key, enabled) in exported {
         if enabled || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
             let value = if enabled { "true" } else { "" };
             flags.env.insert(key.into(), value.into());
@@ -767,6 +885,24 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
             .env
             .insert("npm_config_ignore_scripts".into(), "true".into());
     }
+    let Some(color) = color else {
+        return log_color(flags.config);
+    };
+    let enabled = |tty| color == "always" || color == "true" && tty;
+    let stdout = enabled(std::io::stdout().is_terminal());
+    flags
+        .env
+        .insert("COLOR".into(), u8::from(stdout).to_string());
+    let key = "npm_config_color";
+    let default = std::env::var("NO_COLOR")
+        .ok()
+        .is_none_or(|value| value.is_empty() || value == "0");
+    let changed = color == "always" || (color == "true") != default;
+    if changed || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
+        let value = if color == "false" { "" } else { color };
+        flags.env.insert(key.into(), value.into());
+    }
+    enabled(std::io::stderr().is_terminal())
 }
 
 fn run_at(
@@ -799,8 +935,7 @@ fn run_at(
                     .env
                     .get("npm_config_local_prefix")
                     .filter(|prefix| Path::new(prefix) != root)
-                    .and_then(|_| pkg["_id"].as_str().or_else(|| pkg["name"].as_str()))
-                    .map(|name| format!(" --workspace={name}"))
+                    .map(|_| format!(" --workspace={}", package_id(pkg)))
                     .unwrap_or_default();
                 return Err(format!(
                     "Missing script: \"{event}\"{suggestions}\n\nTo see a list of scripts, run:\n  mod run{workspace}"
@@ -857,15 +992,17 @@ fn run_at(
                 }
                 manifest.normalize()?;
                 nested.env.insert("npm_command".into(), command.into());
+                let mut color = log_color(flags.config);
                 let forwarded = if command == "start" {
-                    restart_start_args(&mut start_args, &mut nested);
+                    color = restart_start_args(&mut start_args, &mut nested);
                     start_args.as_slice()
                 } else {
                     &[]
                 };
                 // Each command has its own notice history in npm.
                 let level = nested.env.get("npm_config_loglevel").map(String::as_str);
-                let mut child_notice = notices(flags.config, None, level);
+                let level = level.or_else(|| flags.config.get("loglevel"));
+                let mut child_notice = notices(level, None, color);
                 let failure = run_at(
                     root,
                     &manifest.content,

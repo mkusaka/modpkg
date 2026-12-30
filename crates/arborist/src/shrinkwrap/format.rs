@@ -132,6 +132,29 @@ impl super::InstallReference<'_> {
 }
 
 impl Shrinkwrap {
+    /// npm's format: false preserves key ordering but omits the final newline.
+    pub fn render_compact(data: &Value) -> Result<String, Error> {
+        Self::stringify(data, "", "", false)
+    }
+
+    /// An explicit format request uses the owner's indentation and the
+    /// lockfile's newline convention, even if the package graph is unchanged.
+    pub fn render_formatted(
+        data: &Value,
+        manifest: &[u8],
+        previous: &[u8],
+    ) -> Result<String, Error> {
+        let package =
+            std::str::from_utf8(manifest).map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
+        let lock =
+            std::str::from_utf8(previous).map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
+        let indent = Self::detect_indent(package)
+            .or_else(|| Self::detect_indent(lock))
+            .unwrap_or("  ");
+        let newline = if lock.contains("\r\n") { "\r\n" } else { "\n" };
+        Self::stringify_with_hint(data, indent, newline, false, previous.len())
+    }
+
     /// For unchanged locks, preserve the exact bytes (including any BOM).
     /// Otherwise mirror the reference file's indentation and line endings.
     pub fn render(data: &Value, reference: &[u8]) -> Result<String, Error> {

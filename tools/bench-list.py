@@ -77,10 +77,27 @@ def cache_listing(binary, oracle, root, env, expected, tracer):
     if len(shifted) != len(hidden) or shifted == hidden:
         raise RuntimeError("Invalid same-size hidden lock control")
     stamps["changed-location"] = stamps["valid"]
+    # PERF-015: modify just the source URL without moving any package or
+    # changing the lock size or mtime. Exercise both paths in loadActual:
+    # a fresh hidden lock and a public fallback after a stale hidden lock.
+    changed_hidden = hidden.replace(b"/hidden.tgz", b"/edited.tgz")
+    changed_public = source.replace(b"/package-000.tgz", b"/package-new.tgz")
+    for before, after in ((hidden, changed_hidden), (source, changed_public)):
+        if before == after or len(before) != len(after):
+            raise RuntimeError("Invalid same-size resolved URL control")
+    public_stamp = public.stat().st_mtime_ns
+    stamps["changed-hidden-url"] = stamps["valid"]
+    stamps["changed-public-url"] = stamps["stale"]
     samples = {state: [] for state in stamps}
 
     def listing(command, state):
         content = shifted if state == "changed-location" else hidden
+        if state == "changed-hidden-url":
+            content = changed_hidden
+        published = changed_public if state == "changed-public-url" else source
+        if public.read_bytes() != published:
+            public.write_bytes(published)
+            os.utime(public, ns=(public_stamp, public_stamp))
         if cache.read_bytes() != content:
             cache.write_bytes(content)
         os.utime(cache, (stamps[state], stamps[state]))
@@ -92,10 +109,11 @@ def cache_listing(binary, oracle, root, env, expected, tracer):
         elapsed = (time.perf_counter_ns() - start) / 1e6
         tree = json.loads(result)
         url = tree["dependencies"]["package-000"].get("resolved")
-        wanted = "hidden" if state == "valid" else "package-000"
+        wanted = {"valid": "hidden", "changed-hidden-url": "edited",
+                  "changed-public-url": "package-new"}.get(state, "package-000")
         if dependencies(tree) != expected or url != f"https://example.invalid/{wanted}.tgz":
             raise RuntimeError(f"{state}: unexpected dependencies or source {url}")
-        if cache.read_bytes() != content or public.read_bytes() != source:
+        if cache.read_bytes() != content or public.read_bytes() != published:
             raise RuntimeError("Listing changed lock contents")
         return elapsed
 
@@ -112,7 +130,7 @@ def cache_listing(binary, oracle, root, env, expected, tracer):
             log = root.parent / "opens.log"
             listing([tracer, "-qq", "-f", "-e", "trace=open,openat,openat2", "-o", log, "--", binary], state)
             opens = sum(f'"{cache}"' in line and " = -1" not in line for line in log.read_text().splitlines())
-            if opens != int(state != "stale"):
+            if opens != int(stamps[state] != stamps["stale"]):
                 raise RuntimeError(f"{state}: unexpected hidden lock open count {opens}")
             record["hidden_opens"] = opens
         print(json.dumps(record))

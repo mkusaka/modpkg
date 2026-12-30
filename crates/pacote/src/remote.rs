@@ -46,10 +46,16 @@ fn manifest_with_pin(
         // The same source policy applies before a cache hit or a network
         // request. Read the manifest only from verified archive bytes.
         allowed(config, resolved).map_err(|e| e.to_string())?;
-        let data = verified_download(config, resolved, pin, true, headers)
-            .and_then(VerifiedContent::into_bytes)
-            .map_err(|e| e.to_string())?;
-        return super::file::manifest_from_bytes(Path::new("."), &data, resolved);
+        let content =
+            verified_download(config, resolved, pin, true, headers).map_err(|e| e.to_string())?;
+        // RemoteFetcher requests pickIntegrityAlgorithm() from the
+        // transport. Report the actual verified content address, which
+        // also lets an offline fetcher locate this exact cache entry.
+        let digest = content.digest().to_string();
+        let data = content.into_bytes().map_err(|e| e.to_string())?;
+        let mut doc = super::file::manifest_from_bytes(Path::new("."), &data, resolved)?;
+        doc["integrity"] = digest.into();
+        return Ok(doc);
     }
     fetch_unpinned(config, resolved, headers).map(|(pkg, _, _)| pkg)
 }
@@ -215,8 +221,8 @@ impl<'a> RemoteFetcher<'a> {
                 doc["version"].as_str().unwrap()
             )
             .into();
-            doc["_resolved"] = doc["resolved"].take();
             doc["_integrity"] = doc["integrity"].take();
+            doc["_resolved"] = doc["resolved"].take();
             doc["_from"] = self.spec.raw_spec.clone().into();
             let fields = doc.as_object_mut().unwrap();
             for key in [
@@ -234,16 +240,9 @@ impl<'a> RemoteFetcher<'a> {
     }
 
     pub fn packument(&mut self, tag: &str) -> Result<Value, String> {
-        let mut doc = self.manifest()?.clone();
-        let version = doc["version"].as_str().unwrap().to_owned();
-        // pacote/lib/remote.js delegates this display record to FileFetcher.
-        // Keep _resolved as the actual HTTP URL for extraction and policy.
-        let resolved = doc["_resolved"].as_str().ok_or("Missing remote URL")?;
-        let tarball = format!("file:{resolved}");
-        doc["dist"] = serde_json::json!({"tarball":tarball,"integrity":doc["_integrity"]});
-        Ok(
-            serde_json::json!({"name":doc["name"],"dist-tags":{(tag):&version},"versions":{(version):doc}}),
-        )
+        // npm/pacote lib/remote.js delegates to FileFetcher. Only the
+        // simulated dist.tarball uses file:, leaving _resolved untouched.
+        super::file::packument(self.manifest()?, tag)
     }
 }
 
@@ -425,6 +424,17 @@ pub fn extract(
     sri: Option<&str>,
     dest: &Path,
 ) -> io::Result<Integrity> {
+    extract_with_git_ignore(config, resolved, sri, dest, false)
+}
+
+/// Apply pacote's allowGitIgnore option only at extraction time.
+pub fn extract_with_git_ignore(
+    config: &Config,
+    resolved: &str,
+    sri: Option<&str>,
+    dest: &Path,
+    allow_git_ignore: bool,
+) -> io::Result<Integrity> {
     allowed(config, resolved)?;
     let expected = sri.map(Integrity::parse).transpose()?;
     let bytes = match sri {
@@ -457,14 +467,26 @@ pub fn extract(
     if !bytes.starts_with(&[0x1f, 0x8b]) && !super::plain_tar(&bytes, false) {
         return Err(Error::new(
             ErrorKind::InvalidData,
-            "TAR_BAD_ARCHIVE: Unrecognized archive format",
+            super::TarFailure::Unrecognized.diagnostic(),
         ));
     }
     let digest = match expected {
         Some(pin) => pin,
         None => Integrity::parse(&modpkg_ssri::from_data(&bytes, "sha512")?.to_string())?,
     };
-    super::extract(&bytes, dest)?;
+    // The parser may reject decoded bytes even after a valid gzip header.
+    // Preserve zlib and filesystem errors without inspecting their text.
+    let mode = super::ArchiveMode::extraction(allow_git_ignore);
+    super::extract_with_mode(&bytes, dest, mode).map_err(|error| {
+        if let Some(failure) = error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<super::TarFailure>())
+        {
+            Error::new(error.kind(), failure.diagnostic())
+        } else {
+            error
+        }
+    })?;
     Ok(digest)
 }
 

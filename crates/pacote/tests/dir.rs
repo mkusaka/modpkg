@@ -26,6 +26,52 @@ fn opts<'a>() -> Options<'a> {
     }
 }
 
+// npm/pacote v22.0.1 test/dir.js "dir with integrity" and
+// lib/fetcher.js #istream merge the verified pin with the computed digest.
+#[test]
+fn directory_extraction_reports_the_verified_algorithms_once() {
+    let tmp = package(r#"{"name":"demo","version":"1.0.0"}"#);
+    let dir = tmp.path();
+    let source = DirFetcher::open(dir, "file:demo", opts()).unwrap();
+    let bytes = source.tarball().unwrap();
+    let digest = |algo| modpkg_ssri::from_data(&bytes, algo).unwrap().to_string();
+    let strong = digest("sha512");
+    for algo in ["sha1", "sha256", "sha512"] {
+        let pin = digest(algo);
+        let options = Options {
+            integrity: Some(&pin),
+            ..opts()
+        };
+        let fetcher = DirFetcher::open(dir, "file:demo", options).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let report = fetcher.extract(dest.path()).unwrap();
+        let expected = if algo == "sha512" {
+            strong.clone()
+        } else {
+            format!("{pin} {strong}")
+        };
+        assert_eq!(report["integrity"], expected);
+        assert_eq!(fetcher.manifest()["_integrity"], pin);
+    }
+}
+
+// npm/pacote v22.0.1 test/dir.js "basic". DirFetcher uses fetchSpec
+// for _resolved and for the simulated file: URL in each packument.
+#[test]
+fn directory_manifest_resolves_dot_segments_before_reading_package_json() {
+    let tmp = package(r#"{"name":"demo","version":["one",null,2]}"#);
+    let root = tmp.path();
+    let url = format!("file:{}", root.display());
+    for suffix in ["missing/..", "./", "a/b/../.."] {
+        let dir = root.join(suffix);
+        let source = DirFetcher::open(&dir, "file:demo", opts()).unwrap();
+        assert_eq!(source.manifest()["_resolved"], json!(root));
+        let doc = source.packument("latest").unwrap();
+        assert_eq!(doc["dist-tags"]["latest"], json!(["one", null, 2]));
+        assert_eq!(doc["versions"]["one,,2"]["dist"]["tarball"], url);
+    }
+}
+
 #[test]
 fn basic_and_integrity() {
     const RAW: &str = include_str!("fixtures/abbrev-original.json");
@@ -74,10 +120,14 @@ fn basic_and_integrity() {
                 .unwrap()
                 .to_string();
             let ptr = std::ptr::from_ref(f.manifest());
+            let report = f.extract(out.path()).unwrap();
             assert_eq!(
-                f.extract(out.path()).unwrap(),
+                report,
                 json!({"from":from,"resolved":root,"integrity":digest})
             );
+            let fields = report.as_object().unwrap();
+            let keys = fields.keys().map(String::as_str).collect::<Vec<_>>();
+            assert_eq!(keys, ["resolved", "integrity", "from"]);
             assert_eq!(
                 fs::read_to_string(out.path().join("package.json")).unwrap(),
                 RAW
@@ -106,6 +156,116 @@ fn patched_dependencies() {
         if name=="plain"{assert_eq!(packed,original);}
         if let Some(expected)=expected{assert_eq!(packed,expected);}
         assert_eq!(fs::read_to_string(tmp.path().join("package.json")).unwrap(),original);
+    }
+}
+
+// npm/pacote v22.0.1 lib/dir.js #tarOptions runs after packlist.
+// Extend test/dir-patched-dependencies.js to changes during enumeration.
+#[test]
+fn strip_uses_the_manifest_present_after_listing() {
+    let plain = r#"{"name":"plain"}"#;
+    let patched = r#"{"name":"patched","patchedDependencies":{"x":"patches/x.patch"}}"#;
+    for (before, after, expected) in [
+        (plain, patched, r#"{"name":"patched"}"#),
+        (patched, plain, plain),
+    ] {
+        let tmp = package(before);
+        let list = |root: &Path, pkg: &Value, _: Option<&Path>| {
+            assert_eq!(pkg.to_string(), before);
+            fs::write(root.join("package.json"), after)?;
+            Ok(vec![String::from("package.json")])
+        };
+        let options = Options {
+            packlist: Some(&list),
+            ..opts()
+        };
+        let source = DirFetcher::open(tmp.path(), "file:pkg", options).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        source.extract(out.path()).unwrap();
+        let packed = fs::read_to_string(out.path().join("package.json")).unwrap();
+        assert_eq!(packed, expected);
+        let original = fs::read_to_string(tmp.path().join("package.json")).unwrap();
+        assert_eq!(original, after);
+    }
+}
+
+// npm/pacote v22.0.1 test/dir-patched-dependencies.js
+// "strips patchedDependencies from the packed package.json, preserving formatting".
+#[test]
+fn stripping_patches_uses_the_parsed_newline_and_indent() {
+    let crlf = "{\r\n\r\n\t\"name\": \"demo\"\r\n\r\n}\r\n\r\n";
+    for (space, expected) in [
+        ("\r  ", "{\"name\":\"demo\"}"),
+        ("\n  \n  ", "{\n  \n  \"name\": \"demo\"\n}\n"),
+        ("\r\n\r\n\t", crlf),
+        ("\n            ", "{\n          \"name\": \"demo\"\n}\n"),
+    ] {
+        let raw = format!(r#"{{{space}"name":"demo","patchedDependencies":null}}"#);
+        let tmp = package(&raw);
+        let fetcher = DirFetcher::open(tmp.path(), "file:demo", opts()).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        fetcher.extract(dest.path()).unwrap();
+        let read = |dir: &Path| fs::read_to_string(dir.join("package.json")).unwrap();
+        assert_eq!(read(dest.path()), expected);
+        assert_eq!(read(tmp.path()), raw);
+    }
+}
+
+// npm/pacote v22.0.1 lib/dir.js #tarOptions uses JSON.stringify after
+// removing patchedDependencies. Array index names end at 2^32 - 2.
+#[test]
+fn stripping_patches_keeps_javascript_key_order_recursively() {
+    let raw = concat!(
+        r#"{"name":"demo","custom":[{"z":1,"4294967295":0,"2":2,"01":3,"1":4,"4294967294":5}],"#,
+        r#""patchedDependencies":false,"0":"head"}"#,
+    );
+    let expected = concat!(
+        r#"{"0":"head","name":"demo","custom":["#,
+        r#"{"1":4,"2":2,"4294967294":5,"z":1,"4294967295":0,"01":3}]}"#,
+    );
+    let tmp = package(raw);
+    let fetcher = DirFetcher::open(tmp.path(), "file:demo", opts()).unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    fetcher.extract(dest.path()).unwrap();
+    let read = |dir: &Path| fs::read_to_string(dir.join("package.json")).unwrap();
+    assert_eq!(read(dest.path()), expected);
+    assert_eq!(read(tmp.path()), raw);
+}
+
+// npm/pacote v22.0.1 test/fetcher.js "extract" and lib/fetcher.js
+// allowGitIgnore apply to directory tarballs after packlist selection.
+#[test]
+fn directory_extraction_can_preserve_a_selected_gitignore() {
+    for both in [false, true] {
+        let tmp = package(r#"{"name":"demo","files":[".gitignore",".npmignore"]}"#);
+        fs::write(tmp.path().join(".gitignore"), "git").unwrap();
+        if both {
+            fs::write(tmp.path().join(".npmignore"), "npm").unwrap();
+        }
+        let source = DirFetcher::open(tmp.path(), "file:demo", opts()).unwrap();
+        let bytes = source.tarball().unwrap();
+        for allow in [false, true] {
+            let fetcher = DirFetcher::open(tmp.path(), "file:demo", opts())
+                .unwrap()
+                .with_git_ignore(allow);
+            assert_eq!(fetcher.tarball().unwrap(), bytes);
+            let dest = tempfile::tempdir().unwrap();
+            fetcher.extract(dest.path()).unwrap();
+            let npm = dest.path().join(".npmignore");
+            let git = dest.path().join(".gitignore");
+            assert_eq!(git.exists(), allow);
+            if allow {
+                assert_eq!(fs::read(git).unwrap(), b"git");
+            }
+            if both {
+                assert_eq!(fs::read(npm).unwrap(), b"npm");
+            } else if allow {
+                assert!(!npm.exists());
+            } else {
+                assert_eq!(fs::read(npm).unwrap(), b"git");
+            }
+        }
+        assert_eq!(fs::read(tmp.path().join(".gitignore")).unwrap(), b"git");
     }
 }
 
@@ -189,6 +349,14 @@ fn is_package_bin() {
     assert!(!matches_bin(&Value::Null, "anything"));
     assert!(!matches_bin(&string, "package/bar"));
     assert!(!matches_bin(&object, "package/bar"));
+    // npm/pacote v22.0.1 lib/util/is-package-bin.js uses Object.entries
+    // for all truthy non-string bins, including legacy bin arrays.
+    let array = json!({"bin":[null, 123, "bin/cli.js", "other.js"]});
+    assert!(matches_bin(&array, "package/bin/cli.js"));
+    assert!(matches_bin(&array, "root/other.js"));
+    assert!(!matches_bin(&array, "package/123"));
+    assert!(!matches_bin(&array, "package/bin/other.js"));
+    assert!(!matches_bin(&json!({"bin":""}), "package/"));
 }
 
 #[test]
@@ -211,6 +379,47 @@ fn tar_create_options() {
     let mut nested_mode = 0o600;
     assert!(tar.filter(&nested, "package/bin/cli.js", &mut nested_mode));
     assert_eq!(nested_mode, 0o711);
+    let array = json!({"bin":["bin/cli.js"]});
+    let mut array_mode = 0o640;
+    assert!(tar.filter(&array, "package/bin/cli.js", &mut array_mode));
+    assert_eq!(array_mode, 0o751);
+}
+
+// npm/pacote v22.0.1 test/dir.js "exposes tarCreateOptions method"
+// and npm/cli 7acc3775 node-tar mode-fix.js portable file permissions.
+#[cfg(unix)]
+#[test]
+fn portable_tar_modes_preserve_private_files_and_mark_bins() {
+    use flate2::read::GzDecoder;
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = package(r#"{"name":"demo","bin":{"tool":"tool.js"}}"#);
+    let cases = [
+        ("private", 0o600, 0o600),
+        ("group", 0o640, 0o640),
+        ("normal", 0o664, 0o644),
+        ("executable", 0o750, 0o750),
+        ("readonly", 0o444, 0o644),
+        ("tool.js", 0o600, 0o711),
+    ];
+    for (name, mode, _) in cases {
+        let path = tmp.path().join(name);
+        fs::write(&path, "data").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let source = DirFetcher::open(tmp.path(), "file:demo", opts()).unwrap();
+    let bytes = source.tarball().unwrap();
+    let mut archive = tar::Archive::new(GzDecoder::new(bytes.as_slice()));
+    let mut modes = BTreeMap::new();
+    for entry in archive.entries().unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path().unwrap().into_owned();
+        modes.insert(path, entry.header().mode().unwrap());
+    }
+    for (name, _, expected) in cases {
+        assert_eq!(modes[&Path::new("package").join(name)], expected);
+    }
 }
 
 #[test]
@@ -281,6 +490,33 @@ fn only_prepare_runs_unless_ignored() {
         missing.tarball().unwrap_err().kind(),
         io::ErrorKind::PermissionDenied
     );
+}
+
+// npm/pacote v22.0.1 test/dir.js "with prepare script with scriptshell
+// configuration": scriptShell || undefined preserves nonempty strings.
+#[test]
+fn prepare_defaults_only_an_empty_shell() {
+    let tmp = package(r#"{"name":"demo","scripts":{"prepare":"noop"}}"#);
+    for shell in [None, Some(""), Some(" "), Some("sh")] {
+        for foreground in [false, true] {
+            let calls = Cell::new(0);
+            let run = |_: &Path, _: &Value, selected: Option<&str>, inherit: bool| {
+                calls.set(calls.get() + 1);
+                assert_eq!(selected, if shell == Some("") { None } else { shell });
+                assert_eq!(inherit, foreground);
+                Ok(())
+            };
+            let options = Options {
+                prepare: Some(&run),
+                script_shell: shell,
+                foreground_scripts: foreground,
+                ..opts()
+            };
+            let fetcher = DirFetcher::open(tmp.path(), "file:demo", options).unwrap();
+            fetcher.tarball().unwrap();
+            assert_eq!(calls.get(), 1);
+        }
+    }
 }
 
 #[test]
@@ -370,4 +606,32 @@ fs.writeFileSync('index.js',"if(require('node:fs').existsSync('node_modules/abbr
                 .success()
         );
     }
+}
+
+// npm/pacote v22.0.1 test/dir.js "basic" and "dir with integrity".
+// Directory and file packuments both use lib/file.js packument().
+#[test]
+fn packument_defaults_the_tag_and_replaces_dist_without_mutating_the_manifest() {
+    let tmp = package(r#"{"name":"pkg","version":"1.0.0","dist":{"old":true}}"#);
+    let fetcher = DirFetcher::open(tmp.path(), "file:pkg", opts()).unwrap();
+    let manifest = fetcher.manifest();
+    fn keys(value: &Value) -> Vec<&str> {
+        value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+    assert!(keys(manifest).ends_with(&["_integrity", "_resolved", "_from"]));
+    for (tag, expected) in [("", "latest"), ("beta", "beta")] {
+        let pack = fetcher.packument(tag).unwrap();
+        assert_eq!(pack["dist-tags"], json!({(expected):"1.0.0"}));
+        let dist = &pack["versions"]["1.0.0"]["dist"];
+        let path = manifest["_resolved"].as_str().unwrap();
+        assert_eq!(dist["tarball"], format!("file:{path}"));
+        assert!(dist["integrity"].is_null());
+        assert_eq!(keys(dist), ["tarball", "integrity"]);
+    }
+    assert_eq!(manifest["dist"], json!({"old":true}));
 }

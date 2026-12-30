@@ -198,3 +198,47 @@ fn object_entries_orders_indices_before_partitioning_peers_and_overriding_edges(
         ]
     );
 }
+
+// npm/cli 7acc3775 test/node.js "has install script" and lib/node.js
+// get hasInstallScript: the lock metadata reflects JavaScript truthiness.
+#[test]
+fn install_script_metadata_tracks_the_current_package() {
+    let mut node = Node::new("node_modules/c", json!({})).unwrap();
+    assert!(!node.has_install_script());
+    for (package, expected) in [
+        (json!({"scripts":{"postinstall":"hello"}}), true),
+        (json!({"scripts":{"nothing":"of interest"}}), false),
+        (json!({"hasInstallScript":true}), true),
+        (json!({"hasInstallScript":1}), true),
+        (json!({"scripts":{"preinstall":[]}}), true),
+        (json!({"scripts":{"install":{}}}), true),
+        (json!({"scripts":{"install":"","postinstall":0}}), false),
+    ] {
+        node.package = package;
+        assert_eq!(node.has_install_script(), expected);
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js constructor vs the package setter in
+// test/node.js "has install script". Only construction uses syncNormalize.
+#[test]
+fn malformed_script_entries_are_filtered_before_initial_lock_metadata() {
+    use modpkg_arborist::{Flags, Shrinkwrap};
+
+    for scripts in [json!("setup"), json!(true), json!(1)] {
+        let node = Node::new("node_modules/c", json!({"scripts":scripts})).unwrap();
+        assert!(node.package.get("scripts").is_none());
+    }
+    for invalid in [json!(true), json!(1), json!({}), json!([])] {
+        let pkg = json!({
+            "scripts":{"install":invalid,"prepare":null,"test":"ok","postinstall":""}
+        });
+        let mut node = Node::new("node_modules/c", pkg.clone()).unwrap();
+        assert_eq!(node.package["scripts"], json!({"test":"ok","postinstall":""}));
+        assert!(!node.has_install_script());
+        let meta = Shrinkwrap::meta_from_node(&node, Flags::default()).unwrap();
+        assert!(meta.get("hasInstallScript").is_none());
+        node.package = pkg;
+        assert!(node.has_install_script());
+    }
+}

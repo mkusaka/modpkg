@@ -5,7 +5,7 @@ use globset::{GlobBuilder, GlobMatcher};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
 };
@@ -37,7 +37,10 @@ fn mandatory(key: &str) -> bool {
     if key == "package.json" {
         return true;
     }
-    if key.contains('/') || key.ends_with(['~', '$']) {
+    // The strict readme{,.*[^~$]} pattern needs at least one character
+    // after the dot. A bare stem is also mandatory.
+    let empty_suffix = key.split_once('.').is_some_and(|(_, ext)| ext.is_empty());
+    if key.contains('/') || key.ends_with(['~', '$']) || empty_suffix {
         return false;
     }
     matches!(
@@ -84,7 +87,8 @@ fn excluded(key: &str, kind: Kind) -> bool {
     ) {
         return true;
     }
-    if kind == Kind::Installed {
+    // Strict root documents override default ignores such as *.orig.
+    if kind == Kind::Installed || mandatory(key) {
         return false;
     }
     if matches!(lower.as_str(), ".lock-wscript" | "build/config.gypi")
@@ -97,7 +101,7 @@ fn excluded(key: &str, kind: Kind) -> bool {
         matches!(s, "npm-debug.log" | ".ds_store")
             || s.starts_with("._")
             || s.ends_with(".orig")
-            || s.starts_with('.') && s.ends_with(".swp")
+            || s != ".swp" && s.starts_with('.') && s.ends_with(".swp")
     })
 }
 
@@ -129,8 +133,14 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
     if !path.is_file() {
         return Err(io::Error::other("expected a regular ignore file"));
     }
+    // ignore-walk applies nocase to every ignore file on all platforms,
+    // independently of the glob expansion used by package.json files[].
+    builder.case_insensitive(true).map_err(io::Error::other)?;
     for raw in std::fs::read_to_string(path)?.lines() {
-        let line = raw.trim();
+        // ignore-walk trims each rule with String.trim before checking
+        // comments and negations. A BOM can also precede a later rule.
+        let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+        let line = raw.trim_matches(space);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -231,6 +241,9 @@ pub fn packlist_report(
             .strip_prefix(&prefix)
             .map_err(|_| io::Error::other("workspace outside project"))?;
         if rel.as_os_str().is_empty() {
+            // Workspace defaults use ignore-walk's nocase matching even
+            // when no on-disk ignore file has configured the builder.
+            builder.case_insensitive(true).map_err(io::Error::other)?;
             for ws in workspaces {
                 if let Ok(child) = ws.strip_prefix(&prefix)
                     && !child.as_os_str().is_empty()
@@ -238,8 +251,11 @@ pub fn packlist_report(
                     let text = child
                         .to_string_lossy()
                         .replace(std::path::MAIN_SEPARATOR, "/");
+                    // A bare workspace name is a matchBase rule. A
+                    // multi-component name matches only from the root.
+                    let anchor = if text.contains('/') { "/" } else { "**/" };
                     builder
-                        .add_line(None, &format!("/{text}/"))
+                        .add_line(None, &format!("{anchor}{text}"))
                         .map_err(io::Error::other)?;
                 }
             }
@@ -286,16 +302,30 @@ fn walk(
             required.push(normalized(path));
         }
     }
-    let patches: Vec<_> = pkg["patchedDependencies"]
+    // npm-packlist uses Object.values on any object, including arrays.
+    let declared = &pkg["patchedDependencies"];
+    let patches: Vec<_> = declared
         .as_object()
         .into_iter()
-        .filter(|_| kind == Kind::Root)
         .flat_map(|m| m.values())
+        .chain(declared.as_array().into_iter().flatten())
+        .filter(|_| kind == Kind::Root)
         .filter_map(Value::as_str)
         .filter(|s| !s.starts_with(['/', '\\']) && !s.contains(':'))
         .map(normalized)
         .filter(|s| !s.split('/').any(|part| part == ".."))
         .collect();
+    let mut explicit: HashMap<_, _> = patches.iter().map(|p| (p.as_str(), false)).collect();
+    // processPackage checks the glob expansion of each immediate parent
+    // independently of whether the declared patch exists on disk.
+    let mut patch_dirs: HashMap<_, _> = patches
+        .iter()
+        .filter_map(|key| key.rsplit_once('/'))
+        .map(|(dir, _)| (root.join(dir), false))
+        .collect();
+    // Keep warning lookups case-sensitive (Array.includes), but match
+    // strict patch exclusions with the same nocase policy as ignore-walk.
+    let folded: HashSet<_> = patches.iter().map(|p| p.to_lowercase()).collect();
     let whitelist = pkg["files"].as_array();
     if kind == Kind::Root
         && whitelist.is_none()
@@ -318,6 +348,7 @@ fn walk(
             }
         }
     }
+    let selected = |path: &Path| rules.iter().any(|(g, allow)| *allow && g.is_match(path));
     let mut ignores = HashMap::<PathBuf, (Gitignore, bool)>::new();
     let mut result = Vec::new();
     let entries = WalkDir::new(root)
@@ -335,6 +366,12 @@ fn walk(
         let entry = entry?;
         let path = entry.path();
         if entry.file_type().is_dir() {
+            if !patch_dirs.is_empty()
+                && let Some(named) = patch_dirs.get_mut(path)
+            {
+                let dir = path.strip_prefix(root).map_err(io::Error::other)?;
+                *named = selected(dir);
+            }
             if (entry.depth() > 0 || whitelist.is_none() && matches!(kind, Kind::Root | Kind::Link))
                 && let Some(rules) = ignore_for(path)?
             {
@@ -360,6 +397,11 @@ fn walk(
             .to_str()
             .ok_or_else(|| io::Error::other("invalid UTF-8 path"))?
             .replace(std::path::MAIN_SEPARATOR, "/");
+        if let Some(named) = explicit.get_mut(key.as_str()) {
+            // Even a default ignore like *.orig participates in globSync.
+            *named = selected(relative);
+            continue;
+        }
         if excluded(&key, kind) {
             continue;
         }
@@ -371,16 +413,14 @@ fn walk(
                 included = *allow;
             }
         }
-        if patches.contains(&key) {
-            if whitelist.is_some() && included {
-                warnings.push(("patched-dependencies",format!("excluding {key:?} from the package tarball: patch files in patchedDependencies must not be published")));
-            }
+        if !folded.is_empty() && folded.contains(&key.to_lowercase()) {
             continue;
         }
-        let ignore_file = matches!(
-            entry.file_name().to_str(),
-            Some(".npmignore" | ".gitignore")
-        );
+        // npm-packlist injects these basenames as nocase default rules.
+        // Keep the file lookup itself platform-specific in ignore_path.
+        let ignore_file = entry.file_name().to_str().is_some_and(|name| {
+            name.eq_ignore_ascii_case(".npmignore") || name.eq_ignore_ascii_case(".gitignore")
+        });
         // The root files list can explicitly include an ignore file. Nested
         // ignores are applied in their own directories after the files list.
         let mut ignore_file_allowed = whitelist.is_some() && entry.depth() == 1;
@@ -412,6 +452,21 @@ fn walk(
             result.push(key);
         }
     }
+    // Emit one warning per declaration in manifest order, independent
+    // of filesystem enumeration and duplicate path aliases.
+    for key in &patches {
+        let parent_named = key
+            .rsplit_once('/')
+            .is_some_and(|(dir, _)| patch_dirs[&root.join(dir)]);
+        if explicit[key.as_str()] || parent_named {
+            warnings.push((
+                "patched-dependencies",
+                format!(
+                    "excluding {key:?} from the package tarball: patch files in patchedDependencies must not be published"
+                ),
+            ));
+        }
+    }
     Ok(result)
 }
 
@@ -424,17 +479,14 @@ fn sort_paths(paths: &mut [String]) {
     let mut keys: Vec<_> = paths
         .iter_mut()
         .map(|key| {
-            let path = Path::new(key);
-            let extension = path
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_lowercase();
-            let name = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_lowercase();
+            // node:path.extname includes the separator. In particular,
+            // a trailing dot sorts after names without any extension.
+            let base = key.rsplit('/').next().unwrap_or_default();
+            let extension = match base.rfind('.') {
+                Some(index) if index > 0 => base[index..].to_lowercase(),
+                _ => String::new(),
+            };
+            let name = base.to_lowercase();
             (extension, name, std::mem::take(key))
         })
         .collect();
@@ -451,6 +503,26 @@ fn sort_paths(paths: &mut [String]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn root_documents_require_a_nonempty_suffix_after_a_dot() {
+        for stem in ["README", "License", "LICENCE", "copying"] {
+            assert!(super::mandatory(stem));
+            assert!(super::mandatory(&format!("{stem}..")));
+            assert!(!super::mandatory(&format!("{stem}.")));
+            assert!(!super::mandatory(&format!("{stem}.md~")));
+            assert!(!super::mandatory(&format!("{stem}.md$")));
+            assert!(!super::mandatory(&format!("sub/{stem}.md")));
+        }
+    }
+
+    // npm/npm-packlist v11.3.0 lib/index.js PackWalker.sort.
+    #[test]
+    fn trailing_dot_is_a_distinct_extension() {
+        let mut paths = ["a.", "z", ".x.", "b.js", ".hidden"].map(str::to_owned);
+        super::sort_paths(&mut paths);
+        assert_eq!(paths, [".hidden", "z", ".x.", "a.", "b.js"]);
+    }
+
     #[test]
     fn sorting() {
         let mut paths = [

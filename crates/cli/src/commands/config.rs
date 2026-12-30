@@ -1341,7 +1341,7 @@ pub(super) fn validate_dependency_lists(cfg: &Config) -> Result<(), String> {
     Ok(())
 }
 
-// Reading an invalid list member from a loaded layer warns without
+// Reading an invalid dependency option from a loaded layer warns without
 // changing its value. CLI entries were validated separately by nopt.
 pub(super) fn report_dependency_sources(cfg: &Config) {
     for source in [
@@ -1350,21 +1350,28 @@ pub(super) fn report_dependency_sources(cfg: &Config) {
         Source::User,
         Source::Global,
     ] {
-        if ["include", "omit"]
+        if ["include", "omit", "lockfile-version"]
             .iter()
             .all(|key| cfg.get_all_at(source, key).is_empty())
         {
             continue;
         }
         visit_loaded_keys(cfg, source, &[], |key| {
-            if !matches!(key, "omit" | "include") {
+            if !matches!(key, "omit" | "include" | "lockfile-version") {
                 return;
             }
-            let literal = cfg.dependency_list_literal(source, key);
+            let literal = if key == "lockfile-version" {
+                None
+            } else {
+                cfg.dependency_list_literal(source, key)
+            };
             if literal.as_ref().is_some_and(|v| !v.is_array()) {
                 return;
             }
             for (index, value) in cfg.get_all_at(source, key).iter().enumerate() {
+                if key == "lockfile-version" && value == "false" {
+                    continue;
+                }
                 let Some(requirement) = invalid_requirement(key, value) else {
                     continue;
                 };

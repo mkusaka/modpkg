@@ -14,7 +14,8 @@ revision = "v8.0.0"
 spdx = "0.10"
 url = "2"
 serde = "1"
-serde_json = { version = "1", features = ["preserve_order"] }
+ryu-js = "1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tempfile = "3"
 modpkg-hosted-git-info = { path = "../hosted-git-info" }
 modpkg-node-semver = { path = "../node-semver" }

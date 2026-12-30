@@ -52,7 +52,10 @@ impl Tree {
             if self.satisfied_by(edge, replacement) {
                 continue;
             }
-            if self.is_top_for_peers(consumer) && consumer.location != location {
+            // A global top may be a private dependency of the package
+            // being replaced. Only a project root is always outside that
+            // closure when it is not the replacement itself.
+            if self.is_project_root(consumer) && consumer.location != location {
                 return false;
             }
             // Only compute the private dependency closure on a conflict.
@@ -67,5 +70,39 @@ impl Tree {
             }
         }
         true
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js canReplaceWith and gather-dep-set.js.
+// A cycle's incoming constraint matters only if its source survives.
+#[cfg(test)]
+#[test]
+fn global_top_dependency_cycles_respect_the_private_replacement_set() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    let candidate = Node::new("node_modules/a", json!({"version":"2.0.0"})).unwrap();
+    for shared in [false, true] {
+        let mut packages = json!({
+            "":{"name":"project","dependencies":{"a":"*"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"b":"1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"a":"1"}}
+        });
+        if shared {
+            packages[""]["dependencies"]["b"] = json!("*");
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        for global in [false, true] {
+            tree.inventory.global_root = global.then(|| PathBuf::from("/tree").into());
+            let b = tree.inventory.get("node_modules/b").unwrap();
+            assert_eq!(tree.is_top_for_peers(b), global);
+            assert!(!tree.satisfied_by(&b.edges_out["a"], &candidate));
+            assert_eq!(
+                tree.can_replace_with("node_modules/a", &candidate, &[]),
+                !shared
+            );
+        }
     }
 }

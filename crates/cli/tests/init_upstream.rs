@@ -12,6 +12,8 @@ fn invoke(root: &Path, args: &[&str], ok: bool) -> Output {
         .arg("init")
         .args(args)
         .env("npm_config_offline", "true")
+        .env_remove("npm_config_init_private")
+        .env_remove("NPM_CONFIG_INIT_PRIVATE")
         .env("HOME", root)
         .env("USERPROFILE", root)
         .output()
@@ -236,7 +238,10 @@ require('fs').writeFileSync('npm-init-test-success', JSON.stringify([process.env
     for (flag, expected) in [
         ("", Value::Null),
         ("--init-private", json!("true")),
-        ("--no-init-private", json!("false")),
+        // npm/cli 7acc3775 set-envs.js skips a default that was
+        // not overridden by the environment, including explicit false.
+        ("--no-init-private", Value::Null),
+        ("--init-private=false", Value::Null),
     ] {
         let mut args = vec!["@npmcli", "-w", "tools/b"];
         if !flag.is_empty() {

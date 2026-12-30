@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-const TYPES: [&str; 4] = [
+pub(super) const TYPES: [&str; 4] = [
     "dependencies",
     "optionalDependencies",
     "devDependencies",
@@ -8,7 +8,7 @@ const TYPES: [&str; 4] = [
 ];
 
 pub fn update_dependencies(next: &mut Value, original: &Value, changes: &Value) {
-    if changes.get("dependencies").is_some()
+    if crate::normalize::present(&changes["dependencies"])
         && let Some(optional) = changes["optionalDependencies"].as_object()
         && let Some(deps) = next.get_mut("dependencies").and_then(Value::as_object_mut)
     {

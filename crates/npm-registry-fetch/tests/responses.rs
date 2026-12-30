@@ -212,6 +212,10 @@ fn path_variants() {
     assert!(select(r#"{"a":1}"#, Some("")).is_empty());
     assert!(select(r#"{"a":1,"b":2,"c":3}"#, Some("something-random")).is_empty());
     assert!(select("555", Some("*")).is_empty());
+    // jsonparse only emits the root number after observing a delimiter.
+    assert!(select("555", None).is_empty());
+    assert_eq!(select("555\n", None), [json!(555)]);
+    assert_eq!(select("[555]", Some("*")), [json!(555)]);
 }
 #[test]
 fn array_selectors() {
@@ -299,6 +303,72 @@ fn map_json() {
         );
     }
 }
+// npm/npm-registry-fetch v20.0.1 test/stream.js "fetch.json.stream
+// opts.mapJSON", "that returns null" and "emitKey in path" together.
+#[test]
+fn map_json_precedes_key_wrapping_and_skips_nulls() {
+    use Selector::{EmitKey, Key};
+    let body = r#"{"rows":[0,false,2,null,{"x":false}]}"#;
+    let url = response("/hello", "200 OK", "", body);
+    let mut seen = Vec::new();
+    let mut output = Vec::new();
+    json_stream::map_json(
+        &url,
+        &Config::default(),
+        &[Key("rows"), EmitKey],
+        |value, keys| {
+            seen.push(keys[1].clone());
+            match value {
+                Value::Bool(false) => json!(""),
+                Value::Number(n) if n.as_u64() == Some(0) => json!(false),
+                Value::Number(_) => Value::Null,
+                other => other,
+            }
+        },
+        |_, item| output.push(item),
+    )
+    .unwrap();
+    assert_eq!(seen, ["0", "1", "2", "4"]);
+    assert_eq!(
+        json!(output),
+        json!([
+            {"value":false,"key":0},
+            {"value":"","key":1},
+            {"value":{"x":false},"key":4}
+        ])
+    );
+}
+
+// npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onToken
+// directly emits a truthy root when there is no selection path.
+#[test]
+fn map_json_skips_whole_documents_but_keeps_recursive_keys() {
+    use Selector::{EmitKey, Key, Recursive};
+    let body = r#"{"rows":[{"nested":{"x":false}}]}"#;
+    let selected = [Key("rows"), EmitKey, Recursive, Key("x")];
+    for path in [&[][..], &selected[..]] {
+        let url = response("/hello", "200 OK", "", body);
+        let mut output = Vec::new();
+        json_stream::map_json(
+            &url,
+            &Config::default(),
+            path,
+            |value, keys| {
+                assert_eq!(keys, ["rows", "0", "nested", "x"]);
+                assert_eq!(value, false);
+                json!(0)
+            },
+            |_, item| output.push(item),
+        )
+        .unwrap();
+        if path.is_empty() {
+            assert_eq!(output, [serde_json::from_str::<Value>(body).unwrap()]);
+        } else {
+            assert_eq!(output, [json!({"value":0,"key":"x"})]);
+        }
+    }
+}
+
 #[test]
 fn streaming_auth_failure_emits_no_values() {
     let raw = response("/hello", "401 Unauthorized", "otp", r#"{"a":1}"#);

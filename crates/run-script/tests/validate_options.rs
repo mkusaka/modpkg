@@ -122,3 +122,62 @@ fn provided_tool_paths_reach_the_child_environment() {
     assert!(env("PATH").to_string_lossy().starts_with(&prefix));
     assert_eq!(env("npm_config_node_gyp"), OsStr::new("/test/path.js"));
 }
+
+// npm/run-script v11.0.0 test/make-spawn-args.js, "provided env" and "defaults".
+// Node stringifies plain env values after packageEnvs and lifecycle overrides.
+#[test]
+fn provided_env_keeps_node_stringification_and_package_precedence() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = json!({
+        "event":"test", "path":dir.path(), "nodeGyp":"gyp.js",
+        "env":{
+            "test_fixture":"a string", "EMPTY":null, "OFF":false, "ON":true,
+            "INT":9_007_199_254_740_993_u64, "DEC":1e-7, "OBJECT":{"x":1},
+            "ARRAY":["a",false,null,["b",2]], "LIST":[],
+            "npm_package_config_enabled":true, "npm_lifecycle_script":"ignored"
+        }
+    });
+    let opts = RunOptions::try_from(&input).unwrap();
+    let pkg = json!({"config":{"enabled":false}});
+    let command = modpkg_run_script::make_spawn_args(&opts, &pkg, "echo test").unwrap();
+    for (key, expected) in [
+        ("test_fixture", "a string"),
+        ("EMPTY", "null"),
+        ("OFF", "false"),
+        ("ON", "true"),
+        ("INT", "9007199254740992"),
+        ("DEC", "1e-7"),
+        ("OBJECT", "[object Object]"),
+        ("ARRAY", "a,false,,b,2"),
+        ("LIST", ""),
+        ("npm_package_config_enabled", ""),
+        ("npm_lifecycle_script", "echo test"),
+    ] {
+        let actual = command
+            .get_envs()
+            .find(|(name, _)| name.eq_ignore_ascii_case(std::ffi::OsStr::new(key)))
+            .and_then(|(_, value)| value)
+            .and_then(std::ffi::OsStr::to_str);
+        assert_eq!(actual, Some(expected), "{key}");
+    }
+}
+
+// npm/run-script v11.0.0 lib/run-script-pkg.js spreads env before set-path.js.
+#[test]
+fn provided_env_arrays_and_path_aliases_are_handled_before_spawn() {
+    let mut input = json!({"event":"test","path":".","env":["a",false]});
+    let opts = RunOptions::try_from(&input).unwrap();
+    assert_eq!(opts.env["0"], "a");
+    assert_eq!(opts.env["1"], "false");
+    for value in [json!(false), json!(null), json!(0), json!("")] {
+        input["env"] = json!({"Path":value});
+        let opts = RunOptions::try_from(&input).unwrap();
+        assert_eq!(opts.env["Path"], "");
+    }
+    for value in [json!(true), json!(1), json!([]), json!({})] {
+        input["env"] = json!({"PATH":value});
+        assert!(RunOptions::try_from(&input).is_err());
+    }
+    input["env"] = json!({"BAD":{"toString":"not callable"}});
+    assert!(RunOptions::try_from(&input).is_err());
+}

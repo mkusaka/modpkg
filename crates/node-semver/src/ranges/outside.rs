@@ -18,7 +18,7 @@ pub fn outside(v: &str, r: &str, direction: &str, o: Options) -> Result<bool, Er
     let inclusive = match direction {
         ">" => ">=",
         "<" => "<=",
-        _ => return Err(Error::InvalidRange),
+        _ => return Err(Error::InvalidDirection),
     };
     if range.test(&version) {
         return Ok(false);
@@ -44,9 +44,16 @@ pub fn outside(v: &str, r: &str, direction: &str, o: Options) -> Result<bool, Er
         if high.operator == direction || high.operator == inclusive {
             return Ok(false);
         }
+        // The final lte/lt calls in ranges/outside.js omit options.
+        // Reparse loose operands only if this edge needs a comparison.
+        if !low.operator.is_empty() && low.operator != direction && low.operator != inclusive {
+            continue;
+        }
         let edge = low.semver.as_ref().ok_or(Error::InvalidRange)?;
+        let version = SemVer::from_version(&version, Options::default())?;
+        let edge = SemVer::from_version(edge, Options::default())?;
         let ord = if direction == ">" {
-            version.cmp(edge)
+            version.cmp(&edge)
         } else {
             edge.cmp(&version)
         };

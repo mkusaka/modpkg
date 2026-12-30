@@ -37,29 +37,36 @@ fn path_error(message: impl Into<String>) -> Error {
     Error::new("ENPMEXTENSIONPATH", message)
 }
 
-fn inspect(root: &Path, path: &Path) -> Result<Option<Source>, Error> {
-    let relative = path
-        .strip_prefix(root)
-        .map_err(|_| path_error("extension-file must resolve inside the project root"))?;
+fn inspect(root: &Path, requested: &Path) -> Result<Option<Source>, Error> {
+    let joined;
+    let path = if requested.is_absolute() {
+        requested
+    } else {
+        joined = root.join(requested);
+        &joined
+    };
+    let invalid = |reason: &str| {
+        path_error(format!(
+            "extension-file \"{}\" {reason}",
+            requested.display()
+        ))
+    };
+    let outside = || invalid("must resolve inside the project root");
+    let relative = path.strip_prefix(root).map_err(|_| outside())?;
+    if relative.components().any(|c| c == Component::ParentDir) {
+        return Err(outside());
+    }
     let format = match path.extension().and_then(|v| v.to_str()) {
         Some("mjs") => "mjs",
         Some("cjs") => "cjs",
-        _ => {
-            return Err(path_error(
-                "extension-file must use a .mjs or .cjs extension",
-            ))
-        }
+        _ => return Err(invalid("must use a .mjs or .cjs extension")),
     };
     let mut resolved = root.to_owned();
     for part in relative.components() {
         match part {
             Component::Normal(name) => resolved.push(name),
             Component::CurDir => continue,
-            _ => {
-                return Err(path_error(
-                    "extension-file must resolve inside the project root",
-                ))
-            }
+            _ => return Err(outside()),
         }
         match fs::symlink_metadata(&resolved) {
             Ok(meta) if meta.is_symlink() => {
@@ -90,14 +97,13 @@ fn inspect(root: &Path, path: &Path) -> Result<Option<Source>, Error> {
 pub fn discover(root: &Path, configured: Option<&Path>) -> Result<Option<Source>, Error> {
     let root = fs::canonicalize(root).map_err(|e| path_error(e.to_string()))?;
     if let Some(file) = configured.filter(|f| !f.as_os_str().is_empty()) {
-        let path = if file.is_absolute() {
-            file.to_owned()
-        } else {
-            root.join(file)
-        };
-        return inspect(&root, &path)?
-            .map(Some)
-            .ok_or_else(|| path_error("extension-file was not found"));
+        let source = inspect(&root, file)?.ok_or_else(|| {
+            path_error(format!(
+                "extension-file \"{}\" was not found",
+                file.display()
+            ))
+        })?;
+        return Ok(Some(source));
     }
     let mjs = inspect(&root, &root.join(".npm-extension.mjs"))?;
     let cjs = inspect(&root, &root.join(".npm-extension.cjs"))?;
@@ -116,18 +122,32 @@ pub struct Applied {
     pub applied: Value,
 }
 
+fn package_id(pkg: &Value) -> String {
+    let name = pkg["name"].as_str().unwrap_or("undefined");
+    let version = pkg["version"].as_str().unwrap_or("undefined");
+    format!("{name}@{version}")
+}
+
 fn validate(pkg: &Value, returned: Value) -> Result<Option<Applied>, Error> {
     let map = returned.as_object().ok_or_else(|| {
         Error::new(
             "ENPMEXTENSIONRETURN",
-            "transformManifest must return a manifest object synchronously",
+            format!(
+                ".npm-extension transformManifest must return a manifest object for {}",
+                package_id(pkg)
+            ),
         )
     })?;
-    for (key, value) in map {
+    for (key, value) in crate::node::declaration_entries(map) {
         if !FIELDS.contains(&key.as_str()) && pkg.get(key) != Some(value) {
             return Err(Error::new(
                 "ENPMEXTENSIONFIELD",
-                format!("transformManifest changed unsupported field {key:?}"),
+                format!(
+                    ".npm-extension transformManifest changed unsupported field {key:?} on {}; \
+                     only {} may change",
+                    package_id(pkg),
+                    FIELDS.join(", ")
+                ),
             ));
         }
     }
@@ -138,20 +158,24 @@ fn validate(pkg: &Value, returned: Value) -> Result<Option<Applied>, Error> {
         let Some(value) = map.get(field) else {
             continue;
         };
-        let invalid = || {
+        let invalid = |suffix: &str| {
             Error::new(
                 "ENPMEXTENSIONVALUE",
-                format!("transformManifest set an invalid {field}"),
+                format!(
+                    ".npm-extension transformManifest set {suffix} to an invalid value on {}",
+                    package_id(pkg)
+                ),
             )
         };
-        let entries = value.as_object().ok_or_else(invalid)?;
-        for v in entries.values() {
-            if !(if field == "peerDependenciesMeta" {
-                v.is_object()
+        let entries = value.as_object().ok_or_else(|| invalid(field))?;
+        for (name, entry) in crate::node::declaration_entries(entries) {
+            let valid = if field == "peerDependenciesMeta" {
+                entry.is_object()
             } else {
-                v.is_string()
-            }) {
-                return Err(invalid());
+                entry.is_string()
+            };
+            if !valid {
+                return Err(invalid(&format!("{field}.{name}")));
             }
         }
         let old = pkg[field].as_object();

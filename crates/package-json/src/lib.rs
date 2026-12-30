@@ -24,7 +24,7 @@ pub struct PackageJson {
 }
 
 pub fn parse(input: &str) -> Result<Value, String> {
-    let value: Value = serde_json::from_str(input.trim_start_matches('\u{feff}'))
+    let value: Value = serde_json::from_str(input.strip_prefix('\u{feff}').unwrap_or(input))
         .map_err(|e| format!("EJSONPARSE: Invalid package.json: {e}"))?;
     if !value.is_object() {
         return Err("EJSONPARSE: expected a package object".into());
@@ -32,26 +32,62 @@ pub fn parse(input: &str) -> Result<Value, String> {
     Ok(value)
 }
 
-fn format(input: &str) -> (&str, &str) {
-    let source = input.trim_start_matches('\u{feff}');
-    let tail = source.trim_start().strip_prefix('{').unwrap_or_default();
-    let line = tail.trim_start_matches(['\r', '\n']);
-    let nl = &tail[..tail.len() - line.len()];
-    if source.is_empty() || source.trim() == "{}" {
-        return (
-            "  ",
-            if source.contains("\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            },
-        );
+fn split_newlines(input: &str) -> (&str, &str) {
+    let mut line = input;
+    while let Some(rest) = line
+        .strip_prefix("\r\n")
+        .or_else(|| line.strip_prefix('\n'))
+    {
+        line = rest;
     }
+    (&input[..input.len() - line.len()], line)
+}
+
+fn format(input: &str) -> (&str, &str) {
+    let source = input.strip_prefix('\u{feff}').unwrap_or(input);
+    // json-parse-even-better-errors uses the EMPTY pattern only for
+    // exactly {} followed by zero or more complete LF or CRLF sequences.
+    if source.is_empty() || source == "{}" {
+        return ("  ", "\n");
+    }
+    if let Some(suffix) = source.strip_prefix("{}")
+        && split_newlines(suffix).1.is_empty()
+    {
+        return ("  ", suffix);
+    }
+    let tail = source.trim_start().strip_prefix('{').unwrap_or_default();
+    let (nl, line) = split_newlines(tail);
     if nl.is_empty() {
         return ("", "");
     }
-    let length = line.len() - line.trim_start_matches([' ', '\t']).len();
+    // JSON permits only these four ASCII whitespace characters. As in
+    // JSON.stringify, at most ten indent characters are significant.
+    let length = line.len() - line.trim_start_matches([' ', '\t', '\r', '\n']).len();
     (&line[..length.min(10)], nl)
+}
+
+// JSON.stringify enumerates array-index keys before the remaining
+// properties, including inside nested objects. Keep the caller's map intact.
+struct JsonOrder<'a>(&'a Value);
+
+impl Serialize for JsonOrder<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use normalize::object_key_index;
+
+        match self.0 {
+            Value::Array(items) => serializer.collect_seq(items.iter().map(JsonOrder)),
+            Value::Object(map) => {
+                let entries = map.iter().map(|(key, value)| (key, JsonOrder(value)));
+                if map.keys().is_sorted_by_key(|k| object_key_index(k)) {
+                    return serializer.collect_map(entries);
+                }
+                let mut ordered: Vec<_> = entries.collect();
+                ordered.sort_by_key(|(key, _)| object_key_index(key));
+                serializer.collect_map(ordered)
+            }
+            value => value.serialize(serializer),
+        }
+    }
 }
 
 impl PackageJson {
@@ -82,14 +118,27 @@ impl PackageJson {
     /// Read a manifest or lockfile with its original indentation and line endings.
     pub fn load_file(filename: &Path) -> Result<Self, String> {
         let filename = filename.to_owned();
-        let data = fs::read_to_string(&filename).map_err(|e| match e.kind() {
+        let bytes = fs::read(&filename).map_err(|e| match e.kind() {
             io::ErrorKind::NotFound => format!("ENOENT: Could not read package.json: {e}"),
             _ => format!("Could not read package.json: {e}"),
         })?;
+        // @npmcli/package-json lib/read-package.js uses readFile(..., 'utf8').
+        // Keep lockfiles and the pre-save byte comparison strict.
+        let package = filename
+            .file_name()
+            .is_some_and(|name| name == "package.json");
+        let data = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(err) if package => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+            Err(err) => return Err(format!("Could not read package.json: {err}")),
+        };
         let content = parse(&data).map_err(|err| {
-            if filename.file_name().is_some_and(|name|name=="package.json") {
-                let mut lines=data.lines();
-                if lines.any(|s|s.starts_with("<<<<<<< ")) && lines.any(|s|s=="=======") && lines.any(|s|s.starts_with(">>>>>>> ")) {
+            if package {
+                let mut lines = data.lines();
+                if lines.any(|s| s.starts_with("<<<<<<< "))
+                    && lines.any(|s| s == "=======")
+                    && lines.any(|s| s.starts_with(">>>>>>> "))
+                {
                     return "EJSONPARSE: Merge conflict detected in your package.json.\n\nPlease resolve the package.json conflict and retry.".to_owned();
                 }
             }
@@ -118,12 +167,16 @@ impl PackageJson {
         let fields = changes
             .as_object()
             .ok_or("Content data must be an object")?;
-        for (k, v) in fields {
-            next[k] = v.clone();
+        // npm runs the specialized updaters in order, then appends other
+        // properties. This matters for newly inserted keys on unsorted save.
+        for key in update_dependencies::TYPES {
+            if normalize::present(&changes[key]) {
+                next[key] = changes[key].clone();
+            }
         }
         update_dependencies(&mut next, &self.content, changes);
         if let Some(s) = changes.get("scripts")
-            && !s.is_null()
+            && normalize::present(s)
             && !s
                 .as_object()
                 .is_some_and(|m| m.values().all(Value::is_string))
@@ -134,12 +187,24 @@ impl PackageJson {
             );
         }
         if let Some(w) = changes.get("workspaces")
-            && !w.is_null()
+            && normalize::present(w)
             && !w
                 .as_array()
                 .is_some_and(|a| !a.is_empty() && a.iter().all(Value::is_string))
         {
             return Err("EWORKSPACESINVALID: workspaces should be an array of strings.".into());
+        }
+        for key in ["scripts", "workspaces"] {
+            if normalize::present(&changes[key]) {
+                next[key] = changes[key].clone();
+            }
+        }
+        for (k, v) in fields {
+            let key = k.as_str();
+            let known = matches!(key, "scripts" | "workspaces");
+            if !known && !update_dependencies::TYPES.contains(&key) {
+                next[k] = v.clone();
+            }
         }
         self.content = next;
         Ok(())
@@ -162,11 +227,19 @@ impl PackageJson {
 
     /// Render using explicit indent and newline metadata as in npm's write-json.
     pub fn render_with_format(&self, indent: &str, newline: &str) -> Result<String, String> {
+        // JSON.stringify limits an explicit indentation string to ten
+        // UTF-16 code units. Node replaces a split surrogate on UTF-8 output.
+        let limited = (indent.len() > 10).then(|| {
+            let units = indent.encode_utf16().take(10).collect::<Vec<_>>();
+            String::from_utf16_lossy(&units)
+        });
+        let indent = limited.as_deref().unwrap_or(indent);
+        let content = JsonOrder(&self.content);
         let data = if indent.is_empty() {
-            self.content.to_string()
+            serde_json::to_string(&content).map_err(|e| e.to_string())?
         } else {
             let mut buffer = Vec::new();
-            self.content
+            content
                 .serialize(&mut Serializer::with_formatter(
                     &mut buffer,
                     PrettyFormatter::with_indent(indent.as_bytes()),
@@ -184,7 +257,7 @@ impl PackageJson {
         let text = self.render().map_err(io::Error::other)?;
         // An unchanged manifest does not require directory write access.
         if let Some(original) = &self.original
-            && original.trim() == text.trim()
+            && original.trim_matches(normalize::js_space) == text.trim_matches(normalize::js_space)
         {
             return Ok(());
         }
@@ -208,5 +281,99 @@ impl PackageJson {
         }
         self.original = Some(text);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // npm/cli 7acc3775 json-parse-even-better-errors EMPTY and FORMAT
+    // captures are preserved by @npmcli/package-json v8.0.0 save().
+    #[test]
+    fn formatting_keeps_complete_newline_runs_and_whitespace() {
+        for nl in ["\n", "\r\n", "\n\n", "\r\n\r\n", "\n\r\n"] {
+            let raw = format!("{{}}{nl}");
+            assert_eq!(format(&raw), ("  ", nl));
+        }
+        for raw in [" {}", "{} ", "{}\t\n", "{}\r", "{\r  \"name\":\"x\"}"] {
+            assert_eq!(format(raw), ("", ""));
+        }
+        assert_eq!(format("{}"), ("  ", "\n"));
+        assert_eq!(format("{\n  \n  \"name\":\"x\"}"), ("  \n  ", "\n"));
+        assert_eq!(format("{\r\n\t\"name\":\"x\"}"), ("\t", "\r\n"));
+    }
+
+    // @npmcli/package-json v8.0.0 save() uses JSON.stringify. Object
+    // property order must not depend on indentation or newline settings.
+    #[test]
+    fn rendering_numeric_keys_preserves_the_original_manifest() {
+        let raw = r#"{"name":"demo","02":0,"2":1,"1":2,"+1":3}"#;
+        let pkg = PackageJson::from_content(parse(raw).unwrap()).unwrap();
+        let expected = r#"{"1":2,"2":1,"name":"demo","02":0,"+1":3}"#;
+        assert_eq!(pkg.render_with_format("", "").unwrap(), expected);
+        let pretty = pkg.render_with_format("\t", "\r\n").unwrap();
+        assert!(pretty.starts_with("{\r\n\t\"1\": 2,\r\n\t\"2\": 1,"));
+        assert_eq!(parse(&pretty).unwrap().to_string(), expected);
+        assert_eq!(pkg.content.to_string(), raw);
+    }
+
+    // npm/package-json v8.0.0 test/index.js "do not overwite unchanged
+    // file on EOF line added/removed". The same trim also ignores a BOM.
+    #[test]
+    fn no_op_save_preserves_a_bom_until_a_real_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("package.json");
+        for text in [
+            "\u{feff}{}",
+            "\u{feff}{\"name\":\"demo\"}",
+            "\u{feff}{\r\n\t\"name\": \"demo\"\r\n}\r\n",
+        ] {
+            fs::write(&file, text).unwrap();
+            let mut pkg = PackageJson::load(dir.path()).unwrap();
+            pkg.save().unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+            pkg.content["name"] = "edited".into();
+            pkg.save().unwrap();
+            let changed = fs::read_to_string(&file).unwrap();
+            assert!(!changed.starts_with('\u{feff}'));
+            assert_eq!(parse(&changed).unwrap()["name"], "edited");
+        }
+    }
+
+    // npm/package-json v8.0.0 test/index.js "custom formatting" and
+    // lib/index.js save() pass the indent metadata to JSON.stringify.
+    #[test]
+    fn explicit_indentation_uses_javascript_string_length() {
+        let pkg = PackageJson::from_content(serde_json::json!({"name":"x"})).unwrap();
+        let pair = "\u{1f600}";
+        for (input, prefix) in [
+            (" ".repeat(13), " ".repeat(10)),
+            ("\t".repeat(12), "\t".repeat(10)),
+            (pair.repeat(6), pair.repeat(5)),
+            (format!("         {pair}"), "         \u{fffd}".into()),
+        ] {
+            let text = pkg.render_with_format(&input, "\n").unwrap();
+            assert_eq!(text, format!("{{\n{prefix}\"name\": \"x\"\n}}\n"));
+        }
+    }
+
+    // @npmcli/package-json v8.0.0 lib/read-package.js decodes as UTF-8.
+    // Keep the native write guard and the separate lockfile reader strict.
+    #[test]
+    fn reading_replacement_characters_does_not_permit_lossy_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package.json");
+        let bytes = b"{\"description\":\"bad\xff\"}";
+        fs::write(&path, bytes).unwrap();
+        let mut pkg = PackageJson::load(dir.path()).unwrap();
+        assert_eq!(pkg.content["description"], "bad\u{fffd}");
+        pkg.content["description"] = "changed".into();
+        assert!(pkg.save().is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes.as_slice());
+
+        let lock = dir.path().join("package-lock.json");
+        fs::write(&lock, bytes).unwrap();
+        assert!(PackageJson::load_file(&lock).is_err());
     }
 }

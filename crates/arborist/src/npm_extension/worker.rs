@@ -102,18 +102,19 @@ impl Worker {
                 }
             })
             .map_err(|_| failed())?;
-        let initial = worker.receive()?;
+        let initial = worker.receive(None)?;
         if initial["ready"] != true {
             return Err(failed());
         }
         Ok(worker)
     }
 
-    fn receive(&mut self) -> Result<Value, Error> {
+    fn receive(&mut self, pkg: Option<&Value>) -> Result<Value, Error> {
         let Ok(v) = self.output.recv_timeout(Duration::from_secs(20)) else {
             let _ = self.child.kill();
             return Err(failed());
         };
+        let id = || pkg.map(super::package_id).unwrap_or_default();
         match v["error"].as_str() {
             Some("shape") => Err(Error::new(
                 "ENPMEXTENSIONSHAPE",
@@ -121,11 +122,19 @@ impl Worker {
             )),
             Some("throw") => Err(Error::new(
                 "ENPMEXTENSIONTHROW",
-                ".npm-extension transformManifest threw",
+                // Preserve the host's redaction of arbitrary exception text.
+                format!(
+                    ".npm-extension transformManifest threw while processing {}",
+                    id()
+                ),
             )),
             Some("promise") => Err(Error::new(
                 "ENPMEXTENSIONRETURN",
-                ".npm-extension transformManifest must return synchronously",
+                format!(
+                    ".npm-extension transformManifest must return a manifest synchronously, \
+                     not a promise, for {}",
+                    id()
+                ),
             )),
             Some(_) => Err(failed()),
             None => Ok(v),
@@ -136,6 +145,6 @@ impl Worker {
         let mut bytes = serde_json::to_vec(pkg).map_err(|_| failed())?;
         bytes.push(b'\n');
         self.input.send(bytes).map_err(|_| failed())?;
-        Ok(self.receive()?["output"].take())
+        Ok(self.receive(Some(pkg))?["output"].take())
     }
 }

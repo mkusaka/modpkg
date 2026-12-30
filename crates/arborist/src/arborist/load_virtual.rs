@@ -55,7 +55,7 @@ impl Arborist {
     // Disk and CLI snapshot installs must honor the same per-invocation
     // directory grants. A lock entry alone never authorizes a sibling.
     fn validated_install_tree(&self, lock: Shrinkwrap) -> Result<Tree, Error> {
-        lock.validate_install_locations(|location| {
+        lock.validate_install_locations(self.legacy_peer_deps, |location| {
             self.directories
                 .as_ref()
                 .is_some_and(|dirs| dirs.allows_location(&self.path, location))
@@ -120,6 +120,15 @@ impl Arborist {
         lock: std::sync::Arc<Shrinkwrap>,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
+        self.read_virtual_nodes(lock, manifest, false)
+    }
+
+    fn read_virtual_nodes(
+        &self,
+        lock: std::sync::Arc<Shrinkwrap>,
+        manifest: Option<Value>,
+        inspect: bool,
+    ) -> Result<Tree, Error> {
         // Keep the parsed lock intact as the original. Only node manifests
         // need mutable copies. Paths, link records and extras stay borrowed.
         let has_root = lock.packages.contains_key("");
@@ -127,7 +136,7 @@ impl Arborist {
         let root = manifest
             .or_else(|| lock.packages.get("").cloned())
             .unwrap_or_else(|| json!({}));
-        let mut root_node = Node::new("", root)?;
+        let mut root_node = Node::for_install("", root, self.legacy_peer_deps)?;
         if !root_node.package["workspaces"].is_null() {
             let base = std::path::Path::new("");
             // An explicit manifest replaces a lock root in its original slot.
@@ -164,7 +173,24 @@ impl Arborist {
             if meta["link"] == true {
                 links.push((location, meta));
             } else {
-                let mut node = Node::new(location, meta.clone())?;
+                let mut node = Node::for_install(location, meta.clone(), self.legacy_peer_deps)?;
+                // #loadNode fills a falsy name from the package folder
+                // before inventory indexing or the creation of aliases.
+                // Keep the original lock and strict install inputs intact.
+                if inspect && !crate::node::truthy(&node.package["name"]) {
+                    node.package["name"] = node.name.clone().into();
+                }
+                // npm constructs non-links in lock order. A later parent
+                // changes isTop but does not undo the initial dev edges.
+                // Install paths never trust dev specs from nested records.
+                if inspect
+                    && meta["devDependencies"].is_object()
+                    && node
+                        .in_node_modules()
+                        .is_some_and(|parent| inventory.get(parent).is_none())
+                {
+                    node.inspect_as_top()?;
+                }
                 node.locked_git = node.package["resolved"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("git+"));
@@ -179,10 +205,16 @@ impl Arborist {
             let target = normalized.as_ref();
             let target_node = inventory.get(target).ok_or_else(|| Error::new("EMISSINGTARGET",
                 format!("Missing target in lock file: \"{target}\" is referenced by \"{location}\" but does not exist.\nTo fix:\n1. rm package-lock.json\n2. npm install")))?;
-            let link = Node::with_target(
+            // Link destinations must be physical nodes, as for
+            // Tree::link_destination. An earlier link is not a target.
+            if target_node.target.is_some() {
+                return Err(Error::new("EMISSINGTARGET", target));
+            }
+            let link = Node::with_target_mode(
                 location,
                 target_node.package.clone(),
                 Some(target.to_owned()),
+                self.legacy_peer_deps,
             )?;
             inventory.add(link);
         }
@@ -207,26 +239,77 @@ impl Tree {
         let Some(root) = self.root() else {
             return Ok(true);
         };
-        let package = lock.packages.get("").cloned().unwrap_or_else(|| json!({}));
-        let mut expected = Node::new("", package)?;
-        if !expected.package["workspaces"].is_null() {
+        let Some(pkg) = lock.packages.get("") else {
+            return Ok(!root.edges_out.is_empty());
+        };
+        if !pkg.is_object() {
+            return Err(Error::new("EINVALIDPACKAGEDATA", ""));
+        }
+
+        // checkRootEdges compares declarations without rebuilding a second
+        // dependency graph. Keep shadowed declarations except for the
+        // production copy of an optional dependency.
+        use crate::node::optional_peer;
+        use crate::EdgeType::*;
+        let peers = &pkg["peerDependenciesMeta"];
+        let mut count = 0;
+        let mut changed = false;
+        for (field, kind) in [
+            ("devDependencies", Dev),
+            ("optionalDependencies", Optional),
+            ("peerDependencies", Peer),
+            ("dependencies", Prod),
+        ] {
+            let Some(entries) = pkg[field].as_object() else {
+                continue;
+            };
+            for (name, raw) in entries {
+                if kind == Prod && pkg["optionalDependencies"].get(name).is_some() {
+                    continue;
+                }
+                if !raw.is_string()
+                    || pkg["acceptDependencies"]
+                        .get(name)
+                        .is_some_and(|v| !v.is_string())
+                {
+                    // Reuse the original validation order for malformed locks.
+                    Node::for_install("", pkg.clone(), self.legacy_peer_deps)?;
+                    return Ok(true);
+                }
+                let expected = if kind == Peer && optional_peer(&peers[name]) {
+                    PeerOptional
+                } else {
+                    kind
+                };
+                count += 1;
+                changed |= root.edges_out.get(name).is_none_or(|live| {
+                    live.kind != expected || Some(live.spec.as_str()) != raw.as_str()
+                });
+            }
+        }
+        if !pkg["workspaces"].is_null() {
             let base = std::path::Path::new("");
             let members = modpkg_map_workspaces::map_virtual_entries(
-                &expected.package,
+                pkg,
                 lock.packages
                     .iter()
                     .map(|(path, value)| (path.as_str(), value)),
                 base,
             )
             .map_err(|e| Error::new(e.code, e.message))?;
+            // Retain workspace-specific normalization, including "." and
+            // duplicate names, without cloning unrelated manifest fields.
+            let projection = json!({"name":pkg["name"],"workspaces":pkg["workspaces"]});
+            let mut expected = Node::new("", projection)?;
             expected.load_workspaces(members, base)?;
-        }
-        Ok(root.edges_out.len() != expected.edges_out.len()
-            || expected.edges_out.iter().any(|(name, edge)| {
+            count += expected.edges_out.len();
+            changed |= expected.edges_out.iter().any(|(name, edge)| {
                 root.edges_out
                     .get(name)
-                    .is_none_or(|live| live.kind != edge.kind || live.spec != edge.spec)
-            }))
+                    .is_none_or(|live| !live.workspace() || live.spec != edge.spec)
+            });
+        }
+        Ok(changed || root.edges_out.len() != count)
     }
 
     /// Preserve the lock's flags if its declarations still match. An edited
@@ -239,14 +322,24 @@ impl Tree {
             return Ok(self.calc_dep_flags(crate::Flags::default()));
         }
         let mut flags = indexmap::IndexMap::new();
-        for (loc, _) in self.inventory.iter() {
-            let meta = lock.packages.get(loc).unwrap_or(&Value::Null);
+        for (loc, node) in self.inventory.iter() {
+            // loadVirtual resets the project root and copies all five
+            // flags from the target when constructing each link.
+            let target = node.target.as_deref().unwrap_or(loc);
+            if target.is_empty() {
+                flags.insert(loc, crate::Flags::default());
+                continue;
+            }
+            let meta = lock.packages.get(target).unwrap_or(&Value::Null);
+            let flag = |key: &str| crate::node::truthy(&meta[key]);
+            let dev = flag("dev");
+            let optional = flag("optional");
             let data = crate::Flags {
-                dev: meta["dev"] == true,
-                optional: meta["optional"] == true,
-                peer: meta["peer"] == true,
-                extraneous: meta["extraneous"] == true,
-                dev_optional: meta["devOptional"] == true,
+                dev,
+                optional,
+                peer: flag("peer"),
+                extraneous: flag("extraneous"),
+                dev_optional: dev || optional || flag("devOptional"),
             };
             flags.insert(loc, data);
         }
@@ -348,14 +441,11 @@ impl Tree {
             if parent.is_empty() {
                 return None;
             }
-            // Node.resolveParent walks physical ancestors for link targets
-            // outside node_modules. Keep the logical parent for ordinary
-            // children, including speculative placements not yet indexed.
+            // Existing nodes follow Node.resolveParent. Keep the path
+            // fallback only for speculative placements not yet indexed.
             parent = match self.inventory.get(parent) {
-                Some(node) if node.in_node_modules().is_none() => {
-                    self.fs_parent_of(parent)?.location.as_str()
-                }
-                _ => parent
+                Some(node) => self.resolve_parent_location(node)?,
+                None => parent
                     .rsplit_once("/node_modules/")
                     .map_or("", |(path, _)| path),
             };
@@ -366,6 +456,70 @@ impl Tree {
 #[cfg(test)]
 mod borrowed_lock {
     use super::*;
+
+    // npm/cli 7acc3775 lib/node.js _loadDeps and lib/arborist/load-virtual.js.
+    // legacyPeerDeps bypasses invalid peer declarations before making edges.
+    #[test]
+    fn legacy_virtual_peers_skip_validation_on_roots_children_and_link_targets() {
+        for path in ["", "node_modules/pkg", "local"] {
+            for invalid in [json!(null), json!(31)] {
+                let mut packages = json!({
+                    "":{"name":"root","dependencies":{"pkg":"1","local":"file:local"}},
+                    "node_modules/pkg":{"version":"1.0.0"},
+                    "node_modules/local":{"link":true,"resolved":"local"},
+                    "local":{"name":"local","version":"1.0.0"}
+                });
+                packages[path]["peerDependencies"] = json!({"peer":invalid});
+                let data = json!({"lockfileVersion":3,"packages":packages});
+                let read = |legacy| {
+                    let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+                    Arborist::new(".")
+                        .with_legacy_peer_deps(legacy)
+                        .read_virtual(lock, None)
+                };
+                assert_eq!(read(false).unwrap_err().code, "EINVALIDSPEC");
+                let tree = read(true).unwrap();
+                let node = tree.inventory.get(path).unwrap();
+                assert_eq!(node.package["peerDependencies"]["peer"], invalid);
+                assert!(!node.edges_out.contains_key("peer"));
+                assert_eq!(tree.root().unwrap().edges_out.len(), 2);
+                assert_eq!(tree.flags_suspect(true).unwrap(), path.is_empty());
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/node.js resolve() and resolveParent, exercised
+    // through loadVirtual with and without a parent package record.
+    #[test]
+    fn resolve_skips_siblings_of_an_orphaned_package() {
+        let consumer = "node_modules/missing/node_modules/consumer";
+        let sibling = "node_modules/missing/node_modules/foo";
+        for attached in [false, true] {
+            for hoisted in [false, true] {
+                let mut packages = json!({"":{"name":"root"}});
+                if attached {
+                    packages["node_modules/missing"] = json!({"version":"1.0.0"});
+                }
+                packages[consumer] = json!({"version":"1.0.0","dependencies":{"foo":"*"}});
+                packages[sibling] = json!({"version":"1.0.0"});
+                if hoisted {
+                    packages["node_modules/foo"] = json!({"version":"2.0.0"});
+                }
+                let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+                let tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+                let node = tree.inventory.get(consumer).unwrap();
+                let expected = if attached {
+                    Some(sibling)
+                } else {
+                    hoisted.then_some("node_modules/foo")
+                };
+                assert_eq!(node.edges_out["foo"].to.as_deref(), expected);
+                assert_eq!(tree.resolve(consumer, "foo").as_deref(), expected);
+                let parent = if attached { "node_modules/missing" } else { "" };
+                assert_eq!(tree.resolve_parent_location(node), Some(parent));
+            }
+        }
+    }
 
     // npm/cli 7acc3775 arborist/test/arborist/load-virtual.js, linked and missing targets.
     #[test]
@@ -396,6 +550,35 @@ mod borrowed_lock {
         assert!(error.message.contains("\"packages/a\""));
     }
 
+    // npm/cli 7acc3775 load-virtual.js #resolveLinks requires link.target
+    // to exist. npm 11.21.3 rejects a chain in either order, including a
+    // null-target TypeError when the intermediate link was already loaded.
+    #[test]
+    fn link_chains_fail_in_both_orders_but_shared_direct_targets_load() {
+        let first = "node_modules/a";
+        let second = "node_modules/b";
+        for reverse in [false, true] {
+            let mut packages = json!({"":{},"foo":{"name":"foo","version":"1.0.0"}});
+            if !reverse {
+                packages[first] = json!({"link":true,"resolved":"foo"});
+            }
+            packages[second] = json!({"link":true,"resolved":first});
+            if reverse {
+                packages[first] = json!({"link":true,"resolved":"foo"});
+            }
+            let load = |packages: Value| {
+                let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+                Arborist::load_from_shrinkwrap(lock.unwrap(), None)
+            };
+            let err = load(packages.clone()).unwrap_err();
+            assert_eq!(err.code, "EMISSINGTARGET");
+            assert!(err.message.contains(first));
+            packages[second]["resolved"] = "foo".into();
+            let tree = load(packages).unwrap();
+            assert_eq!(tree.links_in("foo").len(), 2);
+        }
+    }
+
     #[test]
     fn links_match_validated_nodes_without_retaining_target_edge_storage() {
         let location = "node_modules/@scope/alias";
@@ -418,6 +601,34 @@ mod borrowed_lock {
             serde_json::to_string(&projected).unwrap(),
             r#"{"resolved":"packages/real","link":true}"#
         );
+    }
+
+    // npm/cli 7acc3775 lib/node.js syncNormalize and load-virtual.js
+    // #checkRootEdges both remove optional names before reading prod specs.
+    #[test]
+    fn shadowed_production_specs_are_neither_validated_nor_suspect() {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"root","dependencies":{"tool":false,"a":"1"},
+                    "optionalDependencies":{"tool":"2"}},
+                "node_modules/a":{"version":"1.0.0"},
+                "node_modules/tool":{"version":"2.0.0","optional":true}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let edges = &tree.root().unwrap().edges_out;
+        assert_eq!(edges.len(), 2);
+        assert_eq!(edges["tool"].kind, crate::EdgeType::Optional);
+        assert_eq!(edges["tool"].spec, "2");
+        assert!(!tree.flags_suspect(true).unwrap());
+
+        for optional in [json!({"Tool":"2"}), json!({"tool":false})] {
+            let pkg = json!({"dependencies":{"tool":false},"optionalDependencies":optional});
+            let error = Node::new("", pkg).unwrap_err();
+            assert_eq!(error.code, "EINVALIDSPEC");
+        }
     }
 
     #[test]

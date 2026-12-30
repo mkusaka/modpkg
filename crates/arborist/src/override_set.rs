@@ -82,19 +82,23 @@ impl OverrideSet {
         let children = entries
             .as_object()
             .ok_or_else(|| Error::new("EOVERRIDE", "Expected overrides object"))?;
-        for (key, overrides) in children {
+        for (key, overrides) in crate::node::declaration_entries(children) {
             if key == "." {
                 continue;
             }
-            let spec =
+            let mut spec =
                 npa(key, Path::new(".")).map_err(|e| Error::new("EOVERRIDE", e.to_string()))?;
             let name = spec
                 .name
+                .take()
                 .ok_or_else(|| Error::new("EOVERRIDE", format!("Override without name: {key}")))?;
+            // npm clears the name before stringifying the parsed key.
+            // Local requests use the normalized saveSpec, not the raw path.
+            let key_spec = spec.to_string();
             let value = match overrides {
                 Value::String(s) => s,
                 Value::Object(m) => match m.get(".") {
-                    None => &spec.raw_spec,
+                    None => &key_spec,
                     Some(Value::String(s)) => s,
                     _ => {
                         return Err(Error::new(
@@ -120,7 +124,7 @@ impl OverrideSet {
                 } else {
                     value.clone()
                 },
-                key_spec: spec.raw_spec,
+                key_spec,
                 parent: Some(parent),
                 children: IndexMap::new(),
             });

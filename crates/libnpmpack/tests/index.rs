@@ -64,6 +64,40 @@ fn default_directory_and_silent() {
     }
 }
 
+// npm/cli 7acc3775 pacote/lib/util/tar-create-options.js and
+// node-tar mode-fix.js apply portable mode after marking explicit bins.
+#[cfg(unix)]
+#[test]
+fn portable_modes_retain_private_reads_and_executable_bits() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"demo","version":"1.0.0","bin":{"demo":"bin.js"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let cases = [
+        ("private", 0o600, 0o600),
+        ("shared", 0o640, 0o640),
+        ("writable", 0o666, 0o644),
+        ("exec", 0o710, 0o710),
+        ("bin.js", 0o600, 0o711),
+    ];
+    for (name, mode, _) in cases {
+        let path = root.join(name);
+        fs::write(&path, "").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let package = Package::load(root).unwrap();
+    let archive = package.archive(&options(root), &[]).unwrap();
+    let inspected = modpkg_libnpmpack::inspect(&archive.data).unwrap();
+    assert_eq!(inspected["files"], archive.contents["files"]);
+    let files = inspected["files"].as_array().unwrap();
+    for (name, _, expected) in cases {
+        let file = files.iter().find(|file| file["path"] == name).unwrap();
+        assert_eq!(file["mode"], expected, "{name}");
+    }
+}
+
 #[test]
 fn flattened_filename() {
     let tmp = tempfile::tempdir().unwrap();

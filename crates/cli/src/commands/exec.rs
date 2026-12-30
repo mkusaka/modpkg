@@ -7,12 +7,12 @@ fn value_option(flag: &str) -> bool {
         || matches!(
             flag,
             "--loglevel"
+                | "--userconfig"
+                | "--globalconfig"
                 | "--registry"
                 | "--cache"
-                | "--min-release-age"
                 | "--allow-scripts"
                 | "--allow-git"
-                | "--allow-directory"
         )
 }
 
@@ -94,37 +94,119 @@ fn pin_local_specs(
     Ok(pinned)
 }
 
+// A resolved tag is only a local lookup key. Preserve the original
+// request for cache identity, cancellation messages and child arguments.
+pub(super) fn local_requests<'a>(
+    cfg: &modpkg_config::Config,
+    root: &std::path::Path,
+    specs: &'a [String],
+    count: usize,
+    resolve_tags: bool,
+) -> Result<Cow<'a, [String]>, String> {
+    if !resolve_tags {
+        return Ok(Cow::Borrowed(specs));
+    }
+    pin_local_specs(specs, count, |raw| {
+        modpkg_libnpmexec::installed_tag(root, raw, |name, tag| {
+            modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(name))
+                .map_err(|e| e.to_string())?;
+            modpkg_pacote::registry::manifest(cfg, name, tag)
+        })
+    })
+}
+
 // libnpmexec checks missingFromTree before the install prompt. Consult
 // only the offline metadata cache here, never the network or the npx tree.
 fn check_offline_specs(
     cfg: &modpkg_config::Config,
     root: &std::path::Path,
     specs: &[String],
-) -> Result<(), String> {
+    yes: Option<bool>,
+    implicit: bool,
+) -> Result<Vec<String>, String> {
     use modpkg_npm_package_arg::{Kind, npa};
+    use modpkg_pacote::registry::{from_packument, pick_options};
 
+    let mut missing = Vec::new();
     for raw in specs {
         let Ok(spec) = npa(raw, root) else {
             continue;
         };
-        if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag)
-            || !modpkg_libnpmexec::needs_install(root, std::slice::from_ref(raw), &[])
-        {
+        // Pacote looks up an npm alias under its target's scoped registry.
+        // Local installation checks still use the caller's original slot.
+        let target = spec.sub_spec.as_deref().unwrap_or(&spec);
+        if !matches!(target.kind, Kind::Version | Kind::Range | Kind::Tag) {
             continue;
         }
-        let (Some(name), Some(escaped)) = (spec.name, spec.escaped_name) else {
+        if !implicit && !modpkg_libnpmexec::needs_install(root, std::slice::from_ref(raw), &[]) {
+            continue;
+        }
+        let names = (target.name.as_deref(), target.escaped_name.as_deref());
+        let (Some(name), Some(escaped)) = names else {
             continue;
         };
-        let url = modpkg_npm_registry_fetch::endpoint(cfg.registry_for(&name), &escaped)?;
-        if modpkg_npm_registry_fetch::metadata::packument(url.as_str(), cfg)
-            .is_err_and(|error| error.starts_with("ENOTCACHED"))
-        {
+        let url = modpkg_npm_registry_fetch::endpoint(cfg.registry_for(name), escaped)?;
+        let pack = modpkg_npm_registry_fetch::metadata::packument(url.as_str(), cfg);
+        if pack.as_ref().is_err_and(|e| e.starts_with("ENOTCACHED")) {
             return Err(format!(
                 "ENOTCACHED: request to {url} failed: cache mode is 'only-if-cached' but no cached response is available."
             ));
         }
+        // libnpmexec resolves requested manifests before creating the npx
+        // tree, even with --yes. Preserve selection errors such as ETARGET.
+        let opts = pick_options(cfg, name)?;
+        let pkg = from_packument(&pack?, name, &target.raw_spec, &opts)?;
+        if implicit {
+            modpkg_libnpmexec::get_bin_from_manifest(&pkg)?;
+        }
+        if yes == Some(false) {
+            let version = pkg["version"].as_str().ok_or("missing version")?;
+            missing.push(format!("{name}@{version}"));
+        }
     }
-    Ok(())
+    Ok(missing)
+}
+
+// Both npm exec and npm init dispatch through libnpmexec. An explicit
+// CLI --yes is required to install. A missing local executable alone
+// cannot authorize replacing a matching installed package.
+pub(super) fn preflight_install(
+    cfg: &modpkg_config::Config,
+    root: &std::path::Path,
+    packages: &[String],
+    args: &[String],
+    yes: Option<bool>,
+) -> Result<bool, String> {
+    if yes.is_none() && !cfg.offline() {
+        return Ok(false);
+    }
+    let implicit = packages.is_empty();
+    let requests = if implicit {
+        &args[..args.len().min(1)]
+    } else {
+        packages
+    };
+    if !modpkg_libnpmexec::needs_install(root, packages, args)
+        || implicit && !modpkg_libnpmexec::needs_install(root, requests, &[])
+    {
+        return Ok(false);
+    }
+    let ids = if cfg.offline() {
+        check_offline_specs(cfg, root, requests, yes, implicit)?
+    } else {
+        Vec::new()
+    };
+    if yes == Some(false) {
+        let wanted = match ids.as_slice() {
+            [] => requests,
+            resolved => resolved,
+        };
+        return Err(format!(
+            "npx canceled due to missing packages and no YES option: {}",
+            serde_json::json!(wanted)
+        ));
+    }
+    Ok(yes == Some(true))
 }
 
 pub fn exec(
@@ -152,6 +234,7 @@ pub fn exec(
     while let Some((arg, tail)) = rest.split_first() {
         let original = rest;
         if let Some((key, enabled, width)) = crate::utils::cmd_list::exec_switch(rest) {
+            typed.check_save_type(arg)?;
             rest = &rest[width..];
             // Export the caller's switches to the child. The cache still
             // materializes and saves its own tree regardless of project flags.
@@ -171,7 +254,12 @@ pub fn exec(
                 cli.insert("color".into(), "always".into());
             }
             "--no-install" => yes = Some(false),
-            "--no-only" | "--no-also" | "--no-audit-level" => {
+            "--yes=null" | "--no-yes=null" | "-y=null" | "--no=null" | "-n=null" => {
+                // A nullable answer clears any prior explicit installation consent.
+                yes = None;
+                cli.insert("yes".into(), "null".into());
+            }
+            flag if crate::utils::cmd_list::reset_install_choice(flag) => {
                 typed.record(&arg[5..], Some("null"));
             }
             "--production=null" | "--optional=null" => {
@@ -216,8 +304,19 @@ pub fn exec(
                     rest = tail;
                     (&s[2..], value.as_str())
                 };
-                if modpkg_config::Config::script_number(key)
-                    || matches!(key, "audit-level" | "install-strategy")
+                if matches!(key, "os" | "cpu" | "libc") && value == "false" {
+                    cli.insert(key.into(), "null".into());
+                } else if key == "min-release-age-exclude" {
+                    super::script_env::push_kind(&mut cli, key, value.trim());
+                } else if modpkg_config::Config::script_number(key)
+                    || matches!(
+                        key,
+                        "audit-level"
+                            | "install-strategy"
+                            | "lockfile-version"
+                            | "before"
+                            | "min-release-age"
+                    )
                 {
                     typed.record(key, Some(value.trim()));
                 } else {
@@ -245,12 +344,12 @@ pub fn exec(
                     .ok_or_else(|| format!("EUSAGE: missing value for {arg}"))?;
                 rest = tail;
                 if arg == "--package" {
-                    packages.push(value.clone())
+                    packages.push(value.trim().to_owned())
                 } else {
                     call = Some(value.as_str())
                 }
             }
-            s if s.starts_with("--package=") => packages.push(s[10..].to_owned()),
+            s if s.starts_with("--package=") => packages.push(s[10..].trim().to_owned()),
             s if s.starts_with("--call=") => call = Some(&s[7..]),
             s if s.starts_with("-c=") => call = Some(&s[3..]),
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported exec option {s}")),
@@ -260,7 +359,9 @@ pub fn exec(
             }
         }
     }
-    let call = call.filter(|value| !value.is_empty());
+    // @npmcli/config parseField trims CLI strings and list elements.
+    // Keep positional arguments byte-for-byte, including after --.
+    let call = call.map(str::trim).filter(|value| !value.is_empty());
     // A failed explicit chdir must never execute against the caller's tree.
     if let Some(path) = crate::utils::cmd_list::missing_project_prefix() {
         return Err(super::prefix::missing_lstat(path));
@@ -268,10 +369,11 @@ pub fn exec(
     let cfg = typed.load(prefix, &mut cli, &selection)?;
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
+    crate::base_cmd::warn_force(&cfg);
+    super::run_script::engines::check_developer(prefix, &cfg)?;
     if call.is_some() && !rest.is_empty() {
         return Err(super::help::usage_error("exec", ""));
     }
-    crate::base_cmd::warn_force(&cfg);
     super::script_env::report_legacy(&cfg, args);
     let mut env = super::script_env::script_env_for_selection(
         &cfg,
@@ -315,50 +417,30 @@ pub fn exec(
         } else {
             (packages.as_slice(), packages.len())
         };
-        // A self bin is project introspection, not a directory dependency.
-        if cfg.get("allow-directory") == Some("none")
-            && specs.iter().take(count).any(|raw| {
-                modpkg_npm_package_arg::npa(raw, &path)
-                    .is_ok_and(|spec| spec.kind == modpkg_npm_package_arg::Kind::Directory)
-            })
-        {
-            return Err("EALLOWDIRECTORY: directory package execution disabled".into());
+        // libnpmexec getManifest marks explicit packages as root requests.
+        // Check policy before probing caches or running a companion --call.
+        for raw in specs.iter().take(count) {
+            match modpkg_npm_package_arg::npa(raw, &path) {
+                Ok(spec) => super::install::check_root_source(&cfg, &spec)?,
+                Err(error) => {
+                    // Local bin names can contain characters forbidden in a
+                    // registry tag. Explicit --package values cannot.
+                    let local = packages.is_empty()
+                        && !modpkg_libnpmexec::needs_install(&path, &[], rest);
+                    if !local {
+                        return Err(super::install::argument_error(error));
+                    }
+                }
+            }
         }
-        let local_specs = if yes.is_some() || cfg.offline() {
-            pin_local_specs(specs, count, |raw| {
-                modpkg_libnpmexec::installed_tag(&path, raw, |name, tag| {
-                    modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(name))
-                        .map_err(|e| e.to_string())?;
-                    modpkg_pacote::registry::manifest(&cfg, name, tag)
-                })
-            })?
-        } else {
-            Cow::Borrowed(specs)
-        };
-        // Keep the original request for remote cache identity and diagnostics.
+        let resolve_tags = yes.is_some() || cfg.offline();
+        let local_specs = local_requests(&cfg, &path, specs, count, resolve_tags)?;
         let (local_packages, local_args) = if packages.is_empty() {
             (&packages[..], &local_specs[..])
         } else {
             (&local_specs[..], rest)
         };
-        let unresolved = (yes.is_some() || cfg.offline())
-            && modpkg_libnpmexec::needs_install(&path, local_packages, local_args);
-        if unresolved && cfg.offline() {
-            check_offline_specs(&cfg, &path, &local_specs[..count])?;
-        }
-        // Only an explicit CLI --yes can authorize cache installation.
-        let missing = unresolved && yes.is_some();
-        if missing && yes == Some(false) {
-            let wanted = if packages.is_empty() {
-                &rest[..1]
-            } else {
-                &packages
-            };
-            return Err(format!(
-                "npx canceled due to missing packages and no YES option: {}",
-                wanted.join(", ")
-            ));
-        }
+        let missing = preflight_install(&cfg, &path, local_packages, local_args, yes)?;
         if let Some(script) = call {
             banner(script);
         }
@@ -400,35 +482,8 @@ pub fn exec(
         let code = if missing {
             let implicit = packages.is_empty();
             let specs = if implicit { &rest[..1] } else { &packages };
-            if specs.iter().all(|raw| {
-                use modpkg_npm_package_arg::{Kind, npa};
-                npa(raw, &path)
-                    .is_ok_and(|s| matches!(s.kind, Kind::Version | Kind::Range | Kind::Tag))
-            }) {
-                // A command may recursively run mod exec. Never wait for an
-                // execution lease held by this process's own parent command.
-                let key = modpkg_libnpmexec::cache::cache_key(specs);
-                let active = format!("MODPKG_EXEC_LOCK_{key}");
-                if std::env::var_os(&active).is_some() {
-                    return Err("ELOCKED: recursive exec of the same registry package set".into());
-                }
-                opts.env.insert(active, "1".into());
-                cached(&cfg, specs, implicit, |dir, names, alias| {
-                    let args = alias.filter(|_| implicit).map(|name| {
-                        let mut selected = rest.to_vec();
-                        selected[0] = name;
-                        selected
-                    });
-                    modpkg_libnpmexec::exec_installed_with_context(
-                        &path,
-                        opts,
-                        dir,
-                        names,
-                        implicit && args.is_none(),
-                        (call, args.as_deref().unwrap_or(rest)),
-                        context,
-                    )
-                })?
+            if registry_specs(&path, specs) {
+                exec_registry(&cfg, &path, opts, &packages, (call, rest), context)?
             } else {
                 if fetched.is_none() {
                     fetched = Some(install(&cfg, specs)?);
@@ -468,7 +523,49 @@ fn approvals(cfg: &modpkg_config::Config) -> Result<serde_json::Value, String> {
     policy(cfg, std::path::Path::new("."), Mode::Exec)
 }
 
+pub(super) fn registry_specs(root: &std::path::Path, specs: &[String]) -> bool {
+    use modpkg_npm_package_arg::{Kind, npa};
+    specs.iter().all(|raw| {
+        npa(raw, root).is_ok_and(|s| matches!(s.kind, Kind::Version | Kind::Range | Kind::Tag))
+    })
+}
+
 /// Called only after a missing registry command and explicit CLI --yes.
+/// Keep the cache lease until the initializer or exec command exits.
+pub(super) fn exec_registry(
+    cfg: &modpkg_config::Config,
+    root: &std::path::Path,
+    mut opts: modpkg_run_script::RunOptions,
+    packages: &[String],
+    (call, rest): (Option<&str>, &[String]),
+    context: modpkg_libnpmexec::ExecContext<'_>,
+) -> Result<i32, String> {
+    let implicit = packages.is_empty();
+    let specs = if implicit { &rest[..1] } else { packages };
+    let key = modpkg_libnpmexec::cache::cache_key(specs);
+    let active = format!("MODPKG_EXEC_LOCK_{key}");
+    if std::env::var_os(&active).is_some() {
+        return Err("ELOCKED: recursive exec of the same registry package set".into());
+    }
+    opts.env.insert(active, "1".into());
+    cached(cfg, specs, implicit, |dir, names, alias| {
+        let args = alias.filter(|_| implicit).map(|name| {
+            let mut selected = rest.to_vec();
+            selected[0] = name;
+            selected
+        });
+        modpkg_libnpmexec::exec_installed_with_context(
+            root,
+            opts,
+            dir,
+            names,
+            implicit && args.is_none(),
+            (call, args.as_deref().unwrap_or(rest)),
+            context,
+        )
+    })
+}
+
 fn cached(
     cfg: &modpkg_config::Config,
     specs: &[String],

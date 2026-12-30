@@ -200,3 +200,62 @@ fn root_dependency_order_follows_first_visit_through_shared_and_cyclic_edges() {
         assert_eq!(json!(actual), expected);
     }
 }
+
+// npm/cli 7acc3775 test/arborist/index.js workspaceDependencySet.
+// An unrelated root link keeps a physical child alive without making it
+// part of the selected workspace's dependency closure.
+#[test]
+fn workspace_filter_distinguishes_live_link_targets_from_private_extras() {
+    for extra in [false, true] {
+        let mut packages = json!({
+            "":{
+                "name":"p","workspaces":["app","other"],
+                "dependencies":{"alias":"file:app/node_modules/live"}
+            },
+            "app":{"name":"app","version":"1.0.0","dependencies":{"owned":"1"}},
+            "other":{"name":"other","version":"1.0.0"},
+            "node_modules/app":{"link":true,"resolved":"app"},
+            "node_modules/other":{"link":true,"resolved":"other"},
+            "node_modules/alias":{"link":true,"resolved":"app/node_modules/live"},
+            "app/node_modules/owned":{"version":"1.0.0"},
+            "app/node_modules/live":{"version":"1.0.0"},
+            "other/node_modules/extra":{"version":"1.0.0"}
+        });
+        if extra {
+            packages["app/node_modules/extra"] = json!({"version":"1.0.0"});
+            packages["app/node_modules/extra/node_modules/child"] = json!({"version":"1.0.0"});
+        }
+        let tree = graph(packages);
+        // npm/cli 7acc3775 test/diff.js "extraneous pruning in workspaces".
+        // The extra is included once without descending to its own child.
+        let filter = [tree.inventory.get("app").unwrap()];
+        let dir = std::path::Path::new(".");
+        let diff = modpkg_arborist::FilteredDiff::calculate(&tree, &tree, &filter, dir).unwrap();
+        let mut expected = vec!["app/node_modules/owned", "node_modules/app"];
+        if extra {
+            expected.insert(0, "app/node_modules/extra");
+        }
+        assert_eq!(diff.unchanged, expected);
+        for include_root in [false, true] {
+            for workspace in [None, Some("app"), Some("other")] {
+                let mut expected = Vec::new();
+                expected.extend(workspace);
+                if include_root {
+                    expected.push("node_modules/alias");
+                }
+                if workspace == Some("app") {
+                    expected.push("app/node_modules/owned");
+                    if extra {
+                        expected.push("app/node_modules/extra");
+                    }
+                }
+                if workspace == Some("other") {
+                    expected.push("other/node_modules/extra");
+                }
+                let names = workspace.as_slice();
+                let actual = tree.workspace_dependency_set(names, include_root, |_, _| {});
+                assert!(actual.into_iter().eq(expected));
+            }
+        }
+    }
+}

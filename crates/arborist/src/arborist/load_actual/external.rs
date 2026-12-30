@@ -1,6 +1,9 @@
 //! Read-only loadActual inspection across an explicitly approved boundary.
 //! Installation, diff and pack scans never acquire this permission.
-use super::{io_error, load_fs_node, Arborist, Error, HashMap, Node, Path, PathBuf, Tree};
+use super::{
+    io_error, load_with_scratch, Arborist, Error, HashMap, ManifestScratch, Node, Path, PathBuf,
+    Tree,
+};
 
 pub(super) enum LinkPolicy<'a> {
     Local,
@@ -14,16 +17,17 @@ impl LinkPolicy<'_> {
         root: &Path,
         location: &str,
         actual: &Path,
+        scratch: &mut ManifestScratch,
     ) -> Result<Node, Error> {
         match self {
             Self::Inspect(approved) if approved.contains_key(actual) => {
-                load_fs_node(location, actual, Some(&approved[actual]))
+                load_with_scratch(location, actual, Some(&approved[actual]), scratch)
             }
             Self::Pack(links)
                 if actual.parent() == root.parent()
                     && links.get(location).map(PathBuf::as_path) == Some(actual) =>
             {
-                let node = load_fs_node(location, actual, None)?;
+                let node = load_with_scratch(location, actual, None, scratch)?;
                 if !node.errors.is_empty() || node.package["name"] != node.name {
                     return Err(Error::new("EINVALIDLOCATION", location));
                 }
@@ -115,6 +119,10 @@ impl Arborist {
             .map(str::to_owned)
             .collect();
         let mut incoming = Vec::new();
+        let mut scratch = ManifestScratch {
+            legacy_peer_deps: self.legacy_peer_deps,
+            ..Default::default()
+        };
         while let Some(location) = pending.pop() {
             if packages.get(&location).is_some() {
                 continue;
@@ -125,22 +133,19 @@ impl Arborist {
             }
             if path.is_symlink() {
                 let actual = path.canonicalize().map_err(io_error)?;
-                let link =
-                    LinkPolicy::Inspect(&approved).external_link(&root, &location, &actual)?;
+                let policy = LinkPolicy::Inspect(&approved);
+                let link = policy.external_link(&root, &location, &actual, &mut scratch)?;
                 if let Some(target) = &link.target {
                     pending.push(target.clone());
                 }
                 packages.add(link);
                 continue;
             }
-            let mut node = load_fs_node(&location, &path, None)?;
+            let mut node = load_with_scratch(&location, &path, None, &mut scratch)?;
             if location == ".." || location.ends_with("/..") {
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                     node.name = name.to_owned();
                 }
-            }
-            if self.legacy_peer_deps {
-                node.ignore_peers();
             }
             for (name, edge) in &mut node.edges_out {
                 if name.contains(['\\', ':']) || Path::new(name).is_absolute() {

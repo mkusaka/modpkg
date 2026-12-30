@@ -231,3 +231,336 @@ fn install_prunes_new_nested_optional_provider_from_existing_lock() {
         .shift_remove("peerDependenciesMeta");
     assert_eq!(build(&lock, unavailable).unwrap_err().code, "EFETCH");
 }
+
+// npm/cli 7acc3775 lib/node.js _loadDeps and build-ideal-tree.js
+// #nodeFromSpec. Invalid peers are ignored only in legacy mode.
+#[test]
+fn legacy_ideal_skips_invalid_peers_before_placement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("owner");
+    fs::create_dir(&dir).unwrap();
+    let package = json!({
+        "name":"owner","version":"1.0.0","dependencies":{"leaf":"1"},
+        "peerDependencies":{"bad":31},"peerDependenciesMeta":{"bad":{"optional":true}}
+    });
+    fs::write(dir.join("package.json"), package.to_string()).unwrap();
+    for (spec, path) in [("1", "node_modules/owner"), ("file:owner", "owner")] {
+        let root = json!({"name":"root","dependencies":{"owner":spec}});
+        fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+        let build = |legacy| {
+            let fetch = |edge: &modpkg_arborist::Edge| match edge.name.as_str() {
+                "owner" => Ok(package.clone()),
+                "leaf" => Ok(json!({"name":"leaf","version":"1.0.0"})),
+                other => panic!("unexpected request for {other}"),
+            };
+            Arborist::new(tmp.path())
+                .with_legacy_peer_deps(legacy)
+                .build_ideal_tree_at(root.clone(), None, &[], fetch)
+        };
+        assert_eq!(build(false).unwrap_err().code, "EINVALIDSPEC");
+        let tree = build(true).unwrap();
+        let owner = tree.inventory.get(path).unwrap();
+        assert_eq!(owner.package["peerDependencies"]["bad"], 31);
+        assert!(!owner.edges_out.contains_key("bad"));
+        assert!(tree.edge_valid(&owner.edges_out["leaf"]));
+    }
+
+    let arb = Arborist::new(tmp.path()).with_legacy_peer_deps(true);
+    let invalid = json!({"peerDependencies":{"bad":31},"dependencies":{"bad":null}});
+    let err = arb
+        .build_ideal_tree_at(invalid, None, &[], |_| panic!("unexpected fetch"))
+        .unwrap_err();
+    assert_eq!(err.code, "EINVALIDSPEC");
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js validates inventories, and
+// lib/node.js _loadDeps excludes all peer edges under --legacy-peer-deps.
+#[test]
+fn frozen_legacy_peer_edits_do_not_invalidate_ordinary_dependencies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path()).with_legacy_peer_deps(true);
+    let root = json!({"name":"root","version":"1.0.0"});
+    let mut before = root.clone();
+    before["peerDependencies"] = json!({"peer":"1"});
+    let mut after = root.clone();
+    after["peerDependencies"] = json!({"peer":"2"});
+    let mut optional = before.clone();
+    optional["peerDependenciesMeta"] = json!({"peer":{"optional":true}});
+    let mut malformed = root.clone();
+    malformed["peerDependencies"] = json!({"peer":31});
+    for (original, edited) in [
+        (&before, &after),
+        (&root, &after),
+        (&before, &optional),
+        (&malformed, &malformed),
+    ] {
+        let lock = json!({"lockfileVersion":3,"packages":{"":original}});
+        fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
+        fs::write(tmp.path().join("package.json"), edited.to_string()).unwrap();
+        let tree = arb.frozen_tree().unwrap();
+        let current = tree.root().unwrap();
+        assert!(current.edges_out.is_empty());
+        assert_eq!(current.package["peerDependencies"], edited["peerDependencies"]);
+    }
+    let mut changed = malformed;
+    changed["optionalDependencies"] = json!({"peer":"1"});
+    fs::write(tmp.path().join("package.json"), changed.to_string()).unwrap();
+    assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+    assert!(!tmp.path().join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js and lib/utils/validate-lockfile.js.
+// A changed peer range may use an existing pin, never a fresh resolution.
+#[test]
+fn frozen_peer_range_edits_require_a_compatible_reachable_pin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let lock = json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"root","version":"1.0.0","peerDependencies":{"peer":"1"}},
+            "node_modules/peer":{
+                "version":"1.2.3","peer":true,
+                "resolved":"https://registry.npmjs.org/peer/-/peer-1.2.3.tgz",
+                "integrity":"sha512-fixture"
+            }
+        }
+    });
+    let lock_path = tmp.path().join("package-lock.json");
+    fs::write(&lock_path, lock.to_string()).unwrap();
+    let manifest = tmp.path().join("package.json");
+    for spec in ["^1.2.0", "2", "file:peer"] {
+        let edited = json!({"name":"root","version":"1.0.0","peerDependencies":{"peer":spec}});
+        fs::write(&manifest, edited.to_string()).unwrap();
+        let result = arb.frozen_tree();
+        if spec == "^1.2.0" {
+            let tree = result.unwrap();
+            let edge = &tree.root().unwrap().edges_out["peer"];
+            assert_eq!(edge.spec, spec);
+            assert!(tree.edge_valid(edge));
+            let provider = tree.inventory.get("node_modules/peer").unwrap();
+            assert_eq!(provider.version(), "1.2.3");
+        } else {
+            assert_eq!(result.unwrap_err().code, "EUSAGE");
+        }
+    }
+    fs::write(&manifest, r#"{"name":"root","version":"1.0.0"}"#).unwrap();
+    let tree = arb.frozen_tree().unwrap();
+    assert!(tree.inventory.get("node_modules/peer").is_none());
+    assert_eq!(fs::read_to_string(lock_path).unwrap(), lock.to_string());
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js and lib/arborist/reify.js.
+// A linked manifest can change its ignored peers without changing the
+// inventory. The hidden lock records the live manifest after publication.
+#[test]
+fn legacy_ci_refreshes_peer_metadata_on_local_and_workspace_targets() {
+    for workspace in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("owner");
+        fs::create_dir(&dir).unwrap();
+        let root = if workspace {
+            json!({"name":"root","workspaces":["owner"]})
+        } else {
+            json!({"name":"root","dependencies":{"owner":"file:owner"}})
+        };
+        let lock = json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":root,
+                "owner":{"name":"owner","version":"1.0.0","peerDependencies":{"peer":"1"}},
+                "node_modules/owner":{"link":true,"resolved":"owner"}
+            }
+        });
+        let public = tmp.path().join("package-lock.json");
+        fs::write(&public, lock.to_string()).unwrap();
+        fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+        let mut live = json!({
+            "name":"owner","version":"1.0.0","peerDependencies":{"peer":"2"},
+            "peerDependenciesMeta":{"peer":{"optional":true}}
+        });
+        let manifest = dir.join("package.json");
+        fs::write(&manifest, live.to_string()).unwrap();
+        let arb = Arborist::new(tmp.path()).with_legacy_peer_deps(true);
+        let tree = arb.frozen_tree().unwrap();
+        let owner = tree.inventory.get("owner").unwrap();
+        assert!(!owner.edges_out.contains_key("peer"));
+        #[cfg(unix)]
+        {
+            arb.reify(|_, _| panic!("unexpected extraction")).unwrap();
+            let path = tmp.path().join("node_modules/.package-lock.json");
+            let hidden: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            for field in ["peerDependencies", "peerDependenciesMeta"] {
+                assert_eq!(hidden["packages"]["owner"][field], live[field]);
+            }
+            assert_eq!(fs::read_to_string(&public).unwrap(), lock.to_string());
+        }
+        live["dependencies"] = json!({"peer":"1"});
+        fs::write(manifest, live.to_string()).unwrap();
+        assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js and lib/utils/validate-lockfile.js.
+// npm 11.21.3 ci --offline --dry-run reports "up to date" after making
+// an existing root peer optional, even when the lock had no meta object.
+#[test]
+fn frozen_new_optional_peer_metadata_drops_the_peer_only_pin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let mut lock = json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"root","peerDependencies":{"peer":"1"}},
+            "node_modules/peer":{
+                "version":"1.2.3","peer":true,
+                "resolved":"https://registry.npmjs.org/peer/-/peer-1.2.3.tgz",
+                "integrity":"sha512-fixture"
+            }
+        }
+    });
+    let path = tmp.path().join("package-lock.json");
+    let manifest = tmp.path().join("package.json");
+    let mut live = lock["packages"][""].clone();
+    live["peerDependenciesMeta"] = json!({"peer":{"optional":true}});
+    fs::write(&manifest, live.to_string()).unwrap();
+    for prior in [None, Some(json!({})), Some(json!({"optional":false}))] {
+        if let Some(meta) = prior {
+            lock["packages"][""]["peerDependenciesMeta"] = json!({"peer":meta});
+        }
+        fs::write(&path, lock.to_string()).unwrap();
+        let tree = arb.frozen_tree().unwrap();
+        assert!(tree.root().unwrap().edges_out["peer"].optional());
+        assert!(tree.inventory.get("node_modules/peer").is_none());
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+    }
+    live["peerDependenciesMeta"]["peer"]["extra"] = true.into();
+    fs::write(manifest, live.to_string()).unwrap();
+    assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js and lib/utils/validate-lockfile.js.
+// npm 11.21.3 ci --dry-run --offline accepts adding/removing a missing
+// optional peer, but a required peer must resolve to a locked provider.
+#[test]
+fn frozen_missing_optional_peer_can_be_added_or_removed_without_a_pin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let path = tmp.path().join("package-lock.json");
+    let manifest = tmp.path().join("package.json");
+    let empty = json!({"name":"root"});
+    let optional = json!({
+        "name":"root","peerDependencies":{"peer":"1"},
+        "peerDependenciesMeta":{"peer":{"optional":true}}
+    });
+    for (old, live) in [(&empty, &optional), (&optional, &empty)] {
+        let lock = json!({"lockfileVersion":3,"packages":{"":old}});
+        fs::write(&path, lock.to_string()).unwrap();
+        fs::write(&manifest, live.to_string()).unwrap();
+        let tree = arb.frozen_tree().unwrap();
+        let root = tree.root().unwrap();
+        assert_eq!(root.edges_out.contains_key("peer"), live == &optional);
+        assert!(tree.inventory.get("node_modules/peer").is_none());
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+        let required = json!({"name":"root","peerDependencies":{"peer":"1"}});
+        fs::write(&manifest, required.to_string()).unwrap();
+        assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+    }
+    let mut local = optional;
+    local["peerDependencies"]["peer"] = "file:peer".into();
+    fs::write(manifest, local.to_string()).unwrap();
+    assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode, npm/cli#9249.
+// npm 11.21.3 buildIdealTree reuses the nested pin without a pacote
+// manifest request. Replaying the resulting lock must also stay offline.
+#[test]
+fn share_an_existing_provider_across_optional_peers_on_offline_replay() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({
+        "name":"root","dependencies":{"a":"1","b":"1","first":"1","second":"1"}
+    });
+    let data = json!({
+        "name":"root","lockfileVersion":3,"requires":true,"packages":{
+            "":root,
+            "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1 || 2"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+            "node_modules/first":{
+                "version":"1.0.0","peerDependencies":{"util":"2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/second":{
+                "version":"1.0.0","peerDependencies":{"util":"*"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/util":{"version":"1.0.0"},
+            "node_modules/b/node_modules/util":{"version":"2.0.0"}
+        }
+    });
+    let build = |data| {
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        Arborist::build_ideal_tree_with_lock(root.clone(), Some(&current), |edge| {
+            panic!("unexpected fetch for {}@{}", edge.name, edge.spec)
+        })
+        .unwrap()
+    };
+    let ideal = build(data);
+    let saved = ideal.lockfile_v3().unwrap();
+    let replayed = build(saved.clone());
+    assert_eq!(replayed.lockfile_v3().unwrap(), saved);
+    for tree in [&ideal, &replayed] {
+        assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
+        let util = tree.inventory.get("node_modules/util").unwrap();
+        assert_eq!(util.version(), "2.0.0");
+        for name in ["a", "b", "first", "second"] {
+            let node = tree.inventory.get(&format!("node_modules/{name}")).unwrap();
+            assert!(tree.edge_valid(&node.edges_out["util"]));
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js _loadDeps and lib/arborist/load-virtual.js
+// #loadNode. Legacy mode ignores peer specs on dependencies as well as the
+// project. It must not bypass validation for an ordinary request.
+#[test]
+fn install_snapshot_validates_only_active_peer_specs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = "node_modules/owner";
+    let legacy = Arborist::new(tmp.path()).with_legacy_peer_deps(true);
+    let strict = Arborist::new(tmp.path());
+    for field in [
+        "peerDependencies",
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+    ] {
+        let bytes = serde_json::to_vec(&json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"root","dependencies":{"owner":"1"}},
+                (owner):{"version":"1.0.0",(field):{"bad":31}}
+            }
+        }))
+        .unwrap();
+        fs::write(tmp.path().join("package-lock.json"), &bytes).unwrap();
+        let err = strict.load_virtual_for_install().unwrap_err();
+        assert_eq!(err.code, "EINVALIDLOCK");
+        for result in [
+            legacy.load_virtual_for_install(),
+            legacy.load_install_snapshot(&bytes).map(|(tree, _)| tree),
+        ] {
+            if field == "peerDependencies" {
+                let tree = result.unwrap();
+                let node = tree.inventory.get(owner).unwrap();
+                assert!(node.edges_out.is_empty());
+                assert_eq!(node.package[field]["bad"], 31);
+            } else {
+                assert_eq!(result.unwrap_err().code, "EINVALIDLOCK");
+            }
+        }
+    }
+    assert!(!tmp.path().join("node_modules").exists());
+}

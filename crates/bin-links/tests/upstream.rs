@@ -183,3 +183,42 @@ fn global_upgrade_replaces_only_its_own_stale_link() {
         fs::remove_file(&dest).unwrap();
     }
 }
+
+// npm/bin-links v7.0.1 test/get-paths.js, posix/global/top:
+// "both", "nobin", and "badman", including compressed and nested pages.
+#[test]
+fn global_man_paths_validate_all_pages_before_returning_any() {
+    use modpkg_bin_links::Platform;
+
+    let path = "/usr/local/lib/node_modules/@scope/pkg";
+    let planned = |pkg: &serde_json::Value| {
+        Platform::Posix
+            .rendered_paths(path, pkg, true, true)
+            .unwrap()
+    };
+    let mut pkg = json!({
+        "bin":{"foo":"bar"},
+        "man":["docs/foo.1.gz","bar.12","docs/.3","docs/.5.gz"]
+    });
+    let expected = [
+        "/usr/local/bin/foo",
+        "/usr/local/share/man/man1/foo.1.gz",
+        "/usr/local/share/man/man12/bar.12",
+        "/usr/local/share/man/man/.3",
+        "/usr/local/share/man/man/.5.gz",
+    ];
+    assert_eq!(planned(&pkg), expected);
+    let no_bin = json!({"man":pkg["man"]});
+    assert_eq!(planned(&no_bin), expected[1..]);
+    for invalid in [
+        ".1",
+        "hello.txt",
+        "bad\n.1",
+        "bad\r.1",
+        "bad\u{2028}.2.gz",
+        "bad\u{2029}.2",
+    ] {
+        pkg["man"] = json!(["foo.1", invalid]);
+        assert_eq!(planned(&pkg), ["/usr/local/bin/foo"], "{invalid:?}");
+    }
+}

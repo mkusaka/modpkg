@@ -10,7 +10,7 @@ def check_samples(row, case, changed):
     # Verify the raw measurements before trusting the summary. The forced
     # restage control must replace nonempty files in every trial.
     required = ("elapsed_ms", "max_rss_bytes", "user_ms", "system_ms", "block_inputs",
-                "block_outputs", "changed_files", "changed_bytes",
+                "block_outputs", "changed_files", "changed_bytes", "replaced_directories",
                 "public_lock_replaced", "hidden_lock_replaced")
     for sample in row["samples"]:
         for key in required:
@@ -19,6 +19,8 @@ def check_samples(row, case, changed):
                 raise ValueError(f"Missing or invalid {key}: {case}")
         if not sample["elapsed_ms"] or not sample["max_rss_bytes"]:
             raise ValueError(f"Missing time or peak RSS: {case}")
+        if type(sample["replaced_directories"]) is not int or sample["replaced_directories"] != changed // 2:
+            raise ValueError(f"Inconsistent directory replacements: {case}")
         if sample["changed_files"] != changed or bool(sample["changed_bytes"]) != bool(changed):
             raise ValueError(f"Inconsistent replacement counts: {case}")
         if any(sample[k] not in (0, 1) for k in ("public_lock_replaced", "hidden_lock_replaced")):

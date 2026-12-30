@@ -31,6 +31,10 @@ fn cache(root: &Path, url: &str, data: &[u8]) -> String {
 }
 
 fn fixture(name: &str) -> tempfile::TempDir {
+    fixture_with_bin(name, json!({"npx-test":"index.js"}))
+}
+
+fn fixture_with_bin(name: &str, bin: serde_json::Value) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fs::write(
@@ -46,7 +50,7 @@ fn fixture(name: &str) -> tempfile::TempDir {
     .unwrap();
     let src = root.join("source");
     fs::create_dir(&src).unwrap();
-    let mut pkg = json!({"name":name,"version":"1.0.0","bin":{"npx-test":"index.js"},"scripts":{"postinstall":"node hook.js"}});
+    let mut pkg = json!({"name":name,"version":"1.0.0","bin":bin,"scripts":{"postinstall":"node hook.js"}});
     fs::write(src.join("package.json"), pkg.to_string()).unwrap();
     fs::write(
         src.join("hook.js"),
@@ -596,5 +600,319 @@ fn offline_metadata_miss_precedes_install_approval() {
             "{args:?}"
         );
         assert!(!dir.path().join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js builds the JSON
+// cancellation list from manifest ids after resolving missing packages.
+#[test]
+fn offline_exec_no_reports_resolved_ids_before_running_the_command() {
+    let tmp = fixture("demo");
+    let root = tmp.path();
+    let args = [
+        "exec",
+        "--no",
+        "--package=demo@1",
+        "--package=demo@next",
+        "--call",
+        "echo invoked > marker",
+    ];
+    let out = run(root, &args, false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let ids = r#"["demo@1.0.0","demo@1.0.0"]"#;
+    assert!(err.contains(ids), "{err}");
+    let out = run(root, &["exec", "--no-install", "demo@1"], false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(r#"["demo@1.0.0"]"#), "{err}");
+    let out = run(root, &["exec", "--no", "--package=demo@2"], false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("ETARGET"), "{err}");
+    assert!(!err.contains("npx canceled"), "{err}");
+    for entry in ["marker", "node_modules", "cache/_npx", "package-lock.json"] {
+        assert!(!root.join(entry).exists(), "{entry}");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js chooses an implicit
+// command with getBinFromManifest before the approval check.
+#[test]
+fn offline_exec_checks_implicit_bins_before_cancellation() {
+    for bin in [json!({}), json!({"one":"a.js","two":"b.js"})] {
+        let tmp = fixture_with_bin("demo", bin);
+        let root = tmp.path();
+        for flag in [None, Some("--no"), Some("--no-install")] {
+            let mut args = vec!["exec", "--silent", "--json"];
+            args.extend(flag);
+            args.push("demo@1");
+            let out = run(root, &args, false);
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let message = "could not determine executable to run";
+            assert_eq!(report, json!({"error":{"summary":message,"detail":""}}));
+        }
+        let args = ["exec", "--no", "--package=demo", "--call", "echo unused"];
+        let out = run(root, &args, false);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("npx canceled"), "{err}");
+        assert!(!root.join("cache/_npx").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js getManifest uses
+// pacote's target package for alias cache misses and cancellation ids.
+#[test]
+fn offline_exec_resolves_registry_aliases_before_cancellation() {
+    let tmp = fixture("@scope/demo");
+    let root = tmp.path();
+    let missing = "registry.invalid/@scope%2fabsent";
+    for (request, expected) in [
+        ("alias@npm:@scope/demo@1", r#"["@scope/demo@1.0.0"]"#),
+        ("alias@npm:@scope/demo@2", "ETARGET"),
+        ("alias@npm:@scope/absent", missing),
+    ] {
+        let args = ["exec", "--no", "--package", request, "-c", "echo unused"];
+        let out = run(root, &args, false);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(expected), "{request}: {err}");
+        assert!(!root.join("cache/_npx").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js missingFromTree
+// uses the installed package before getBinFromManifest and cache lookup.
+#[test]
+fn ambiguous_local_bins_never_request_a_registry_replacement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("node_modules/demo");
+    fs::create_dir_all(&dir).unwrap();
+    let app = json!({"name":"app","dependencies":{"demo":"^1.0.0"}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    for bin in [json!({}), json!({"one":"a.js","two":"b.js"})] {
+        let pkg = json!({"name":"demo","version":"1.1.0","bin":bin});
+        let file = dir.join("package.json");
+        fs::write(&file, pkg.to_string()).unwrap();
+        for answer in ["--no", "--yes"] {
+            for name in ["demo", "demo@1"] {
+                let out = run(root, &["exec", answer, "--", name], false);
+                let err = String::from_utf8_lossy(&out.stderr);
+                let message = "could not determine executable to run";
+                assert!(err.contains(message), "{err}");
+            }
+        }
+        let out = run(root, &["exec", "--no", "--", "demo@2"], false);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("ENOTCACHED"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), pkg.to_string());
+        assert!(!root.join("cache/_npx").exists());
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/init.js execCreate invokes libnpmexec
+// after translating the initializer into a registry request.
+#[test]
+fn offline_initializer_checks_the_translated_manifest_before_approval() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (name, option, key) in [
+        ("missing", None, "create-missing"),
+        ("@scope", Some("--no"), "@scope%2fcreate"),
+        ("@scope/tool@1", Some("--yes"), "@scope%2fcreate-tool"),
+    ] {
+        let mut args = vec!["init", "--offline", "--json", "--silent"];
+        args.extend(option);
+        args.push(name);
+        let out = run(root, &args, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = format!(
+            "request to https://registry.invalid/{key} failed: cache mode is 'only-if-cached' but no cached response is available."
+        );
+        let error = json!({"code":"ENOTCACHED","summary":summary,"detail":""});
+        assert_eq!(report["error"], error, "{args:?}");
+    }
+    let paths = ["package.json", "package-lock.json", "node_modules", "cache/_npx"];
+    for entry in paths {
+        assert!(!root.join(entry).exists(), "{entry}");
+    }
+}
+
+#[test]
+fn offline_initializer_refusal_reports_the_resolved_creator() {
+    let tmp = fixture("create-demo");
+    let root = tmp.path();
+    let args = ["init", "--no", "--json", "--silent", "demo@1"];
+    let out = run(root, &args, false);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let ids = r#"["create-demo@1.0.0"]"#;
+    let summary = format!("npx canceled due to missing packages and no YES option: {ids}");
+    assert_eq!(report["error"]["summary"], summary);
+    assert!(!root.join("npm-exec-test-success").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 lib/commands/init.js execCreate passes the translated
+// package to libnpmexec. The initializer and direct exec share the same
+// verified cache entry and never save dependencies in the user's project.
+#[test]
+fn registry_initializer_uses_the_translated_command_cache() {
+    let tmp = fixture("create-demo");
+    let root = tmp.path();
+    let original = fs::read(root.join("package.json")).unwrap();
+    let install = root.join("cache/_npx/0f988b02c716464a");
+    let result = root.join("npm-exec-test-success");
+    let bin = install.join("node_modules/create-demo/index.js");
+    #[cfg(unix)]
+    let mut first = None;
+    for (command, request) in [("init", "demo@next"), ("exec", "create-demo@next")] {
+        let args = [command, "--yes", "--ignore-scripts", request, "--", command];
+        run(root, &args, true);
+        let output = fs::read_to_string(&result).unwrap();
+        assert_eq!(output, format!(r#"[false,"{command}"]"#));
+        fs::remove_file(&result).unwrap();
+        let bytes = fs::read(install.join("package.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(saved["_npx"]["packages"], json!(["create-demo@next"]));
+        assert_eq!(saved["dependencies"]["create-demo"], "^1.0.0");
+        assert!(bin.is_file());
+        assert!(!install.join("concurrency.lock").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if let Some(old) = first.replace(fs::File::open(&bin).unwrap()) {
+                let prior = old.metadata().unwrap().ino();
+                assert_eq!(prior, fs::metadata(&bin).unwrap().ino());
+            }
+        }
+        assert_eq!(fs::read(root.join("package.json")).unwrap(), original);
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// libnpmexec getBinFromManifest runs before materializing the cache.
+#[test]
+fn ambiguous_initializer_fails_before_extracting_the_package() {
+    let bin = json!({"one":"a.js","two":"b.js"});
+    let tmp = fixture_with_bin("create-demo", bin);
+    let root = tmp.path();
+    let out = run(root, &["init", "--yes", "demo@next"], false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let message = "could not determine executable to run";
+    assert!(err.contains(message), "{err}");
+    assert!(!root.join("cache/_npx").exists());
+}
+
+// npm/cli 7acc3775 lib/commands/init.js execCreate and libnpmexec
+// missingFromTree reuse a tagged creator only when its source matches.
+#[test]
+fn init_reuses_a_tagged_local_creator_only_for_the_same_source() {
+    let tmp = fixture("create-demo");
+    let root = tmp.path();
+    let app = json!({"name":"app","dependencies":{"create-demo":"1.0.0"}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    let install = ["install", "--offline", "--ignore-scripts", "--no-audit"];
+    run(root, &install, true);
+    let args = ["init", "--no", "demo@next", "--", "local"];
+    run(root, &args, true);
+    let result = root.join("npm-exec-test-success");
+    let output = fs::read_to_string(&result).unwrap();
+    assert_eq!(output, r#"[false,"local"]"#);
+    fs::remove_file(&result).unwrap();
+    let hidden = root.join("node_modules/.package-lock.json");
+    let bytes = fs::read(&hidden).unwrap();
+    let mut lock: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let package = &mut lock["packages"]["node_modules/create-demo"];
+    package["resolved"] = json!("https://registry.invalid/different.tgz");
+    fs::write(&hidden, lock.to_string()).unwrap();
+    let out = run(root, &args, false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(r#"["create-demo@1.0.0"]"#), "{err}");
+    assert!(!result.exists());
+    assert!(!root.join("cache/_npx").exists());
+}
+
+// The init path uses the same libnpmexec lease guard as direct exec.
+// Never wait on a registry request already held by a parent invocation.
+#[test]
+fn recursive_initializer_stops_before_creating_the_cache_directory() {
+    let tmp = fixture("create-demo");
+    let root = tmp.path();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["init", "--offline", "--yes", "demo@next"])
+        .env("npm_config_registry", "https://registry.invalid/")
+        .env("npm_config_cache", root.join("cache"))
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("MODPKG_EXEC_LOCK_0f988b02c716464a", "1")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ELOCKED"));
+    assert!(!root.join("npm-exec-test-success").exists());
+    assert!(!root.join("cache/_npx").exists());
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js parses requested
+// packages before checking for an offline manifest or asking for consent.
+#[test]
+fn malformed_exec_requests_precede_cache_and_consent_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cases = [
+        ("demo@a b", "EINVALIDTAGNAME"),
+        ("bad?@1", "EINVALIDPACKAGENAME"),
+        ("demo@unknown://name", "EUNSUPPORTEDPROTOCOL"),
+    ];
+    for (spec, code) in cases {
+        for explicit in [true, false] {
+            let mut args = vec!["exec", "--json", "--silent", "--no"];
+            if explicit {
+                args.extend(["--package", spec, "-c", "echo unexpected > marker"]);
+            } else {
+                args.extend(["--", spec]);
+            }
+            let out = run(root, &args, false);
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["error"]["code"], code, "{args:?} {report}");
+        }
+    }
+    let bad_alias = "demo@npm:./dir";
+    let args = ["exec", "--no", "--json", "--silent", "--", bad_alias];
+    let out = run(root, &args, false);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let summary = "aliases only work for registry deps";
+    assert_eq!(report, json!({"error":{"summary":summary,"detail":""}}));
+    for entry in ["marker", "cache/_npx", "node_modules", "package-lock.json"] {
+        assert!(!root.join(entry).exists(), "{entry}");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js missingFromTree
+// resolves every request before mkdir(installDir), including with --yes.
+#[test]
+fn offline_yes_preserves_selection_errors_before_cache_creation() {
+    let tmp = fixture("create-demo");
+    let root = tmp.path();
+    let spec = "create-demo@2";
+    let call = "echo unexpected > marker";
+    for (cmd, args) in [
+        ("exec", vec!["--", spec]),
+        ("exec", vec!["--package", spec, "--call", call]),
+        ("init", vec!["demo@2"]),
+    ] {
+        let mut cli = vec![cmd, "--yes", "--json", "--silent"];
+        cli.extend(args);
+        let out = run(root, &cli, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ETARGET", "{cli:?} {report}");
+        assert!(!root.join("cache/_npx").exists());
+    }
+    let paths = [
+        "marker",
+        "npm-exec-test-success",
+        "node_modules",
+        "package-lock.json",
+    ];
+    for entry in paths {
+        assert!(!root.join(entry).exists(), "{entry}");
     }
 }

@@ -28,6 +28,40 @@ fn gyp_inference_preserves_array_script_positions() {
     assert_eq!(result["gypfile"], true);
 }
 
+// npm/package-json v8.0.0 test/prepare.js gypfile and normalize.js
+// asyncSteps. No command is run while inferring the default script.
+#[test]
+fn gyp_inference_checks_raw_hooks_before_script_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "binding.gyp", "{}");
+    let run = |scripts: Value, steps: &[&str]| {
+        let pkg = json!({"scripts":scripts});
+        write(root, "package.json", &pkg.to_string());
+        PackageJson::prepare_with_steps(root, root, Some(steps), |_, _| {})
+            .unwrap()
+            .content
+    };
+    for scripts in [Value::Null, json!(""), json!(false), json!(0)] {
+        let pkg = run(scripts, &["gypfile"]);
+        assert_eq!(pkg["scripts"], json!({"install":"node-gyp rebuild"}));
+        assert_eq!(pkg["gypfile"], true);
+    }
+    for scripts in [json!("nonempty"), json!(1), json!(true)] {
+        let pkg = run(scripts.clone(), &["gypfile"]);
+        assert_eq!(pkg["scripts"], scripts);
+        assert_eq!(pkg["gypfile"], true);
+        let cleaned = run(scripts, &["gypfile", "scripts"]);
+        assert!(cleaned.get("scripts").is_none());
+        assert_eq!(cleaned["gypfile"], true);
+    }
+    for scripts in [json!({"install":1}), json!({"preinstall":{}})] {
+        let pkg = run(scripts, &["gypfile", "scripts"]);
+        assert_eq!(pkg["scripts"], json!({}));
+        assert!(pkg.get("gypfile").is_none());
+    }
+}
+
 #[test]
 fn errors_and_internal_fields() {
     let dir = tempfile::tempdir().unwrap();
@@ -133,6 +167,64 @@ fn man() {
         )["man"],
         json!(["test.2"])
     );
+}
+
+// npm/package-json v8.0.0 lib/normalize.js expands directories through
+// secureAndUnixifyPath only for a truthy field with no explicit declaration.
+#[test]
+fn directory_expansion_requires_a_string_only_when_selected() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (key, step) in [("man", "mans"), ("bin", "binDir")] {
+        for value in [json!(true), json!(1.2), json!([]), json!({})] {
+            let mut input = json!({"directories":{(key):value}});
+            let run = || PackageJson::prepare_with_steps(root, root, Some(&[step]), |_, _| {});
+            write(root, "package.json", &input.to_string());
+            let error = run().unwrap_err();
+            assert_eq!(error, "ref.replace is not a function");
+
+            input[key] = json!([]);
+            write(root, "package.json", &input.to_string());
+            assert!(run().unwrap().content.get(key).is_none());
+        }
+        for value in [Value::Null, json!(false), json!(0), json!("")] {
+            let input = json!({"directories":{(key):value}});
+            assert!(prepare(root, input).get(key).is_none());
+        }
+    }
+}
+
+// npm/package-json v8.0.0 test/prepare.js "directories.man with man",
+// extended to path.join's trailing separator and empty string behavior.
+#[test]
+fn explicit_man_pages_keep_normalized_string_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let input = json!({"man":["./man/","a:","b\\","/",".","","foo.1",null,{}]});
+    let result = prepare(root, input);
+    assert_eq!(
+        result["man"],
+        json!(["man/", "a/", "b/", "", "", "", "foo.1"])
+    );
+    assert_eq!(prepare(root, json!({"man":"/"}))["man"], json!([""]));
+    assert!(prepare(root, json!({"man":""})).get("man").is_none());
+}
+
+// npm/package-json v8.0.0 lib/normalize.js mans uses the package cwd
+// for a literal "." and does not glob when the directory option is empty.
+#[test]
+fn manual_pages_can_be_discovered_from_the_current_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "manual/demo.1", "page");
+    write(root, ".hidden/skip.1", "hidden");
+    write(root, "demo.11", "wrong suffix");
+    for path in [".", "./", "././"] {
+        let result = prepare(root, json!({"directories":{"man":path}}));
+        assert_eq!(result["man"], json!(["manual/demo.1"]));
+    }
+    let result = prepare(root, json!({"directories":{"man":""}}));
+    assert!(result.get("man").is_none());
 }
 
 #[test]
@@ -251,6 +343,27 @@ fn readme() {
     );
 }
 
+// npm/package-json v8.0.0 test/prepare.js "HEAD with valid packed ref"
+// and "HEAD with unparseable packed ref" after trimming a loose ref.
+#[test]
+fn empty_loose_refs_fall_back_to_lowercase_packed_revisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, ".git/HEAD", "ref: refs/heads/main\n");
+    let lower = "a".repeat(40);
+    let upper = "A".repeat(40);
+    for loose in ["", "  \n", "ref:  \n"] {
+        write(root, ".git/refs/heads/main", loose);
+        let packed = format!("{upper} refs/heads/main\n{lower} refs/heads/main\n");
+        write(root, ".git/packed-refs", &packed);
+        assert_eq!(prepare(root, json!({}))["gitHead"], lower);
+        write(root, ".git/packed-refs", &format!("{upper} refs/heads/main"));
+        assert!(prepare(root, json!({})).get("gitHead").is_none());
+    }
+    write(root, ".git/refs/heads/main", "abc\n");
+    assert_eq!(prepare(root, json!({}))["gitHead"], "abc");
+}
+
 #[test]
 fn git_head() {
     let dir = tempfile::tempdir().unwrap();
@@ -284,6 +397,59 @@ fn git_head() {
     );
     write(root, ".git/HEAD", "ref: ../package.json");
     assert!(prepare(root, json!({})).get("gitHead").is_none());
+}
+
+// npm/package-json v8.0.0 test/prepare.js types and lib/normalize.js
+// fillTypes. The cancelled directories do not have to exist.
+#[test]
+fn declaration_lookup_normalizes_only_local_dot_segments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("pkg");
+    write(&root, "index.d.ts", "");
+    write(&root, "lib/doc.d.ts", "");
+    write(dir.path(), "index.d.ts", "");
+    for (main, expected) in [
+        ("missing/../index.js", "./index.d.ts"),
+        ("a/b/../../index.js", "./index.d.ts"),
+        ("lib/missing/../doc.mjs", "./lib/doc.d.ts"),
+        ("lib/../lib/doc.js", "./lib/doc.d.ts"),
+        ("./lib/a/../doc", "./lib/doc.d.ts"),
+    ] {
+        let pkg = prepare(&root, json!({"main":main}));
+        assert_eq!(pkg["types"], expected);
+    }
+    for main in ["../index.js", "missing/../../index.js"] {
+        assert!(prepare(&root, json!({"main":main})).get("types").is_none());
+    }
+}
+
+// npm/package-json v8.0.0 test/prepare.js types and lib/normalize.js fillTypes.
+#[test]
+fn declaration_lookup_uses_the_extension_before_joining_the_basename() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in [
+        "..d.ts",
+        "dir.name.d.ts",
+        "dir.d.ts",
+        "name.js.d.ts",
+        "name.d.ts",
+    ] {
+        write(root, file, "");
+    }
+    for (main, expected) in [
+        (".", "./..d.ts"),
+        ("./", "./..d.ts"),
+        ("sub/..", "./..d.ts"),
+        ("dir.name/.", "./dir.name.d.ts"),
+        ("dir.name/child/..", "./dir.name.d.ts"),
+        ("dir.name", "./dir.d.ts"),
+        ("name.js/.", "./name.js.d.ts"),
+        ("name.js/", "./name.d.ts"),
+    ] {
+        let pkg = prepare(root, json!({"main":main}));
+        assert_eq!(pkg["types"], expected, "{main}");
+    }
 }
 
 #[test]
@@ -465,6 +631,39 @@ fn index_comment() {
     );
 }
 
+// npm/package-json v8.0.0 test/prepare.js, "parseable index.js" and
+// "index.js present but invalid", with lib/index.js fromComment boundaries.
+#[test]
+fn index_comments_follow_javascript_line_and_space_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let separated = "x\u{2028}/**package {\"name\":\"four\"} **/\u{2029}x";
+    for (text, name) in [
+        (r#"/**package * {"name":"one"} **/"#, "one"),
+        ("/**package\n * {\"name\":\"two\"} **/", "two"),
+        ("/**package\r * {\"name\":\"three\"}\r**/", "three"),
+        (separated, "four"),
+        ("/**package\u{feff}{\"name\":\"five\"} **/", "five"),
+    ] {
+        write(root, "index.js", text);
+        let pkg = PackageJson::prepare(root).unwrap();
+        assert_eq!(pkg.content["name"], name);
+    }
+    let description = "one\u{2028}two";
+    let record = json!({"name":"seven","description":description});
+    write(root, "index.js", &format!("/**package\n * {record}\n**/"));
+    let pkg = PackageJson::prepare(root).unwrap();
+    assert_eq!(pkg.content["description"], description);
+    for text in [
+        "/**package\u{85}{\"name\":\"six\"} **/",
+        r#"/**package {"name":"eight"} **/ extra"#,
+    ] {
+        write(root, "index.js", text);
+        let error = PackageJson::prepare(root).unwrap_err();
+        assert!(error.starts_with("ENOENT:"), "{error}");
+    }
+}
+
 #[test]
 fn single_line_metadata_and_invalid_head() {
     let dir = tempfile::tempdir().unwrap();
@@ -501,6 +700,83 @@ fn refuses_symlinked_metadata() {
     assert_eq!(value["readme"], "ERROR: No README data found!");
     assert!(value.get("contributors").is_none());
     assert!(value.get("types").is_none());
+}
+
+// npm/package-json v8.0.0 test/prepare.js bin "missing" and "good"
+// with the bin and binRefs steps selected separately.
+#[test]
+fn bin_refs_normalize_declared_targets_without_scanning_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = json!({"name":"bin-test","bin":"./bin/missing"});
+    write(root, "package.json", &pkg.to_string());
+    for step in ["bin", "binRefs"] {
+        let mut warnings = Vec::new();
+        let result = PackageJson::prepare_with_steps(root, root, Some(&[step]), |id, message| {
+            assert_eq!(id, "bin-test@");
+            warnings.push(message);
+        })
+        .unwrap();
+        assert_eq!(result.content["bin"], json!({"bin-test":"bin/missing"}));
+        if step == "binRefs" {
+            assert_eq!(warnings, ["No bin file found at bin/missing"]);
+        } else {
+            assert!(warnings.is_empty());
+        }
+    }
+    write(root, "bin/echo", "");
+    write(root, "package.json", r#"{"directories":{"bin":"bin"}}"#);
+    let steps = ["bin", "binRefs"];
+    let result = PackageJson::prepare_with_steps(root, root, Some(&steps), |_, msg| {
+        panic!("{msg}");
+    })
+    .unwrap();
+    assert!(result.content.get("bin").is_none());
+}
+
+// npm/package-json v8.0.0 test/prepare.js "directories.man with man"
+// and lib/normalize.js gitHead use JavaScript truthiness for fallback.
+#[test]
+fn falsy_fields_allow_directory_and_head_inference() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "man/doc.1", "");
+    write(root, ".git/HEAD", "testgitref");
+    let steps = ["mans", "gitHead"];
+    for value in [Value::Null, json!(false), json!(""), json!(0), json!([])] {
+        let pkg = json!({"directories":{"man":"man"},"man":value,"gitHead":value});
+        write(root, "package.json", &pkg.to_string());
+        let result = PackageJson::prepare_with_steps(root, root, Some(&steps), |_, _| {}).unwrap();
+        if value.is_array() {
+            assert!(result.content.get("man").is_none());
+            assert_eq!(result.content["gitHead"], value);
+        } else {
+            assert_eq!(result.content["man"], json!(["man/doc.1"]));
+            assert_eq!(result.content["gitHead"], "testgitref");
+        }
+    }
+}
+
+// npm/package-json v8.0.0 test/prepare.js "authors" and "readme".
+// Select these steps alone to inspect contributor lines before people parsing.
+#[test]
+fn documentation_uses_node_utf8_and_author_whitespace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "package.json", "{}");
+    let authors = "\u{feff}# heading\r\n \u{feff}Alice\u{feff}\r\n\u{85}Bob\u{85}\n";
+    let mut bytes = authors.as_bytes().to_vec();
+    bytes.extend_from_slice(b"A\xffB");
+    fs::write(root.join("AUTHORS"), bytes).unwrap();
+    fs::write(root.join("README.md"), b"A\xffB").unwrap();
+    let steps = ["authors", "readme"];
+    let result = PackageJson::prepare_with_steps(root, root, Some(&steps), |_, _| {}).unwrap();
+    assert_eq!(
+        result.content["contributors"],
+        json!(["Alice", "\u{85}Bob\u{85}", "A\u{fffd}B"])
+    );
+    assert_eq!(result.content["readme"], "A\u{fffd}B");
+    assert_eq!(result.content["readmeFilename"], "README.md");
 }
 
 #[test]

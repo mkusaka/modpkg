@@ -15,6 +15,13 @@ fn git_origin(spec: &PackageSpec) -> Option<String> {
     }
 }
 
+fn matches_fetch_path(url: &str, fetch: Option<&str>) -> bool {
+    let (Some(path), Some(fetch)) = (url.strip_prefix("file:"), fetch) else {
+        return false;
+    };
+    path == fetch || path.replace('\\', "/") == fetch.replace('\\', "/")
+}
+
 impl Edge {
     /// Arbitrary remote tarballs require an explicit project declaration;
     /// registry-generated tarball URLs are handled by the registry client.
@@ -55,12 +62,30 @@ impl Node {
 
     /// Check a pre-parsed positional argument against this node.
     pub fn satisfies_spec(&self, spec: &PackageSpec) -> bool {
-        spec.name.as_deref().is_none_or(|name| name == self.name) && self.valid_spec(spec)
+        if spec.name.as_deref().is_some_and(|name| name != self.name) {
+            return false;
+        }
+        // Node.satisfies creates a synthetic requestor at the root.
+        // Only positional queries have this base. Installed dependencies
+        // use their own requestor and directory permissions separately.
+        if spec.kind == Kind::Directory {
+            if let Some(dir) = crate::arborist::local::directory_request("", &spec.raw_spec) {
+                return self.directory_valid(&dir, false, false);
+            }
+        }
+        self.valid_spec(spec)
     }
 
     pub fn dep_valid(&self, requested: &str) -> bool {
         self.check_dependency(Some(requested), None)
             .unwrap_or(false)
+    }
+
+    // Edge.satisfiedBy asks a boolean question. An invalid primary can
+    // still have a matching alternate. Keep check_dependency fallible for
+    // callers that need a diagnostic or are validating a fetch request.
+    pub(crate) fn accepts_spec(&self, spec: &str, accept: Option<&str>) -> bool {
+        self.dep_valid(spec) || accept.is_some_and(|other| self.dep_valid(other))
     }
 
     /// Distinguish malformed dependency requests from ordinary nonmatches.
@@ -91,6 +116,13 @@ impl Node {
         accept: Option<&str>,
         errors: &mut Vec<serde_json::Value>,
     ) -> bool {
+        // lib/dep-valid.js validates the alternate request independently,
+        // including its own diagnostics, only after the primary fails.
+        let fallback = |errors: &mut Vec<serde_json::Value>| {
+            accept.is_some_and(|raw| {
+                self.dep_valid_request(&serde_json::Value::from(raw), None, errors)
+            })
+        };
         let invalid = |message: &str| {
             serde_json::json!({
                 "message": message,
@@ -113,21 +145,23 @@ impl Node {
             .or_else(|| kind.and_then(|_| requested["rawSpec"].as_str()));
         let Some(raw) = raw else {
             errors.push(invalid("Invalid dependency specifier"));
-            return false;
+            // A missing primary still permits a separate string request.
+            // Malformed serialized specs must continue to fail closed.
+            return !crate::node::truthy(requested) && fallback(errors);
         };
         let spec = if raw.is_empty() { "*" } else { raw };
         let parsed = match resolve(Some(&self.name), spec, Path::new(".")) {
             Ok(spec) => spec,
             Err(error) => {
                 errors.push(invalid(&error.message));
-                return false;
+                return requested.is_string() && fallback(errors);
             }
         };
         if kind.is_some_and(|value| serde_json::json!(parsed.kind) != value) {
             errors.push(invalid("Inconsistent dependency type"));
             return false;
         }
-        self.valid_spec(&parsed) || accept.is_some_and(|s| self.dep_valid(s))
+        self.valid_spec(&parsed) || fallback(errors)
     }
 
     /// Directory dependencies under install-links must be copies. Workspace
@@ -141,16 +175,18 @@ impl Node {
     }
 
     fn valid_spec(&self, spec: &PackageSpec) -> bool {
-        let resolved = self.package["resolved"].as_str();
+        // Use the same effective resolution as Node.matches. Resolve legacy
+        // metadata lazily so ordinary semver checks need no URL parsing.
+        let resolved = || self.identity_resolution();
         let fetch = spec.fetch_spec.as_deref();
         match spec.kind {
             Kind::Version | Kind::Range => {
                 fetch.is_some_and(|s| s == "*" || satisfies(self.version.as_deref(), s))
             }
-            Kind::Remote => resolved.is_some() && resolved == fetch,
+            Kind::Remote => fetch.is_some() && resolved().as_deref() == fetch,
             // npm validates the classified resolution, since hosted git
             // repositories can use the same URL scheme as a tarball.
-            Kind::Tag => resolved.is_some_and(|url| {
+            Kind::Tag => resolved().as_deref().is_some_and(|url| {
                 modpkg_npm_package_arg::npa(url, Path::new("."))
                     .is_ok_and(|request| request.kind == Kind::Remote)
             }),
@@ -163,14 +199,18 @@ impl Node {
                 .strip_prefix("file:")
                 .is_some_and(|t| self.directory_valid(t, false, false)),
             Kind::File => {
+                let resolved = resolved();
                 self.target.is_none()
                     && spec
                         .save_spec
                         .as_deref()
-                        .is_some_and(|expected| match resolved {
+                        .is_some_and(|expected| match resolved.as_deref() {
                             Some(url) => {
+                                // Locks can retain a relative saveSpec, while
+                                // installed nodes carry the absolute fetchSpec.
                                 url == expected
                                     || url.contains('\\') && url.replace('\\', "/") == expected
+                                    || matches_fetch_path(url, fetch)
                             }
                             None => {
                                 self.package["_requested"]["saveSpec"].as_str() == Some(expected)
@@ -178,7 +218,9 @@ impl Node {
                         })
             }
             Kind::Git => {
-                let Some(repo) = resolved.and_then(|s| resolve(None, s, Path::new(".")).ok())
+                let Some(repo) = resolved()
+                    .as_deref()
+                    .and_then(|s| resolve(None, s, Path::new(".")).ok())
                 else {
                     return false;
                 };
@@ -209,6 +251,19 @@ impl Tree {
     // A resolved SHA cannot tell us which branch or tag was originally
     // requested. Compare the requesting node's recorded git committish.
     pub(crate) fn changed_git_ref(&self, edge: &Edge, target: &Node) -> bool {
+        self.changed_git_request(edge, target, &edge.spec)
+            && !self
+                .inventory
+                .get(&edge.from)
+                .and_then(|source| edge.accept(source))
+                .is_some_and(|alt| self.locked_request_matches(edge, target, alt))
+    }
+
+    fn locked_request_matches(&self, edge: &Edge, target: &Node, spec: &str) -> bool {
+        !self.changed_git_request(edge, target, spec) && target.dep_valid(spec)
+    }
+
+    fn changed_git_request(&self, edge: &Edge, target: &Node, spec: &str) -> bool {
         if !target.locked_git {
             return false;
         }
@@ -229,7 +284,7 @@ impl Tree {
         .find_map(|section| old[section][&edge.name].as_str().filter(|s| !s.is_empty())) else {
             return false;
         };
-        if previous == edge.spec {
+        if previous == spec {
             return false;
         }
         let parse = |s: &str| {
@@ -237,7 +292,7 @@ impl Tree {
                 .ok()
                 .filter(|v| v.kind == Kind::Git)
         };
-        let (Some(before), Some(after)) = (parse(previous), parse(&edge.spec)) else {
+        let (Some(before), Some(after)) = (parse(previous), parse(spec)) else {
             return false;
         };
         let requested = after.git_committish.as_deref().unwrap_or_default();
@@ -313,7 +368,7 @@ impl Tree {
         if target.inert() {
             return edge.optional();
         }
-        if self.changed_git_ref(edge, target) {
+        if edge.override_key.is_some() && self.changed_git_ref(edge, target) {
             return false;
         }
         if self.peer_local(edge, source, target) {
@@ -414,12 +469,24 @@ impl Tree {
                 } else {
                     &source.location
                 };
-                if let Some(directory) = crate::arborist::local::directory_request(base, spec) {
-                    return target.directory_valid(&directory, false, false)
-                        || accept.is_some_and(|other| target.dep_valid(other));
-                }
+                // dep-valid.js resolves both the primary and the accepted
+                // request with fromPath(requestor), including when the
+                // primary is a registry range and the alternate is local.
+                let matches = |request: &str| {
+                    if let Some(dir) = crate::arborist::local::directory_request(base, request) {
+                        return target.directory_valid(&dir, false, false);
+                    }
+                    target.dep_valid(request)
+                };
+                return matches(spec) || accept.is_some_and(matches);
             }
-            target.check_dependency(Some(spec), accept).unwrap_or(false)
+            // lib/dep-valid.js compares each named ref with the lock
+            // independently, including an alternate after a failed range.
+            if target.locked_git {
+                return self.locked_request_matches(edge, target, spec)
+                    || accept.is_some_and(|alt| self.locked_request_matches(edge, target, alt));
+            }
+            target.accepts_spec(spec, accept)
         };
         let Some(key) = edge.override_key.as_deref() else {
             return satisfies(&edge.spec);

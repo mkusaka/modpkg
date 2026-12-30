@@ -215,6 +215,29 @@ fn normalized_comparators_distinguish_equal_precedence_prereleases() {
     assert_eq!(duplicate.to_string(), ">=1.0.0");
 }
 
+// npm/node-semver 10745038 test/classes/range.js, "ranges intersect".
+// Range.intersects accepts comparison options without rebuilding either set.
+#[test]
+fn intersection_options_apply_to_existing_comparators() {
+    let options = Options {
+        include_prerelease: true,
+        ..Options::default()
+    };
+    for (left, right, expected) in [
+        ("1.x", "1.0.0-alpha", false),
+        ("<1.2.3", "1.2.3-alpha", true),
+        ("<0.0.0", ">0.0.0-0", true),
+        ("<1.2.3 1.2.3-beta", "*", true),
+    ] {
+        let a = Range::parse(left).unwrap();
+        let b = Range::parse(right).unwrap();
+        assert!(!a.intersects(&b));
+        assert_eq!(a.intersects_with(&b, options), expected);
+        assert_eq!(b.intersects_with(&a, options), expected);
+        assert_eq!(intersects_with(&a, &b, options), Ok(true));
+    }
+}
+
 #[test]
 fn intersects_with_comparator_and_range_objects() {
     for loose in [false, true] {
@@ -292,20 +315,124 @@ fn min_and_max_satisfying() {
     assert_eq!(max_satisfying(&[], bad), None);
 }
 
+// Extend npm/node-semver 10745038 test/ranges/{min,max}-satisfying.js
+// with the parsed input paths of the Range constructor.
+#[test]
+fn selection_reuses_ranges_and_reparses_when_options_change() {
+    let versions = [
+        "bad",
+        "1.2.4+first",
+        "1.2.3-alpha",
+        "1.2.3",
+        "1.2.4+second",
+        "2.0.0",
+    ];
+    let range = Range::parse("1.2").unwrap();
+    let pre = Options {
+        include_prerelease: true,
+        ..Options::default()
+    };
+    assert_eq!(min_satisfying(&versions, &range), Some("1.2.3"));
+    assert_eq!(max_satisfying(&versions, &range), Some("1.2.4+first"));
+    assert_eq!(
+        min_satisfying_with(&versions, &range, pre),
+        Some("1.2.3-alpha")
+    );
+
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let padded = Range::parse_with("01.02", loose).unwrap();
+    assert_eq!(min_satisfying(&versions, &padded), None);
+    assert_eq!(max_satisfying(&versions, &padded), None);
+    assert_eq!(
+        min_satisfying_with(&versions, &padded, loose),
+        Some("1.2.3")
+    );
+    assert_eq!(
+        max_satisfying_with(&versions, &padded, loose),
+        Some("1.2.4+first")
+    );
+
+    let cmp = Comparator::parse_with(">=1.2.3", Options::default()).unwrap();
+    assert_eq!(min_satisfying(&versions, &cmp), Some("1.2.3"));
+    assert_eq!(max_satisfying(&versions, &cmp), Some("2.0.0"));
+}
+
+// npm/node-semver 10745038 test/ranges/to-comparators.js
+// "comparators test", extended to parsed ranges and comparator inputs.
+#[test]
+fn comparator_lists_preserve_the_range_constructor_contract() {
+    let range = Range::parse("1.2").unwrap();
+    let pre = Options {
+        include_prerelease: true,
+        ..Options::default()
+    };
+    let stable = [[">=1.2.0", "<1.3.0-0"]];
+    let expanded = [[">=1.2.0-0", "<1.3.0-0"]];
+    assert_eq!(to_comparators(&range).unwrap(), stable);
+    assert_eq!(to_comparators_with(&range, pre).unwrap(), expanded);
+    assert_eq!(to_comparators(&range).unwrap(), stable);
+
+    for text in ["", ">=1.2.3"] {
+        let cmp = Comparator::parse_with(text, Options::default()).unwrap();
+        assert_eq!(to_comparators(&cmp).unwrap(), [[text]]);
+    }
+}
+
+// npm/node-semver 10745038 ranges/valid.js constructs a Range even
+// when passed an instance. Empty formatted ranges are reported as "*".
+#[test]
+fn valid_range_accepts_parsed_inputs_without_reusing_incompatible_options() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let padded = Range::parse_with("01.02", loose).unwrap();
+    assert_eq!(valid_range(&padded), None);
+    let normalized = valid_range_with(&padded, loose).unwrap();
+    assert_eq!(normalized, ">=1.2.0 <1.3.0-0");
+    for (text, expected) in [("", "*"), (">1.2.3+abc", ">1.2.3")] {
+        let cmp = Comparator::parse_with(text, Options::default()).unwrap();
+        assert_eq!(valid_range(&cmp).as_deref(), Some(expected));
+    }
+}
+
+// npm/node-semver 10745038 test/ranges/outside.js "outside with bad hilo throws".
 #[test]
 fn outside_invalid_direction() {
-    assert!(
-        outside(
-            "1.2.3",
-            ">1.5.0",
-            "blerg",
-            Options {
-                loose: true,
-                ..Options::default()
-            }
-        )
-        .is_err()
-    );
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let err = outside("1.2.3", ">1.5.0", "blerg", loose).unwrap_err();
+    assert_eq!(err, Error::InvalidDirection);
+    assert_eq!(err.to_string(), r#"Must provide a hilo val of "<" or ">""#);
+
+    // The version and range are constructed before checking the direction.
+    let strict = Options::default();
+    let version = outside("invalid", "bad", "=", strict);
+    assert_eq!(version, Err(Error::InvalidVersion));
+    let range = outside("1.2.3", "bad", "=", strict);
+    assert_eq!(range, Err(Error::InvalidComparator("bad".into())));
+}
+
+// npm/node-semver 10745038 ranges/outside.js final strict comparisons.
+// An early answer must not reparse a loose operand unnecessarily.
+#[test]
+fn outside_reparses_only_the_compared_edge() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let big = "1.2.3-09007199254740991";
+    assert_eq!(gtr_with(big, "1.2.3", loose), Err(Error::InvalidVersion));
+    assert_eq!(ltr_with(big, "1.2.3", loose), Err(Error::InvalidVersion));
+    assert_eq!(gtr_with("1.2.4", big, loose), Err(Error::InvalidVersion));
+    assert_eq!(gtr_with(big, ">=1.2.3", loose), Ok(false));
+    assert_eq!(gtr_with(big, "<1.0.0", loose), Ok(true));
+    assert_eq!(gtr_with(big, big, loose), Ok(false));
 }
 
 // Additional differential cases verified against the pinned node-semver.

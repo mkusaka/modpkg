@@ -9,6 +9,13 @@ pub fn array_index(key: &str) -> Option<u32> {
     key.parse::<u32>().ok().filter(|&n| n != u32::MAX)
 }
 
+pub(super) fn number_text(n: &serde_json::Number) -> String {
+    n.as_f64().map_or_else(
+        || n.to_string(),
+        |number| ryu_js::Buffer::new().format_finite(number).to_owned(),
+    )
+}
+
 fn flatten(value: &Value, key: &str, env: &mut BTreeMap<String, String>) {
     match value {
         Value::Array(array) => {
@@ -35,10 +42,7 @@ fn flatten(value: &Value, key: &str, env: &mut BTreeMap<String, String>) {
             let text = match value {
                 Value::Null | Value::Bool(false) => String::new(),
                 // npm uses String(val) after converting JSON numbers to binary64.
-                Value::Number(n) => n.as_f64().map_or_else(
-                    || n.to_string(),
-                    |number| ryu_js::Buffer::new().format_finite(number).to_owned(),
-                ),
+                Value::Number(n) => number_text(n),
                 Value::String(s) => s.clone(),
                 _ => value.to_string(),
             };

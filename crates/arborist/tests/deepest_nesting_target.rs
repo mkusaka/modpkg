@@ -64,3 +64,35 @@ fn peer_consumers_and_link_targets() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/deepest-nesting-target.js: extend the outer
+// target with its own peer consumer. No external path is read or written.
+#[test]
+fn peer_placement_stops_at_the_last_resolve_parent() {
+    for (outer, inner, outside) in [
+        ("../outside", "../outside/sub", true),
+        ("../..", "..", true),
+        ("..cache", "..cache/sub", false),
+        ("vendor", "vendor/sub", false),
+    ] {
+        for peer in [false, true] {
+            let mut owner = json!({"name":"owner"});
+            if peer {
+                owner["peerDependencies"] = json!({"p":"*"});
+            }
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{"":{"name":"project"}}
+            }))
+            .unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            tree.inventory.add(Node::new(outer, owner).unwrap());
+            let consumer = json!({"name":"consumer","peerDependencies":{"p":"*"}});
+            tree.inventory.add(Node::new(inner, consumer).unwrap());
+            let expected = if peer && !outside { "" } else { outer };
+            let target = tree.deepest_nesting_target(inner, "p").unwrap();
+            assert_eq!(target.location, expected, "{inner} peer={peer}");
+            let own = tree.deepest_nesting_target(inner, "other").unwrap();
+            assert_eq!(own.location, inner);
+        }
+    }
+}

@@ -42,16 +42,23 @@ impl Memo {
     pub(crate) fn invalidate(&mut self, cache: &Path, key: &str) {
         self.take(cache, key, false);
     }
-    /// Return the previous contents, matching clearMemoized().
+    /// clearMemoized enumerates only live entries before emptying the cache.
     pub fn clear(&mut self) -> Self {
-        std::mem::take(self)
+        let mut old = std::mem::take(self);
+        let now = Instant::now();
+        old.items.retain(|i| now.duration_since(i.created) < TTL);
+        old.bytes = old.items.iter().map(|item| item.data.len()).sum();
+        old
     }
 
     fn take(&mut self, cache: &Path, name: &str, digest: bool) -> Option<Item> {
-        let pos = self
-            .items
-            .iter()
-            .position(|i| i.cache == cache && i.name == name && i.entry.is_none() == digest)?;
+        // npm memo keys contain the literal cache spelling, including trailing
+        // separators and dot components that Path equality would discard.
+        let pos = self.items.iter().position(|item| {
+            item.cache.as_os_str() == cache.as_os_str()
+                && item.name == name
+                && item.entry.is_none() == digest
+        })?;
         let item = self.items.remove(pos)?;
         self.bytes -= item.data.len();
         Some(item)
@@ -121,21 +128,35 @@ impl Memo {
     }
 
     pub fn get(&mut self, cache: &Path, key: &str) -> Result<Record> {
+        self.get_with_size(cache, key, None)
+    }
+
+    /// npm/cacache lib/get.js getData checks size only on a disk read.
+    pub fn get_with_size(&mut self, cache: &Path, key: &str, size: Option<u64>) -> Result<Record> {
         if let Some(hit) = self.cached(cache, key) {
             return Ok(hit);
         }
         let entry = entry_index::info(cache, key)?
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
-        let data: Arc<[u8]> = entry_index::read_entry(cache, &entry)?.into();
+        let data: Arc<[u8]> = entry_index::read_entry_with_size(cache, &entry, size)?.into();
         self.remember(cache, &entry, data.clone());
         Ok(Record { entry, data })
     }
 
     pub fn by_digest(&mut self, cache: &Path, sri: &Integrity) -> Result<Arc<[u8]>> {
+        self.by_digest_with_size(cache, sri, None)
+    }
+
+    pub fn by_digest_with_size(
+        &mut self,
+        cache: &Path,
+        sri: &Integrity,
+        size: Option<u64>,
+    ) -> Result<Arc<[u8]>> {
         if let Some(hit) = self.cached_digest(cache, sri) {
             return Ok(hit);
         }
-        let data: Arc<[u8]> = crate::read(cache, sri)?.into();
+        let data: Arc<[u8]> = crate::read_with_size(cache, sri, size)?.into();
         self.store(cache, &sri.to_string(), None, data.clone());
         Ok(data)
     }
@@ -144,6 +165,22 @@ impl Memo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // npm/cacache v21.0.1 test/memoization.js, "can clear out the memoization cache".
+    #[test]
+    fn clear_excludes_expired_entries_from_the_returned_cache() {
+        let cache = Path::new("mycache");
+        let mut memo = Memo::default();
+        memo.store(cache, "expired", None, Arc::from([0u8, 1]));
+        memo.items.back_mut().unwrap().created -= TTL;
+        memo.store(cache, "live", None, Arc::from([2u8]));
+        let mut old = memo.clear();
+        assert_eq!(old.items.len(), 1);
+        assert_eq!(old.bytes, 1);
+        assert!(old.lookup(cache, "live", true).is_some());
+        assert!(memo.items.is_empty());
+        assert_eq!(memo.bytes, 0);
+    }
+
     #[test]
     fn least_recently_used_and_expired_records_are_evicted() {
         let cache = Path::new("mycache");

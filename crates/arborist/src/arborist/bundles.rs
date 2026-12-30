@@ -21,9 +21,25 @@ pub(super) fn names(pkg: &Value) -> Result<Vec<String>, Error> {
                     .ok_or_else(|| invalid("Invalid bundled dependency name"))
             })
             .collect(),
+        // PackageJson.syncNormalize takes the keys of object declarations
+        // regardless of their values. Only accept direct package slots.
+        Value::Object(map) => {
+            for name in map.keys() {
+                let slot = format!("node_modules/{name}");
+                super::reify::validate_parents(&slot, |path| path == slot)
+                    .map_err(|_| invalid("Invalid bundled dependency name"))?;
+            }
+            Ok(crate::node::declaration_entries(map)
+                .map(|(name, _)| name.clone())
+                .collect())
+        }
         Value::Bool(true) => Ok(pkg["dependencies"]
             .as_object()
-            .map(|m| m.keys().cloned().collect())
+            .map(|map| {
+                crate::node::declaration_entries(map)
+                    .map(|(name, _)| name.clone())
+                    .collect()
+            })
             .unwrap_or_default()),
         Value::Null | Value::Bool(false) => Ok(vec![]),
         _ => Err(invalid("Invalid bundleDependencies")),
@@ -603,15 +619,22 @@ impl Tree {
     /// Read-only bundle membership for explain and query. Installation uses
     /// is_archive_member because root bundles must still be installed.
     pub fn bundled_locations(&self) -> HashSet<&str> {
+        self.bundle_members(true)
+    }
+
+    // Lock projection may infer missing flags from live declarations.
+    // A stored inBundle marker alone cannot confer membership on others.
+    pub(crate) fn bundle_members(&self, include_recorded: bool) -> HashSet<&str> {
         let mut children = std::collections::HashMap::<&str, Vec<&str>>::new();
         let mut pending = vec![];
         for (loc, node) in self.inventory.iter() {
-            if node.is_top() {
+            // A physical subdirectory inside an installed package can
+            // have an fsParent without belonging to that parent's bundle.
+            let Some(parent) = node.in_node_modules() else {
                 continue;
-            }
-            let parent = loc.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
+            };
             children.entry(parent).or_default().push(loc);
-            if node.package["inBundle"] == true
+            if include_recorded && node.package["inBundle"] == true
                 || self
                     .inventory
                     .get(parent)
@@ -636,7 +659,7 @@ impl Tree {
                     .values()
                     .filter_map(|edge| edge.to.as_deref())
                 {
-                    if to.rsplit_once("/node_modules/").map_or("", |(p, _)| p) == owner {
+                    if self.inventory.get(to).and_then(Node::in_node_modules) == Some(owner) {
                         pending.push((owner, to));
                     }
                 }
@@ -661,6 +684,107 @@ impl crate::Arborist {
 mod tests {
     use crate::{Arborist, Shrinkwrap};
     use serde_json::json;
+
+    // npm/cli 7acc3775 lib/node.js getBundler after PackageJson.syncNormalize.
+    // Object keys count even when their values are false or null.
+    #[test]
+    fn object_bundle_declarations_match_their_array_form() {
+        for field in ["bundleDependencies", "bundledDependencies"] {
+            let pkg = json!({
+                "name":"project",
+                "dependencies":{"a":"1","@scope/b":"1","c":"1"},
+                (field):{"a":false,"@scope/b":null}
+            });
+            assert_eq!(super::names(&pkg).unwrap(), ["a", "@scope/b"]);
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{
+                    "":pkg,
+                    "node_modules/a":{"version":"1.0.0"},
+                    "node_modules/@scope/b":{"version":"1.0.0"},
+                    "node_modules/c":{"version":"1.0.0"}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let members = tree.project_bundle_members().unwrap();
+            assert_eq!(members.len(), 2);
+            assert!(members.contains("node_modules/a"));
+            assert!(members.contains("node_modules/@scope/b"));
+            for key in ["../a", "a/node_modules/b", "@scope"] {
+                let invalid = json!({(field):{(key):true}});
+                assert_eq!(super::names(&invalid).unwrap_err().code, "EINVALIDBUNDLE");
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/node.js inBundle vs inDepBundle and
+    // lib/shrinkwrap.js metaFromNode vs #buildLegacyLockfile.
+    #[test]
+    fn project_bundles_and_dependency_bundles_have_distinct_legacy_flags() {
+        let inner = "node_modules/host/node_modules/inner";
+        for marked in [false, true] {
+            let mut packages = json!({
+                "":{"name":"root","dependencies":{"a":"1","b":"1","host":"1"},
+                    "bundleDependencies":["a"]},
+                "node_modules/a":{"version":"1.0.0","dependencies":{"b":"1"}},
+                "node_modules/b":{"version":"1.0.0"},
+                "node_modules/host":{"version":"1.0.0","dependencies":{"inner":"1"},
+                    "bundleDependencies":["inner"]},
+                (inner):{"version":"1.0.0"}
+            });
+            let members = ["node_modules/a", "node_modules/b", inner];
+            if marked {
+                for loc in members {
+                    packages[loc]["inBundle"] = true.into();
+                }
+            }
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":2,"packages":packages}));
+            let tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+            let v2 = tree.lockfile_with_version(Some(2)).unwrap();
+            let hidden = tree.hidden_lockfile().unwrap();
+            for table in [&v2, &hidden] {
+                for loc in members {
+                    assert_eq!(table["packages"][loc]["inBundle"], true);
+                }
+                let host = &table["packages"]["node_modules/host"];
+                assert!(host.get("inBundle").is_none());
+            }
+            let v1 = tree.lockfile_with_version(Some(1)).unwrap();
+            for deps in [&v1["dependencies"], &v2["dependencies"]] {
+                for name in ["a", "b"] {
+                    assert!(deps[name].get("bundled").is_none());
+                }
+                assert_eq!(deps["host"]["dependencies"]["inner"]["bundled"], true);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/node.js getBundler follows parent, not fsParent.
+    #[test]
+    fn a_physical_top_inside_a_bundle_can_own_an_independent_bundle() {
+        let owner = "node_modules/owner";
+        let data = "node_modules/owner/data";
+        let dep = "node_modules/owner/data/node_modules/dep";
+        for independent in [false, true] {
+            let mut packages = json!({
+                "":{"name":"project","bundleDependencies":["owner","data"]},
+                (owner):{"version":"1.0.0"},
+                (data):{"name":"data","version":"1.0.0"},
+                (dep):{"version":"1.0.0"}
+            });
+            if independent {
+                packages[data]["bundleDependencies"] = json!(["dep"]);
+            }
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            let tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+            let bundled = tree.bundled_locations();
+            for (location, expected) in [(owner, true), (data, false), (dep, independent)] {
+                assert_eq!(tree.bundler(location).is_some(), expected);
+                assert_eq!(bundled.contains(location), expected);
+            }
+        }
+    }
 
     #[test]
     fn inferred_entry_points_can_shrink_without_losing_archive_members() {

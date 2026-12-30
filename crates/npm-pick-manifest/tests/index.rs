@@ -279,6 +279,35 @@ fn avoid() {
     assert_eq!(err.message, "No avoidable versions for vulny");
     assert_eq!(err.avoid.as_deref(), Some("<3.0.0"));
 }
+// npm/npm-pick-manifest 32e5062c test/index.js "normalize package bins"
+// and npm-normalize-package-bin v6.0.0 normalizeArray.
+#[test]
+fn only_the_selected_bin_array_must_have_string_paths() {
+    let opts = Options::default();
+    let mut p = versions(&["1.0.0", "2.0.0"]);
+    p["versions"]["1.0.0"]["bin"] = json!({"a":"./a","bad":42});
+    for (item, received) in [
+        (Value::Null, "null"),
+        (json!(false), "type boolean (false)"),
+        (json!(45), "type number (45)"),
+        (json!([]), "an instance of Array"),
+        (json!({}), "an instance of Object"),
+    ] {
+        p["versions"]["2.0.0"]["bin"] = json!(["a", item, "b"]);
+        let err = pick_manifest(&p, "*", &opts).unwrap_err();
+        assert_eq!(err.code, "ERR_INVALID_ARG_TYPE");
+        assert_eq!(
+            err.message,
+            format!(r#"The "path" argument must be of type string. Received {received}"#)
+        );
+        let older = pick_manifest(&p, "^1", &opts).unwrap();
+        assert_eq!(older["bin"], json!({"a":"a"}));
+    }
+    p["versions"]["2.0.0"]["bin"] = json!(["./a", "bin/b"]);
+    let selected = pick_manifest(&p, "*", &opts).unwrap();
+    assert_eq!(selected["bin"], json!({"a":"a","b":"bin/b"}));
+}
+
 #[test]
 fn package_bins() {
     for name in ["foobar", "@scope/foobar"] {
@@ -356,6 +385,33 @@ fn year_and_month_release_dates_start_at_midnight_utc() {
     }
 }
 
+// npm-pick-manifest 32e5062c test/index.js,
+// "accepts opts.before option to do date-based cutoffs". Compare Date.parse
+// at and one millisecond before a partial date with an explicit time zone.
+#[test]
+fn partial_iso_dates_keep_their_time_and_offset() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    for (date, cutoff) in [
+        ("2026T00:00Z", 1_767_225_600_000),
+        ("2026-03t04:00:01.000+0400", 1_772_323_201_000),
+        ("2024-02T24:00:00Z", 1_706_832_000_000),
+        ("2026T00:00:00+02:30", 1_767_216_600_000),
+    ] {
+        p["time"] = json!({"1.1.0":date});
+        let mut opts = Options {
+            before: Some(cutoff),
+            ..Default::default()
+        };
+        assert_eq!(version(&p, "*", &opts), "1.1.0", "{date}");
+        opts.before = Some(cutoff - 1);
+        assert_eq!(version(&p, "*", &opts), "1.0.0", "{date}");
+    }
+    for date in ["2026-13T00:00Z", "2026-00T00:00Z", "2026T00:60Z"] {
+        p["time"] = json!({"1.1.0":date});
+        assert_eq!(version(&p, "*", &Options::default()), "1.0.0", "{date}");
+    }
+}
+
 #[test]
 fn absent_and_malformed_release_times_have_distinct_outcomes() {
     let mut p = versions(&["1.0.0", "1.1.0"]);
@@ -370,7 +426,7 @@ fn absent_and_malformed_release_times_have_distinct_outcomes() {
             assert_eq!(version(&p, w, &o), "1.0.0");
         }
         assert_eq!(pick_manifest(&p, "1.1.0", &o).unwrap_err().code, "ETARGET");
-        for date in [json!(""), Value::Null] {
+        for date in [json!(""), Value::Null, json!(false), json!(0)] {
             let mut unknown = p.clone();
             unknown["time"]["1.1.0"] = date;
             assert_eq!(version(&unknown, "latest", &o), "1.1.0");
@@ -610,5 +666,33 @@ assert.equal(JSON.stringify(pick(pack, '*')), JSON.stringify(expected))
             .status()
             .unwrap();
         assert!(status.success());
+    }
+}
+
+// npm-pick-manifest v12.0.0 test/index.js,
+// "accepts opts.before option to do date-based cutoffs", with JSON date coercion.
+#[test]
+fn non_string_publication_dates_follow_date_parse() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    p["dist-tags"] = json!({"latest":"1.1.0"});
+    let opts = Options {
+        before: timestamp("2026-03-01"),
+        ..Default::default()
+    };
+    for date in [
+        json!(true),
+        json!({}),
+        json!([]),
+        json!(1_718_820_000_000_i64),
+    ] {
+        p["time"] = json!({"1.1.0":date});
+        for o in [&Options::default(), &opts] {
+            assert_eq!(version(&p, "latest", o), "1.0.0");
+            assert_eq!(pick_manifest(&p, "1.1.0", o).unwrap_err().code, "ETARGET");
+        }
+    }
+    for (date, expected) in [("2026-03-01", "1.1.0"), ("2026-03-02", "1.0.0")] {
+        p["time"] = json!({"1.1.0":[date]});
+        assert_eq!(version(&p, "*", &opts), expected);
     }
 }

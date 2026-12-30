@@ -28,7 +28,25 @@ impl Tree {
     ) -> Result<Value, Error> {
         let capacity = flags.len().saturating_sub(inert.len()).saturating_sub(1);
         self.package_table_with_flags(super::PackageTable::Hidden, capacity, |loc| {
-            (!inert.contains(loc)).then(|| flags[loc])
+            if inert.contains(loc) {
+                // An incompatible optional file: link is removed, but its
+                // physical target remains on disk. npm keeps that target's
+                // metadata when it has a version (Shrinkwrap.commit).
+                if loc.starts_with("node_modules/") || !flags[loc].optional {
+                    return None;
+                }
+                let target = self.inventory.get(loc)?;
+                if !target.is_top()
+                    || target.target.is_some()
+                    || target.version().is_empty()
+                    || !self.inventory.query("realpath", Some(loc)).any(|link| {
+                        link.target.as_deref() == Some(loc) && inert.contains(&link.location)
+                    })
+                {
+                    return None;
+                }
+            }
+            Some(flags[loc])
         })
     }
 
@@ -266,6 +284,102 @@ mod tests {
         set_time(directory_time);
         let error = Shrinkwrap::read_hidden(root, &actual, true).unwrap_err();
         assert_eq!(error.code, "EJSONPARSE");
+    }
+
+    // npm/cli 7acc3775 test/shrinkwrap.js "skip inert nodes in commit"
+    // and lib/diff.js diffNode. An ordinary omit affects only the link.
+    #[test]
+    fn omitted_local_links_keep_the_physical_target_in_both_locks() {
+        for (field, flag) in [
+            ("devDependencies", "dev"),
+            ("optionalDependencies", "optional"),
+            ("peerDependencies", "peer"),
+        ] {
+            for versioned in [false, true] {
+                let mut lib = json!({"name":"lib"});
+                if versioned {
+                    lib["version"] = json!("1.0.0");
+                }
+                let lock = Shrinkwrap::from_json(json!({
+                    "lockfileVersion":3,
+                    "packages":{
+                        "":{"name":"project",(field):{"lib":"file:lib"}},
+                        "lib":lib,
+                        "node_modules/lib":{"link":true,"resolved":"lib"}
+                    }
+                }))
+                .unwrap();
+                let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+                let flags = tree.calc_dep_flags(Flags::default());
+                for omit in [false, true] {
+                    let options = crate::ReifyOptions {
+                        omit: Flags {
+                            dev: omit && flag == "dev",
+                            optional: omit && flag == "optional",
+                            peer: omit && flag == "peer",
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    let inert = tree.inert(options).unwrap();
+                    let hidden = tree.hidden_lockfile_for(&flags, &inert).unwrap();
+                    let rows = &hidden["packages"];
+                    assert_eq!(rows["lib"][flag], true);
+                    assert_eq!(rows.get("node_modules/lib").is_none(), omit);
+                    for apply in [false, true] {
+                        let result = tree.versionless_lock_omissions(options, apply);
+                        let skipped = result.unwrap();
+                        let expected = apply && omit && !versioned;
+                        assert_eq!(skipped.contains("node_modules/lib"), expected);
+                        assert!(!skipped.contains("lib"));
+                    }
+                }
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 test/shrinkwrap.js "skip inert nodes in commit"
+    // extended to an optional local dependency after checkPlatform.
+    #[test]
+    fn incompatible_link_retains_only_a_versioned_physical_target() {
+        for versioned in [false, true] {
+            let mut packages = json!({
+                "":{
+                    "name":"project","dependencies":{"leaf":"file:leaf"},
+                    "optionalDependencies":{"lib":"file:lib","archive":"1"}
+                },
+                "lib":{
+                    "name":"lib","os":["unsupported-test-os"],
+                    "dependencies":{"leaf":"file:../leaf"}
+                },
+                "leaf":{"name":"leaf","version":"1.0.0"},
+                "node_modules/lib":{"link":true,"resolved":"lib"},
+                "node_modules/leaf":{"link":true,"resolved":"leaf"},
+                "node_modules/archive":{"version":"1.0.0","os":["unsupported-test-os"]}
+            });
+            if versioned {
+                packages["lib"]["version"] = json!("1.0.0");
+            }
+            let data = json!({"lockfileVersion":3,"packages":packages});
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let flags = tree.calc_dep_flags(Flags::default());
+            let inert = tree.inert(crate::ReifyOptions::default()).unwrap();
+            assert!(inert.contains("lib"));
+            assert!(inert.contains("node_modules/lib"));
+            assert!(inert.contains("node_modules/archive"));
+            let hidden = tree.hidden_lockfile_for(&flags, &inert).unwrap();
+            let rows = &hidden["packages"];
+            assert!(rows.get("node_modules/lib").is_none());
+            assert!(rows.get("node_modules/archive").is_none());
+            assert_eq!(rows["node_modules/leaf"]["link"], true);
+            assert_eq!(rows["leaf"]["version"], "1.0.0");
+            assert_eq!(rows.get("lib").is_some(), versioned);
+            if versioned {
+                assert_eq!(rows["lib"]["optional"], true);
+                assert_eq!(rows["lib"]["dependencies"]["leaf"], "file:../leaf");
+            }
+        }
     }
 
     #[test]

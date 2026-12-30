@@ -56,6 +56,35 @@ fn bulk_and_stream_round_trip() {
     }
 }
 
+// npm/cacache v21.0.1 test/get.js "get.copy with fs.copyfile" and
+// "get.copy will throw ENOENT if not found".
+#[test]
+fn copy_by_key_returns_only_basic_metadata() {
+    use modpkg_cacache::copy_by_key;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let dest = cache.join("copymehere");
+    let error = copy_by_key(cache, KEY, &dest).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert!(!dest.exists());
+    for metadata in [None, Some(json!({"foo":"bar"}))] {
+        let options = PutOptions {
+            metadata: metadata.clone(),
+            ..Default::default()
+        };
+        let pin = put(cache, KEY, CONTENT, options).unwrap().to_string();
+        let report = copy_by_key(cache, KEY, &dest).unwrap();
+        let expected = if let Some(value) = metadata {
+            json!({"metadata":value,"size":9,"integrity":pin})
+        } else {
+            json!({"size":9,"integrity":pin})
+        };
+        assert_eq!(report.to_string(), expected.to_string());
+        assert_eq!(fs::read(&dest).unwrap(), CONTENT);
+    }
+}
+
 #[test]
 fn failed_verification_never_inserts() {
     let tmp = tempfile::tempdir().unwrap();

@@ -2,7 +2,6 @@
 //! does not mutate the original lock metadata.
 use crate::{EdgeType, Tree};
 use indexmap::IndexMap;
-use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Flags {
@@ -75,16 +74,19 @@ impl Tree {
             .iter()
             .map(|(loc, _)| (loc, Flags::RESET))
             .collect();
-        if !flags.contains_key("") {
+        let Some(root_index) = flags.get_index_of("") else {
             return flags;
-        }
-        flags.insert("", root);
-        let mut seen = HashSet::new();
-        let mut queue = vec![""];
-        while let Some(location) = queue.pop() {
-            seen.insert(location);
-            let node = &self.inventory.nodes[location];
-            let current = flags[location];
+        };
+        flags[root_index] = root;
+        // The inventory and flags keep identical insertion order throughout
+        // the walk. Carry indices so a revisit needs no location hashing.
+        let mut seen = vec![false; flags.len()];
+        let mut queue = vec![root_index];
+        while let Some(index) = queue.pop() {
+            seen[index] = true;
+            let node = &self.inventory.nodes[index];
+            let location = node.location.as_str();
+            let current = flags[index];
             if !current.extraneous && !location.is_empty() && node.in_node_modules() != Some("") {
                 // npm walks resolveParent, not the textual prefixes of a
                 // relative path. The parent of ".." is "../..", and a link
@@ -100,11 +102,11 @@ impl Tree {
             if let Some(target) = node.target.as_deref() {
                 // A detached link can outlive its target during pruning.
                 // Like a null Link.target in Arborist it has no child to visit.
-                let Some(target_flags) = flags.get_mut(target) else {
+                let Some((slot, _, target_flags)) = flags.get_full_mut(target) else {
                     continue;
                 };
-                if target_flags.unset(current) || !seen.contains(target) {
-                    queue.push(target)
+                if target_flags.unset(current) || !seen[slot] {
+                    queue.push(slot)
                 }
                 continue;
             }
@@ -125,15 +127,13 @@ impl Tree {
                         .inventory
                         .get(to)
                         .is_some_and(|n| n.requested_optional_peer)
-                        || to.rsplit_once("/node_modules/").is_some_and(|(parent, _)| {
-                            let ancestor = parent
-                                .rsplit_once("/node_modules/")
-                                .map_or("", |(prefix, _)| prefix);
-                            self.resolve(ancestor, &edge.name)
-                                .and_then(|key| self.inventory.get(&key))
-                                .is_some_and(|other| !other.dep_valid(&edge.spec))
-                        }));
-                let Some(child_flags) = flags.get_mut(to) else {
+                        || self
+                            .parent_of(to)
+                            .and_then(|parent| self.resolve_parent_location(parent))
+                            .and_then(|ancestor| self.resolve(ancestor, &edge.name))
+                            .and_then(|key| self.inventory.get(&key))
+                            .is_some_and(|other| !self.satisfied_by(edge, other)));
+                let Some((slot, _, child_flags)) = flags.get_full_mut(to) else {
                     continue;
                 };
                 if child_flags.unset(Flags {
@@ -144,14 +144,15 @@ impl Tree {
                         || edge.kind == EdgeType::PeerOptional && !keep_provider,
                     peer: current.peer || edge.peer(),
                 }) {
-                    queue.push(to);
+                    queue.push(slot);
                 }
             }
         }
-        seen.remove("");
-        for location in seen {
-            let f = &mut flags[location];
-            f.dev_optional &= !(f.dev || f.optional);
+        seen[root_index] = false;
+        for (visited, f) in seen.into_iter().zip(flags.values_mut()) {
+            if visited {
+                f.dev_optional &= !(f.dev || f.optional);
+            }
         }
         flags
     }
@@ -162,6 +163,104 @@ mod tests {
     use super::Flags;
     use crate::{Arborist, Shrinkwrap};
     use serde_json::json;
+
+    // npm/cli 7acc3775 lib/node.js canDedupe and lib/calc-dep-flags.js.
+    // The next provider is in the enclosing workspace, not at the root.
+    #[test]
+    fn optional_peer_fallback_uses_the_nearest_workspace_and_accept_range() {
+        let local = "packages/a/inner/node_modules/peer";
+        for (outer, root) in [("1.0.0", "2.0.0"), ("2.0.0", "1.0.0")] {
+            for accept in [false, true] {
+                let mut consumer = json!({
+                    "version":"1.0.0","peerDependencies":{"peer":"1"},
+                    "peerDependenciesMeta":{"peer":{"optional":true}}
+                });
+                if accept {
+                    consumer["acceptDependencies"] = json!({"peer":"2"});
+                }
+                let packages = json!({
+                    "":{"name":"root","workspaces":["packages/a","packages/a/inner"],
+                        "dependencies":{"peer":root}},
+                    "node_modules/peer":{"version":root},
+                    "node_modules/a":{"link":true,"resolved":"packages/a"},
+                    "node_modules/inner":{"link":true,"resolved":"packages/a/inner"},
+                    "packages/a":{"name":"a","version":"1.0.0","dependencies":{"peer":outer}},
+                    "packages/a/node_modules/peer":{"version":outer},
+                    "packages/a/inner":{"name":"inner","version":"1.0.0",
+                        "dependencies":{"consumer":"1"}},
+                    "packages/a/inner/node_modules/consumer":consumer,
+                    (local):{"version":"1.0.0"}
+                });
+                let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+                let tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+                let removable = outer == "1.0.0" || accept;
+                assert_eq!(tree.can_dedupe(local, true, false), removable);
+                assert!(tree.calc_dep_flags(Flags::default())[local].extraneous);
+                let flags = tree.flags_for_install(Flags::default(), true);
+                assert_eq!(flags[local].extraneous, removable);
+                assert!(flags[local].peer && flags[local].optional);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 test/calc-dep-flags.js "no reset" and "multiple
+    // links to one target keep the most permissive flags". Add a cycle
+    // and an unvisited node, varying the position of the root.
+    #[test]
+    fn shared_target_cycle_preserves_seed_and_unvisited_flags() {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{
+                    "name":"root","dependencies":{"prod":"file:lib"},
+                    "devDependencies":{"dev":"file:lib"},
+                    "optionalDependencies":{"opt":"file:lib"}
+                },
+                "node_modules/prod":{"link":true,"resolved":"lib"},
+                "node_modules/dev":{"link":true,"resolved":"lib"},
+                "node_modules/opt":{"link":true,"resolved":"lib"},
+                "lib":{
+                    "name":"lib","version":"1.0.0",
+                    "dependencies":{"prod":"file:../lib","leaf":"1"}
+                },
+                "node_modules/leaf":{"version":"1.0.0"},
+                "node_modules/unused":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for _ in 0..2 {
+            tree.inventory.nodes.reverse();
+            tree.inventory.nodes[""].edges_out.reverse();
+            for dev in [false, true] {
+                let seed = Flags {
+                    dev,
+                    dev_optional: dev,
+                    ..Flags::default()
+                };
+                let flags = tree.calc_dep_flags(seed);
+                assert_eq!(flags[""], seed);
+                assert_eq!(flags["node_modules/unused"], Flags::RESET);
+                let shared = Flags {
+                    dev,
+                    ..Flags::default()
+                };
+                for path in ["lib", "node_modules/prod", "node_modules/leaf"] {
+                    assert_eq!(flags[path], shared, "{path}");
+                }
+                let local = Flags {
+                    dev: true,
+                    ..shared
+                };
+                let opt = Flags {
+                    optional: true,
+                    ..shared
+                };
+                assert_eq!(flags["node_modules/dev"], local);
+                assert_eq!(flags["node_modules/opt"], opt);
+            }
+        }
+    }
 
     // npm/cli 7acc3775 workspaces/arborist/lib/calc-dep-flags.js and
     // Node.shouldOmit. Bits 0, 1 and 2 omit dev, optional and peer.

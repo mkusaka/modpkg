@@ -154,14 +154,20 @@ impl Range {
         Ok(self.intersects(other.ok_or(Error::MissingRange)?))
     }
     pub fn intersects(&self, other: &Self) -> bool {
+        self.intersects_with(other, self.options)
+    }
+
+    /// Compare existing bounds with explicit intersection options. Unlike
+    /// ranges::intersects_with, this does not expand wildcard ranges again.
+    pub fn intersects_with(&self, other: &Self, comparison: Options) -> bool {
         let compatible = |a: &[Comparator], b: &[Comparator]| {
             a.iter()
-                .all(|x| b.iter().all(|y| x.intersects(y, self.options)))
+                .all(|x| b.iter().all(|y| x.intersects(y, comparison)))
         };
         let satisfiable = |a: &[Comparator]| {
             a.iter()
                 .enumerate()
-                .all(|(i, x)| a[..i].iter().all(|y| x.intersects(y, self.options)))
+                .all(|(i, x)| a[..i].iter().all(|y| x.intersects(y, comparison)))
         };
         self.set
             .iter()

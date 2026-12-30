@@ -16,7 +16,7 @@ pub struct CacheRead<'a> {
     input: Box<dyn Read + Send>,
     entry: Option<Value>,
     pending: Option<Pending<'a>>,
-    failed: bool,
+    failure: Option<Error>,
 }
 struct Pending<'a> {
     digest: Integrity,
@@ -34,6 +34,17 @@ struct Save<'a> {
 pub fn stream<'a>(
     cache: &Path,
     key: &str,
+    memo: Option<&'a mut Memo>,
+) -> io::Result<CacheRead<'a>> {
+    stream_with_size(cache, key, None, memo)
+}
+
+/// An explicit size overrides the index for verification, not for metadata.
+/// Like npm/cacache, memo hits return previously verified bytes directly.
+pub fn stream_with_size<'a>(
+    cache: &Path,
+    key: &str,
+    size: Option<u64>,
     mut memo: Option<&'a mut Memo>,
 ) -> io::Result<CacheRead<'a>> {
     if let Some(hit) = memo.as_mut().and_then(|m| m.cached(cache, key)) {
@@ -41,17 +52,27 @@ pub fn stream<'a>(
             input: Box::new(Cursor::new(hit.data)),
             entry: Some(hit.entry),
             pending: None,
-            failed: false,
+            failure: None,
         });
     }
     let entry = entry_index::info(cache, key)?
         .ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
     let sri = Integrity::parse(entry["integrity"].as_str().unwrap_or_default())?;
-    open(cache, &sri, Some(entry), memo)
+    open(cache, &sri, Some(entry), size, memo)
 }
 pub fn stream_by_digest<'a>(
     cache: &Path,
     sri: &Integrity,
+    memo: Option<&'a mut Memo>,
+) -> io::Result<CacheRead<'a>> {
+    stream_by_digest_with_size(cache, sri, None, memo)
+}
+
+/// Check the size of a digest stream at EOF when reading from disk.
+pub fn stream_by_digest_with_size<'a>(
+    cache: &Path,
+    sri: &Integrity,
+    size: Option<u64>,
     mut memo: Option<&'a mut Memo>,
 ) -> io::Result<CacheRead<'a>> {
     if let Some(hit) = memo.as_mut().and_then(|m| m.cached_digest(cache, sri)) {
@@ -59,26 +80,41 @@ pub fn stream_by_digest<'a>(
             input: Box::new(Cursor::new(hit)),
             entry: None,
             pending: None,
-            failed: false,
+            failure: None,
         });
     }
-    open(cache, sri, None, memo)
+    open(cache, sri, None, size, memo)
 }
 fn open<'a>(
     cache: &Path,
     sri: &Integrity,
     entry: Option<Value>,
+    size: Option<u64>,
     memo: Option<&'a mut Memo>,
 ) -> io::Result<CacheRead<'a>> {
-    let (input, digest) = crate::content::read::with_content_sri(sri, |hash| {
+    let (input, digest, length) = crate::content::read::with_content_sri(sri, |hash| {
         let path = crate::content_path(cache, hash);
-        if !crate::util::check_parent(cache, &path, false)? || !path.symlink_metadata()?.is_file() {
+        if !crate::util::check_parent(cache, &path, false)? {
             return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
         }
-        Ok((File::open(path)?, Integrity::parse(&hash.to_string())?))
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() {
+            return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
+        }
+        let digest = Integrity::parse(&hash.to_string())?;
+        Ok((File::open(path)?, digest, meta.len()))
     })?;
     let stream = IntegrityStream::new(&[&digest.preferred().algorithm])?;
-    let size = entry.as_ref().and_then(|v| v["size"].as_u64());
+    let size = match size {
+        // npm/cacache lib/content/read.js stats the file for a zero size
+        // option or an absent length. Reuse the regular file check above.
+        Some(0) => length,
+        Some(n) => n,
+        None => entry
+            .as_ref()
+            .and_then(|v| v["size"].as_u64())
+            .unwrap_or(length),
+    };
     let save = memo.map(|memo| Save {
         cache: cache.to_owned(),
         memo,
@@ -91,13 +127,20 @@ fn open<'a>(
         pending: Some(Pending {
             digest,
             stream,
-            size,
+            size: Some(size),
             save,
         }),
-        failed: false,
+        failure: None,
     })
 }
 impl CacheRead<'_> {
+    fn reject(&mut self, err: Error) -> Error {
+        self.input = Box::new(io::empty());
+        self.pending = None;
+        self.failure = Some(Error::new(err.kind(), err.to_string()));
+        err
+    }
+
     /// Metadata is available before the first read and after verification.
     pub fn entry(&self) -> Option<&Value> {
         self.entry.as_ref()
@@ -108,16 +151,21 @@ impl Read for CacheRead<'_> {
         if buf.is_empty() {
             return Ok(0);
         }
-        if self.failed {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "EINTEGRITY: rejected stream",
-            ));
+        if let Some(err) = &self.failure {
+            return Err(Error::new(err.kind(), err.to_string()));
         }
-        let n = self.input.read(buf)?;
+        let n = match self.input.read(buf) {
+            Ok(n) => n,
+            Err(err) if matches!(err.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock) => {
+                return Err(err);
+            }
+            Err(err) => return Err(self.reject(err)),
+        };
         if let Some(pending) = self.pending.as_mut() {
             if n > 0 {
-                pending.stream.write_all(&buf[..n])?;
+                if let Err(err) = pending.stream.write_all(&buf[..n]) {
+                    return Err(self.reject(err));
+                }
                 if let Some(save) = &mut pending.save {
                     if save.data.len() + n <= CAPACITY {
                         save.data.extend_from_slice(&buf[..n]);
@@ -128,9 +176,9 @@ impl Read for CacheRead<'_> {
             } else {
                 let pending = self.pending.take().unwrap();
                 self.input = Box::new(io::empty());
-                self.failed = true;
-                pending.stream.finish(Some(&pending.digest), pending.size)?;
-                self.failed = false;
+                if let Err(err) = pending.stream.finish(Some(&pending.digest), pending.size) {
+                    return Err(self.reject(err));
+                }
                 if let Some(save) = pending.save {
                     if let Some(item) = &self.entry {
                         save.memo.remember(&save.cache, item, save.data.into());
@@ -142,5 +190,143 @@ impl Read for CacheRead<'_> {
             }
         }
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // npm/cacache v21.0.1 test/get.js, "basic stream get" and
+    // "memoizes data on stream read", with an injected source error.
+    struct FailOnce {
+        error: Option<ErrorKind>,
+        remaining: &'static [u8],
+    }
+
+    impl Read for FailOnce {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if let Some(kind) = self.error.take() {
+                return Err(Error::new(kind, "source error"));
+            }
+            self.remaining.read(buf)
+        }
+    }
+
+    #[test]
+    fn failed_stream_cannot_resume_and_publish_partial_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let sri = crate::put(cache, "key", b"data", Default::default()).unwrap();
+        for by_digest in [false, true] {
+            let mut memo = Memo::default();
+            let mut reader = if by_digest {
+                stream_by_digest(cache, &sri, Some(&mut memo))
+            } else {
+                stream(cache, "key", Some(&mut memo))
+            }
+            .unwrap();
+            let mut buf = [0; 2];
+            reader.read_exact(&mut buf).unwrap();
+            assert_eq!(&buf, b"da");
+            reader.input = Box::new(FailOnce {
+                error: Some(ErrorKind::Other),
+                remaining: b"ta",
+            });
+            for _ in 0..2 {
+                let err = reader.read(&mut buf).unwrap_err();
+                assert_eq!(err.to_string(), "source error");
+            }
+            drop(reader);
+            assert!(memo.cached(cache, "key").is_none());
+            assert!(memo.cached_digest(cache, &sri).is_none());
+        }
+    }
+
+    // test/content/read.js, "read: errors if content size does not match size option".
+    #[test]
+    fn repeated_reads_preserve_the_size_failure_and_never_memoize() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let sri = crate::put(cache, "key", b"data", Default::default()).unwrap();
+        let mut memo = Memo::default();
+        let mut reader = stream_with_size(cache, "key", Some(5), Some(&mut memo)).unwrap();
+        assert_eq!(reader.entry().unwrap()["size"], 4);
+        let mut data = Vec::new();
+        let first = reader.read_to_end(&mut data).unwrap_err();
+        assert!(first.to_string().starts_with("EBADSIZE"));
+        let second = reader.read(&mut [0]).unwrap_err();
+        assert_eq!(first.to_string(), second.to_string());
+        drop(reader);
+        assert!(memo.cached(cache, "key").is_none());
+        assert!(memo.cached_digest(cache, &sri).is_none());
+    }
+
+    // npm/cacache v21.0.1 test/get.js, "get.stream add new listeners post stream creation",
+    // and lib/get.js getStreamDigest forwarding the caller's size to readStream.
+    #[test]
+    fn explicit_stream_size_checks_disk_reads_and_preserves_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let sri = crate::put(cache, "key", b"data", Default::default()).unwrap();
+        let mut memo = Memo::default();
+        let mut zero = stream_by_digest_with_size(cache, &sri, Some(0), None).unwrap();
+        assert_eq!(zero.read_to_end(&mut Vec::new()).unwrap(), 4);
+        let mut bad = stream_by_digest_with_size(cache, &sri, Some(5), Some(&mut memo)).unwrap();
+        let err = bad.read_to_end(&mut Vec::new()).unwrap_err();
+        assert!(err.to_string().starts_with("EBADSIZE"));
+        drop(bad);
+        assert!(memo.cached_digest(cache, &sri).is_none());
+
+        let mut reader = stream_with_size(cache, "key", Some(4), Some(&mut memo)).unwrap();
+        assert_eq!(reader.entry().unwrap()["size"], 4);
+        let mut data = Vec::new();
+        reader.read_to_end(&mut data).unwrap();
+        assert_eq!(data, b"data");
+        assert_eq!(reader.entry().unwrap()["size"], 4);
+        drop(reader);
+        let mut hit = stream_by_digest_with_size(cache, &sri, Some(5), Some(&mut memo)).unwrap();
+        data.clear();
+        hit.read_to_end(&mut data).unwrap();
+        assert_eq!(data, b"data");
+    }
+
+    // npm/cacache v21.0.1 test/get.js "basic stream get" and
+    // lib/content/read.js readStream. A short read after stat fails the
+    // size check before checksum verification or memo publication.
+    #[test]
+    fn digest_stream_checks_the_observed_file_length_at_eof() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let sri = crate::put(cache, "key", b"data", Default::default()).unwrap();
+        for size in [None, Some(0), Some(4)] {
+            let mut memo = Memo::default();
+            let mut reader =
+                stream_by_digest_with_size(cache, &sri, size, Some(&mut memo)).unwrap();
+            reader.input = Box::new(Cursor::new(b"da"));
+            let error = reader.read_to_end(&mut Vec::new()).unwrap_err();
+            assert_eq!(error.to_string(), "EBADSIZE: expected 4 bytes, got 2");
+            drop(reader);
+            assert!(memo.cached_digest(cache, &sri).is_none());
+        }
+    }
+
+    #[test]
+    fn interrupted_stream_can_complete_and_memoize_after_verification() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let sri = crate::put(cache, "key", b"data", Default::default()).unwrap();
+        let mut memo = Memo::default();
+        let mut reader = stream_by_digest(cache, &sri, Some(&mut memo)).unwrap();
+        reader.input = Box::new(FailOnce {
+            error: Some(ErrorKind::Interrupted),
+            remaining: b"data",
+        });
+        let mut data = Vec::new();
+        reader.read_to_end(&mut data).unwrap();
+        drop(reader);
+        assert_eq!(data, b"data");
+        assert!(memo.cached(cache, "key").is_none());
+        assert_eq!(memo.cached_digest(cache, &sri).unwrap().as_ref(), b"data");
     }
 }

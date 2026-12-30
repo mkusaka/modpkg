@@ -1,4 +1,5 @@
 //! @npmcli/package-json/lib/normalize-data.js and license.js.
+use super::js_space;
 use modpkg_hosted_git_info::from_url;
 use serde_json::{Map, Value, json};
 use url::Url;
@@ -14,38 +15,57 @@ pub(crate) fn present(value: &Value) -> bool {
 }
 
 pub(crate) fn description(readme: &str) -> String {
+    // extractDescription splits on LF only. CR remains part of an
+    // internal line when joining a paragraph that used Windows endings.
     readme
-        .trim()
-        .lines()
-        .skip_while(|line| line.trim().is_empty() || line.trim().starts_with('#'))
-        .take_while(|line| !line.trim().is_empty())
+        .trim_matches(js_space)
+        .split('\n')
+        .skip_while(|line| {
+            let text = line.trim_matches(js_space);
+            text.is_empty() || text.starts_with('#')
+        })
+        .take_while(|line| !line.trim_matches(js_space).is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-        .trim()
+        .trim_matches(js_space)
         .into()
 }
 
 fn person(value: &Value) -> Value {
     let raw = value.as_str().map(str::to_owned).unwrap_or_else(|| {
-        let mut text = value["name"].as_str().unwrap_or_default().to_owned();
-        if let Some(email) = value["email"].as_str().or_else(|| value["mail"].as_str()) {
+        // stringifyPerson selects the first truthy alias before converting
+        // its value to a string. Even an empty array suppresses the fallback.
+        let field = |key: &str| {
+            value
+                .get(key)
+                .filter(|v| present(v))
+                .and_then(|v| super::field_label(v).ok())
+        };
+        let mut text = field("name").unwrap_or_default().into_owned();
+        if let Some(email) = field("email").or_else(|| field("mail")) {
             text.push_str(&format!(" <{email}>"));
         }
-        if let Some(url) = value["url"].as_str().or_else(|| value["web"].as_str()) {
+        if let Some(url) = field("url").or_else(|| field("web")) {
             text.push_str(&format!(" ({url})"));
         }
         text
     });
     let mut parsed = json!({});
-    let name = raw.split(['(', '<']).next().unwrap_or_default().trim();
+    let name = raw
+        .split(['(', '<'])
+        .next()
+        .unwrap_or_default()
+        .trim_matches(js_space);
     if !name.is_empty() {
         parsed["name"] = name.into();
     }
     for (key, open, close) in [("email", '<', '>'), ("url", '(', ')')] {
-        if let Some((_, after)) = raw.split_once(open)
-            && let Some((value, _)) = after.split_once(close)
-            && !value.is_empty()
-        {
+        // npm's first nonempty match cannot contain another delimiter.
+        let found = raw.split(open).skip(1).find_map(|part| {
+            let (value, _) = part.split_once(close)?;
+            (!value.is_empty()).then_some(value)
+        });
+        if let Some(value) = found {
             parsed[key] = value.into();
         }
     }
@@ -132,9 +152,9 @@ fn keywords(raw: &str) -> Vec<String> {
     let mut last = 0;
     for (index, _) in raw.match_indices(',') {
         let tail = &raw[index + 1..];
-        if tail.starts_with(char::is_whitespace) {
+        if tail.starts_with(js_space) {
             result.push(raw[last..index].to_string());
-            last = raw.len() - tail.trim_start().len();
+            last = raw.len() - tail.trim_start_matches(js_space).len();
         }
     }
     result.push(raw[last..].into());
@@ -156,7 +176,7 @@ fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
         return;
     };
     let mut valid = Vec::new();
-    let mut deps = vec![];
+    let mut deps = Fields::new();
     for item in items {
         if let Some(name) = item.as_str().filter(|s| !s.is_empty()) {
             valid.push(item.clone());
@@ -164,15 +184,19 @@ fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
                 && !data
                     .get("dependencies")
                     .is_some_and(|d| d.get(name).is_some())
-                && !deps.contains(&name)
+                && !deps.contains_key(name)
             {
                 change!(changes, "Non-dependency in bundleDependencies: {name}");
-                deps.push(name);
+                deps.insert(name.to_owned(), "*".into());
             }
-        } else {
-            let display = item
-                .as_str()
-                .map_or_else(|| item.to_string(), str::to_owned);
+        } else if changes.is_some() {
+            // Template interpolation uses JavaScript string conversion,
+            // not a JSON dump of the invalid member and its fields.
+            let display = if item.is_null() {
+                "null".into()
+            } else {
+                super::field_label(item).unwrap_or_else(|_| "[object Object]".into())
+            };
             match key {
                 "files" => {
                     change!(changes, "Invalid filename in 'files' list: {display}");
@@ -186,17 +210,13 @@ fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
             }
         }
     }
-    if !deps.is_empty() {
-        let missing: Vec<_> = deps.into_iter().map(str::to_owned).collect();
-        if let Some(map) = data
+    if !deps.is_empty()
+        && let Some(map) = data
             .entry("dependencies")
             .or_insert_with(|| json!({}))
             .as_object_mut()
-        {
-            for name in missing {
-                map.insert(name, "*".into());
-            }
-        }
+    {
+        map.extend(deps);
     }
     data.insert(key.into(), Value::Array(valid));
 }
@@ -326,3 +346,84 @@ const TYPOS: &[(&str, &str)] = &[
     ("publicationConfig", "publishConfig"),
     ("script", "scripts"),
 ];
+
+// npm/package-json v8.0.0 test/normalize-data.js fixFilesField and
+// fixBundleDependenciesField. Keep duplicate valid entries but infer
+// each missing dependency only once, in its first occurrence order.
+#[test]
+fn list_diagnostics_use_javascript_string_conversion() {
+    let members = json!([{"field":1}, ["x", null, "y"], null, 1.0, "z", "a", "z"]);
+    let mut data = json!({"files":members,"bundleDependencies":members});
+    let fields = data.as_object_mut().unwrap();
+    let mut changes = Vec::new();
+    for (key, prefix) in [
+        ("files", "Invalid filename in 'files' list"),
+        ("bundleDependencies", "Invalid bundleDependencies member"),
+    ] {
+        changes.clear();
+        list(fields, key, Some(&mut changes));
+        assert_eq!(fields[key], json!(["z", "a", "z"]));
+        let mut expected = ["[object Object]", "x,,y", "null", "1"]
+            .into_iter()
+            .map(|text| format!("{prefix}: {text}"))
+            .collect::<Vec<_>>();
+        if key == "bundleDependencies" {
+            expected.push("Non-dependency in bundleDependencies: z".into());
+            expected.push("Non-dependency in bundleDependencies: a".into());
+        }
+        assert_eq!(changes, expected);
+    }
+    assert_eq!(fields["dependencies"].to_string(), r#"{"z":"*","a":"*"}"#);
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js "summarizes readme"
+// and "splits string" with ECMAScript whitespace and CRLF inputs.
+#[test]
+fn readme_and_keywords_match_javascript_whitespace() {
+    let windows = "# h\r\n\r\nOne\r\nTwo\r\n\r\nother";
+    let bom = "\u{feff}# h\n\u{feff}\nText\u{feff}";
+    let next = "\u{85}Lead\u{85}\n\nmore";
+    assert_eq!(description(windows), "One\r Two");
+    assert_eq!(description(bom), "Text");
+    assert_eq!(description(next), "\u{85}Lead\u{85}");
+    let tags = keywords("one,\u{feff}two,\u{85}three, \tfour");
+    assert_eq!(tags, ["one", "two,\u{85}three", "four"]);
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js fixPeople,
+// "name url and email" and "web and mail".
+#[test]
+fn people_use_the_first_complete_token_and_nonempty_aliases() {
+    let raw = json!("Name <> <abc> () (url)");
+    let expected = json!({"name":"Name","email":"abc","url":"url"});
+    assert_eq!(person(&raw), expected);
+    let nested = json!("\u{feff}Name\u{feff} <<abc>> ((url))");
+    assert_eq!(person(&nested), expected);
+    let aliases = json!({"name":"Name","email":"","mail":"abc","url":"","web":"url"});
+    assert_eq!(person(&aliases), expected);
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js, fixPeople "web and mail".
+#[test]
+fn people_choose_aliases_before_string_conversion() {
+    for (input, expected) in [
+        (
+            json!({"name":123,"email":true,"web":["site"]}),
+            json!({"name":"123","email":"true","url":"site"}),
+        ),
+        (
+            json!({"name":false,"mail":42,"url":false,"web":6}),
+            json!({"email":"42","url":"6"}),
+        ),
+        (
+            json!({"name":["A","B"],"email":[],"mail":"backup","url":true}),
+            json!({"name":"A,B","url":"true"}),
+        ),
+        (
+            json!({"name":{},"mail":0,"web":[null,"foo"]}),
+            json!({"name":"[object Object]","url":",foo"}),
+        ),
+    ] {
+        assert_eq!(person(&input), expected);
+    }
+}

@@ -20,8 +20,19 @@ fn assert_graph(tree: &Tree, packages: Value, legacy: bool) {
         let mut actual = tree.inventory.get(location).unwrap().clone();
         let mut wanted = node.clone();
         if legacy && location == D {
-            // The manifest is unchanged, only the new node's peers are ignored.
-            wanted.edges_out.clear();
+            // Only the replacement was created in legacy mode. Its mode
+            // must persist if the graph later reloads the declarations.
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{"":expected.root().unwrap().package,(D):node.package}
+            }))
+            .unwrap();
+            let legacy_tree = Arborist::new(".")
+                .with_legacy_peer_deps(true)
+                .load_inspection_tree(lock, None)
+                .unwrap();
+            wanted = legacy_tree.inventory.get(D).unwrap().clone();
+            assert!(wanted.edges_out.is_empty());
         }
         actual.edges_in.sort();
         wanted.edges_in.sort();
@@ -184,4 +195,40 @@ fn conflict_on_indirect_peer() {
 #[test]
 fn conflict_on_deep_peer() {
     check_indirect_conflict(true);
+}
+
+// npm/cli 7acc3775 lib/place-dep.js passes legacyPeerDeps to the newly
+// placed Node. The virtual candidate already skipped the invalid peer spec.
+#[test]
+fn legacy_placement_skips_peer_validation_on_the_new_node() {
+    let root = json!({"name":"project","dependencies":{"d":"1"}});
+    let mut tree = graph(json!({"":root}));
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":root,
+            (D):{"name":"d","version":"1.2.2","peerDependencies":{"b":31}}
+        }
+    }))
+    .unwrap();
+    let group = Arborist::new(".")
+        .with_legacy_peer_deps(true)
+        .load_inspection_tree(lock, None)
+        .unwrap();
+    let edge = tree.root().unwrap().edges_out["d"].clone();
+    let (path, report) = tree
+        .place_blocked_peer_set(
+            &edge,
+            &group,
+            Path::new("/some/path"),
+            false,
+            true,
+            |_, message| panic!("unexpected diagnostic {message}"),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(path, D);
+    assert_eq!(report.placement, Placement::Ok);
+    let node = tree.inventory.get(D).unwrap();
+    assert_eq!(node.package["peerDependencies"]["b"], 31);
+    assert!(node.edges_out.is_empty());
 }

@@ -63,17 +63,27 @@ pub fn timestamp(date: &str) -> Option<i64> {
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
-    // Date.parse defaults missing ISO month and day fields to January and 1.
-    if date.len() == 4 && date.bytes().all(|b| b.is_ascii_digit()) {
-        return timestamp(&format!("{date}-01-01"));
-    }
-    if date.len() == 7
-        && date.as_bytes()[4] == b'-'
-        && date[..4].bytes().all(|b| b.is_ascii_digit())
-        && date[5..].bytes().all(|b| b.is_ascii_digit())
+    // Missing ISO month and day fields also default to January and 1
+    // when followed by a time. Expand only the exact YYYY and YYYY-MM
+    // shapes before applying the ordinary time and offset checks.
+    let prefix = match date.as_bytes().get(4) {
+        None | Some(b'T' | b't') => 4,
+        Some(b'-') if matches!(date.as_bytes().get(7), None | Some(b'T' | b't')) => 7,
+        _ => return publication_timestamp(date),
+    };
+    let (day, time) = date.split_at_checked(prefix)?;
+    if !day
+        .bytes()
+        .enumerate()
+        .all(|(i, b)| i == 4 || b.is_ascii_digit())
     {
-        return timestamp(&format!("{date}-01"));
+        return None;
     }
+    let suffix = if prefix == 4 { "-01-01" } else { "-01" };
+    publication_timestamp(&format!("{day}{suffix}{time}"))
+}
+
+fn publication_timestamp(date: &str) -> Option<i64> {
     if matches!(date.as_bytes().get(10), Some(b'T' | b't' | b' '))
         && date.as_bytes().get(13) == Some(&b':')
     {
@@ -133,6 +143,25 @@ fn deprecated(m: &Value) -> bool {
     truthy(&m["deprecated"])
 }
 
+fn js_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Object(_) => "[object Object]".into(),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| {
+                if item.is_null() {
+                    String::new()
+                } else {
+                    js_text(item)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        other => other.to_string(),
+    }
+}
+
 fn truthy(value: &Value) -> bool {
     match value {
         Value::String(s) => !s.is_empty(),
@@ -183,11 +212,16 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
     // npm's isBefore skips the cutoff for missing or empty release dates.
     // A nonempty invalid date still fails Date.parse(date) <= Infinity
     // when there is no cutoff. A configured cutoff includes its exact ms.
-    let before = |v: &str| match pack["time"][v].as_str() {
-        Some(date) if !date.is_empty() => {
-            publication_time(date).is_some_and(|ms| o.before.is_none_or(|limit| ms <= limit))
+    let before = |v: &str| {
+        let date = &pack["time"][v];
+        if !truthy(date) {
+            return true;
         }
-        _ => true,
+        let parsed = match date {
+            Value::String(text) => publication_time(text),
+            other => publication_time(&js_text(other)),
+        };
+        parsed.is_some_and(|ms| o.before.is_none_or(|limit| ms <= limit))
     };
     let avoid = o.avoid.as_deref().filter(|s| !s.is_empty()).and_then(|s| {
         Range::parse_with(
@@ -350,47 +384,50 @@ pub fn pick_manifest_with_key(
     options: &Options,
 ) -> Result<(String, Value), Error> {
     let (key, mut picked) = pick(packument, wanted, options)?;
+    let error = |code, message| Error {
+        code,
+        message,
+        wanted: wanted.into(),
+        versions: packument["versions"]
+            .as_object()
+            .into_iter()
+            .flat_map(|m| m.keys().cloned())
+            .collect(),
+        avoid: options.avoid.clone(),
+    };
+    // npm-normalize-package-bin reduces an array through path.basename
+    // before normalizing the object. Only the selected version is checked.
+    if let Some(invalid) = picked["bin"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| !item.is_string()))
+    {
+        let received = match invalid {
+            Value::Null => "null".to_owned(),
+            Value::Bool(b) => format!("type boolean ({b})"),
+            Value::Number(n) => format!("type number ({})", n.as_f64().unwrap()),
+            Value::Array(_) => "an instance of Array".to_owned(),
+            Value::Object(_) => "an instance of Object".to_owned(),
+            Value::String(_) => unreachable!(),
+        };
+        return Err(error(
+            "ERR_INVALID_ARG_TYPE",
+            format!(r#"The "path" argument must be of type string. Received {received}"#),
+        ));
+    }
     modpkg_npm_normalize_package_bin::normalize(&mut picked);
     let policy = &packument["policyRestrictions"];
     if let Some(version) = picked["version"].as_str()
         && truthy(&policy["versions"][version])
     {
         let name = packument["name"].as_str().unwrap_or("undefined");
-        fn policy_text(value: &Value) -> String {
-            match value {
-                Value::String(text) => text.clone(),
-                Value::Object(_) => "[object Object]".into(),
-                Value::Array(items) => items
-                    .iter()
-                    .map(|item| {
-                        if item.is_null() {
-                            String::new()
-                        } else {
-                            policy_text(item)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(","),
-                other => other.to_string(),
-            }
-        }
         let message = policy
             .get("message")
-            .map(policy_text)
+            .map(js_text)
             .unwrap_or_else(|| "undefined".into());
-        return Err(Error {
-            code: "E403",
-            message: format!(
-                "Could not download {name}@{wanted} due to policy violations:\n{message}"
-            ),
-            wanted: wanted.into(),
-            versions: packument["versions"]
-                .as_object()
-                .into_iter()
-                .flat_map(|m| m.keys().cloned())
-                .collect(),
-            avoid: options.avoid.clone(),
-        });
+        return Err(error(
+            "E403",
+            format!("Could not download {name}@{wanted} due to policy violations:\n{message}"),
+        ));
     }
     Ok((key, picked))
 }

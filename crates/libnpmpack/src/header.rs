@@ -20,6 +20,18 @@ fn octal(field: &mut [u8], n: u64) -> io::Result<()> {
     Ok(())
 }
 
+// node-tar slices the string at 99 UTF-16 units, then Buffer.write
+// fits complete UTF-8 characters in 100 bytes. Only 99 leading ASCII
+// characters can hit the string limit before reaching that byte limit.
+fn fallback_name(name: &str) -> &str {
+    let end = if name.as_bytes()[..99].is_ascii() {
+        99
+    } else {
+        name.floor_char_boundary(100)
+    };
+    &name[..end]
+}
+
 fn split(path: &str) -> (&str, &str, bool) {
     if path.len() < 100 {
         return ("", path, !path.is_ascii());
@@ -32,9 +44,9 @@ fn split(path: &str) -> (&str, &str, bool) {
         if name.len() <= 100 {
             return (prefix, name, !path.is_ascii());
         }
-        return (prefix, &name[..name.floor_char_boundary(99)], true);
+        return (prefix, fallback_name(name), true);
     }
-    ("", &path[..path.floor_char_boundary(99)], true)
+    ("", fallback_name(path), true)
 }
 
 fn portable(path: &str, mode: u32, size: u64, kind: u8) -> io::Result<Header> {
@@ -85,12 +97,14 @@ pub(super) fn append<W: io::Write>(
     let target = format!("package/{path}");
     if split(&target).2 {
         let name = format!("PaxHeader/{}", path.rsplit('/').next().unwrap_or_default());
-        let name = &name[..name.floor_char_boundary(99)];
+        // Pax.encode slices before applying the header's path/prefix split.
+        let units: Vec<_> = name.encode_utf16().take(99).collect();
+        let name = String::from_utf16_lossy(&units);
         let body = field("path", &target)
             + &field("mtime", "499162500")
             + &field("size", &data.len().to_string());
         tar.append(
-            &portable(name, 0o644, body.len() as u64, b'x')?,
+            &portable(&name, 0o644, body.len() as u64, b'x')?,
             body.as_bytes(),
         )?;
     }
@@ -134,4 +148,28 @@ fn pax_records_include_byte_lengths() {
     );
     let mut tar = tar::Builder::new(Vec::new());
     assert!(append(&mut tar, "../outside", 0o644, &[]).is_err());
+}
+
+// npm/cli 7acc3775 node-tar pax.js encode and header.js splitPrefix.
+// Each pair is the PAX and file checksum from node-tar for one data byte.
+#[test]
+fn portable_header_checksums_match_multibyte_names() {
+    for (name, pax, file) in [
+        ("x".repeat(108), "034525", "036342"),
+        ("é".repeat(54), "053206", "052622"),
+        ("字".repeat(38), "053266", "052703"),
+        ("😀".repeat(26), "050700", "050311"),
+        ("x".repeat(88) + "😀.txt", "035433", "035757"),
+        ("x".repeat(98) + "é.txt", "034530", "036726"),
+    ] {
+        let mut tar = tar::Builder::new(Vec::new());
+        append(&mut tar, &name, 0o644, b"x").unwrap();
+        let data = tar.into_inner().unwrap();
+        assert_eq!(&data[148..154], pax.as_bytes(), "{name}");
+        assert_eq!(&data[1172..1178], file.as_bytes(), "{name}");
+        let mut archive = tar::Archive::new(data.as_slice());
+        let entry = archive.entries().unwrap().next().unwrap().unwrap();
+        let expected = format!("package/{name}");
+        assert_eq!(entry.path_bytes().as_ref(), expected.as_bytes());
+    }
 }

@@ -189,7 +189,9 @@ fn native_default_install() {
         assert_eq!(probe["pkg"][name], "");
     }
     for name in ["integrity", "resolved"] {
-        assert!(probe["pkg"][name].is_null());
+        // npm/cli 7acc3775 rebuild.js passes null to spawn for a
+        // lockless native package. Node exposes the literal env string.
+        assert_eq!(probe["pkg"][name], "null");
     }
 }
 

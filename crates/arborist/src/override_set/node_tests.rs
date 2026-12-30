@@ -298,3 +298,33 @@ fn lone_root_with_supplied_overrides() {
     assert!(root.package_integrity().is_none());
     assert!(root.resolved_from(path).is_none());
 }
+
+// npm/cli 7acc3775 test/override-set.js "child rules take priority"
+// and "version specs work". The first matching rule wins in Object.entries
+// order, including canonical array indices but excluding the u32 sentinel.
+#[test]
+fn numeric_package_rules_take_javascript_key_order_at_each_depth() {
+    for (name, expected) in [
+        ("1", "3.0.0"),
+        ("01", "2.0.0"),
+        ("4294967294", "3.0.0"),
+        ("4294967295", "2.0.0"),
+    ] {
+        let range = format!("{name}@^1");
+        let entries = json!({(range):"2.0.0",(name):"3.0.0"});
+        for nested in [false, true] {
+            let mut overrides = entries.clone();
+            if nested {
+                overrides = json!({"parent":entries});
+            }
+            let rules = OverrideSet::new(&overrides).unwrap();
+            let source = if nested {
+                rules.get_edge_rule(OverrideSet::ROOT, "parent", "1")
+            } else {
+                OverrideSet::ROOT
+            };
+            let winner = rules.get_edge_rule(source, name, "1");
+            assert_eq!(rules.rule(winner).value, expected, "{name} nested={nested}");
+        }
+    }
+}

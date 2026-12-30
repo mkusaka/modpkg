@@ -4,8 +4,9 @@ mod content {
     pub mod write;
 }
 pub mod entry_index;
+pub use entry_index::copy_by_key;
 mod get;
-pub use get::{CacheRead, stream, stream_by_digest};
+pub use get::{CacheRead, stream, stream_by_digest, stream_by_digest_with_size, stream_with_size};
 pub mod memoization;
 mod put;
 pub use put::{PutOptions, put, put_stream, write_data};

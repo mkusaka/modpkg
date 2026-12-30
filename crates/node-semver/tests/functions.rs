@@ -204,6 +204,15 @@ fn comparisons_and_predicates() {
                 ] {
                     assert_eq!(cmp_with(x, op, y, options(m)), Ok(ok));
                 }
+                // npm/node-semver 10745038 test/functions/{eq,neq,gt,gte,lt,lte}.js
+                // also call each predicate with the fixture's loose flag.
+                let opts = options(m);
+                assert_eq!(eq_with(x, y, opts), Ok(expected.is_eq()));
+                assert_eq!(neq_with(x, y, opts), Ok(expected.is_ne()));
+                assert_eq!(lt_with(x, y, opts), Ok(expected.is_lt()));
+                assert_eq!(gt_with(x, y, opts), Ok(expected.is_gt()));
+                assert_eq!(gte_with(x, y, opts), Ok(expected.is_ge()));
+                assert_eq!(lte_with(x, y, opts), Ok(expected.is_le()));
                 if m == 0 {
                     assert_eq!(eq(x, y), Ok(expected.is_eq()));
                     assert_eq!(neq(x, y), Ok(expected.is_ne()));

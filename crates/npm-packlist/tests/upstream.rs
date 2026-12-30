@@ -23,6 +23,124 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/npm-packlist v11.3.0 test/cannot-exclude-readme.js plus the strict
+// document patterns in lib/index.js when a default ignore also matches.
+#[test]
+fn strict_documents_override_default_ignores_only_at_the_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({"files":[]});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":pkg.to_string(),
+            "README.orig":"",
+            "COPYING.txt.orig":"",
+            "license.txt~":"",
+            "licence.md$":"",
+            "nested":{"README.orig":""},
+            "other.orig":""
+        }),
+    );
+    let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    assert_eq!(files, ["package.json", "COPYING.txt.orig", "README.orig"]);
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js defaults and ignore-walk
+// nocase rules. An explicit top-level files entry can still opt in.
+#[test]
+fn ignore_file_defaults_match_case_variants_at_every_depth() {
+    for files in [None, Some("nested"), Some(".GITIGNORE")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut pkg = serde_json::json!({});
+        if let Some(path) = files {
+            pkg["files"] = serde_json::json!([path]);
+        }
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":pkg.to_string(),
+                ".GITIGNORE":"",
+                ".NpmIgnore":"",
+                "nested":{".GitIgnore":"",".NPMIGNORE":"","a.txt":""}
+            }),
+        );
+        let paths = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+        if files == Some(".GITIGNORE") {
+            assert_eq!(paths, [".GITIGNORE", "package.json"]);
+        } else {
+            assert_eq!(paths, ["package.json", "nested/a.txt"]);
+        }
+    }
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js defaults: ".*.swp"
+// requires two distinct dots, even when the star matches no characters.
+#[test]
+fn swap_pattern_keeps_the_bare_dotfile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":"{}",
+            ".swp":"",
+            "..swp":"",
+            ".a.swp":"",
+            "nested":{".swp":"", ".a.swp":""}
+        }),
+    );
+    let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    assert_eq!(files, [".swp", "nested/.swp", "package.json"]);
+}
+
+// npm/cli 7acc3775 npm-packlist's ignore-walk v9.0.0
+// lib/index.js onReadIgnoreFile enables nocase even on Linux.
+#[test]
+fn ignore_file_matches_and_negations_ignore_case() {
+    for name in [".npmignore", ".gitignore"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({});
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":"{}",
+                "Sample.txt":"",
+                "nested":{"report.LOG":"", "Public.Log":""}
+            }),
+        );
+        let rules = "sample.TXT\n*.log\n!PUBLIC.log\n";
+        fs::write(tmp.path().join(name), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+        assert_eq!(files, ["package.json", "nested/Public.Log"]);
+    }
+}
+
+// npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
+// uses JavaScript whitespace before Minimatch compilation.
+#[test]
+fn ignore_patterns_strip_a_bom_but_not_next_line() {
+    for name in [".npmignore", ".gitignore"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({});
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":"{}",
+                "a.txt":"","b.txt":"","c.txt":"","d.txt":"","e.txt":""
+            }),
+        );
+        let rules = "\u{feff}a.txt\n\u{feff}  b.txt \u{feff}\n\u{85}c.txt\n*.tmp\n\u{feff}#d.txt\n";
+        fs::write(tmp.path().join(name), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+        assert_eq!(files, ["package.json", "c.txt", "d.txt", "e.txt"]);
+
+        let rules = "*.txt\n\u{feff}!a.txt\n\u{feff} !b.txt \u{feff}\n\u{85}!c.txt\n";
+        fs::write(tmp.path().join(name), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+        assert_eq!(files, ["package.json", "a.txt", "b.txt"]);
+    }
+}
+
 fn fixtures(select: impl Fn(&str) -> bool) {
     let rows: Vec<Value> = serde_json::from_str(include_str!("fixtures/packlist.json")).unwrap();
     let mut failures = Vec::new();
@@ -77,6 +195,56 @@ fn ignore_fixtures() {
 fn package_files() {
     fixtures(|t| t.starts_with("package-json"));
 }
+// npm/npm-packlist v11.3.0 test/workspace.js and PackWalker
+// additionalDefaults. The package files list can opt a member back in.
+#[test]
+fn workspace_defaults_ignore_case_without_an_ignore_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let members = [root.join("packages/WIDGET")];
+    for explicit in [false, true] {
+        let mut pkg = serde_json::json!({});
+        if explicit {
+            pkg["files"] = serde_json::json!(["packages/widget"]);
+        }
+        materialize(
+            &root,
+            &serde_json::json!({
+                "package.json":pkg.to_string(),
+                "packages":{"widget":{"a.txt":""},"other":{"b.txt":""}}
+            }),
+        );
+        let report = packlist_report(&root, &pkg, None, Some(&root), &members).unwrap();
+        let expected = if explicit {
+            "packages/widget/a.txt"
+        } else {
+            "packages/other/b.txt"
+        };
+        assert_eq!(report.files, ["package.json", expected]);
+    }
+}
+
+// npm/npm-packlist v11.3.0 test/workspace.js "packing a workspace
+// root does not include children", extended to ignore-walk matchBase.
+#[test]
+fn single_component_workspace_rules_match_nested_basenames() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    materialize(
+        &root,
+        &serde_json::json!({
+            "package.json":"{}",
+            "widget":{"c.txt":""},
+            "packages":{"widget":{"a.txt":""},"other":{"b.txt":"","widget":""}},
+            "deep":{"packages":{"other":{"d.txt":""}}}
+        }),
+    );
+    let pkg = serde_json::json!({});
+    let members = [root.join("widget"), root.join("packages/other")];
+    let report = packlist_report(&root, &pkg, None, Some(&root), &members).unwrap();
+    assert_eq!(report.files, ["package.json", "deep/packages/other/d.txt"]);
+}
+
 #[test]
 fn workspace_ignores() {
     fixtures(|t| t.starts_with("workspace."));
@@ -200,6 +368,141 @@ fn project_only_patch_exclusions() {
             );
         }
     }
+}
+
+// npm/npm-packlist v11.3.0 test/patched-dependencies.js "a patch file
+// in a shared dir is dropped without dropping the rest of the dir".
+// Extend Object.values coverage to array-shaped declarations.
+#[test]
+fn array_patch_paths_keep_siblings_and_skip_non_strings() {
+    for explicit in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut pkg = serde_json::json!({
+            "name":"p", "version":"1.0.0",
+            "patchedDependencies":[null, 5, "../out.patch", "./src/a.patch", "src\\b.patch"]
+        });
+        if explicit {
+            pkg["files"] = serde_json::json!(["src"]);
+        }
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":pkg.to_string(),
+                "src":{"a.patch":"", "b.patch":"", "index.js":""}
+            }),
+        );
+        let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+        assert_eq!(report.files, ["src/index.js", "package.json"]);
+        assert_eq!(report.warnings.len(), if explicit { 2 } else { 0 });
+        for (kind, _) in report.warnings {
+            assert_eq!(kind, "patched-dependencies");
+        }
+    }
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js processPackage and
+// test/patched-dependencies.js "a dedicated patch dir is dropped even
+// when listed in files". Compare both direct and directory expansions.
+#[test]
+fn patch_warnings_follow_positive_rules_in_declaration_order() {
+    for (files, expected) in [
+        (serde_json::json!(["src", "!src/a.patch"]), vec!["a", "a"]),
+        (
+            serde_json::json!(["src/a.patch", "src/deep/b.patch"]),
+            vec!["deep/b", "a", "a"],
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({
+            "name":"p", "version":"1.0.0", "files":files,
+            "patchedDependencies":{
+                "b@1":"src/deep/b.patch","a@1":"src/a.patch","a@2":"src/a.patch"
+            }
+        });
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":pkg.to_string(),
+                "src":{"a.patch":"", "deep":{"b.patch":""}}
+            }),
+        );
+        let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+        assert_eq!(report.files, ["package.json"]);
+        assert_eq!(report.warnings.len(), expected.len());
+        for ((kind, text), name) in report.warnings.iter().zip(expected) {
+            assert_eq!(*kind, "patched-dependencies");
+            assert!(text.starts_with(&format!("excluding \"src/{name}.patch\"")));
+        }
+    }
+}
+
+// npm/npm-packlist v11.3.0 test/patched-dependencies.js, "a dedicated patch dir
+// is dropped even when listed in files". processPackage checks parentGlob.
+#[test]
+fn a_selected_patch_directory_warns_even_if_the_patch_is_missing() {
+    let cases = [
+        ("src", 1),
+        ("src*", 1),
+        ("src/lost.patch", 0),
+        ("missing", 0),
+    ];
+    for (pattern, expected) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({
+            "files":[pattern],
+            "patchedDependencies":{"a@1":"src/lost.patch","b@1":"missing/lost.patch"}
+        });
+        materialize(
+            tmp.path(),
+            &serde_json::json!({"package.json":pkg.to_string(),"src":{}}),
+        );
+        let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+        assert_eq!(report.files, ["package.json"]);
+        assert_eq!(report.warnings.len(), expected, "{pattern}");
+        if let Some((kind, message)) = report.warnings.first() {
+            assert_eq!(*kind, "patched-dependencies");
+            assert!(message.starts_with("excluding \"src/lost.patch\""));
+        }
+    }
+}
+
+// npm-packlist v11.3.0 processPackage expands files before default ignores.
+#[test]
+fn an_explicit_patch_warns_even_when_ignored_by_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "files":["fix.orig"],
+        "patchedDependencies":{"a@1":"fix.orig"}
+    });
+    materialize(
+        tmp.path(),
+        &serde_json::json!({"package.json":pkg.to_string(),"fix.orig":""}),
+    );
+    let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+    assert_eq!(report.files, ["package.json"]);
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(report.warnings[0].0, "patched-dependencies");
+}
+
+// npm-packlist v11.3.0 processPackage injects patch paths as strict
+// ignore-walk rules. The exclusion is case-insensitive, unlike warnings.
+#[test]
+fn strict_patch_exclusions_ignore_case() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "files":["patches/one.PATCH","patches/two.patch"],
+        "patchedDependencies":{"a@1":"patches/One.patch"}
+    });
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":pkg.to_string(),
+            "patches":{"one.PATCH":"", "two.patch":""}
+        }),
+    );
+    let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+    assert_eq!(report.files, ["package.json", "patches/two.patch"]);
+    assert!(report.warnings.is_empty());
 }
 
 #[test]

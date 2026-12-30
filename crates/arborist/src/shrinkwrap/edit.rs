@@ -107,6 +107,14 @@ fn editor_packages(data: &Value) -> Result<serde_json::Map<String, Value>, Error
     Ok(packages)
 }
 
+fn stale_top(tree: &crate::Tree, node: &Node) -> bool {
+    !node.location.is_empty()
+        && node.is_top()
+        && tree
+            .fs_parent_of(&node.location)
+            .is_none_or(|parent| parent.location.is_empty())
+}
+
 // npm creates an empty filesystem parent when dependency resolution
 // consults a directory without a manifest. Derive these placeholders
 // only from the inspected graph, never by opening an ancestor on disk.
@@ -288,7 +296,7 @@ impl LockfileEditor {
             } else {
                 continue;
             };
-            let mut meta = Shrinkwrap::meta_from_node(node, flags[path])?;
+            let mut meta = Shrinkwrap::meta_with_tree(node, flags[path], Some(tree))?;
             if let Some(dest) = &node.target {
                 let rel = crate::relpath::relpath(Path::new(base), Path::new(dest));
                 meta["resolved"] = rel.into();
@@ -380,7 +388,19 @@ impl LockfileEditor {
                 .iter()
                 .any(|(loc, _)| loc.starts_with("../") || loc.starts_with("node_modules/.pnpm/"));
             if !inspected {
-                return tree.lockfile_with_version(Some(2));
+                // Build the legacy table before removing stale physical
+                // targets. The compatibility entry still needs their flags.
+                let mut lock = tree.lockfile_with_version(Some(2))?;
+                if let Some(packages) = lock["packages"].as_object_mut() {
+                    packages.retain(|loc, meta| {
+                        meta["extraneous"] != true
+                            || tree
+                                .inventory
+                                .get(loc)
+                                .is_none_or(|node| !stale_top(tree, node))
+                    });
+                }
+                return Ok(lock);
             }
             // The v2 package table includes physical lookup directories.
             // Its legacy section follows only the logical dependency tree.
@@ -424,21 +444,9 @@ impl LockfileEditor {
             if let Some(error) = node.errors.iter().find(|e| e.code != "ENOENT") {
                 return Err(error.clone());
             }
-            if state.extraneous && node.is_top() && !location.is_empty() {
-                // A nested filesystem dependency still belongs to the
-                // parent. Only omit detached and direct project targets.
-                let mut path = location;
-                let mut nested = false;
-                while let Some((parent, _)) = path.rsplit_once('/') {
-                    if tree.inventory.get(parent).is_some() {
-                        nested = true;
-                        break;
-                    }
-                    path = parent;
-                }
-                if !nested {
-                    continue;
-                }
+            // Keep nested filesystem dependencies of another package.
+            if state.extraneous && stale_top(tree, node) {
+                continue;
             }
             let key = if linked && !location.is_empty() {
                 format!("{prefix}/{location}")
@@ -446,18 +454,14 @@ impl LockfileEditor {
                 location.into()
             };
             if !location.is_empty() {
-                packages.insert(key.clone(), Shrinkwrap::meta_from_node(node, state)?);
+                let meta = Shrinkwrap::meta_with_tree(node, state, Some(tree))?;
+                packages.insert(key.clone(), meta);
             }
             let Some(meta) = packages.get_mut(&key) else {
                 continue;
             };
             if node.target.is_some() {
                 continue;
-            }
-            if node.package["bundledDependencies"].is_array()
-                && meta.get("bundleDependencies").is_none()
-            {
-                meta["bundleDependencies"] = node.package["bundledDependencies"].clone();
             }
             if bundled.contains(location) {
                 meta["inBundle"] = true.into();
@@ -475,14 +479,6 @@ impl LockfileEditor {
                 for target in bin.values_mut() {
                     if let Some(path) = target.as_str().and_then(|s| s.strip_prefix("./")) {
                         *target = path.into();
-                    }
-                }
-            }
-            if let Some(optional) = node.package["optionalDependencies"].as_object() {
-                if let Some(deps) = meta.get_mut("dependencies").and_then(Value::as_object_mut) {
-                    deps.retain(|name, _| !optional.contains_key(name));
-                    if deps.is_empty() {
-                        meta.as_object_mut().unwrap().shift_remove("dependencies");
                     }
                 }
             }

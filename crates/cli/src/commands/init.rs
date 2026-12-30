@@ -64,7 +64,7 @@ fn initializer_args(dir: &Path, args: &[String]) -> Result<Vec<String>, String> 
             format!("{base}@{version}")
         }
     } else {
-        let spec = modpkg_npm_package_arg::npa(name, dir).map_err(|e| e.to_string())?;
+        let spec = modpkg_npm_package_arg::npa(name, dir).map_err(super::install::argument_error)?;
         if spec.hosted.is_some() {
             let host = modpkg_hosted_git_info::from_url(name).ok_or_else(unsupported)?;
             let user = host.user.ok_or_else(unsupported)?;
@@ -95,50 +95,101 @@ fn create(
     dir: &Path,
     cfg: &Config,
     args: &[String],
+    workspace: bool,
     notice: &mut dyn FnMut(&str),
 ) -> Result<bool, String> {
     let args = initializer_args(dir, args)?;
     let mut opts = modpkg_run_script::RunOptions::new(dir, "npx");
-    opts.env = super::script_env::script_env(cfg, root, "init");
-    opts.script_shell = cfg
-        .get("script-shell")
-        .filter(|s| !s.is_empty())
-        .map(Into::into);
-    if cfg.source("init-private") != Some(modpkg_config::Source::Default)
-        && let Some(value @ ("true" | "false")) = cfg.get("init-private")
-    {
-        opts.env
-            .insert("npm_config_init_private".into(), value.into());
-    }
+    opts.env = super::script_env::script_env_for_selection(cfg, root, "init", workspace);
+    opts.script_shell = cfg.script_shell().map(Into::into);
+    // Keep the logical bin selected by libnpmexec, not the local shim path.
+    let mut command = String::new();
+    let mut banner = |line: &str| {
+        notice(line);
+        command = super::exec::notice_script(line).to_owned();
+    };
+    let context = modpkg_libnpmexec::ExecContext {
+        notice: Some(&mut banner),
+        missing_shell: if cfg.source("script-shell") == Some(modpkg_config::Source::Cli)
+            && !cfg.interpolated("script-shell")
+            && opts.script_shell.is_some()
+        {
+            Some(crate::utils::error_message::missing_shell)
+        } else {
+            None
+        },
+        ..Default::default()
+    };
     // The project cannot opt into downloads on the user's behalf.
-    let code = if cfg.source("yes") == Some(modpkg_config::Source::Cli)
-        && cfg.get("yes") == Some("true")
-        && modpkg_libnpmexec::needs_install(root, &[], &args)
-    {
+    let yes = match (cfg.source("yes"), cfg.get("yes")) {
+        (Some(modpkg_config::Source::Cli), Some("true")) => Some(true),
+        (_, Some("false")) => Some(false),
+        _ => None,
+    };
+    let resolve_tags = cfg.offline() || yes == Some(true);
+    let local = super::exec::local_requests(cfg, root, &args, 1, resolve_tags)?;
+    let approved = super::exec::preflight_install(cfg, root, &[], &local, yes)?;
+    let code = if approved && super::exec::registry_specs(root, &args[..1]) {
+        super::exec::exec_registry(cfg, root, opts, &[], (None, &args), context)?
+    } else if approved {
         let (dir, names) = super::exec::install(cfg, &args[..1])?;
-        modpkg_libnpmexec::exec_installed_with_notice(
+        modpkg_libnpmexec::exec_installed_with_context(
             root,
             opts,
             dir.path(),
             &names,
             true,
             (None, &args),
-            Some(notice),
+            context,
         )?
     } else {
-        modpkg_libnpmexec::exec_local_with_notice(root, opts, &[], None, &args, None, Some(notice))?
+        modpkg_libnpmexec::exec_local_with_context(root, opts, &[], None, &local, None, context)?
     };
     if code != 0 {
-        return Err(format!("Initializer failed with exit code {code}"));
+        // init is not a shellout command. Preserve the numeric status and
+        // report the same structured diagnostic as a failed owner script.
+        let mut display = modpkg_run_script::RunOptions::new(dir, "npx");
+        display.script_shell = cfg.script_shell().map(Into::into);
+        // The POSIX notice quotes the executable. Render its arguments with
+        // promise-spawn's regular quoting, keeping redacted notices opaque.
+        if let Some((bin, _)) = command.strip_prefix('\'').and_then(|s| s.split_once('\''))
+            && !bin.is_empty()
+            && bin
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        {
+            display.cmd = Some(bin.into());
+            display.args = args[1..].to_vec();
+        } else {
+            display.cmd = Some(command);
+        }
+        let detail = super::run_script::owner_diagnostic(&display, &serde_json::Value::Null);
+        let path = dir.to_string_lossy().replace(char::is_control, "");
+        return Err(format!(
+            "ELIFECYCLE: command failed\ncode {code}\ncommand {detail}\npath {path}"
+        ));
     }
     Ok(true)
 }
 
 fn workspace_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
+    // Resolve like init.js wPath, but keep every step inside this project.
+    // Check each component before allowing a later ".." to cancel it.
+    let input = Path::new(raw);
+    let relative = if input.is_absolute() {
+        input
+            .strip_prefix(root)
+            .map_err(|_| "Invalid workspace directory")?
+    } else {
+        input
+    };
     let mut path = root.to_owned();
-    for part in Path::new(raw).components() {
+    for part in relative.components() {
         match part {
             Component::CurDir => continue,
+            Component::ParentDir if path != root => {
+                path.pop();
+            }
             Component::Normal(name) if name != ".git" && name != "node_modules" => path.push(name),
             _ => return Err("Invalid workspace directory".into()),
         }
@@ -159,6 +210,10 @@ pub fn init(
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let mut values = BTreeMap::new();
     let mut workspaces = vec![];
+    let mut cli_order = Vec::new();
+    let mut negated_types = Vec::new();
+    let mut save_flag = None;
+    let mut typed = super::script_env::TypedOptions::default();
 
     let mut initializer = vec![];
     let mut iter = args.iter().peekable();
@@ -169,36 +224,110 @@ pub fn init(
         let key = match flag {
             "-y" | "--no" | "-n" => "yes",
             "-f" => "force",
+            "-g" | "--local" => "global",
+            "-l" => "long",
+            "-p" => "parseable",
+            "-S" => "save",
+            "-E" => "save-exact",
+            "-B" => "save-bundle",
+            "-D" => "save-dev",
+            "-P" => "save-prod",
+            "-O" => "save-optional",
             _ => flag
                 .strip_prefix("--no-")
                 .or_else(|| flag.strip_prefix("--"))
                 .unwrap_or_default(),
         };
+        if !key.is_empty() && !cli_order.iter().any(|name| name == key) {
+            cli_order.push(key.to_owned());
+        }
+        // nopt passes booleans to URL and Semver validators for --no-*.
+        // The last value wins, including a later valid positive option.
+        if matches!(
+            key,
+            "init-version" | "init.version" | "init-author-url" | "init.author.url"
+        ) {
+            negated_types.retain(|name| *name != key);
+            if flag.starts_with("--no-") {
+                let operand = value.or_else(|| {
+                    iter.next_if(|arg| matches!(arg.as_str(), "true" | "false"))
+                        .map(String::as_str)
+                });
+                let raw = match operand {
+                    Some("false") => "true",
+                    _ => "false",
+                };
+                typed.record(key, Some(raw));
+                negated_types.push(key);
+                continue;
+            }
+        }
         if matches!(
             key,
             "yes"
                 | "force"
+                | "global"
+                | "production"
+                | "optional"
+                | "dev"
+                | "dry-run"
+                | "legacy-bundling"
+                | "global-style"
+                | "legacy-peer-deps"
+                | "strict-peer-deps"
+                | "prefer-dedupe"
+                | "engine-strict"
+                | "color"
                 | "json"
+                | "long"
+                | "parseable"
+                | "progress"
+                | "unicode"
+                | "update-notifier"
                 | "include-workspace-root"
                 | "workspaces"
                 | "workspaces-update"
                 | "audit"
                 | "fund"
                 | "bin-links"
+                | "install-links"
+                | "save"
+                | "save-exact"
+                | "save-bundle"
+                | "save-dev"
+                | "save-prod"
+                | "save-optional"
+                | "save-peer"
                 | "package-lock"
+                | "format-package-lock"
+                | "omit-lockfile-registry-resolved"
                 | "package-lock-only"
                 | "ignore-scripts"
                 | "strict-allow-scripts"
                 | "offline"
+                | "prefer-offline"
+                | "prefer-online"
+                | "foreground-scripts"
                 | "init-private"
         ) {
-            // nopt binds only literal booleans, then applies --no-*.
-            // Any other positional word belongs to the initializer.
+            super::install::checked_save_type(flag, &mut save_flag)?;
+            // nopt also accepts explicit alternatives on mixed boolean types.
+            let alternate = match key {
+                "yes" | "production" | "optional" => Some("null"),
+                "color" => Some("always"),
+                _ => None,
+            };
             let operand = value.or_else(|| {
-                iter.next_if(|next| matches!(next.as_str(), "true" | "false"))
-                    .map(String::as_str)
+                iter.next_if(|next| {
+                    matches!(next.as_str(), "true" | "false") || Some(next.as_str()) == alternate
+                })
+                .map(String::as_str)
             });
-            let negative = flag.starts_with("--no-") || matches!(flag, "--no" | "-n");
+            if let Some(value) = operand.filter(|value| Some(*value) == alternate) {
+                values.insert(key.into(), value.into());
+                continue;
+            }
+            let negative = flag.starts_with("--no-") || matches!(flag, "--no" | "-n" | "--local");
             let enabled = match operand {
                 None | Some("true") => !negative,
                 Some("false") => negative,
@@ -208,6 +337,15 @@ pub fn init(
             continue;
         }
         match flag {
+            flag if crate::utils::cmd_list::install_choice(flag) => {
+                let kind = value
+                    .or_else(|| iter.next_if(|next| *next != "--").map(String::as_str))
+                    .map(str::trim);
+                typed.record(&flag[2..], kind);
+            }
+            _ if crate::utils::cmd_list::reset_install_choice(arg) => {
+                typed.record(key, Some("null"));
+            }
             "-s" | "--silent" => {
                 values.insert("loglevel".into(), "silent".into());
             }
@@ -217,20 +355,41 @@ pub fn init(
             "-C" | "--prefix" => {
                 let path = value
                     .or_else(|| iter.next().map(String::as_str))
-                    .filter(|path| !path.is_empty() && *path != "--")
+                    .filter(|path| *path != "--")
                     .ok_or("Missing prefix")?;
+                // An explicit empty path binds cwd instead of discovering an ancestor.
+                let path = if path.is_empty() { "." } else { path };
                 values.insert("prefix".into(), path.into());
             }
             "--userconfig"
             | "--globalconfig"
             | "--loglevel"
-            | "--lockfile-version"
+            | "--location"
             | "--script-shell"
+            | "--node-gyp"
             | "--registry"
+            | "--tag"
+            | "--save-prefix"
+            | "--user-agent"
+            | "--before"
+            | "--depth"
+            | "--min-release-age"
+            | "--min-release-age-exclude"
+            | "--os"
+            | "--cpu"
+            | "--libc"
             | "--cache"
             | "--allow-git"
+            | "--allow-directory"
+            | "--allow-file"
+            | "--allow-remote"
             | "--allow-scripts"
             | "--scope"
+            | "--init.author.name"
+            | "--init.author.email"
+            | "--init.author.url"
+            | "--init.license"
+            | "--init.version"
             | "--init-version"
             | "--init-author-name"
             | "--init-author-email"
@@ -239,13 +398,62 @@ pub fn init(
             | "--init-type"
             | "-w"
             | "--workspace" => {
+                // nopt gives bare scalar String options an empty value and
+                // leaves the next switch for parsing. URL and Semver differ.
+                let scalar = matches!(
+                    flag,
+                    "--scope"
+                        | "--tag"
+                        | "--save-prefix"
+                        | "--user-agent"
+                        | "--init.author.name"
+                        | "--init.author.email"
+                        | "--init.license"
+                        | "--init-author-name"
+                        | "--init-author-email"
+                        | "--init-license"
+                        | "--init-type"
+                );
                 let value = value
-                    .or_else(|| iter.next().map(String::as_str))
+                    .or_else(|| {
+                        if flag == "--depth" && iter.peek().is_none_or(|next| *next == "--") {
+                            Some("1")
+                        } else if scalar
+                            && iter.peek().is_none_or(|next| {
+                                next.starts_with('-')
+                                    && !next.starts_with("---")
+                                    && !matches!(next.as_str(), "-" | "--")
+                            })
+                        {
+                            Some("")
+                        } else {
+                            iter.next().map(String::as_str)
+                        }
+                    })
                     .ok_or("EUSAGE: missing init option value")?;
-                if matches!(flag, "-w" | "--workspace") {
+                if flag == "--script-shell" && value == "false" {
+                    values.insert("script-shell".into(), "null".into());
+                } else if matches!(flag, "--min-release-age-exclude" | "--allow-scripts") {
+                    super::script_env::push_kind(&mut values, key, value.trim());
+                } else if matches!(flag, "-w" | "--workspace") {
                     workspaces.push(value)
                 } else {
-                    values.insert(flag[2..].into(), value.into());
+                    let key = &flag[2..];
+                    if matches!(
+                        key,
+                        "init-version"
+                            | "init.version"
+                            | "init-author-url"
+                            | "init.author.url"
+                            | "before"
+                            | "location"
+                            | "depth"
+                            | "min-release-age"
+                    ) {
+                        typed.record(key, Some(value.trim()));
+                    } else {
+                        values.insert(key.into(), value.into());
+                    }
                 }
             }
             "--" => {
@@ -258,6 +466,7 @@ pub fn init(
     }
     // A new subdirectory inherits the nearest project's npmrc. The template
     // still writes to cwd, and explicit config paths are relative to cwd.
+    let invalid = typed.apply(&mut values);
     let explicit_prefix = values.contains_key("prefix");
     let cfg = if initializer.is_empty() || !workspaces.is_empty() || explicit_prefix {
         Config::discover_with_cli(&cwd, &values)
@@ -265,11 +474,18 @@ pub fn init(
         Config::load_with_cli(&cwd, &values)
     }
     .map_err(|e| e.to_string())?;
+    super::install::validate_save_types(&cfg, save_flag)?;
     // Errors after config resolution use the same effective display
     // settings as the template and initializer, including npmrc defaults.
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
+    super::config::report_deprecated(&cfg, &cli_order);
     crate::base_cmd::warn_force(&cfg);
+    // init.js execWorkspaces uses the selected config layer's complete
+    // list. A CLI filter replaces the environment or npmrc list.
+    if workspaces.is_empty() && cfg.source("workspace") != Some(modpkg_config::Source::Default) {
+        workspaces.extend(cfg.get_all("workspace").iter().map(String::as_str));
+    }
     if !workspaces.is_empty() && cfg.get("workspaces") == Some("false") {
         return Err(super::workspaces::WORKSPACE_CONFLICT.into());
     }
@@ -292,12 +508,20 @@ pub fn init(
         workspaces.push(relative);
     }
     let workspace_mode = !workspaces.is_empty() || cfg.get("workspaces") == Some("true");
+    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
+    if workspace_mode && global {
+        return Err("Workspaces not supported for global packages".into());
+    }
+    super::run_script::engines::check_developer(project, &cfg)?;
     let workspaces = workspaces
         .into_iter()
         .map(|raw| workspace_path(project, raw))
         .collect::<Result<Vec<_>, _>>()?;
     let include_root = cfg.get("include-workspace-root") == Some("true");
     let quiet = matches!(cfg.get("loglevel"), Some("silent" | "error"));
+    if !quiet {
+        super::script_env::report_invalid_with_switches(invalid, &negated_types);
+    }
     let yes = cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
     let update = !workspaces.is_empty()
         && initializer.is_empty()
@@ -305,18 +529,13 @@ pub fn init(
     if update
         && cfg.get("strict-allow-scripts") == Some("true")
         && cfg.get("ignore-scripts") != Some("true")
-        && matches!(
-            cfg.source("allow-scripts"),
-            Some(modpkg_config::Source::Cli | modpkg_config::Source::Environment)
-        )
-        && cfg.get("allow-scripts").is_some_and(|s| !s.is_empty())
     {
-        return Err("EALLOWSCRIPTS: --allow-scripts is not allowed in project-scoped installs. Use package.json or .npmrc instead.".into());
+        crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     }
     let mut banner = (!initializer.is_empty()).then(|| super::exec::npx_notices(project, &cfg));
     let initialize = |dir: &Path| {
         if let Some(notice) = banner.as_mut() {
-            create(project, dir, &cfg, &initializer, notice)
+            create(project, dir, &cfg, &initializer, workspace_mode, notice)
         } else {
             match template(dir, &cfg, yes) {
                 Err(e) if e == "Canceled" => {
@@ -342,26 +561,86 @@ pub fn init(
         // update-workspaces always disables audit and funding for this reify,
         // even when the caller enabled them for the outer init command.
         let mut flags = vec!["--no-audit".to_owned(), "--no-fund".to_owned()];
+        // npm flattens these aliases in first-seen key order, using the
+        // last value of each. Preserve that order across the nested install.
+        for key in &cli_order {
+            if matches!(key.as_str(), "legacy-bundling" | "global-style") {
+                flags.push(format!("--{key}={}", values[key]));
+            }
+        }
+        for key in ["omit", "include", "min-release-age-exclude"] {
+            if let Some(kinds) = values.get(key) {
+                for kind in kinds.split("\n\n").filter(|kind| !kind.is_empty()) {
+                    flags.push(format!("--{key}={kind}"));
+                }
+            }
+        }
         for key in [
             "offline",
+            "prefer-offline",
+            "prefer-online",
+            "foreground-scripts",
+            "production",
+            "optional",
+            "dev",
+            "only",
+            "also",
+            "dry-run",
+            "legacy-peer-deps",
+            "strict-peer-deps",
+            "prefer-dedupe",
+            "engine-strict",
+            "force",
             "bin-links",
+            "install-links",
+            "install-strategy",
+            "before",
+            "depth",
+            "min-release-age",
+            "os",
+            "cpu",
+            "libc",
+            "audit-level",
+            "save",
+            "save-exact",
+            "save-bundle",
+            "save-dev",
+            "save-prod",
+            "save-optional",
+            "save-peer",
             "package-lock",
+            "format-package-lock",
+            "omit-lockfile-registry-resolved",
             "package-lock-only",
             "lockfile-version",
             "userconfig",
             "globalconfig",
             "loglevel",
+            "color",
+            "long",
+            "progress",
+            "unicode",
+            "update-notifier",
             "strict-allow-scripts",
             "ignore-scripts",
             "registry",
+            "tag",
+            "save-prefix",
+            "user-agent",
             "cache",
             "allow-git",
+            "allow-directory",
+            "allow-file",
+            "allow-remote",
             "script-shell",
+            "node-gyp",
         ] {
             if let Some(value) = values.get(key) {
                 // Config paths were resolved from the invocation directory.
                 let value = match key {
-                    "userconfig" | "globalconfig" | "cache" => cfg.get(key).unwrap_or(value),
+                    "userconfig" | "globalconfig" | "cache" | "node-gyp" => {
+                        cfg.get(key).unwrap_or(value)
+                    }
                     _ => value,
                 };
                 flags.push(format!("--{key}={value}"));
@@ -390,10 +669,13 @@ fn initialize_packages(
     if !workspace_mode {
         return Ok(false);
     }
-    if project.join("package.json").is_symlink() {
-        return Err("Refusing symlinked root manifest".into());
-    }
-    let mut root = super::pkg::load_manifest(project, false).inspect_err(|e| {
+    let load_root = || {
+        if project.join("package.json").is_symlink() {
+            return Err("Refusing symlinked root manifest".into());
+        }
+        super::pkg::load_manifest(project, false)
+    };
+    load_root().inspect_err(|e| {
         if e.starts_with("ENOENT") && !quiet {
             eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
         }
@@ -403,22 +685,25 @@ fn initialize_packages(
     if workspaces.is_empty() {
         return Ok(false);
     }
-    if root
-        .content
-        .get("workspaces")
-        .is_some_and(|w| !w.is_array() && !w["packages"].is_array())
-    {
-        return Err("Expected workspace array".into());
-    }
     let mut initialized = false;
     for path in workspaces {
         fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-        if !initialize(&path)? || !path.join("package.json").is_file() {
+        if !initialize(&path)? {
+            continue;
+        }
+        // init.js setWorkspace validates workspace patterns after the
+        // template runs. A malformed root JSON document still fails above.
+        // Reload to retain initializer edits and recheck the write target.
+        let mut root = load_root()?;
+        if root.content.get("workspaces") == Some(&serde_json::Value::Null) {
+            return Err("Cannot read properties of null (reading 'packages')".into());
+        }
+        let existing = modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
+            .map_err(|e| format!("{}: {}", e.code, e))?;
+        if !path.join("package.json").is_file() {
             continue;
         }
         initialized = true;
-        let existing = modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
-            .map_err(|e| e.to_string())?;
         if existing.values().any(|p| p == &path) {
             continue;
         }
@@ -432,10 +717,10 @@ fn initialize_packages(
         }
         root.content["workspaces"]
             .as_array_mut()
-            .ok_or("Expected workspace array")?
+            .ok_or("(pkgJson.content.workspaces || []) is not iterable")?
             .push(rel.into());
         modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{}: {}", e.code, e))?;
         root.save().map_err(|e| e.to_string())?;
     }
     Ok(initialized)
@@ -476,6 +761,78 @@ mod tests {
         assert_eq!(selected, json!({"native":true}));
         let project = PackageJson::load(root).unwrap().content;
         assert_eq!(project["workspaces"], json!(["packages/a"]));
+    }
+
+    // npm/cli 7acc3775 lib/commands/init.js setWorkspace reloads the
+    // manifest before appending the new workspace. Never restore stale data.
+    #[test]
+    fn initializer_changes_to_the_owner_are_not_overwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("package.json");
+        fs::write(&file, r#"{"name":"root"}"#).unwrap();
+        let member = root.join("member");
+        let initialize = |path: &Path| {
+            fs::write(path.join("package.json"), r#"{"name":"member"}"#).unwrap();
+            let updated = r#"{"name":"root","custom":true,"workspaces":["other/*"]}"#;
+            fs::write(&file, updated).unwrap();
+            Ok(true)
+        };
+        let result = initialize_packages(root, root, vec![member], true, false, false, initialize);
+        assert!(result.unwrap());
+        let owner = PackageJson::load(root).unwrap().content;
+        assert_eq!(owner["custom"], true);
+        let workspaces = serde_json::json!(["other/*", "member"]);
+        assert_eq!(owner["workspaces"], workspaces);
+    }
+
+    #[test]
+    fn initializer_parse_errors_do_not_restore_the_previous_owner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("package.json");
+        fs::write(&file, r#"{"name":"root"}"#).unwrap();
+        let member = root.join("member");
+        let initialize = |path: &Path| {
+            fs::write(path.join("package.json"), r#"{"name":"member"}"#).unwrap();
+            fs::write(&file, "{invalid").unwrap();
+            Ok(true)
+        };
+        let result = initialize_packages(root, root, vec![member], true, false, false, initialize);
+        let error = result.unwrap_err();
+        assert!(error.contains("EJSONPARSE"), "{error}");
+        assert_eq!(fs::read_to_string(file).unwrap(), "{invalid");
+    }
+
+    // npm/cli 7acc3775 test/lib/commands/init.js "using args - no package.json"
+    // and "init template - bad package.json": skip missing outputs, not siblings.
+    #[test]
+    fn workspace_init_registers_only_generated_manifests() {
+        for create_last in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let original = r#"{"name":"root","workspaces":["b"]}"#;
+            let file = root.join("package.json");
+            fs::write(&file, original).unwrap();
+            fs::create_dir(root.join("b")).unwrap();
+            fs::write(root.join("b/package.json"), r#"{"name":"b"}"#).unwrap();
+            let members = vec![root.join("a"), root.join("c")];
+            let initialize = |path: &Path| {
+                if create_last && path.ends_with("c") {
+                    fs::write(path.join("package.json"), r#"{"name":"c"}"#).unwrap();
+                }
+                Ok(true)
+            };
+            let result = initialize_packages(root, root, members, true, false, false, initialize);
+            assert_eq!(result.unwrap(), create_last);
+            assert!(!root.join("a/package.json").exists());
+            if create_last {
+                let owner = PackageJson::load(root).unwrap().content;
+                assert_eq!(owner["workspaces"], serde_json::json!(["b", "c"]));
+            } else {
+                assert_eq!(fs::read_to_string(file).unwrap(), original);
+            }
+        }
     }
 
     #[test]

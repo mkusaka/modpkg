@@ -58,19 +58,52 @@ pub(super) fn takes_value(flag: &str) -> bool {
     )
 }
 
+// workspaces/config/lib/definitions/definitions.js flattens the loaded
+// value with parseInt(v, 10). Arborist accepts only null or versions 1–3.
+// TypedOptions already removed invalid CLI choices.
+pub(super) fn lockfile_version(cfg: &modpkg_config::Config) -> Result<Option<u64>, String> {
+    let Some(value) = cfg.get("lockfile-version").filter(|v| *v != "null") else {
+        return Ok(None);
+    };
+    let raw = value.trim();
+    let digits = raw.trim_start_matches(['+', '-']);
+    let end = digits.bytes().take_while(u8::is_ascii_digit).count();
+    let prefix = &raw[..raw.len() - digits.len() + end];
+    let number = prefix.parse::<i64>().ok();
+    if let Some(version @ 1..=3) = number {
+        return Ok(Some(version as u64));
+    }
+    let display = if cfg.interpolated("lockfile-version") {
+        "(protected)".to_owned()
+    } else if matches!(raw, "false" | "") {
+        raw.to_owned()
+    } else {
+        number.map_or_else(|| "NaN".into(), |value| value.to_string())
+    };
+    Err(format!("Invalid lockfileVersion config: {display}"))
+}
+
 pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
     config_at(args, Path::new("."))
 }
 
 pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::Config, String> {
-    let cfg = config_from_flags(args, root, BTreeMap::new())?;
+    config_for_install(args, root, BTreeMap::new())
+}
+
+fn config_for_install(
+    args: &[String],
+    root: &Path,
+    cli: BTreeMap<String, String>,
+) -> Result<modpkg_config::Config, String> {
+    let cfg = config_from_flags(args, root, cli)?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         super::config::report_dependency_sources(&cfg);
     }
     Ok(cfg)
 }
 
-pub(super) fn global_test_config(
+pub(super) fn global_config(
     args: &[String],
     prefix: Option<&str>,
     mut cli: BTreeMap<String, String>,
@@ -78,7 +111,7 @@ pub(super) fn global_test_config(
     if let Some(path) = prefix {
         cli.insert("prefix".into(), path.to_owned());
     }
-    config_from_flags(args, Path::new("."), cli)
+    config_for_install(args, Path::new("."), cli)
 }
 
 pub(super) fn config_from_flags(
@@ -108,19 +141,30 @@ pub(super) fn config_from_flags(
             "-B" => "--save-bundle",
             _ => key,
         };
-        if matches!(arg.as_str(), "--no-only" | "--no-also" | "--no-audit-level") {
+        if key == "--depth" {
+            let raw = value.or_else(|| iter.next().map(String::as_str));
+            let depth = match raw.map(str::trim) {
+                None => "1",
+                Some("") => "0",
+                Some("false") => "null",
+                Some(raw) => raw,
+            };
+            typed.record("depth", Some(depth));
+            continue;
+        }
+        if crate::utils::cmd_list::reset_install_choice(arg) {
             typed.record(&arg[5..], Some("null"));
             continue;
         }
-        if crate::utils::cmd_list::dependency_choice(key) {
+        if crate::utils::cmd_list::install_choice(key) {
             let choice = value
                 .or_else(|| iter.next().map(String::as_str))
                 .map(str::trim);
             typed.record(&key[2..], choice);
             continue;
         }
-        if matches!(arg.as_str(), "--no-script-shell" | "--no-lockfile-version") {
-            cli.insert(arg[5..].into(), "null".into());
+        if arg == "--no-script-shell" {
+            cli.insert("script-shell".into(), "null".into());
             continue;
         }
         if matches!(arg.as_str(), "-s" | "--silent") {
@@ -172,6 +216,7 @@ pub(super) fn config_from_flags(
                     | "allow-unused-patches"
                     | "ignore-patch-failures"
                     | "dangerously-allow-all-scripts"
+                    | "format-package-lock"
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
                     | "rebuild-bundle"
@@ -183,6 +228,7 @@ pub(super) fn config_from_flags(
                     | "force"
                     | "ignore-scripts"
                     | "if-present"
+                    | "init-private"
                     | "offline"
                     | "prefer-dedupe"
                     | "prefer-offline"
@@ -193,7 +239,7 @@ pub(super) fn config_from_flags(
                     | "fund"
                     | "audit"
             ) {
-                if value == Some("null") && matches!(positive, "production" | "optional") {
+                if value == Some("null") && matches!(positive, "production" | "optional" | "yes") {
                     cli.insert(positive.into(), "null".into());
                     continue;
                 }
@@ -210,11 +256,13 @@ pub(super) fn config_from_flags(
             }
         }
         let value = match key {
-            "--script-shell" => match value.or_else(|| iter.next().map(String::as_str)) {
-                Some("false") => "null",
-                Some(value) => value,
-                None => return Err("EUSAGE: missing value".into()),
-            },
+            "--script-shell" | "--os" | "--cpu" | "--libc" => {
+                match value.or_else(|| iter.next().map(String::as_str)) {
+                    Some("false") => "null",
+                    Some(value) => value,
+                    None => return Err("EUSAGE: missing value".into()),
+                }
+            }
             "--save-prefix" | "--scope" | "--tag" | "--user-agent" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
@@ -231,7 +279,8 @@ pub(super) fn config_from_flags(
             _ => return Err(format!("EUSAGE: unsupported ci argument {arg}")),
         };
         let key = &key[2..];
-        if modpkg_config::Config::script_number(key) {
+        if modpkg_config::Config::script_number(key) || matches!(key, "before" | "min-release-age")
+        {
             typed.record(key, Some(value));
         } else if matches!(key, "min-release-age-exclude" | "allow-scripts") {
             let list = cli.entry(key.to_string()).or_default();
@@ -256,6 +305,7 @@ pub(super) fn config_from_flags(
                 message
             }
         })?;
+    super::install::validate_save_types(&cfg, save_flag)?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         super::script_env::report_invalid(invalid);
     }
@@ -290,6 +340,28 @@ pub(super) fn strategy(
         }
     }
     "hoisted".parse().map_err(|e: Error| e.to_string())
+}
+
+// npm/cli 7acc3775 node_modules/npm-install-checks/lib/index.js
+// checkPlatform falls back to currentEnv for falsy overrides.
+#[test]
+fn platform_choice_resets_prefer_the_host_over_project_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let settings = "os=other-os\ncpu=other-cpu\nlibc=other-libc\n";
+    std::fs::write(root.join(".npmrc"), settings).unwrap();
+    let host = modpkg_npm_install_checks::Environment::current();
+    for flags in [
+        ["--os=null", "--cpu=false", "--libc="],
+        ["--os=", "--cpu=null", "--libc=false"],
+    ] {
+        let args = flags.map(String::from);
+        let cfg = config_at(&args, root).unwrap();
+        let actual = options(&cfg, false).platform.unwrap();
+        assert_eq!(actual.os, host.os);
+        assert_eq!(actual.cpu, host.cpu);
+        assert_eq!(actual.libc, host.libc);
+    }
 }
 
 #[test]
@@ -353,6 +425,23 @@ pub(super) fn clean_options(args: &[String]) -> &[String] {
 
 pub(super) const GLOBAL_ERROR: &str = "ECIGLOBAL: `mod ci` does not work for global packages";
 
+fn ci_config_checks(cfg: &modpkg_config::Config) -> Result<(), String> {
+    // npm checks the CLI source, even for negated or explicit false values,
+    // in a fixed order. An option's operand is not a separate patch flag.
+    for flag in ["allow-unused-patches", "ignore-patch-failures"] {
+        if cfg.source(flag) == Some(modpkg_config::Source::Cli) {
+            return Err(format!(
+                "ECIPATCHFLAG: The --{flag} flag is not allowed with `mod ci`."
+            ));
+        }
+    }
+    // CI.exec resolves the project policy before constructing Arborist,
+    // even for an absent prefix or when --ignore-scripts is in effect.
+    crate::utils::resolve_allow_scripts::check_project(cfg)?;
+    lockfile_version(cfg)?;
+    Ok(())
+}
+
 pub(super) fn ci_with_config(
     args: &[String],
     script_command: &str,
@@ -363,10 +452,14 @@ pub(super) fn ci_with_config(
         super::workspaces::global_args(args)?;
         return Err(GLOBAL_ERROR.into());
     }
-    if crate::utils::cmd_list::missing_project_prefix().is_some() {
-        return Err(missing_lock_error());
-    }
-    let mut selection = super::workspaces::select_implicit(args)?;
+    // Resolve command-level errors before probing the lockfile, including
+    // for an absent --prefix. Never load the caller's project in its place.
+    let missing = crate::utils::cmd_list::missing_project_prefix();
+    let mut selection = if let Some(path) = missing {
+        super::workspaces::select_at(args, false, path.to_owned(), path)?
+    } else {
+        super::workspaces::select_implicit(args)?
+    };
     // Keep separate operands of typed options, but never resolve bare
     // package names or forward them to test as script arguments.
     let mut operand = false;
@@ -381,24 +474,30 @@ pub(super) fn ci_with_config(
     if let Some(root) = &selection.workspace_prefix {
         crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())?;
     }
-    let cfg = config(&selection.args)?;
+    let cfg = if let Some(root) = missing {
+        config_at(&selection.args, root)?
+    } else {
+        config(&selection.args)?
+    };
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &selection.args);
-    let scope = selection.effective_scope(args, &cfg)?;
     // Environment and npmrc layers can select global mode without any CLI
     // switch. Never clean a local node_modules tree for a global invocation.
     if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
         return Err(GLOBAL_ERROR.into());
     }
-    // npm checks the CLI source, even for negated or explicit false values,
-    // in a fixed order. An option's operand is not a separate patch flag.
-    for flag in ["allow-unused-patches", "ignore-patch-failures"] {
-        if cfg.source(flag) == Some(modpkg_config::Source::Cli) {
-            return Err(format!(
-                "ECIPATCHFLAG: The --{flag} flag is not allowed with `mod ci`."
-            ));
+    if let Err(error) = ci_config_checks(&cfg) {
+        // npm.js checks devEngines before CI.exec. Read the owner here only
+        // on failure, otherwise reuse the normal reify_selected check.
+        if missing.is_none() {
+            super::run_script::engines::check_developer(Path::new("."), &cfg)?;
         }
+        return Err(error);
     }
+    if missing.is_some() {
+        return Err(missing_lock_error());
+    }
+    let scope = selection.effective_scope(args, &cfg)?;
     reify_selected(
         &cfg,
         None,
@@ -827,7 +926,16 @@ pub(super) fn reify_selected(
         }
     };
     if command == "ci" {
-        super::run_script::engines::check(&root, cfg, true, false)?;
+        // CI.exec calls loadVirtual before buildIdealTree checks ordinary
+        // engines. Only probe the lock early if a diagnostic would mask
+        // a virtual-tree failure. devEngines still runs before CI.exec.
+        super::run_script::engines::check_with_precedence(&root, cfg, true, false, || {
+            let client = Arborist::new(".");
+            client
+                .load_virtual_for_install()
+                .map(drop)
+                .map_err(|e| crate::utils::validate_lockfile::explain(&client, e, cfg))
+        })?;
         crate::utils::validate_lockfile::extension_state(&root, false)?;
     }
     let cache = modpkg_pacote::extracted::ExtractionCache::default();
@@ -875,7 +983,7 @@ pub(super) fn reify_selected(
     }
     if command == "ci" {
         if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
-            let version = cfg.get("lockfile-version").and_then(|v| v.parse().ok());
+            let version = lockfile_version(cfg)?;
             arb = arb.with_legacy_warnings(version, warn_legacy_lock);
         }
         arb = arb.with_clean_before_scripts();
@@ -969,7 +1077,7 @@ pub(super) fn reify_selected(
         && modpkg_cli::cli_only_flag::patch_relax_opts(cfg).ignore_patch_failures == Some(true)
     {
         arb = arb.with_ignore_patch_failures(modpkg_arborist::patched_dependencies::PatchPolicy {
-            lockfile_version: cfg.get("lockfile-version").and_then(|s| s.parse().ok()),
+            lockfile_version: lockfile_version(cfg)?,
             omit_registry_resolved: cfg.get("omit-lockfile-registry-resolved") == Some("true"),
         });
     }
@@ -1442,20 +1550,24 @@ pub fn options(
     run_root_scripts: bool,
 ) -> modpkg_arborist::ReifyOptions<'_> {
     let host = modpkg_npm_install_checks::Environment::current();
-    let os = cfg.get("os").unwrap_or(host.os);
+    let platform = |key| {
+        cfg.get(key)
+            .filter(|v| !matches!(*v, "" | "null" | "false"))
+    };
+    let os = platform("os").unwrap_or(host.os);
     let omitted = cfg.omitted_dependencies();
     modpkg_arborist::ReifyOptions {
         platform: Some(modpkg_npm_install_checks::Environment {
             os,
-            cpu: cfg.get("cpu").unwrap_or(host.cpu),
-            libc: cfg.get("libc").or(host.libc.filter(|_| os == "linux")),
+            cpu: platform("cpu").unwrap_or(host.cpu),
+            libc: platform("libc").or(host.libc.filter(|_| os == "linux")),
         }),
         dependency_engines: Some(modpkg_arborist::arborist::EnginePolicy {
             node_version: super::run_script::engines::node_runtime,
             npm_version: super::script_env::NPM_VERSION,
             strict: cfg.get("engine-strict") == Some("true"),
             force: cfg.get("force") == Some("true"),
-            warn: if cfg.get("loglevel") == Some("silent") {
+            warn: if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
                 None
             } else {
                 Some(|err| eprintln!("mod warn {err}"))

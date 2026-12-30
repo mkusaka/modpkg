@@ -1,5 +1,5 @@
 //! npm/cli build-ideal-tree.js #queueNamedUpdates and #problemEdges.
-//! Update installed providers held exclusively by mandatory peers.
+//! Update installed providers held exclusively by peers.
 use modpkg_arborist::{Arborist, EdgeType, InstallStrategy, Shrinkwrap, Tree};
 use serde_json::{json, Value};
 
@@ -204,4 +204,59 @@ fn named_update_leaves_mixed_requests_to_the_ordinary_edge() {
         .unwrap();
     assert_eq!(requests, [SECOND]);
     assert_eq!(tree.inventory.get(HOST).unwrap().version(), "1.0.0");
+}
+
+// npm/cli 7acc3775 lib/arborist/build-ideal-tree.js #problemEdges and
+// lib/node.js canReplaceWith. npm 11.21.3 buildIdealTree({update:['host']})
+// honors the optional consumer's range on an existing required provider.
+#[test]
+fn named_update_refreshes_a_required_provider_shared_with_an_optional_peer() {
+    let dir = tempfile::tempdir().unwrap();
+    // npm 11.21.3 #queueNamedUpdates treats a workspace map with no
+    // matches and an empty override object like an ordinary project.
+    for (range, expected, workspaces) in [
+        ("1.x", "1.9.0", None),
+        ("~1.0.0", "1.0.2", None),
+        ("1.0.0", "1.0.0", None),
+        ("1.x", "1.9.0", Some(json!([]))),
+        ("~1.0.0", "1.0.2", Some(json!({"packages":[]}))),
+        ("1.x", "1.9.0", Some(json!(["absent/*"]))),
+    ] {
+        let mut data = shared(range);
+        if let Some(patterns) = workspaces {
+            data[""]["workspaces"] = patterns;
+            data[""]["overrides"] = json!({});
+        }
+        data[SECOND]["peerDependenciesMeta"] = json!({"host":{"optional":true}});
+        let prior = locked(data);
+        let mut calls = 0;
+        let tree = Arborist::new(dir.path())
+            .with_named_update(true)
+            .build_ideal_tree_at(
+                prior.root().unwrap().package.clone(),
+                Some(&prior),
+                &["host".into()],
+                |edge| {
+                    calls += 1;
+                    assert!(edge.peer());
+                    assert_eq!(edge.name, "host");
+                    let version = if edge.optional() { expected } else { "1.9.0" };
+                    Ok(json!({
+                        "name":"host","version":version,
+                        "resolved":format!("https://example.org/host-{version}.tgz")
+                    }))
+                },
+            )
+            .unwrap();
+        assert!(calls > 0);
+        assert_eq!(tree.inventory.get(HOST).unwrap().version(), expected);
+        for owner in [PLUGIN, SECOND] {
+            let peer = &tree.inventory.get(owner).unwrap().edges_out["host"];
+            assert_eq!(peer.to.as_deref(), Some(HOST));
+            assert!(tree.edge_valid(peer));
+        }
+        let lock = tree.lockfile_v3().unwrap();
+        assert_eq!(lock["packages"][HOST]["peer"], true);
+        assert!(lock["packages"][HOST].get("optional").is_none());
+    }
 }

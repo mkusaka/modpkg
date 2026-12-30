@@ -473,3 +473,46 @@ fn numeric_object_edits_preserve_literal_lookup_and_index_order() {
         serde_json::json!({"config[01].id":"literal","config[1].id":"new"})
     );
 }
+
+// npm/cli 7acc3775 test/lib/commands/pkg.js, single arg and workspaces:
+// numeric fields pass through JSON.parse and Number string conversion.
+#[test]
+fn number_text_in_single_and_workspace_projections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("pkg");
+    std::fs::create_dir(&child).unwrap();
+    let manifest = concat!(
+        r#"{"name":"member","tiny":1e-6,"large":9007199254740993,"#,
+        r#""list":[1e20,1e21,null,1e-7]}"#
+    );
+    std::fs::write(child.join("package.json"), manifest).unwrap();
+    let get = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .args(["pkg", "get"])
+            .args(args)
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let app = r#"{"name":"app","workspaces":["pkg"]}"#;
+    std::fs::write(root.join("package.json"), app).unwrap();
+    assert_eq!(get(&["tiny", "-w", "member"]), "member 0.000001\n");
+    assert_eq!(
+        get(&["list", "-w", "member"]),
+        "member 100000000000000000000,1e+21,,1e-7\n"
+    );
+    std::fs::write(root.join("package.json"), manifest).unwrap();
+    assert_eq!(get(&["tiny"]), "0.000001\n");
+    assert_eq!(get(&["large"]), "9007199254740992\n");
+    assert_eq!(
+        get(&["--json", "tiny", "large"]),
+        "{\n  \"tiny\": 0.000001,\n  \"large\": 9007199254740992\n}\n"
+    );
+    let saved = std::fs::read_to_string(root.join("package.json")).unwrap();
+    assert_eq!(saved, manifest);
+}

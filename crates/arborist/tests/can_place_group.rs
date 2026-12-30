@@ -68,3 +68,80 @@ fn placement_matrix() {
         assert_eq!(Value::Array(conflicts), case["conflicts"], "{name}");
     }
 }
+
+// npm/cli 7acc3775 test/can-place-dep.js "cycle of peers hanging off
+// entry node" + "peer all the way down, conflict but not ours".
+// Two paths conflict below the first level, flanking a direct conflict.
+#[test]
+fn conflict_children_follow_breadth_first_peer_order() {
+    use modpkg_arborist::Placement::{Conflict, Ok};
+    let installed = tree(&json!({
+        "":{"name":"project","dependencies":{"a":"1","c":"1","x":"1","y":"1"}}
+    }));
+    let target = installed.inventory.get("").unwrap();
+    let edge = &target.edges_out["a"];
+    for cycle in [false, true] {
+        for reverse in [false, true] {
+            let peers = if reverse {
+                json!({"d":"1","c":"2","b":"1"})
+            } else {
+                json!({"b":"1","c":"2","d":"1"})
+            };
+            let mut packages = json!({
+                "":{"name":"group"},
+                "node_modules/a":{"version":"1.0.0","peerDependencies":peers},
+                "node_modules/b":{"version":"1.0.0","peerDependencies":{"x":"2"}},
+                "node_modules/c":{"version":"2.0.0"},
+                "node_modules/d":{"version":"1.0.0","peerDependencies":{"y":"2"}},
+                "node_modules/x":{"version":"2.0.0"},
+                "node_modules/y":{"version":"2.0.0"}
+            });
+            if cycle {
+                packages["node_modules/b"]["peerDependencies"]["a"] = json!("1");
+            }
+            let group = tree(&packages);
+            let report = CanPlaceDep::default()
+                .check_group(&installed, target, edge, &group, |_| false)
+                .unwrap();
+            assert_eq!(report.placement, Conflict);
+            assert_eq!(report.own, Ok);
+            let names: Vec<_> = report
+                .conflicts
+                .iter()
+                .map(|conflict| conflict.edge.name.as_str())
+                .collect();
+            if reverse {
+                assert_eq!(names, ["d", "c", "b", "y", "x"]);
+            } else {
+                assert_eq!(names, ["b", "c", "d", "x", "y"]);
+            }
+            let own: Vec<_> = report.conflicts.iter().map(|item| item.own).collect();
+            assert_eq!(own, [Ok, Conflict, Ok, Conflict, Conflict]);
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/can-place-dep.js checkCanPlace exempts the
+// requesting edge from the target constraint. Keep this identity on clone.
+#[test]
+fn owned_entry_preserves_the_target_edge_exception() {
+    use modpkg_arborist::Placement::{Conflict, Ok};
+    let installed = tree(&json!({
+        "":{"dependencies":{"leaf":"1","owner":"1"}},
+        "node_modules/owner":{"version":"1.0.0","dependencies":{"leaf":"2"}}
+    }));
+    let group = tree(&json!({"":{},"node_modules/leaf":{"version":"2.0.0"}}));
+    let target = installed.root().unwrap();
+    for (from, expected) in [("", Ok), ("node_modules/owner", Conflict)] {
+        let owner = installed.inventory.get(from).unwrap();
+        let request = &owner.edges_out["leaf"];
+        let owned = request.clone();
+        for edge in [request, &owned] {
+            let report = CanPlaceDep::default()
+                .check_group(&installed, target, edge, &group, |_| false)
+                .unwrap();
+            assert_eq!(report.placement, expected);
+            assert_eq!(report.own, expected);
+        }
+    }
+}

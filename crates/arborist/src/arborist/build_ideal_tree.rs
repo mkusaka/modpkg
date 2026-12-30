@@ -182,7 +182,7 @@ impl Arborist {
             && self.install_strategy == crate::InstallStrategy::Shallow
             && lock.is_none();
         let mut inventory = Inventory::default();
-        let mut root_node = Node::new("", root)?;
+        let mut root_node = Node::for_install("", root, self.legacy_peer_deps)?;
         super::rebuild::expand_bin_directory(&self.path, &mut root_node.package)?;
         // npm uses the project folder name only in the outer lock header.
         // A caller replaying an in-memory lock without a local project
@@ -403,7 +403,8 @@ impl Arborist {
                 .filter(|edge| !peer_only || edge.peer())
                 .map(|edge| edge.name.clone())
                 .collect();
-            names.sort();
+            // build-ideal-tree.js places sibling tasks in English name order.
+            names.sort_by(|a, b| super::deps_queue::compare_paths(a, b));
             let first_peer = peer_queue.len();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
@@ -599,14 +600,12 @@ impl Arborist {
                     }
                     other => other?,
                 };
-                let mut dep = Node::new(&format!("node_modules/{name}"), manifest)?;
+                let location = format!("node_modules/{name}");
+                let mut dep = Node::for_install(&location, manifest, self.legacy_peer_deps)?;
                 dep.override_context = tree.inventory.nodes[&from]
                     .override_context
                     .as_ref()
                     .map(|context| context.child(&edge));
-                if self.legacy_peer_deps {
-                    dep.ignore_peers();
-                }
                 if !dep.dep_valid(&edge.spec) {
                     return Err(Error::new(
                         "ETARGET",
@@ -754,7 +753,7 @@ impl Arborist {
             if from.is_empty()
                 && self.install_strategy == crate::InstallStrategy::Hoisted
                 && peer_queue.len() > 1
-                && tree.inventory.nodes[""].package["overrides"].is_null()
+                && !tree.inventory.nodes[""].has_overrides()
             {
                 tree.order_root_peers(&mut peer_queue, &mut deferred_peers);
             }
@@ -847,7 +846,8 @@ impl Tree {
     }
 
     // #pruneFailedOptional retains the error in the ideal inventory for
-    // diagnostics, but excludes failed branches from both disk and the lock.
+    // diagnostics. The entire branch stays off disk, but resolved members
+    // still belong to the public lock.
     fn mark_optional_failures(&mut self, failures: Vec<(Edge, Error)>) -> Result<(), Error> {
         let mut failed = Vec::new();
         for (edge, err) in failures {
@@ -886,7 +886,7 @@ impl Tree {
     }
 
     // #queueNamedUpdates and #problemEdges include peer requests. A
-    // provider owned exclusively by mandatory peers has no ordinary
+    // provider owned exclusively by peers has no ordinary
     // edge to trigger the update. Refresh it on the consumer's normal
     // visit, not on the preparatory peer pass or after a fresh placement.
     fn named_peer_leaf(&self, edge: &Edge, lock: Option<&Tree>) -> bool {
@@ -897,7 +897,7 @@ impl Tree {
             return false;
         };
         let node = &self.inventory.nodes[to];
-        edge.kind == crate::EdgeType::Peer
+        edge.peer()
             && edge.override_key.is_none()
             && edge.raw_spec == edge.spec
             && modpkg_node_semver::Range::parse(&edge.spec).is_ok()
@@ -913,7 +913,7 @@ impl Tree {
             && node.package["inBundle"] != true
             && node.edges_out.is_empty()
             && self.edge_valid(edge)
-            && (node.edges_in.len() == 1 || self.shared_peer_leaf(node))
+            && (node.edges_in.len() == 1 && !edge.optional() || self.shared_peer_leaf(node))
     }
 
     // Like Node.canReplaceWith, let each peer try its candidate against
@@ -923,8 +923,16 @@ impl Tree {
         let root = &self.inventory.nodes[""];
         node.in_node_modules() == Some("")
             && !root.edges_out.contains_key(&node.name)
-            && root.package["workspaces"].is_null()
-            && root.package["overrides"].is_null()
+            // Empty workspace declarations and unmatched patterns add
+            // no workspace owners to the placement graph.
+            && (root.package["workspaces"].is_null()
+                || !root.edges_out.values().any(Edge::workspace))
+            && !root.has_overrides()
+            // The provider must still be required. An optional peer can
+            // narrow a shared update, never introduce an absent package.
+            && node.edges_in.iter().any(|(from, key)| {
+                self.inventory.nodes[from].edges_out[key].kind == crate::EdgeType::Peer
+            })
             && node.edges_in.iter().all(|(from, key)| {
                 let consumer = &self.inventory.nodes[from];
                 let peer = &consumer.edges_out[key];
@@ -932,7 +940,7 @@ impl Tree {
                     && consumer.target.is_none()
                     && consumer.name == consumer.package_name()
                     && consumer.package["inBundle"] != true
-                    && peer.kind == crate::EdgeType::Peer
+                    && peer.peer()
                     && peer.override_key.is_none()
                     && peer.raw_spec == peer.spec
                     && modpkg_node_semver::Range::parse(&peer.spec).is_ok()
@@ -1028,10 +1036,15 @@ impl Tree {
         self.prune_for_install(false);
     }
     fn prune_for_install(&mut self, keep_optional_peers: bool) {
+        self.prune_stale(keep_optional_peers, false);
+    }
+
+    pub(super) fn prune_stale(&mut self, keep_optional_peers: bool, installed_only: bool) {
         let stale: Vec<_> = self
             .flags_for_install(Flags::default(), keep_optional_peers)
             .into_iter()
             .filter(|(loc, flags)| flags.extraneous && !self.shadowed_local(loc, None))
+            .filter(|(loc, _)| !installed_only || crate::node::package_parent(loc).is_some())
             .map(|(loc, _)| loc.to_owned())
             .collect();
         if !stale.is_empty() {

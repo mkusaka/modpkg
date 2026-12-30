@@ -10,9 +10,11 @@ fn path(file: &Value) -> &str {
     file["path"].as_str().unwrap_or_default()
 }
 fn lower(s: &str) -> bool {
+    // getContents tests charAt(0), a single UTF-16 code unit. A leading
+    // surrogate has no case mapping, even for a lowercase astral letter.
     s.chars()
         .next()
-        .is_some_and(|c| c.to_uppercase().ne(std::iter::once(c)))
+        .is_some_and(|c| c.len_utf16() == 1 && c.to_uppercase().ne(std::iter::once(c)))
 }
 pub(super) fn sort(files: &mut [Value]) {
     let mut prefs: CollatorPreferences = icu_locale_core::locale!("en").into();
@@ -34,4 +36,14 @@ fn upper_group_and_numeric_collation() {
         files.each_ref().map(path),
         ["A2", "A10", "a3", "a12", "é", "e"]
     );
+}
+
+// npm/cli 7acc3775 test/lib/utils/tar.js getContents and lib/utils/tar.js isUpper.
+#[test]
+fn supplementary_letters_are_grouped_by_the_first_code_unit() {
+    let paths = ["a2", "Z", "\u{10428}.js", "a10", "é"];
+    let mut files = paths.map(|s| serde_json::json!({"path":s}));
+    sort(&mut files);
+    let expected = ["Z", "\u{10428}.js", "a2", "a10", "é"];
+    assert_eq!(files.each_ref().map(path), expected);
 }

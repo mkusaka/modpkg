@@ -34,6 +34,19 @@ fn local(root: &Path, path: &Path) -> Option<PathBuf> {
     Some(current)
 }
 
+// fs.readFile(..., 'utf8') replaces malformed bytes in documentation.
+// Keep Git references and fallback manifest comments strict.
+fn read_doc(root: &Path, path: &str) -> Option<String> {
+    let path = local(root, Path::new(path))?;
+    if !path.is_file() {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    Some(text)
+}
+
 fn read(root: &Path, path: &str) -> Option<String> {
     let path = local(root, Path::new(path))?;
     if !path.is_file() {
@@ -56,20 +69,26 @@ pub(super) fn relative(value: &str) -> String {
     parts.join("/")
 }
 
+// PackageJson.fromComment uses multiline JavaScript anchors. Keep line
+// terminators in the JSON itself, including literal U+2028 inside strings.
 fn comment(text: &str) -> Option<Value> {
-    let mut lines = text.lines();
+    use crate::normalize::js_space;
+
+    const EOL: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+    let mut lines = text.split_inclusive(EOL);
     let first = lines.find_map(|line| {
-        line.strip_prefix("/**package")
-            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        let rest = line.strip_prefix("/**package")?;
+        rest.strip_prefix(js_space)
     })?;
     let mut body = String::new();
     for line in std::iter::once(first).chain(lines) {
-        if let Some(last) = line.strip_suffix("**/") {
-            body.push_str(last);
+        let last = line.trim_end_matches(EOL).strip_suffix("**/");
+        let part = last.unwrap_or(line);
+        let trimmed = part.trim_start_matches(js_space);
+        body.push_str(trimmed.strip_prefix('*').unwrap_or(part));
+        if last.is_some() {
             return parse(&body).ok();
         }
-        body.push_str(line.trim_start().strip_prefix('*').unwrap_or(line));
-        body.push('\n');
     }
     None
 }
@@ -95,37 +114,50 @@ fn head(root: &Path, boundary: &Path) -> Option<String> {
         {
             return None;
         }
-        if let Some(value) = read(&git, reference).filter(|s| !s.is_empty()) {
-            return revision(value.trim_start_matches("ref: "));
+        if let Some(value) = read(&git, reference) {
+            let target = value.strip_prefix("ref: ").unwrap_or(&value);
+            let target = target.trim_matches(crate::normalize::js_space);
+            // An empty loose ref still permits a packed-refs lookup.
+            if !target.is_empty() {
+                return revision(target);
+            }
         }
         return read(&git, "packed-refs")?.lines().find_map(|line| {
             let (sha, key) = line.split_once(' ')?;
             (key.trim() == reference
                 && sha.len() == 40
-                && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+                && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
             .then(|| sha.into())
         });
     }
     None
 }
 
-fn manual_pages(root: &Path, data: &mut Value) {
+fn manual_pages(root: &Path, data: &mut Value) -> Result<(), String> {
     let mut pages = Vec::new();
-    if let Some(value) = data.get("man") {
+    if let Some(value) = data.get("man").filter(|v| crate::normalize::present(v)) {
         for name in value
             .as_array()
             .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
             .iter()
             .filter_map(Value::as_str)
         {
-            let path = relative(name);
-            if !path.is_empty() {
-                pages.push(path);
+            // normalizePackageMan keeps each string, even a reference
+            // normalized to the empty string by secureAndUnixifyPath.
+            let mut path = relative(name);
+            if !path.is_empty() && name.ends_with(['/', '\\', ':']) {
+                path.push('/');
             }
+            pages.push(path);
         }
-    } else if let Some(raw) = data["directories"]["man"].as_str() {
+    } else if crate::normalize::present(&data["directories"]["man"]) {
+        let raw = data["directories"]["man"]
+            .as_str()
+            .ok_or("ref.replace is not a function")?;
         let dir = relative(raw);
-        if !dir.is_empty()
+        // A literal current directory is an explicit request to scan the
+        // package root. Keep rejecting paths rebased to empty by traversal.
+        if (!dir.is_empty() || Path::new(raw) == Path::new("."))
             && let Some(path) = local(root, Path::new(&dir)).filter(|p| p.is_dir())
         {
             for file in WalkDir::new(path)
@@ -154,6 +186,7 @@ fn manual_pages(root: &Path, data: &mut Value) {
     } else {
         data["man"] = json!(pages);
     }
+    Ok(())
 }
 
 fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
@@ -165,7 +198,33 @@ fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
         _ => return Err(r#"The "main" attribute must be of type string."#.into()),
     };
     if data.get("types").is_none() && data.get("typings").is_none() {
-        let path = Path::new(main).with_extension("d.ts");
+        // Node joins dirname and basename before checking the sidecar.
+        // Cancel local dot segments lexically, without following any link
+        // or permitting an absolute path or an escape above the package.
+        let mut path = PathBuf::new();
+        for part in Path::new(main).components() {
+            match part {
+                Component::CurDir => continue,
+                Component::Normal(name) => path.push(name),
+                Component::ParentDir if path.pop() => continue,
+                _ => return Ok(()),
+            }
+        }
+        // Node takes extname from the original basename, not a dotted
+        // parent exposed by joining a final "." or ".." component.
+        let basename = main
+            .trim_end_matches(std::path::is_separator)
+            .rsplit(std::path::is_separator)
+            .next();
+        if matches!(basename, Some("." | "..")) {
+            if path.as_os_str().is_empty() {
+                path.push("..d.ts");
+            } else {
+                path.as_mut_os_string().push(".d.ts");
+            }
+        } else if !path.set_extension("d.ts") {
+            return Ok(());
+        }
         if local(root, &path).is_some_and(|p| p.is_file()) {
             data["types"] = format!("./{}", relative(&path.to_string_lossy())).into();
         }
@@ -192,9 +251,13 @@ fn infer_gypfile(data: &mut Value, files: &[String]) {
             .iter()
             .any(|name| !name.starts_with('.') && name.ends_with(".gyp"))
     {
-        // A named property on a JS array is absent from its JSON output.
-        if !data["scripts"].is_array() {
-            data["scripts"]["install"] = "node-gyp rebuild".into();
+        // asyncSteps uses data.scripts || {}. Named properties on
+        // arrays or truthy primitives are absent from their JSON output.
+        if !crate::normalize::present(&data["scripts"]) {
+            data["scripts"] = json!({});
+        }
+        if let Some(scripts) = data["scripts"].as_object_mut() {
+            scripts.insert("install".into(), "node-gyp rebuild".into());
         }
         data["gypfile"] = true.into();
     }
@@ -251,7 +314,7 @@ impl PackageJson {
         if data["description"].as_str().is_none_or(str::is_empty) {
             let readme = match data["readme"].as_str().filter(|s| !s.is_empty()) {
                 Some(text) => Some(text.to_owned()),
-                None => readme_file(&files).and_then(|name| read(root, name)),
+                None => readme_file(&files).and_then(|name| read_doc(root, name)),
             };
             if let Some(text) = readme.filter(|s| s != "ERROR: No README data found!") {
                 data["description"] = crate::normalize::description(&text).into();
@@ -324,14 +387,18 @@ impl PackageJson {
         // contributor lines as strings.
         let files = package_files(&root)?;
         let data = &mut pkg.content;
+        // Inspect the original install hooks before script cleanup.
+        if enabled("gypfile") {
+            infer_gypfile(data, &files);
+        }
         if enabled("authors")
             && !crate::normalize::present(&data["contributors"])
-            && let Some(authors) = read(&root, "AUTHORS")
+            && let Some(authors) = read_doc(&root, "AUTHORS")
         {
             data["contributors"] = Value::Array(
                 authors
                     .lines()
-                    .map(str::trim)
+                    .map(|line| line.trim_matches(crate::normalize::js_space))
                     .filter(|line| !line.is_empty() && !line.starts_with('#'))
                     .map(Value::from)
                     .collect(),
@@ -339,7 +406,7 @@ impl PackageJson {
         }
         if enabled("readme") && !crate::normalize::present(&data["readme"]) {
             if let Some(name) = readme_file(&files)
-                && let Some(text) = read(&root, name)
+                && let Some(text) = read_doc(&root, name)
             {
                 data["readme"] = text.into();
                 data["readmeFilename"] = name.clone().into();
@@ -363,19 +430,18 @@ impl PackageJson {
             pkg.normalize_steps(SYNC, None)?;
         }
         let data = &mut pkg.content;
-        if enabled("gypfile") {
-            infer_gypfile(data, &files);
-        }
         if enabled("mans") {
-            manual_pages(&root, data);
+            manual_pages(&root, data)?;
         }
-        if enabled("binDir") {
-            // PackageJson::prepare accepts paths rebased to the package directory.
-            crate::normalize::normalize_bin(data, Some(&root), None)?;
+        if enabled("binDir") || enabled("bin") || enabled("binRefs") {
+            // Only binDir enables directory expansion. binRefs also
+            // normalizes declared targets before checking for missing files.
+            let directory = enabled("binDir").then_some(root.as_path());
+            crate::normalize::normalize_bin(data, directory, None)?;
         }
         let data = &mut pkg.content;
         if enabled("gitHead")
-            && data["gitHead"].is_null()
+            && !crate::normalize::present(&data["gitHead"])
             && let Some(sha) = head(&root, &boundary).filter(|s| !s.is_empty())
         {
             data["gitHead"] = sha.into();

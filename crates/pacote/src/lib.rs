@@ -50,6 +50,16 @@ pub fn tarball_with_config(url: &str, sri: &str, c: &modpkg_config::Config) -> i
         modpkg_npm_registry_fetch::get_with_config(url, c)
     })
 }
+fn truthy(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
 fn cached_tarball(
     sri: &str,
     cache: &Path,
@@ -57,40 +67,52 @@ fn cached_tarball(
     fetch: impl FnOnce() -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
     let key = Integrity::parse(sri)?;
-    cached_by_digest(&key, cache, offline, |_| fetch(), |_| {})
+    let (data, _) = cached_by_digest(key, cache, offline, false, |_| fetch(), |_| {})?;
+    Ok(data)
 }
 
 fn cached_by_digest(
-    key: &Integrity,
+    mut key: Integrity,
     cache: &Path,
     offline: bool,
+    include_sha512: bool,
     fetch: impl FnOnce(ErrorKind) -> io::Result<Vec<u8>>,
     on_mismatch: impl FnOnce(&[u8]),
-) -> io::Result<Vec<u8>> {
-    match modpkg_cacache::read(cache, key) {
-        Ok(data) => return Ok(data),
+) -> io::Result<(Vec<u8>, Integrity)> {
+    match modpkg_cacache::read(cache, &key) {
+        Ok(data) => return Ok((data, key)),
         Err(e) if e.kind() == ErrorKind::NotFound && offline => {
             return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
         }
         Err(e) if !offline && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
         Err(e) => return Err(e),
     }
-    let download = inflight::Download::new(cache, key);
+    let download = inflight::Download::new(cache, &key);
     let _guard = download.lock.lock().unwrap_or_else(|e| e.into_inner());
     // The owner may have completed between the initial miss and lookup.
-    let reason = match modpkg_cacache::read(cache, key) {
-        Ok(data) => return Ok(data),
+    let reason = match modpkg_cacache::read(cache, &key) {
+        Ok(data) => return Ok((data, key)),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => e.kind(),
         Err(e) => return Err(e),
     };
     let data = fetch(reason)?;
-    if let Err(error) = modpkg_cacache::write(cache, key, &data) {
+    // FileFetcher verifies the requested digest before adding the digest
+    // calculated by pacote's source stream. A cache hit has no such stream.
+    if include_sha512 && key.preferred().algorithm != "sha512" {
+        if let Err(error) = key.check_data(&data) {
+            on_mismatch(&data);
+            return Err(error);
+        }
+        let digest = modpkg_ssri::from_data(&data, "sha512")?;
+        key.merge(&Integrity::parse(&digest.to_string())?)?;
+    }
+    if let Err(error) = modpkg_cacache::write(cache, &key, &data) {
         if error.kind() == ErrorKind::InvalidData {
             on_mismatch(&data);
         }
         return Err(error);
     }
-    Ok(data)
+    Ok((data, key))
 }
 // Bound reservations from extended tar headers. This is only a hint,
 // so longer paths still go through the same validation and can grow.
@@ -180,7 +202,7 @@ fn ensure_dirs(
     Ok(())
 }
 
-/// A recoverable collision after stripping and ignore renaming.
+/// A recoverable entry warning after stripping and ignore renaming.
 /// All paths are relative to the package root.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ArchiveConflict {
@@ -188,6 +210,8 @@ pub enum ArchiveConflict {
     FileBlocksDirectory(PathBuf),
     /// The named nonempty directory prevented writing a file (rmdir).
     DirectoryBlocksFile(PathBuf),
+    /// node-tar reports excessive depth without printing the member name.
+    ExcessiveDepth,
 }
 
 #[derive(Debug)]
@@ -243,6 +267,19 @@ pub fn archive_error_code(error: &io::Error) -> &'static str {
     }
 }
 
+/// Read the tar payload for inspection using the same format checks as
+/// package extraction. Bound decoded bytes and read to EOF to check every
+/// gzip trailer. This reader does not interpret or extract archive paths.
+pub fn tar_reader(data: &[u8]) -> io::Result<Box<dyn io::Read + '_>> {
+    if data.len() >= 4 && data.starts_with(&[0x1f, 0x8b]) {
+        Ok(Box::new(ArchiveDecoder::new(data)?))
+    } else if plain_tar(data, false) {
+        Ok(Box::new(data))
+    } else {
+        Err(Error::new(ErrorKind::InvalidData, TarFailure::Unrecognized))
+    }
+}
+
 struct ArchiveDecoder<R> {
     gzip: Option<gzip_header::Member<R>>,
     failure: Option<ErrorKind>,
@@ -288,8 +325,8 @@ impl<R: io::BufRead> io::Read for ArchiveDecoder<R> {
     }
 }
 
-// V7 stops after the link name. A zero tail alone also matches arbitrary
-// text padded with NULs, so require the first header's checksum as well.
+// V7 stops after the link name. A blank tail alone also matches arbitrary
+// text padded with NULs or spaces, so require a valid first checksum too.
 // The tar reader independently validates every entry during extraction.
 fn plain_tar(prefix: &[u8], checkout: bool) -> bool {
     if prefix.get(257..262) == Some(b"ustar") {
@@ -298,7 +335,9 @@ fn plain_tar(prefix: &[u8], checkout: bool) -> bool {
     let Some(block) = prefix.get(..512) else {
         return false;
     };
-    if checkout || block[0] == 0 || block[257..].iter().any(|&byte| byte != 0) {
+    // An unnamed first header can still establish the format. Leave
+    // member validity to visit_entries, as for a gzip-wrapped V7 archive.
+    if checkout || block[257..].iter().any(|&b| !matches!(b, 0 | b' ')) {
         return false;
     }
     let sum = block[..148]
@@ -329,21 +368,50 @@ fn unpack(
     dest: &Path,
     mode: ArchiveMode,
 ) -> io::Result<ArchiveContents> {
+    // A short fill_buf is not EOF. node-tar parse.js accumulates enough
+    // bytes to recognize gzip or a tar header even across source chunks.
+    // Keep contiguous archives on the original borrowed-input path.
+    let prefix = reader.fill_buf()?;
+    if prefix.len() < 4 || prefix.len() < 512 && !prefix.starts_with(&[0x1f, 0x8b]) {
+        let mut bytes = Vec::with_capacity(512);
+        io::Read::read_to_end(&mut io::Read::take(&mut reader, 512), &mut bytes)?;
+        return unpack_stream(io::Read::chain(bytes.as_slice(), reader), dest, mode);
+    }
+    unpack_stream(reader, dest, mode)
+}
+
+fn unpack_stream(
+    mut reader: impl io::BufRead,
+    dest: &Path,
+    mode: ArchiveMode,
+) -> io::Result<ArchiveContents> {
     let prefix = reader.fill_buf()?;
     let checkout = mode.is_checkout();
     let mut saw_entry = false;
-    let result = if prefix.starts_with(&[0x1f, 0x8b]) {
+    // node-tar waits for ZIP_HEADER_LEN bytes before selecting gunzip.
+    let result = if prefix.len() >= 4 && prefix.starts_with(&[0x1f, 0x8b]) {
         let mut decoder = ArchiveDecoder::new(reader)?;
         let result = visit_entries(&mut decoder, dest, mode, &mut saw_entry);
         // Preserve decoder diagnostics even before the first tar header.
         if let Some(kind) = decoder.failure {
             return result.map_err(|e| Error::new(e.kind(), GzipError(e, kind)));
         }
+        // node-tar reports an invalid gzip trailer before declaring a small
+        // payload unrecognizable. tar-rs can stop at the first bad header.
+        // Bound the extra diagnostic read for an already rejected archive.
+        if !checkout && !saw_entry && result.is_err() {
+            let mut tail = io::Read::take(&mut decoder, 16 * 1024);
+            if let Err(error) = io::copy(&mut tail, &mut io::sink())
+                && let Some(kind) = decoder.failure
+            {
+                return Err(Error::new(kind, GzipError(error, kind)));
+            }
+        }
         result
     } else if plain_tar(prefix, checkout) {
         visit_entries(reader, dest, mode, &mut saw_entry)
     } else {
-        return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
+        return Err(Error::new(ErrorKind::InvalidData, TarFailure::Unrecognized));
     };
     // node-tar parse.js reports TAR_BAD_ARCHIVE when no usable header
     // was seen. Preserve later errors and checkout diagnostics.
@@ -356,20 +424,58 @@ fn unpack(
         {
             return result;
         }
-        return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
+        return Err(Error::new(ErrorKind::InvalidData, TarFailure::Unrecognized));
     }
     result
 }
 
 enum ArchiveMode {
     Extract,
-    Cache { bytes_left: u64, max_files: usize },
+    KeepGitIgnore,
+    #[cfg(unix)]
+    Manifest(bool, HashSet<String>),
+    Cache {
+        bytes_left: u64,
+        max_files: usize,
+    },
     Compare(bool),
     Checkout,
     HostedCheckout,
 }
 
 impl ArchiveMode {
+    fn extraction(allow_git_ignore: bool) -> Self {
+        if allow_git_ignore {
+            Self::KeepGitIgnore
+        } else {
+            Self::Extract
+        }
+    }
+
+    fn with_manifest(allow_git_ignore: bool, package: &serde_json::Value) -> Self {
+        #[cfg(unix)]
+        if let Some(bins) = package["bin"].as_object() {
+            let names = bins
+                .values()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            return Self::Manifest(allow_git_ignore, names);
+        }
+        #[cfg(not(unix))]
+        let _ = package;
+        Self::extraction(allow_git_ignore)
+    }
+
+    fn preserve_git_ignore(&self) -> bool {
+        match self {
+            Self::KeepGitIgnore | Self::Checkout | Self::HostedCheckout => true,
+            #[cfg(unix)]
+            Self::Manifest(allow, _) => *allow,
+            _ => false,
+        }
+    }
+
     fn is_checkout(&self) -> bool {
         matches!(self, Self::Checkout | Self::HostedCheckout)
     }
@@ -391,29 +497,76 @@ struct OldPax {
     size: Option<u64>,
 }
 
+// node-tar pax.js converts a size with unary +. Accept integral forms
+// only, and still require agreement with the physical header below.
+fn old_pax_size(value: &str) -> Option<u64> {
+    let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+    let text = value.trim_matches(space);
+    if text.is_empty() {
+        return Some(0);
+    }
+    if let Some((prefix, digits)) = text.split_at_checked(2) {
+        let radix = match prefix {
+            "0x" | "0X" => Some(16),
+            "0o" | "0O" => Some(8),
+            "0b" | "0B" => Some(2),
+            _ => None,
+        };
+        if let Some(radix) = radix {
+            if digits.starts_with('+') {
+                return None;
+            }
+            return u64::from_str_radix(digits, radix).ok();
+        }
+    }
+    let size = text.parse::<f64>().ok()?;
+    if (0.0..=9_007_199_254_740_991.0).contains(&size) && size.fract() == 0.0 {
+        Some(size as u64)
+    } else {
+        None
+    }
+}
+
 fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
     for line in String::from_utf8_lossy(bytes).split('\n') {
-        let Some((length, fields)) = line.split_once(' ') else {
+        // parseKVLine slices past the canonical decimal byte count and
+        // one separator, not the first space in the line. A leading zero
+        // or sign must not turn an unknown field into a path override.
+        let expected = line.len() + 1;
+        let digits = expected.ilog10() as usize + 1;
+        let Some((length, rest)) = line.split_at_checked(digits) else {
             continue;
         };
-        if length.parse::<usize>().ok() != Some(line.len() + 1) {
+        if length.parse::<usize>().ok() != Some(expected) {
             continue;
         }
-        let Some((key, value)) = fields.split_once('=') else {
+        let mut chars = rest.chars();
+        // JS slice skips one UTF-16 code unit after the decimal count.
+        // An astral separator leaves its low surrogate in the field name,
+        // so it cannot introduce a recognized key.
+        let Some(separator) = chars.next() else {
             continue;
         };
+        if separator.is_ascii_digit() || separator.len_utf16() != 1 {
+            continue;
+        }
+        let fields = chars.as_str();
+        // node-tar pax.js splits and joins the remaining fields. A bare
+        // key has an empty value, including path and size overrides.
+        let (key, value) = fields.split_once('=').unwrap_or((fields, ""));
         let value = value.split('\0').next().unwrap_or_default();
         match key {
             "path" => pending.path = Some(value.to_owned()),
             "size" => {
-                let size = value
-                    .parse()
-                    .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid old PAX size"))?;
+                let size = old_pax_size(value)
+                    .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid old PAX size"))?;
                 pending.size = Some(size);
             }
             // node-tar pax.js parses type and mode but its constructor
             // does not copy them. Keep the physical header for both.
-            "linkpath" => {
+            // An empty PAX linkpath has no target to override. Nonempty
+            // overrides still fall outside the supported package subset.
+            "linkpath" if !value.is_empty() => {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
                     "unsupported old PAX member override",
@@ -425,14 +578,93 @@ fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
+enum TarFailure {
+    Unrecognized,
+    Truncated { needed: u64, buffered: u64 },
+}
+
+impl std::fmt::Display for TarFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unrecognized => f.write_str("unrecognized archive"),
+            Self::Truncated { needed, buffered } => write!(
+                f,
+                "Truncated input (needed {needed} more bytes, only {buffered} available)"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for TarFailure {}
+
+impl TarFailure {
+    fn diagnostic(&self) -> String {
+        match self {
+            Self::Unrecognized => "TAR_BAD_ARCHIVE: Unrecognized archive format".into(),
+            Self::Truncated { .. } => format!("TAR_BAD_ARCHIVE: {self}"),
+        }
+    }
+}
+
 // node-tar parse.js MAYBEEND counts padding. CONSUMEBODY buffers
 // fewer than 512 bytes before its first write.
 fn truncated_member(expected: u64, available: u64) -> Error {
     let buffered = if available < 512 { available } else { 0 };
     let needed = expected.next_multiple_of(512) - (available - buffered);
-    let message =
-        format!("Truncated input (needed {needed} more bytes, only {buffered} available)");
-    Error::new(ErrorKind::UnexpectedEof, message)
+    let short = TarFailure::Truncated { needed, buffered };
+    Error::new(ErrorKind::UnexpectedEof, short)
+}
+
+// A filtered body costs the same amount of decoder output as an installed file.
+fn charge_member(remaining: &mut u64, size: u64) -> io::Result<()> {
+    *remaining = remaining
+        .checked_sub(size)
+        .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
+    Ok(())
+}
+
+// Filtering changes what reaches disk, not node-tar's block accounting.
+fn drain_filtered(mut reader: impl io::Read, size: u64) -> io::Result<()> {
+    let read = io::copy(&mut reader, &mut io::sink())?;
+    if read != size {
+        return Err(truncated_member(size, read));
+    }
+    Ok(())
+}
+
+// node-tar header.js decodes a mode without initial octal digits as
+// undefined. Pacote then supplies the ordinary file mode. Positive
+// base-256 fields are also accepted for GNU writers.
+#[cfg(unix)]
+fn package_mode(header: &tar::Header) -> io::Result<u32> {
+    let field = &header.as_bytes()[100..108];
+    if field[..4] == [0x80, 0, 0, 0] {
+        return Ok(u32::from_be_bytes(field[4..].try_into().unwrap()));
+    }
+    header.mode().or_else(|error| {
+        // node-tar header.js decSmallNumber ignores padding after NUL.
+        // Bytes there cannot supply digits or change the execute bits.
+        let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+        let field = &field[..end];
+        // Fall back only when an ASCII field has no possible octal
+        // prefix. Do not grant execute bits from a malformed numeral.
+        // parseInt consumes at most one sign, with no space before
+        // the first digit. Vertical tab is JS whitespace as well.
+        let mut bytes = field
+            .iter()
+            .copied()
+            .skip_while(|b| b.is_ascii_whitespace() || *b == 11);
+        let first = match bytes.next() {
+            Some(b'+' | b'-') => bytes.next(),
+            byte => byte,
+        };
+        if field.is_ascii() && !matches!(first, Some(b'0'..=b'7')) {
+            Ok(0)
+        } else {
+            Err(error)
+        }
+    })
 }
 
 // Comparison uses the same name normalization, entry policy and decode limits
@@ -464,24 +696,71 @@ fn visit_entries(
                 break;
             }
         };
-        padding = None;
-        if !*saw_entry && !mode.is_checkout() && entry.path_bytes().is_empty() {
-            return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
-        }
-        *saw_entry = true;
+        // tar-rs skips padding even for members filtered out before writing.
+        // Limit the arithmetic to the same bounded sizes as regular files.
+        let size = entry.size();
+        padding = if !mode.is_checkout() && size <= remaining && !size.is_multiple_of(512) {
+            Some((entry.raw_file_position(), size))
+        } else {
+            None
+        };
         let kind = entry.header().entry_type();
+        let flag = kind.as_byte();
+        // Unknown flags need not be printable. NUL is a legacy regular
+        // file, and standard metadata and sparse flags retain their policy.
+        let reserved = matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X' | b'g' | b'x');
+        let ordinary = matches!(flag, 0 | b'0'..=b'7');
+        let vendor = !ordinary && !reserved;
+        // node-tar types.js normalFsTypes includes GNU dump directories
+        // but excludes other vendor records and intermediary metadata.
+        let normal_fs = ordinary || flag == b'D';
+        // node-tar parse.js warns about an empty path and continues. Drain
+        // the declared body rather than looking for headers inside the data.
+        let empty_name = entry.header().as_bytes()[0] == 0 && entry.path_bytes().is_empty();
+        if empty_name && !mode.is_checkout() {
+            // The same check precedes type dispatch for links, devices,
+            // directories and legacy metadata. Keep sparse records and
+            // oversized metadata subject to their normal rejection paths.
+            let meta = matches!(flag, b'N' | b'X' | b'g') && size <= 1024 * 1024;
+            let unnamed = !normal_fs || pending.path.is_none();
+            if unnamed && (ordinary || vendor || meta) {
+                charge_member(&mut remaining, size)?;
+                drain_filtered(entry, size)?;
+                continue;
+            }
+            if !*saw_entry {
+                return Err(Error::new(ErrorKind::InvalidData, TarFailure::Unrecognized));
+            }
+        }
+        // node-tar parse.js permits a physical linkname only on links and
+        // x/g extended headers. Never follow the target to validate a header.
+        let link = kind.is_hard_link() || kind.is_symlink();
+        let has_target = entry.header().as_bytes()[157] != 0;
+        let extended = matches!(kind.as_byte(), b'x' | b'g');
+        let forbidden_link = !mode.is_checkout() && !link && !extended && has_target;
+        let missing_link = !mode.is_checkout() && link && !has_target;
+        *saw_entry |= !forbidden_link && !missing_link;
         // npm/cli 7acc3775, node-tar parse.js: OldGnuLongPath ('N')
         // supplies the next member's path. tar-rs only folds 'L' itself.
         if matches!(kind.as_byte(), b'N' | b'X') && !mode.is_checkout() {
-            let size = entry.size();
+            // node-tar only processes nonempty metadata payloads. An empty
+            // marker must not clear an earlier pending long name.
+            if size == 0 {
+                continue;
+            }
             if size > 1024 * 1024 {
                 return Err(Error::new(ErrorKind::InvalidData, "oversized tar metadata"));
             }
-            remaining = remaining
-                .checked_sub(size)
-                .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
-            let mut bytes = vec![0; size as usize];
-            io::Read::read_exact(&mut entry, &mut bytes)?;
+            charge_member(&mut remaining, size)?;
+            if forbidden_link {
+                drain_filtered(entry, size)?;
+                continue;
+            }
+            let mut bytes = Vec::with_capacity(size as usize);
+            let read = io::Read::read_to_end(&mut entry, &mut bytes)?;
+            if read as u64 != size {
+                return Err(truncated_member(size, read as u64));
+            }
             if kind.as_byte() == b'X' {
                 old_pax_records(&bytes, &mut pending)?;
             } else {
@@ -491,36 +770,55 @@ fn visit_entries(
             continue;
         }
         if kind.is_pax_global_extensions() {
+            // Global PAX data cannot rename a member. Still charge its body
+            // to the decode budget and distinguish a short body from padding.
+            if !mode.is_checkout() {
+                charge_member(&mut remaining, size)?;
+                drain_filtered(entry, size)?;
+            }
             continue;
         }
         // tar-rs has already delimited the physical body. Accept a repeated
         // size only when it agrees, before any bytes reach the destination.
-        if pending.size.take().is_some_and(|size| size != entry.size()) {
+        if normal_fs && pending.size.is_some_and(|size| size != entry.size()) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "conflicting old PAX size",
             ));
         }
-        let long_path = pending.path.take();
-        if kind.is_hard_link() || kind.is_symlink() {
+        // node-tar rejects an explicitly empty extended path before
+        // clearing EX. Drain each physical body until metadata replaces it.
+        if normal_fs && pending.path.as_deref() == Some("") {
+            charge_member(&mut remaining, size)?;
+            drain_filtered(entry, size)?;
             continue;
         }
-        // Pacote admits only files. Never materialize a device or pipe,
-        // even when it has the same name as an ordinary package member.
-        if matches!(
+        // node-tar parse.js clears EX only after constructing a valid
+        // entry. A rejected link header does not consume the pending name.
+        let long_path = if forbidden_link || missing_link {
+            None
+        } else {
+            pending.size = None;
+            pending.path.take().filter(|_| normal_fs)
+        };
+        // Pacote filters links, devices and pipes regardless of their size.
+        // Drain any body under the same byte limit as files, without ever
+        // resolving the link target or creating a special filesystem entry.
+        let special = matches!(
             kind,
             tar::EntryType::Fifo | tar::EntryType::Char | tar::EntryType::Block
-        ) && entry.size() == 0
-            && !mode.is_checkout()
-        {
-            skipped_special = true;
+        );
+        if link || special && !mode.is_checkout() {
+            skipped_special |= special;
+            if size > 0 && !mode.is_checkout() {
+                charge_member(&mut remaining, size)?;
+                drain_filtered(entry, size)?;
+            }
             continue;
         }
         // npm/cli 7acc3775 node-tar read-entry.js ignores unknown vendor
         // records. Pacote also filters GNU dump directories. Keep long
         // names, sparse files and extended headers on their own paths.
-        let flag = kind.as_byte();
-        let vendor = flag.is_ascii_uppercase() && !matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X');
         let metadata = vendor && !mode.is_checkout();
         let directory = kind.is_dir() || metadata;
         if !directory && !kind.is_file() && !kind.is_contiguous() {
@@ -537,42 +835,44 @@ fn visit_entries(
         if raw_path.contains(&b'\\') {
             return Err(Error::new(ErrorKind::InvalidData, "invalid tarball path"));
         }
-        let mut rel = match &long_path {
+        // node-tar header.js decodes names as UTF-8 before pacote's filter.
+        // Use that same spelling for ignore precedence and path validation.
+        // Direct Git checkouts still use tar-rs's native paths.
+        let decoded = (!mode.is_checkout()).then(|| String::from_utf8_lossy(&raw_path));
+        let mut rel = match decoded.as_deref() {
             Some(name) => stripped(Path::new(name))?,
             None => stripped(&entry.path()?)?,
         };
+        let raw_path = decoded.as_deref().map_or(raw_path.as_ref(), str::as_bytes);
         // node-tar header.js recognizes legacy directory headers by the
         // trailing slash even when the type flag says regular file.
-        let legacy_dir = kind.is_file() && entry.size() == 0 && raw_path.ends_with(b"/");
+        let legacy_dir =
+            kind.is_file() && raw_path.ends_with(b"/") && (size == 0 || !mode.is_checkout());
         // npm/cli 7acc3775 node-tar unpack.js rejects replacing cwd.
         // A top-level file loses its entire name under pacote's strip: 1.
         // Drain it like GNU metadata so the next member is still readable.
         let targets_root = rel.as_os_str().is_empty() && !directory && !mode.is_checkout();
-        if metadata || targets_root {
+        if metadata || targets_root || forbidden_link {
             // Filtered members alone supply no installable package.
             skipped_special = true;
-            let size = entry.size();
-            remaining = remaining
-                .checked_sub(size)
-                .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
-            if io::copy(&mut entry, &mut io::sink())? != size {
-                return Err(Error::new(
-                    ErrorKind::UnexpectedEof,
-                    "truncated filtered archive member",
-                ));
-            }
+            charge_member(&mut remaining, size)?;
+            drain_filtered(entry, size)?;
             continue;
         }
         if directory || legacy_dir {
             // npm's filter admits files and creates their parents on demand.
+            // Never install a directory body as a file. Drain the physical
+            // payload under the same byte limit as all filtered members.
+            if size > 0 && !mode.is_checkout() {
+                charge_member(&mut remaining, size)?;
+                drain_filtered(entry, size)?;
+            }
             continue;
         }
         if rel.as_os_str().is_empty() {
             return Err(Error::other("missing file name"));
         }
-        remaining = remaining
-            .checked_sub(entry.size())
-            .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
+        charge_member(&mut remaining, size)?;
         if rel.file_name().is_some_and(|n| n == ".npmignore") {
             // pacote's filter runs before node-tar strips the package root
             // and normalizes paths. Track the exact archive directory, even
@@ -580,14 +880,32 @@ fn visit_entries(
             if let Some(parent) = raw_path.strip_suffix(b".npmignore") {
                 ignores.insert(parent.to_vec());
             }
-        } else if !mode.is_checkout() && rel.file_name().is_some_and(|n| n == ".gitignore") {
+        } else if !mode.preserve_git_ignore()
+            && rel.file_name().is_some_and(|n| n == ".gitignore")
+            && let Some(parent) = raw_path.strip_suffix(b".gitignore")
+        {
+            // pacote checks basename before normalization. A final "/."
+            // is a different basename even if it resolves to the same file.
             rel.set_file_name(".npmignore");
-            if raw_path
-                .strip_suffix(b".gitignore")
-                .is_some_and(|parent| ignores.contains(parent))
-            {
+            if ignores.contains(parent) {
+                drain_filtered(entry, size)?;
                 continue;
             }
+        }
+        // node-tar unpack.js counts raw path components after strip: 1,
+        // before resolving empty or "." components. Pacote's ignore filter
+        // has already run. Keep validating paths and charging the body above.
+        const MAX_DEPTH: usize = 1024;
+        if !mode.is_checkout()
+            && raw_path.len() > MAX_DEPTH
+            && raw_path.iter().filter(|&&b| b == b'/').count() > MAX_DEPTH
+        {
+            skipped_special = true;
+            if !matches!(mode, ArchiveMode::Compare(_)) {
+                conflicts.push(ArchiveConflict::ExcessiveDepth);
+            }
+            drain_filtered(entry, size)?;
+            continue;
         }
         // npm/cli 7acc3775, node-tar unpack.js: mkdir over a file and
         // rmdir on a nonempty parent warn and skip that member. Only
@@ -609,12 +927,7 @@ fn visit_entries(
             if !matches!(mode, ArchiveMode::Compare(_)) {
                 conflicts.push(conflict);
             }
-            if io::copy(&mut entry, &mut io::sink())? != entry.size() {
-                return Err(Error::new(
-                    ErrorKind::UnexpectedEof,
-                    "truncated conflicting archive member",
-                ));
-            }
+            drain_filtered(entry, size)?;
             continue;
         }
         if let ArchiveMode::Compare(strict) = mode {
@@ -656,7 +969,20 @@ fn visit_entries(
             // node-tar truncates a previously extracted, singly linked file
             // for a regular entry, retaining its mode. Reproduce that mode
             // while still replacing the file with create_new below.
-            let mut bits = entry.header().mode()?;
+            let mut bits = if mode.is_checkout() {
+                entry.header().mode()?
+            } else {
+                package_mode(entry.header())?
+            };
+            // pacote/lib/fetcher.js #entryMode uses the already loaded
+            // package manifest. Match the original tar name before any
+            // ignore-file rewrite. Only the file being created is affected.
+            if let ArchiveMode::Manifest(_, bins) = &mode
+                && let Some((_, name)) = decoded.as_deref().and_then(|s| s.split_once('/'))
+                && bins.contains(name)
+            {
+                bits |= 0o111;
+            }
             // Hosted snapshots use RemoteFetcher even for Git. Only
             // direct git archive output bypasses node-tar's reuse rules.
             if duplicate && kind.is_file() && !matches!(mode, ArchiveMode::Checkout) {
@@ -685,9 +1011,6 @@ fn visit_entries(
                 ));
             }
             return Err(truncated_member(expected, written));
-        }
-        if !mode.is_checkout() && !expected.is_multiple_of(512) {
-            padding = Some((entry.raw_file_position(), expected));
         }
     }
     let reader = archive.into_inner();
@@ -827,6 +1150,96 @@ mod tests {
         }
     }
 
+    // npm/cli 7acc3775 node-tar parse.js MAYBEEND reports a truncated
+    // padded block even when pacote never writes the final entry.
+    #[test]
+    fn filtered_members_report_body_and_padding_shortfalls() {
+        let mut first = tar::Header::new_ustar();
+        first.set_path("package/.npmignore").unwrap();
+        first.set_mode(0o644);
+        first.set_size(0);
+        first.set_cksum();
+        for (name, flag) in [
+            ("package/volume", b'V'),
+            ("package/name", b'N'),
+            ("package/pax", b'X'),
+            ("package/global", b'g'),
+            ("package/.gitignore", b'0'),
+            ("package/.npmignore/child", b'0'),
+            ("top-level", b'0'),
+        ] {
+            let mut last = tar::Header::new_ustar();
+            last.set_path(name).unwrap();
+            last.set_entry_type(tar::EntryType::new(flag));
+            last.set_mode(0o644);
+            last.set_size(1025);
+            last.set_cksum();
+            for (have, needed, buffered) in [(16, 1536, 16), (513, 1023, 0), (1025, 511, 0)] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut bytes = first.as_bytes().to_vec();
+                bytes.extend_from_slice(last.as_bytes());
+                bytes.resize(1024 + have, 0);
+                let error = extract(&bytes, dir.path()).unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::UnexpectedEof, "{name}");
+                let expected = format!(
+                    "Truncated input (needed {needed} more bytes, only {buffered} available)"
+                );
+                assert_eq!(error.to_string(), expected, "{name}");
+            }
+        }
+    }
+
+    // Keep the native unpacked size limit even when npm/cli 7acc3775
+    // node-tar header.js treats a trailing slash as a directory.
+    #[test]
+    fn filtered_payloads_cannot_exceed_the_decode_budget() {
+        for (name, flag) in [
+            ("package/dir/", b'0'),
+            ("package/dir", b'5'),
+            ("package/unknown", 255),
+            ("package/volume", b'V'),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.set_path(name).unwrap();
+            header.set_entry_type(tar::EntryType::new(flag));
+            header.set_size(1024 * 1024 * 1024 + 1);
+            header.set_mode(0o644);
+            header.set_cksum();
+            let root = tempfile::tempdir().unwrap();
+            let error = extract(header.as_bytes(), root.path()).unwrap_err();
+            assert_eq!(error.to_string(), "unpacked size limit exceeded");
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js "path is required" skips
+    // unnamed headers even when the raw stream starts with an old V7 entry.
+    #[test]
+    fn unnamed_v7_prefix_still_requires_a_valid_checksum_and_named_entry() {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut blank = tar::Header::new_old();
+        blank.set_size(513);
+        blank.set_mode(0o644);
+        blank.set_cksum();
+        tar.append(&blank, &[0; 513][..]).unwrap();
+        let mut header = tar::Header::new_old();
+        header.set_size(4);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "package/file", &b"keep"[..])
+            .unwrap();
+        let mut bytes = tar.into_inner().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let err = extract(&bytes[..1536], root.path()).unwrap_err();
+        assert_eq!(err.to_string(), "unrecognized archive");
+        extract(&bytes, root.path()).unwrap();
+        assert_eq!(fs::read(root.path().join("file")).unwrap(), b"keep");
+        bytes[101] ^= 1;
+        let clean = tempfile::tempdir().unwrap();
+        let err = extract(&bytes, clean.path()).unwrap_err();
+        assert_eq!(err.to_string(), "unrecognized archive");
+        assert_eq!(fs::read_dir(clean.path()).unwrap().count(), 0);
+    }
+
     #[test]
     fn v7_tar_checks_headers_and_reuses_the_same_reader_for_comparison() {
         use extracted::{VerifiedContent, matches_verified};
@@ -856,6 +1269,84 @@ mod tests {
         let error = extract(&bytes, clean.path()).unwrap_err();
         assert_eq!(archive_error_code(&error), "ETAR");
         assert_eq!(fs::read_dir(clean.path()).unwrap().count(), 0);
+    }
+
+    // npm/cli 7acc3775 node-tar header.js ignores unused V7 padding
+    // when there is no USTAR signature. Its checksum covers all 512 bytes.
+    #[test]
+    fn v7_space_padding_still_requires_a_valid_checksum() {
+        for width in [1, 6, 255] {
+            let mut tar = tar::Builder::new(Vec::new());
+            let mut header = tar::Header::new_old();
+            header.as_mut_bytes()[257..257 + width].fill(b' ');
+            header.set_size(4);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, "package/index.js", &b"keep"[..])
+                .unwrap();
+            let mut bytes = tar.into_inner().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            extract(&bytes, dir.path()).unwrap();
+            assert_eq!(fs::read(dir.path().join("index.js")).unwrap(), b"keep");
+
+            bytes[257] = 0;
+            let clean = tempfile::tempdir().unwrap();
+            let error = extract(&bytes, clean.path()).unwrap_err();
+            assert_eq!(archive_error_code(&error), "ETAR");
+            assert_eq!(fs::read_dir(clean.path()).unwrap().count(), 0);
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js detects the input format even
+    // if a write splits the gzip magic or the first tar header.
+    #[test]
+    fn short_initial_chunks_replay_the_complete_archive_prefix() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::{BufReader, Write};
+
+        for mut header in [tar::Header::new_old(), tar::Header::new_ustar()] {
+            let mut tar = tar::Builder::new(Vec::new());
+            header.set_size(5);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, "package/item", &b"hello"[..])
+                .unwrap();
+            let plain = tar.into_inner().unwrap();
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+            encoder.write_all(&plain).unwrap();
+            let gzip = encoder.finish().unwrap();
+            for bytes in [&plain, &gzip] {
+                for capacity in [1, 2, 261, 511, 512] {
+                    let reader = BufReader::with_capacity(capacity, bytes.as_slice());
+                    let dir = tempfile::tempdir().unwrap();
+                    unpack(reader, dir.path(), ArchiveMode::Extract).unwrap();
+                    assert_eq!(fs::read(dir.path().join("item")).unwrap(), b"hello");
+                }
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js write() checks for both gzip
+    // and zstd signatures. Fewer than four bytes never reach gunzip.
+    #[test]
+    fn incomplete_compression_signature_is_an_unrecognized_archive() {
+        use std::io::BufReader;
+
+        let root = tempfile::tempdir().unwrap();
+        let magic = [31, 139, 8, 0];
+        for capacity in [1, 2, 3, 4, 512] {
+            for (bytes, code) in [
+                (&magic[..1], "ETAR"),
+                (&magic[..2], "ETAR"),
+                (&magic[..3], "ETAR"),
+                (&[31, 139, 9][..], "ETAR"),
+                (&magic[..], "Z_BUF_ERROR"),
+                (&[31, 139, 9, 0][..], "Z_DATA_ERROR"),
+                (&[31, 139, 8, 255][..], "Z_DATA_ERROR"),
+            ] {
+                let reader = BufReader::with_capacity(capacity, bytes);
+                let err = unpack(reader, root.path(), ArchiveMode::Extract).unwrap_err();
+                assert_eq!(archive_error_code(&err), code, "{capacity} {bytes:?}");
+            }
+        }
     }
 
     #[test]
@@ -902,6 +1393,31 @@ mod tests {
         data[size - 8] ^= 1;
         assert_eq!(classify(&data), "Z_DATA_ERROR");
         assert_eq!(classify(&compress(&[1; 1024])), "ETAR");
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js and minizlib: gzip integrity
+    // errors precede TAR_BAD_ARCHIVE for a malformed first tar header.
+    #[test]
+    fn trailer_diagnostics_survive_an_unrecognized_first_tar_header() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&b"malformed header".repeat(80)).unwrap();
+        let gzip = encoder.finish().unwrap();
+        let size = gzip.len();
+        let error = |data: &[u8]| extract(data, dir.path()).unwrap_err();
+        assert_eq!(archive_error_code(&error(&gzip)), "ETAR");
+        assert_eq!(archive_error_code(&error(&gzip[..size - 5])), "Z_BUF_ERROR");
+        for (offset, reason) in [(8, "incorrect data check"), (4, "incorrect length check")] {
+            let mut broken = gzip.clone();
+            broken[size - offset] ^= 1;
+            let err = error(&broken);
+            assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+            assert_eq!(err.to_string(), reason);
+        }
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }
 
     #[test]
@@ -1013,7 +1529,46 @@ mod tests {
         assert_eq!(pending.path.as_deref(), Some("a=é.txt"));
         old_pax_records(b"10 size=1\n10 size=9\n", &mut pending).unwrap();
         assert_eq!(pending.size, Some(9));
+        old_pax_records(b"7 size\n", &mut pending).unwrap();
+        assert_eq!(pending.size, Some(0));
         assert!(old_pax_records(b"11 size=-1\n", &mut pending).is_err());
+    }
+
+    // npm/cli 7acc3775 node-tar pax.js parseKVLine size conversion.
+    #[test]
+    fn old_pax_size_accepts_equivalent_integer_spellings_only() {
+        for text in ["3.0", "3e0", " 3 ", "0x3", "0b11", "0o3", "+3"] {
+            let mut pending = OldPax::default();
+            let length = 9 + text.len();
+            let line = format!("{length} size={text}\n");
+            old_pax_records(line.as_bytes(), &mut pending).unwrap();
+            assert_eq!(pending.size, Some(3), "{text}");
+        }
+        for text in ["-1", "3.5", "NaN", "Infinity", "0x+3", "0o8"] {
+            assert_eq!(old_pax_size(text), None, "{text}");
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar pax.js parseKVLine slices by the decimal
+    // length of the parsed count, even when the separator is not a space.
+    #[test]
+    fn old_pax_length_spelling_cannot_shift_the_field_name() {
+        let mut pending = OldPax::default();
+        old_pax_records(b"22 path=package/first\n", &mut pending).unwrap();
+        for record in [
+            "023 path=package/alias\n",
+            "+23 path=package/alias\n",
+            "23  path=package/alias\n",
+            "220path=package/alias\n",
+            "25😀path=package/alias\n",
+        ] {
+            old_pax_records(record.as_bytes(), &mut pending).unwrap();
+            assert_eq!(pending.path.as_deref(), Some("package/first"));
+        }
+        old_pax_records("24：path=package/other\n".as_bytes(), &mut pending).unwrap();
+        assert_eq!(pending.path.as_deref(), Some("package/other"));
+        old_pax_records(b"22:path=package/alias\n", &mut pending).unwrap();
+        assert_eq!(pending.path.as_deref(), Some("package/alias"));
     }
 
     #[test]

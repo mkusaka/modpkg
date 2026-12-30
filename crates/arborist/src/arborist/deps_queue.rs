@@ -14,12 +14,20 @@ struct Entry {
 
 impl Entry {
     fn new(location: String) -> Self {
-        let depth = location
-            .split('/')
-            .filter(|part| *part == "node_modules")
-            .count();
+        let depth = queue_depth(&location);
         Self { depth, location }
     }
+}
+
+// Node.depth follows package parents and resets at a physical top.
+// A directory inside node_modules can start its own dependency tree.
+pub(super) fn queue_depth(mut location: &str) -> usize {
+    let mut depth = 0;
+    while let Some(parent) = crate::node::package_parent(location) {
+        depth += 1;
+        location = parent;
+    }
+    depth
 }
 
 /// npm uses the same English path collation for ideal-tree placement
@@ -84,6 +92,38 @@ impl DepsQueue {
 #[cfg(test)]
 mod tests {
     use super::DepsQueue;
+
+    // npm/cli 7acc3775 lib/node.js depth and the depth/path sorts in
+    // lib/arborist/{build-ideal-tree,rebuild}.js.
+    #[test]
+    fn physical_top_resets_the_depth_of_its_scoped_children() {
+        let mut queue = DepsQueue::default();
+        let physical = "node_modules/host/physical";
+        let leaf = "node_modules/host/physical/node_modules/@scope/leaf";
+        let direct = "node_modules/z";
+        let nested = "node_modules/host/node_modules/nested";
+        for location in [nested, leaf, direct, physical] {
+            queue.push(location.into());
+        }
+        for (depth, expected) in [(0, physical), (1, leaf), (1, direct), (2, nested)] {
+            assert_eq!(super::queue_depth(expected), depth);
+            assert_eq!(queue.pop().as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn workspace_names_do_not_add_dependency_levels() {
+        let mut queue = DepsQueue::default();
+        let member = "a-node_modules/site/node_modules/@scope/a";
+        let direct = "node_modules/z";
+        let nested = "node_modules/a/node_modules/b";
+        for location in [nested, direct, member] {
+            queue.push(location.into());
+        }
+        for expected in [member, direct, nested] {
+            assert_eq!(queue.pop().as_deref(), Some(expected));
+        }
+    }
 
     #[test]
     fn workspace_selection_preserves_transitive_depth_order() {

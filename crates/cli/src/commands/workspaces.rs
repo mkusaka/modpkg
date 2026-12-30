@@ -175,7 +175,7 @@ pub(super) fn global_args(args: &[String]) -> Result<Vec<String>, String> {
 }
 
 // Resolve lexically, without requiring a path or a symlink target to exist.
-pub(super) fn resolved_filter(base: &Path, filter: &str) -> PathBuf {
+pub(crate) fn resolved_filter(base: &Path, filter: &str) -> PathBuf {
     let mut target = PathBuf::new();
     for part in base.join(filter).components() {
         if part == std::path::Component::ParentDir {
@@ -208,16 +208,23 @@ fn include_project_root(
     targets: &mut Vec<(Option<String>, PathBuf)>,
 ) -> Result<(), String> {
     let pkg = PackageJson::load(prefix)?;
-    let name = pkg.content["name"].as_str().unwrap_or("undefined");
-    let entry = match targets
-        .iter()
-        .position(|(key, _)| key.as_deref() == Some(name))
-    {
+    prepend_root(prefix, pkg.content["name"].as_str(), targets);
+    Ok(())
+}
+
+// In get-workspaces.js the undefined Map key differs from the string
+// "undefined". Only an actual root name can collide with a member.
+fn prepend_root(prefix: &Path, name: Option<&str>, targets: &mut Vec<(Option<String>, PathBuf)>) {
+    let existing = name.and_then(|name| {
+        targets
+            .iter()
+            .position(|(key, _)| key.as_deref() == Some(name))
+    });
+    let entry = match existing {
         Some(index) => targets.remove(index),
-        None => (Some(name.to_owned()), prefix.to_owned()),
+        None => (Some(name.unwrap_or("undefined").into()), prefix.to_owned()),
     };
     targets.insert(0, entry);
-    Ok(())
 }
 
 pub(super) fn select_at(
@@ -375,10 +382,6 @@ fn select_at_inner(
         return Err("No workspaces found!".into());
     }
     let mut selected = Workspaces::new();
-    if include_root {
-        let name = pkg["name"].as_str().unwrap_or("undefined");
-        selected.insert(name.into(), root.clone());
-    }
     if filters.is_empty() {
         selected.extend(members);
     } else {
@@ -428,16 +431,20 @@ fn select_at_inner(
             }
         }
     }
-    if selected.is_empty() && matches!(lookup, Lookup::Parents | Lookup::ConfiguredRoot) {
+    let mut targets: Vec<_> = selected
+        .into_iter()
+        .map(|(name, path)| (Some(name), path))
+        .collect();
+    if include_root {
+        prepend_root(&root, pkg["name"].as_str(), &mut targets);
+    }
+    if targets.is_empty() && matches!(lookup, Lookup::Parents | Lookup::ConfiguredRoot) {
         return Err(no_matches(&filters));
     }
     Ok(Selection {
         workspace_prefix: Some(root),
         args: rest,
-        targets: selected
-            .into_iter()
-            .map(|(name, path)| (Some(name), path))
-            .collect(),
+        targets,
     })
 }
 

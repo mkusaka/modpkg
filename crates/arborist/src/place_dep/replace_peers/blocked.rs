@@ -74,10 +74,9 @@ impl Tree {
         if !edge.prod() || !matches!(report.own, Placement::Replace | Placement::Ok) {
             return Err(conflict());
         }
-        let mut next = Node::new(&slot, dep.package.clone())?;
-        if legacy {
-            next.ignore_peers();
-        }
+        // Legacy peer specs must be skipped before Edge validation, not
+        // detached after creating a non-legacy replacement.
+        let next = Node::for_install(&slot, dep.package.clone(), legacy)?;
         self.inventory.add(next);
         self.resolve_edges();
         report.placement = report.own;

@@ -131,3 +131,114 @@ fn nested() {
         include_str!("fixtures/yarn/nested.txt"),
     );
 }
+
+// npm/cli 7acc3775 lib/yarn-lock.js entryDataFromNode and
+// test/consistent-resolve.js hosted git cases, through YarnLock.fromTree.
+#[test]
+fn tree_normalizes_hosted_git_and_omits_empty_metadata() {
+    let lock = Shrinkwrap::from_json(serde_json::json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"project","dependencies":{"foo":"github:a/b"}},
+            "node_modules/foo":{
+                "version":"1.0.0","resolved":"github:a/b#main","integrity":""
+            }
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let yarn = YarnLock::from_tree(&tree);
+    let entry = yarn.get("foo@github:a/b").unwrap();
+    assert_eq!(
+        entry.fields["resolved"],
+        "git+ssh://git@github.com/a/b.git#main"
+    );
+    assert!(!entry.fields.contains_key("integrity"));
+}
+
+// npm/cli 7acc3775 lib/yarn-lock.js splitQuoted and test/yarn-lock.js
+// quoted metadata parsing. Arborist keeps the escapes in the parsed field.
+#[test]
+fn even_backslashes_do_not_escape_the_closing_quote() {
+    let input = r#"a@1:
+  one "folder\\"
+  two "my folder\\"
+  three "my folder\" name"
+"#;
+    let lock = YarnLock::parse(input).unwrap();
+    let fields = &lock.get("a@1").unwrap().fields;
+    assert_eq!(fields["one"], r"folder\\");
+    assert_eq!(fields["two"], r"myfolder\\");
+    assert_eq!(fields["three"], r#"myfolder\"name"#);
+}
+
+// npm/cli 7acc3775 test/yarn-lock.js "load a yarn lock from an actual
+// tree" (links-all-over), "yarn lock with dedupes yarn wouldnt do", and
+// "more nesting tree complications". The first x@1.x seen wins.
+#[test]
+fn conflicting_selectors_follow_physical_breadth_first_order() {
+    use serde_json::json;
+    let winner = |packages| {
+        let value = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(value).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let yarn = YarnLock::from_tree(&tree);
+        yarn.get("x@1.x").unwrap().fields["version"].clone()
+    };
+    for folder in ["apps", "packages"] {
+        let member = format!("{folder}/app");
+        let packages = json!({
+            "":{
+                "name":"project","workspaces":[format!("{folder}/*")],
+                "dependencies":{"x":"1.x"}
+            },
+            "node_modules/app":{"link":true,"resolved":member},
+            "node_modules/x":{"version":"1.2.0"},
+            (member.clone()):{"name":"app","version":"1.0.0","dependencies":{"x":"1.x"}},
+            (format!("{member}/node_modules/x")):{"version":"1.1.0"}
+        });
+        assert_eq!(winner(packages), "1.2.0");
+    }
+
+    // Sibling workspaces sort by node name, independent of the paths of
+    // their containing folders and the insertion order of the lock entries.
+    let packages = json!({
+        "":{"name":"project","workspaces":["apps/*","packages/*"]},
+        "node_modules/z":{"link":true,"resolved":"apps/z"},
+        "node_modules/a":{"link":true,"resolved":"packages/a"},
+        "apps/z":{"name":"z","version":"1.0.0","dependencies":{"x":"1.x"}},
+        "apps/z/node_modules/x":{"version":"1.1.0"},
+        "packages/a":{"name":"a","version":"1.0.0","dependencies":{"x":"1.x"}},
+        "packages/a/node_modules/x":{"version":"1.2.0"}
+    });
+    assert_eq!(winner(packages), "1.2.0");
+}
+
+// npm/cli 7acc3775 test/yarn-lock.js "exports YarnLockEntry class" and
+// "omits empty dependency list on toString output", extended to sortKV
+// and quoteIfNeeded's typed values on the mutable Entry API.
+#[test]
+fn typed_entry_fields_preserve_strings_and_javascript_numbers() {
+    use serde_json::json;
+    let mut lock = YarnLock::parse("a@1:\n  version \"1.0.0\"").unwrap();
+    let entry = lock.get_mut("a@1").unwrap();
+    entry.fields.insert("integrity".into(), json!(null));
+    entry.fields.insert("uid".into(), json!(1.0));
+    entry.fields.insert("dependencies".into(), json!({}));
+    entry.fields.insert(
+        "metadata".into(),
+        json!({"enabled":true,"fallback":false,"text":"false","uid":"1","weight":0.000001}),
+    );
+    assert_eq!(
+        entry.to_string(),
+        r#"a@1:
+  version "1.0.0"
+  uid 1
+  metadata:
+    enabled true
+    fallback false
+    text "false"
+    uid "1"
+    weight 0.000001"#
+    );
+}

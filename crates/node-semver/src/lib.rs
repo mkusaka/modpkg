@@ -50,6 +50,7 @@ pub enum Error {
     InvalidVersion,
     InvalidRange,
     InvalidOperator,
+    InvalidDirection,
     MissingComparator,
     MissingRange,
     InvalidComparator(String),
@@ -64,6 +65,7 @@ impl std::fmt::Display for Error {
             Self::InvalidRangeInput(input) => return write!(f, "Invalid SemVer Range: {input}"),
             Self::InvalidVersion => "Invalid version",
             Self::InvalidOperator => "Invalid operator",
+            Self::InvalidDirection => r#"Must provide a hilo val of "<" or ">""#,
             Self::InvalidRange => "Invalid SemVer range",
         })
     }

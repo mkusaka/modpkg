@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
 
 
@@ -9,6 +10,41 @@ probe = runpy.run_path(str(Path(__file__).with_name("check-perf-probes.py")))
 
 
 class Reports(unittest.TestCase):
+    def test_replacing_a_directory_can_preserve_each_file(self):
+        bench = runpy.run_path(str(Path(__file__).with_name("bench-incremental.py")))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            retained = ["stable", "@scope/leaf"]
+            for name in retained:
+                package = root / "node_modules" / name
+                package.mkdir(parents=True)
+                (package / "package.json").write_text("{}")
+                (package / "asset.bin").write_bytes(b"payload")
+            for path in ("package-lock.json", "node_modules/.package-lock.json"):
+                (root / path).write_text("{}")
+            original = bench["directory_ids"](root, retained)
+            files = bench["observed"](root, retained, "asset.bin")
+            state = bench["retained_state"]
+            initial = state(root, retained, "asset.bin")
+            locked = state(root, retained, "asset.bin", locks=True)
+            leaf = root / "node_modules/@scope/leaf"
+            saved = root / "saved"
+            leaf.rename(saved)
+            leaf.mkdir()
+            for path in saved.iterdir():
+                path.rename(leaf / path.name)
+            self.assertEqual(files, bench["observed"](root, retained, "asset.bin"))
+            self.assertNotEqual(initial, state(root, retained, "asset.bin"))
+            self.assertNotEqual(locked, state(root, retained, "asset.bin", locks=True))
+            unchanged = state(root, retained, "asset.bin")
+            prior = state(root, retained, "asset.bin", locks=True)
+            (root / "node_modules/.package-lock.json").write_text('{"changed": true}')
+            self.assertEqual(unchanged, state(root, retained, "asset.bin"))
+            self.assertNotEqual(prior, state(root, retained, "asset.bin", locks=True))
+            current = bench["directory_ids"](root, retained)
+            self.assertEqual(original[0], current[0])
+            self.assertNotEqual(original[1], current[1])
+
     def test_hidden_cache_checks_paired_samples_and_stale_control(self):
         rows = [dict(case=name, nodes=1001) for name in
                 ("actual_hidden", "hidden_validation", "actual_hidden_stale")]
@@ -43,7 +79,7 @@ class Reports(unittest.TestCase):
             control = "mod-restage" if phase.startswith(("alias-", "shared-", "hoisted-", "2-leaves-hoisted-", "cycle-hoisted-")) else "mod-serial"
             for cli in ("npm", "mod", control):
                 replaced = 8 if cli == "mod-restage" else 0
-                sample = dict(changed_files=replaced, changed_bytes=replaced * 12,
+                sample = dict(replaced_directories=replaced // 2, changed_files=replaced, changed_bytes=replaced * 12,
                               public_lock_replaced=0, hidden_lock_replaced=1,
                               elapsed_ms=10, max_rss_bytes=4096, user_ms=2, system_ms=1,
                               block_inputs=0, block_outputs=0)
@@ -81,7 +117,8 @@ class Reports(unittest.TestCase):
             self.assertRaises(ValueError, check, bad, 3, 4)
         self.assertRaises(ValueError, check, rows, 1, 4)
         self.assertRaises(ValueError, check, rows, 3, 24)
-        for key, value in [("changed_bytes", 0), ("hidden_lock_replaced", 2),
+        for key, value in [("replaced_directories", 0), ("replaced_directories", 4.0),
+                           ("changed_bytes", 0), ("hidden_lock_replaced", 2),
                            ("elapsed_ms", float("nan")), ("max_rss_bytes", 0),
                            ("user_ms", -1), ("block_outputs", None)]:
             with self.subTest(key=key):

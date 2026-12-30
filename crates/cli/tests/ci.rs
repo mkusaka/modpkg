@@ -99,6 +99,130 @@ fn rejects_global_and_patch_relaxation_flags() {
     failure(tmp.path(), &["--global"], "ECIGLOBAL");
 }
 
+// npm/cli 7acc3775 test/lib/commands/ci.js "rejects the patch relax flags".
+// CI.exec checks both CLI sources before even trying to load the lock.
+#[test]
+fn missing_ci_prefix_checks_cli_patch_options_before_the_lock() {
+    let tmp = fixture();
+    let root = tmp.path();
+    for flag in ["--no-allow-unused-patches", "--ignore-patch-failures=false"] {
+        failure(root, &["--prefix", "absent", flag], "ECIPATCHFLAG");
+    }
+    failure(
+        root,
+        &[
+            "--prefix",
+            "absent",
+            "--ignore-patch-failures",
+            "--allow-unused-patches",
+        ],
+        "The --allow-unused-patches flag is not allowed",
+    );
+    failure(
+        root,
+        &["--prefix", "absent", "--", "--allow-unused-patches"],
+        "The `mod ci` command can only install with an existing",
+    );
+    assert!(!root.join("absent").exists());
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js resolves allow-scripts after
+// the global and patch checks, but before reading the virtual tree.
+#[test]
+fn ci_rejects_cli_script_policy_before_a_missing_lock() {
+    let tmp = fixture();
+    let root = tmp.path();
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    for extra in [&[][..], &["--prefix", "absent"]] {
+        let mut flags = vec!["--allow-scripts", "native"];
+        flags.extend_from_slice(extra);
+        failure(root, &flags, "EALLOWSCRIPTS");
+        flags.push("--ignore-patch-failures");
+        failure(root, &flags, "ECIPATCHFLAG");
+    }
+    failure(
+        root,
+        &["--prefix", "absent", "--", "--allow-scripts=native"],
+        "The `mod ci` command can only install with an existing",
+    );
+    assert!(!root.join("absent").exists());
+}
+
+// npm/cli 7acc3775 lib/npm.js checks devEngines before CI.exec, while
+// lib/commands/ci.js loads the virtual tree before checking engines.
+#[test]
+fn ci_distinguishes_developer_and_install_engine_precedence() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    fs::write(
+        &manifest,
+        r#"{"name":"demo","devEngines":{"runtime":{"name":"node","version":"0.0.1"}}}"#,
+    )
+    .unwrap();
+    for args in [
+        &["--ignore-patch-failures"][..],
+        &["--allow-scripts=native"],
+        &[],
+    ] {
+        failure(root, args, "EBADDEVENGINES");
+    }
+    failure(
+        root,
+        &["--prefix", "absent", "--ignore-patch-failures"],
+        "ECIPATCHFLAG",
+    );
+    fs::write(&manifest, r#"{"name":"demo","engines":{"node":"0.0.1"}}"#).unwrap();
+    failure(
+        root,
+        &["--engine-strict"],
+        "The `mod ci` command can only install with an existing",
+    );
+    assert!(!root.join("absent").exists());
+    assert!(!root.join("package-lock.json").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/ci.js "reifies, but doesn't remove
+// node_modules because --dry-run". Config path operands use the caller's cwd
+// (workspaces/config/lib/parse-field.js), even with a different --prefix.
+#[test]
+fn ci_resolves_config_paths_before_moving_to_the_prefix() {
+    for args in [
+        &["--userconfig", "caller settings", "ci"][..],
+        &["ci", "--userconfig=caller settings"],
+        &["ci", "--globalconfig", "caller settings"],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = root.join("app");
+        let modules = app.join("node_modules");
+        fs::create_dir_all(&modules).unwrap();
+        fs::write(modules.join("marker"), "original").unwrap();
+        fs::write(root.join("caller settings"), "dry-run=true\n").unwrap();
+        fs::write(app.join("caller settings"), "dry-run=false\n").unwrap();
+        fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        fs::write(
+            app.join("package-lock.json"),
+            r#"{"lockfileVersion":3,"packages":{"":{"name":"app"}}}"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("npm_config_dry_run")
+            .env_remove("NPM_CONFIG_DRY_RUN")
+            .args(args)
+            .args(["--prefix", "app", "--offline", "--ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let marker = fs::read_to_string(modules.join("marker")).unwrap();
+        assert_eq!(marker, "original");
+    }
+}
+
 #[test]
 fn checks_extensions_without_execution() {
     let tmp = fixture();
@@ -2114,6 +2238,38 @@ fn bare_add_preserves_existing_alias_and_local_directory() {
     assert_eq!(lock["packages"]["node_modules/local"]["link"], true);
 }
 
+// npm/cli 7acc3775 workspaces/config/test/index.js "exclusive options
+// conflict". Even false values participate before ci cleans node_modules.
+#[test]
+fn ci_rejects_conflicting_save_types_before_cleanup() {
+    let both = "save-peer=false\nsave-dev=true\n";
+    for (config, flags, first, second) in [
+        ("save-peer=false\n", &["-D"][..], "save-dev", "save-peer"),
+        (both, &[], "save-peer", "save-dev"),
+    ] {
+        let tmp = fixture();
+        let root = tmp.path();
+        fs::write(root.join(".npmrc"), config).unwrap();
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["ci", "--offline", "--ignore-scripts"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let msg = format!("--{second} cannot be provided when using --{first}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(&msg), "{out:?}");
+        let marker = root.join("node_modules/test-file");
+        let marker = fs::read_to_string(marker).unwrap();
+        assert_eq!(marker, "should not be removed");
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    }
+}
+
 #[test]
 fn mutually_exclusive_save_flags_fail_before_editing() {
     let tmp = fixture();
@@ -2462,6 +2618,26 @@ fn platform_options_apply_to_install_and_ci_without_rewriting_the_lock() {
     let installed = root.join("node_modules/target/package.json");
     assert!(installed.is_file());
     let lock = fs::read(root.join("package-lock.json")).unwrap();
+    // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js:
+    // os, cpu and libc bind independently of their position before an alias.
+    for (command, cpu, selected) in [("ci", "other", false), ("i", "target-cpu", true)] {
+        invoke(
+            root,
+            &[
+                "--os",
+                "target-os",
+                "--cpu",
+                cpu,
+                "--libc",
+                "target-libc",
+                command,
+                "--no-audit",
+                registry,
+            ],
+        );
+        assert_eq!(installed.is_file(), selected, "{command} {cpu}");
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    }
     for (cmd, libc, expected) in [
         ("ci", "--libc=other", false),
         ("ci", "--libc=target-libc", true),
@@ -3346,6 +3522,13 @@ fn install_switches_do_not_become_package_operands_or_override_ignore_scripts() 
         &["--yes", "false", "install", "--no-progress", "--no-unicode"][..],
         &["--no", "false", "install", "--no-progress"][..],
         &["install", "-n", "--progress=true", "--unicode=false"][..],
+        // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js:
+        // yes is nullable. Its null operand is not a request for a package.
+        &["install", "--yes", "null"][..],
+        &["install", "-n", "null"][..],
+        &["install", "--no-yes=null"][..],
+        &["--yes", "null", "install"][..],
+        &["-n", "null", "install"][..],
     ] {
         let result = invoke(root, args);
         assert_eq!(result["added"], 0);
@@ -3681,5 +3864,52 @@ fn native_lifecycle_uses_node_version_only_for_executed_hooks() {
             "true",
             "{out:?}"
         );
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js loads the virtual inventory
+// before Arborist can warn or fail for incompatible owner engines.
+#[test]
+fn invalid_package_lock_precedes_both_engine_warnings_and_errors() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let path = root.join("package-lock.json");
+    let lock = fs::read(&path).unwrap();
+    fs::write(root.join("npm-shrinkwrap.json"), &lock).unwrap();
+    let bytes = fs::read(root.join("package.json")).unwrap();
+    let mut app: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    app["engines"] = json!({"node":"0.0.1"});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(&path, "{").unwrap();
+    for args in [&[][..], &["--engine-strict"]] {
+        let stderr = failure(root, args, "package-lock.json with lockfileVersion >= 1");
+        assert!(stderr.contains("EUSAGE"), "{stderr}");
+        assert!(!stderr.contains("EBADENGINE"), "{stderr}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{");
+    }
+    fs::write(path, lock).unwrap();
+    failure(root, &["--engine-strict"], "EBADENGINE");
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/shrinkwrap.js #filenameSet
+// no longer considers npm-shrinkwrap.json when loading the project lock.
+#[test]
+fn ci_ignores_a_corrupt_shrinkwrap_with_a_valid_package_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lock = r#"{"lockfileVersion":3,"packages":{"":{"name":"demo"}}}"#;
+    fs::write(root.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+    fs::write(root.join("package-lock.json"), lock).unwrap();
+    fs::write(root.join("npm-shrinkwrap.json"), "{").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["ci", "--offline", "--ignore-scripts", "--no-audit"])
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    for (file, expected) in [("package-lock.json", lock), ("npm-shrinkwrap.json", "{")] {
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap(), expected);
     }
 }

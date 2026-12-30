@@ -59,8 +59,10 @@ fn json_error(data: &[u8], error: serde_json::Error) -> Error {
 struct ManifestScratch {
     path: PathBuf,
     data: Vec<u8>,
+    legacy_peer_deps: bool,
 }
 
+#[cfg(test)]
 fn load_fs_node(location: &str, dir: &Path, target: Option<&str>) -> Result<Node, Error> {
     load_with_scratch(location, dir, target, &mut ManifestScratch::default())
 }
@@ -74,7 +76,8 @@ fn load_with_scratch(
     use crate::node::ManifestName;
     use std::io::Read;
 
-    let ManifestScratch { path, data } = scratch;
+    let legacy = scratch.legacy_peer_deps;
+    let ManifestScratch { path, data, .. } = scratch;
     path.clear();
     path.push(dir);
     path.push("package.json");
@@ -94,7 +97,7 @@ fn load_with_scratch(
     if data.capacity() > 64 * 1024 {
         *data = Vec::new();
     }
-    match manifest.and_then(|pkg| {
+    match manifest.and_then(|mut pkg| {
         // An install slot can supply a missing dependency name. Preserve
         // the absence of a project name separately from an explicit "".
         let name = match pkg.get("name") {
@@ -103,7 +106,20 @@ fn load_with_scratch(
             Some(_) => ManifestName::Declared,
         };
         let unnamed = target.is_some() && pkg["name"].as_str().is_none_or(str::is_empty);
-        let mut node = Node::with_target(location, pkg, target.map(str::to_owned))?;
+        let target = target.map(str::to_owned);
+        // #loadFSNode skips dev edges for every physical store entry,
+        // including a linked directory outside a conventional store slot.
+        // Preserve its manifest without granting it store-slot semantics
+        // for sibling traversal or writes.
+        let skip_dev = target.is_none()
+            && pkg.get("devDependencies").is_some()
+            && (location.starts_with("node_modules/.store/")
+                || location.contains("/node_modules/.store/"));
+        let dev = skip_dev.then(|| pkg["devDependencies"].take());
+        let mut node = Node::with_target_mode(location, pkg, target, legacy)?;
+        if let Some(dev) = dev {
+            node.package["devDependencies"] = dev;
+        }
         node.manifest_name = name;
         if location.is_empty() && name == ManifestName::Absent {
             node.package.as_object_mut().unwrap().shift_remove("name");
@@ -116,7 +132,8 @@ fn load_with_scratch(
             Ok(node)
         }
         Err(error) => {
-            let mut node = Node::with_target(location, json!({}), target.map(str::to_owned))?;
+            let target = target.map(str::to_owned);
+            let mut node = Node::with_target_mode(location, json!({}), target, legacy)?;
             if location.is_empty() {
                 node.package.as_object_mut().unwrap().shift_remove("name");
             }
@@ -193,68 +210,81 @@ fn decorate_actual(
 }
 
 fn decorate_packages(root: &Path, tree: &mut Tree, force_actual: bool, lock: &crate::Shrinkwrap) {
-    for (location, meta) in &lock.packages {
-        let Some(node) = tree.inventory.nodes.get_mut(location) else {
-            continue;
-        };
-        if node.is_top() || node.target.is_some() || !node.errors.is_empty() || meta["link"] == true
-        {
-            continue;
-        }
-        // Alias entries carry the underlying package name in the lock.
-        // Require a positive identity match before copying provenance.
-        let expected = meta
-            .get("name")
-            .map_or(Some(node.name.as_str()), Value::as_str);
-        if expected.is_none()
-            || node.package["name"].as_str() != expected
-            || node
-                .version
-                .as_deref()
-                .is_none_or(|v| v.is_empty() || meta["version"].as_str() != Some(v))
-        {
-            continue;
-        }
-        let mut resolved = meta["resolved"].as_str().map(str::to_owned);
-        if let Some(path) = resolved.as_deref().and_then(|s| s.strip_prefix("file:")) {
-            resolved = Some(format!("file:{}", root.join(path).display()));
-        }
-        let integrity = meta["integrity"].as_str();
-        let installed = node.package["resolved"]
-            .as_str()
-            .or_else(|| node.legacy_resolved());
-        let digest = node.package["integrity"]
-            .as_str()
-            .or_else(|| node.package["_integrity"].as_str());
-        let same_url = installed
-            .zip(resolved.as_deref())
-            .is_none_or(|(a, b)| a == b);
-        if !same_url || digest.zip(integrity).is_some_and(|(a, b)| a != b) {
-            continue;
-        }
-        if let Some(url) = resolved {
-            let url = if force_actual && url.starts_with("file:") {
-                consistent_resolve(meta.get("resolved"), root, None, false).unwrap_or(url)
-            } else {
-                url
-            };
-            if force_actual {
-                use crate::node::ManifestResolution;
-                node.manifest_resolution = match node.package.get("resolved") {
-                    None => ManifestResolution::Absent,
-                    Some(Value::Null) => ManifestResolution::Null,
-                    Some(Value::Bool(false)) => ManifestResolution::False,
-                    Some(value) if value.as_f64() == Some(0.0) => ManifestResolution::Zero,
-                    Some(_) => ManifestResolution::Declared,
-                };
+    // Omitted packages can dominate a production lock. Shrinkwrap.add only
+    // decorates existing nodes, so probe from the smaller side of the join.
+    let nodes = &mut tree.inventory.nodes;
+    if nodes.len() < lock.packages.len() {
+        for (location, node) in nodes {
+            if let Some(meta) = lock.packages.get(location) {
+                decorate_node(root, node, force_actual, meta);
             }
-            node.package["resolved"] = url.into();
         }
-        // Query's forceActual path reports the installed manifest plus a
-        // resolved URL. Lock-only integrity is not an enumerable manifest field.
-        if let Some(value) = integrity.filter(|_| !force_actual) {
-            node.package["integrity"] = value.into();
+    } else {
+        for (location, meta) in &lock.packages {
+            if let Some(node) = nodes.get_mut(location) {
+                decorate_node(root, node, force_actual, meta);
+            }
         }
+    }
+}
+
+fn decorate_node(root: &Path, node: &mut Node, force_actual: bool, meta: &Value) {
+    if node.is_top() || node.target.is_some() || !node.errors.is_empty() || meta["link"] == true {
+        return;
+    }
+    // Alias entries carry the underlying package name in the lock.
+    // Require a positive identity match before copying provenance.
+    let expected = meta
+        .get("name")
+        .map_or(Some(node.name.as_str()), Value::as_str);
+    if expected.is_none()
+        || node.package["name"].as_str() != expected
+        || node
+            .version
+            .as_deref()
+            .is_none_or(|v| v.is_empty() || meta["version"].as_str() != Some(v))
+    {
+        return;
+    }
+    let mut resolved = meta["resolved"].as_str().map(str::to_owned);
+    if let Some(path) = resolved.as_deref().and_then(|s| s.strip_prefix("file:")) {
+        resolved = Some(format!("file:{}", root.join(path).display()));
+    }
+    let integrity = meta["integrity"].as_str();
+    let installed = node.package["resolved"]
+        .as_str()
+        .or_else(|| node.legacy_resolved());
+    let digest = node.package["integrity"]
+        .as_str()
+        .or_else(|| node.package["_integrity"].as_str());
+    let same_url = installed
+        .zip(resolved.as_deref())
+        .is_none_or(|(a, b)| a == b);
+    if !same_url || digest.zip(integrity).is_some_and(|(a, b)| a != b) {
+        return;
+    }
+    if let Some(url) = resolved {
+        let url = if force_actual && url.starts_with("file:") {
+            consistent_resolve(meta.get("resolved"), root, None, false).unwrap_or(url)
+        } else {
+            url
+        };
+        if force_actual {
+            use crate::node::ManifestResolution;
+            node.manifest_resolution = match node.package.get("resolved") {
+                None => ManifestResolution::Absent,
+                Some(Value::Null) => ManifestResolution::Null,
+                Some(Value::Bool(false)) => ManifestResolution::False,
+                Some(value) if value.as_f64() == Some(0.0) => ManifestResolution::Zero,
+                Some(_) => ManifestResolution::Declared,
+            };
+        }
+        node.package["resolved"] = url.into();
+    }
+    // Query's forceActual path reports the installed manifest plus a
+    // resolved URL. Lock-only integrity is not an enumerable manifest field.
+    if let Some(value) = integrity.filter(|_| !force_actual) {
+        node.package["integrity"] = value.into();
     }
 }
 
@@ -510,7 +540,10 @@ impl Arborist {
         let mut transformed = HashMap::new();
         let mut seen = HashSet::new();
         let mut queue = vec![root.to_owned()];
-        let mut scratch = ManifestScratch::default();
+        let mut scratch = ManifestScratch {
+            legacy_peer_deps: self.legacy_peer_deps,
+            ..Default::default()
+        };
         while let Some(path) = queue.pop() {
             let location = relative(root, &path)?;
             let actual = match resolve_directory(&path) {
@@ -553,7 +586,7 @@ impl Arborist {
                         continue;
                     }
                 }
-                let node = links.external_link(root, &location, &actual)?;
+                let node = links.external_link(root, &location, &actual, &mut scratch)?;
                 inventory.add(node);
                 continue;
             }
@@ -603,7 +636,7 @@ impl Arborist {
                 if node.in_node_modules().is_some() && node.errors.is_empty() {
                     if let Some(change) = worker.apply(&node.package, false)? {
                         transformed.insert(target.clone(), change.applied);
-                        node = Node::new(&target, change.pkg)?;
+                        node = Node::for_install(&target, change.pkg, self.legacy_peer_deps)?;
                     }
                 }
             }
@@ -624,7 +657,7 @@ impl Arborist {
                 })?;
                 if let Some(meta) = node.package.get("packageExtensionsApplied") {
                     applied.insert(target.clone(), meta.clone());
-                    node = Node::new(&target, node.package)?;
+                    node = Node::for_install(&target, node.package, self.legacy_peer_deps)?;
                 }
             }
             if target.is_empty() && !node.package["workspaces"].is_null() {
@@ -642,13 +675,18 @@ impl Arborist {
                 node.in_node_modules()
                     .filter(|slot| slot.starts_with("node_modules/.pnpm/"))
             });
+            let mut siblings = None;
             if let Some(slot) = slot.filter(|_| !node.edges_out.is_empty()) {
+                let start = queue.len();
                 let dir = root.join(slot).join("node_modules");
                 for entry in module_children(root, &dir, false)? {
                     let key = relative(&dir, &entry)?;
                     if node.edges_out.contains_key(&key) {
                         queue.push(entry);
                     }
+                }
+                if queue.len() > start {
+                    siblings = Some((start, dir));
                 }
             }
             inventory.add(node);
@@ -707,6 +745,21 @@ impl Arborist {
             };
             let boundary = shared.as_deref().unwrap_or(root);
             let mut packages = module_children(boundary, &modules, files)?;
+            // #findMissingEdges skips a direct installed child even if its
+            // version is incompatible. Filter only this owner's siblings:
+            // another consumer may still need the same store entry.
+            if let Some((start, dir)) = siblings.filter(|_| !packages.is_empty()) {
+                let direct: HashSet<_> = packages
+                    .iter()
+                    .filter_map(|path| path.strip_prefix(&modules).ok())
+                    .collect();
+                let mut pending = queue.split_off(start);
+                pending.retain(|path| {
+                    path.strip_prefix(&dir)
+                        .is_ok_and(|name| !direct.contains(name))
+                });
+                queue.append(&mut pending);
+            }
             if target.is_empty() {
                 // Direct entries are known from validated directory reads.
                 // Never reserve from manifest estimates or count link targets.
@@ -818,11 +871,21 @@ impl Tree {
             else {
                 continue;
             };
+            // #linkActualWorkspaces indexes root.fsChildren, not every
+            // physical top in the inventory. A workspace inside another
+            // loaded workspace belongs to that outer package instead.
+            if self
+                .fs_parent_of(&target.location)
+                .is_none_or(|parent| !parent.location.is_empty())
+            {
+                continue;
+            }
             let path = format!("node_modules/{}", edge.name);
-            links.push(Node::with_target(
+            links.push(Node::with_target_mode(
                 &path,
                 target.package.clone(),
                 Some(target.location.clone()),
+                self.legacy_peer_deps,
             )?);
         }
         if !links.is_empty() {
@@ -838,6 +901,41 @@ impl Tree {
 #[cfg(test)]
 mod manifest_reads {
     use super::*;
+
+    // npm/cli 7acc3775 lib/arborist/load-actual.js passes legacyPeerDeps
+    // into Node before _loadDeps reads peer declarations.
+    #[test]
+    fn legacy_scan_does_not_discard_manifests_with_ignored_peer_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = "node_modules/owner";
+        let owner = tmp.path().join(slot);
+        fs::create_dir_all(&owner).unwrap();
+        let root = json!({"name":"project","dependencies":{"owner":"1"},
+            "peerDependencies":{"ignored":null}});
+        let pkg = json!({
+            "name":"owner","version":"1.0.0","peerDependencies":{"ignored":31},
+            "peerDependenciesMeta":{"ignored":{"optional":true}}
+        });
+        fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+        fs::write(owner.join("package.json"), pkg.to_string()).unwrap();
+        let arb = Arborist::new(tmp.path()).with_legacy_peer_deps(true);
+        for tree in [arb.load_actual().unwrap(), arb.load_actual_force().unwrap()] {
+            for loc in ["", slot] {
+                let node = tree.inventory.get(loc).unwrap();
+                assert!(node.errors.is_empty());
+                assert!(node.package["peerDependencies"].get("ignored").is_some());
+                assert!(!node.edges_out.contains_key("ignored"));
+            }
+            let edge = &tree.root().unwrap().edges_out["owner"];
+            assert_eq!(edge.to.as_deref(), Some(slot));
+            assert!(tree.edge_valid(edge));
+        }
+        let invalid = json!({"name":"owner","dependencies":{"bad":31}});
+        fs::write(owner.join("package.json"), invalid.to_string()).unwrap();
+        let tree = arb.load_actual_force().unwrap();
+        let invalid = tree.inventory.get(slot).unwrap();
+        assert_eq!(invalid.errors[0].code, "EINVALIDSPEC");
+    }
 
     #[test]
     fn lock_reuse_compares_every_byte_and_reconstructs_the_current_stream() {

@@ -98,16 +98,25 @@ pub(super) fn push_kind(cli: &mut BTreeMap<String, String>, key: &str, kind: &st
 // replace the previous value, while list options keep every member.
 #[derive(Default)]
 pub(super) struct TypedOptions<'a> {
+    save_flag: Option<&'static str>,
     values: Vec<(&'a str, Vec<Option<&'a str>>)>,
 }
 
 impl<'a> TypedOptions<'a> {
+    pub(super) fn check_save_type(&mut self, option: &str) -> Result<(), String> {
+        let flag = option.split('=').next().unwrap();
+        super::install::checked_save_type(flag, &mut self.save_flag).map(drop)
+    }
+
     pub(super) fn record(&mut self, key: &'a str, value: Option<&'a str>) {
-        // nopt maps false to null only for nullable choices. Numbers,
-        // lists and non-nullable choices still validate the literal input.
+        // nopt maps false to null for nullable choices, cutoffs and depth.
+        // Other numbers and lists still validate the literal input.
         let value = if value == Some("false")
-            && modpkg_config::typed_field::npm_choices(key)
-                .is_some_and(|choices| choices.contains(&"null"))
+            && (matches!(
+                key,
+                "lockfile-version" | "before" | "min-release-age" | "depth"
+            ) || modpkg_config::typed_field::npm_choices(key)
+                .is_some_and(|choices| choices.contains(&"null")))
         {
             Some("null")
         } else {
@@ -153,8 +162,10 @@ impl<'a> TypedOptions<'a> {
         cli: &mut BTreeMap<String, String>,
         selection: &super::workspaces::Selection,
     ) -> Result<Config, String> {
+        let save_flag = self.save_flag;
         let invalid = self.apply(cli);
         let cfg = Config::load_with_cli(prefix, cli).map_err(|e| e.to_string())?;
+        super::install::validate_save_types(&cfg, save_flag)?;
         selection.warn_ignored_config(&cfg);
         if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
             report_invalid(invalid);
@@ -165,9 +176,19 @@ impl<'a> TypedOptions<'a> {
 }
 
 pub(super) fn report_invalid(invalid_types: Vec<(&str, Option<&str>, String)>) {
+    report_invalid_with_switches(invalid_types, &[]);
+}
+
+pub(super) fn report_invalid_with_switches(
+    invalid_types: Vec<(&str, Option<&str>, String)>,
+    switches: &[&str],
+) {
     for (key, value, reason) in invalid_types {
-        let display =
-            value.map_or_else(|| "true".into(), |v| super::config::invalid_display(key, v));
+        let display = match value {
+            None => "true".into(),
+            Some(v @ ("true" | "false")) if switches.contains(&key) => v.into(),
+            Some(v) => super::config::invalid_display(key, v),
+        };
         eprintln!("mod warn invalid config {key}={display} set in command line options");
         eprintln!("mod warn invalid config Must be {reason}");
     }

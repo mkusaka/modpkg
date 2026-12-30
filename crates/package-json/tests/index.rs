@@ -54,6 +54,61 @@ fn detached_manifest() {
     );
     assert!(PackageJson::from_content(json!("not an object")).is_err());
 }
+// @npmcli/package-json v8.0.0 test/update-{scripts,workspaces}.js
+// "no ... content, some originalContent" and lib/update-dependencies.js.
+// Extend absent content to explicit falsy updates of each known field.
+#[test]
+fn falsy_partial_updates_preserve_specialized_fields() {
+    let original = json!({
+        "scripts": {"test":"test"},
+        "workspaces": ["a"],
+        "dependencies": {"x":"1"}
+    });
+    for value in [Value::Null, json!(false), json!(0), json!("")] {
+        let mut pkg = PackageJson::from_content(original.clone()).unwrap();
+        pkg.update(&json!({
+            "scripts": value,
+            "workspaces": value,
+            "dependencies": value,
+            "optionalDependencies": {"x":"2"},
+            "devDependencies": value,
+            "peerDependencies": value,
+            "custom": value
+        }))
+        .unwrap();
+        let mut expected = original.clone();
+        expected["optionalDependencies"] = json!({"x":"2"});
+        expected["custom"] = value;
+        assert_eq!(pkg.content, expected);
+    }
+}
+
+// @npmcli/package-json v8.0.0 lib/index.js knownSteps and
+// test/update-dependencies.js "deps are alphabetized".
+#[test]
+fn update_appends_known_fields_before_other_new_keys() {
+    let mut pkg = PackageJson::from_content(json!({"name":"a"})).unwrap();
+    pkg.update(&json!({
+        "custom":"a",
+        "scripts":{"test":"test"},
+        "peerDependencies":{"z":"1"},
+        "devDependencies":{"y":"2"},
+        "workspaces":["a"],
+        "dependencies":{"x":"1","b":"2"},
+        "optionalDependencies":{"w":"2"}
+    }))
+    .unwrap();
+    assert_eq!(
+        pkg.content.to_string(),
+        concat!(
+            r#"{"name":"a","dependencies":{"b":"2","x":"1"},"#,
+            r#""optionalDependencies":{"w":"2"},"devDependencies":{"y":"2"},"#,
+            r#""peerDependencies":{"z":"1"},"scripts":{"test":"test"},"#,
+            r#""workspaces":["a"],"custom":"a"}"#
+        )
+    );
+}
+
 #[test]
 fn detached_bin_directory() {
     let mut pkg = PackageJson::from_content(

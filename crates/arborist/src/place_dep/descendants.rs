@@ -317,3 +317,103 @@ fn replacing_a_cycle_does_not_retire_the_current_requester() {
     assert!(tree.edge_valid(&current.edges_out["c"]));
     assert_eq!(tree.inventory.nodes["node_modules/a"].version(), "1.1.0");
 }
+
+// npm/cli 7acc3775 test/place-dep.js peer chains and test/node.js
+// "children are unicode-normalizing and case-insensitive". A peer's
+// alternate range cannot make a differently named provider satisfy it.
+#[test]
+fn direct_and_transitive_peers_check_the_same_child_slot() {
+    for name in ["c", "C", "Ｃ"] {
+        let requests = [("1", false, true), ("2", false, false), ("2", true, true)];
+        for (range, accept, compatible) in requests {
+            for transitive in [false, true] {
+                let slot = format!("node_modules/{name}");
+                let mut tree = graph(json!({
+                    "":{"name":"project","dependencies":{"owner":"1",(name):"1"}},
+                    (slot):{"name":name,"version":"1.0.0"},
+                    "node_modules/owner":{"version":"1.0.0","dependencies":{"a":"1"}}
+                }));
+                let mut consumer = json!({"version":"1.0.0","peerDependencies":{"c":range}});
+                if accept {
+                    consumer["acceptDependencies"] = json!({"c":"1"});
+                }
+                let (entry, constraints) = if transitive {
+                    let peer = Node::new("node_modules/b", consumer).unwrap();
+                    let pkg = json!({"version":"1.0.0","peerDependencies":{"b":"1"}});
+                    let peers = PeerConstraint::for_node(&peer).collect::<Vec<_>>();
+                    (pkg, peers)
+                } else {
+                    (consumer, Vec::new())
+                };
+                let dep = Node::new("node_modules/a", entry).unwrap();
+                let edge = tree.inventory.nodes["node_modules/owner"].edges_out["a"].clone();
+                let placed = tree
+                    .place_dep_request(
+                        &edge,
+                        &dep,
+                        CanPlaceDep::default(),
+                        &mut Requests::default(),
+                        &constraints,
+                        InstallStrategy::Hoisted,
+                    )
+                    .unwrap();
+                let expected = if name == "c" && compatible {
+                    "node_modules/a"
+                } else {
+                    "node_modules/owner/node_modules/a"
+                };
+                assert_eq!(placed, expected, "{name} {range} {accept} {transitive}");
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/place-dep.js "dep with load error" extended
+// to a nested failure with an already installed ancestor.
+#[test]
+fn load_error_stops_at_the_first_attempted_slot() {
+    let slot = "node_modules/owner/node_modules/leaf";
+    for existing in [false, true] {
+        let mut packages = json!({
+            "":{"dependencies":{"leaf":"1","owner":"1"}},
+            "node_modules/leaf":{"version":"1.0.0"},
+            "node_modules/owner":{"version":"1.0.0","dependencies":{"leaf":"2"}}
+        });
+        if existing {
+            packages[slot] = json!({"version":"3.0.0"});
+        }
+        let mut tree = graph(packages);
+        let edge = tree.inventory.nodes["node_modules/owner"].edges_out["leaf"].clone();
+        let mut dep = Node::new("node_modules/leaf", json!({})).unwrap();
+        dep.errors.push(Error::new("testing", "oops"));
+        assert_eq!(tree.place_dep(&edge, &dep).unwrap(), slot);
+        assert_eq!(tree.inventory.nodes[slot].errors[0].code, "testing");
+        let ancestor = &tree.inventory.nodes["node_modules/leaf"];
+        assert_eq!(ancestor.version.as_deref(), Some("1.0.0"));
+        assert!(ancestor.errors.is_empty());
+    }
+}
+
+// npm/cli 7acc3775 lib/place-dep.js start.ancestry() and shallow
+// resolveParent.isProjectRoot. These are in-memory graph nodes only.
+#[test]
+fn placement_never_hoists_past_a_filesystem_top() {
+    use InstallStrategy::{Hoisted, Nested, Shallow};
+    for (outer, hoist) in [("../external", "../external"), ("owner", "")] {
+        let inner = format!("{outer}/sub");
+        for (strategy, expected) in [(Hoisted, hoist), (Nested, inner.as_str()), (Shallow, outer)] {
+            let mut tree = graph(json!({"":{"name":"project"}}));
+            let owner = Node::new(outer, json!({"name":"owner"})).unwrap();
+            tree.inventory.add(owner);
+            let pkg = json!({"name":"sub","dependencies":{"leaf":"1"}});
+            tree.inventory.add(Node::new(&inner, pkg).unwrap());
+            let edge = tree.inventory.nodes[inner.as_str()].edges_out["leaf"].clone();
+            let dep = Node::new("node_modules/leaf", json!({"version":"1.0.0"})).unwrap();
+            let location = tree
+                .place_dep_with_options(&edge, &dep, CanPlaceDep::default(), strategy)
+                .unwrap();
+            assert_eq!(location, child_location(expected, "leaf"));
+            assert_eq!(tree.resolve(&inner, "leaf"), Some(location));
+        }
+    }
+}

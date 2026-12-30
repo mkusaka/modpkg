@@ -192,3 +192,92 @@ fn reject_collisions_and_link_chains_without_changing_indexes() {
     assert_eq!(tree.links_in("bar").len(), 1);
     assert_eq!(tree.inventory.iter().len(), 5);
 }
+
+// npm/cli 7acc3775 test/link.js "temporary link node pending attachment
+// to a tree", "link gets version from target", and the link.target setter.
+#[test]
+fn pending_link_keeps_the_last_package_until_retargeted() {
+    let mut tree = project();
+    let first = json!({"name":"foo","version":"1.0.0","dependencies":{"a":"1"}});
+    let mut link = PendingLink::new("foo", "packages/foo", first.clone()).unwrap();
+    link.set_target(None).unwrap();
+    assert!(link.target().is_none());
+    assert_eq!(link.package(), &first);
+    assert_eq!(link.version(), "1.0.0");
+    link.set_package(json!({"name":"foo","version":"1.1.0"}))
+        .unwrap();
+    link.set_target(None).unwrap();
+    assert_eq!(link.version(), "1.1.0");
+
+    let second = json!({"name":"foo","version":"2.0.0"});
+    let target = Node::new("other/foo", second.clone()).unwrap();
+    link.set_target(Some(target)).unwrap();
+    assert_eq!(link.realpath(), "other/foo");
+    assert_eq!(link.version(), "2.0.0");
+    link.set_target(None).unwrap();
+    assert_eq!(link.package(), &second);
+    let target = Node::new("", second).unwrap();
+    link.set_target(Some(target)).unwrap();
+    link.attach(&mut tree, LinkParent::Parent("")).unwrap();
+    assert_eq!(tree.links_in("other/foo").len(), 1);
+    let detached = tree
+        .set_link_target("node_modules/foo", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(detached.package(), &json!({}));
+    assert_eq!(detached.version(), "");
+    assert!(tree.links_in("other/foo").is_empty());
+}
+
+// npm/cli 7acc3775 test/link.js "link resolved depends on path" and
+// "updates when path changes". The proposed parent can contain dot segments.
+#[test]
+fn pending_resolution_tracks_the_proposed_parent() {
+    use std::path::Path;
+    let link = PendingLink::new("foo", "x/z/y/a/b/c", json!({})).unwrap();
+    assert_eq!(link.resolved_at(None), None);
+    for (path, expected) in [
+        ("x/y/z", "file:../z/y/a/b/c"),
+        ("x/tmp/../y/z", "file:../z/y/a/b/c"),
+        ("x/z/y/a/b/d", "file:c"),
+    ] {
+        let resolved = link.resolved_at(Some(Path::new(path)));
+        assert_eq!(resolved.as_deref(), Some(expected));
+    }
+}
+
+// npm/cli 7acc3775 lib/link.js _loadDeps and test/link.js "link.target
+// setter" / "temporary link node pending attachment to a tree".
+#[test]
+fn only_targets_allocate_outgoing_edges_during_link_mutation() {
+    let mut tree = project();
+    let package = json!({
+        "name":"foo","version":"1.0.0","dependencies":{"a":"1"},
+        "peerDependencies":{"b":"2"},"optionalDependencies":{"c":"3"}
+    });
+    let check = |link: &Node, target: &Node| {
+        assert_eq!(link.target.as_deref(), Some(target.location.as_str()));
+        assert_eq!(link.edges_out.capacity(), 0);
+        assert_eq!(target.edges_out.len(), 3);
+        for edge in target.edges_out.values() {
+            assert_eq!(edge.from, target.location);
+        }
+    };
+    let other = Node::new("other/foo", package.clone()).unwrap();
+    let pending = PendingLink::new("foo", "packages/foo", package).unwrap();
+    pending.attach(&mut tree, LinkParent::Parent("")).unwrap();
+    let path = "node_modules/foo";
+    let link = tree.link(path).unwrap();
+    check(link.node(), link.target());
+    let (alias, _) = tree
+        .link_from_target("node_modules/alias", link.target())
+        .unwrap();
+    check(&alias, link.target());
+
+    tree.inventory.add(other);
+    tree.set_link_target(path, Some("other/foo")).unwrap();
+    let link = tree.link(path).unwrap();
+    check(link.node(), link.target());
+    assert!(tree.links_in("packages/foo").is_empty());
+    assert_eq!(tree.links_in("other/foo").len(), 1);
+}

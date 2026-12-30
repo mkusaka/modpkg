@@ -124,12 +124,9 @@ impl Tree {
             }
             pkg["bundleDependencies"] = roots.into();
         }
-        let Ok(mut candidate) = Node::new(location, pkg) else {
+        let Ok(candidate) = Node::for_install(location, pkg, self.legacy_peer_deps) else {
             return false;
         };
-        if self.legacy_peer_deps {
-            candidate.ignore_peers();
-        }
         if candidate.edges_out.is_empty() {
             return false;
         }
@@ -288,6 +285,43 @@ impl Tree {
         // Inventory indexes include license and funding.
         for (_, node) in std::mem::take(&mut self.inventory).nodes {
             self.inventory.add(node);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #inflateAncientLockfile assigns node.package, which
+// reloads dependencies using the existing node's legacyPeerDeps mode.
+#[cfg(test)]
+#[test]
+fn ancient_supplement_restores_prod_requests_despite_ignored_bad_peers() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let owner = "node_modules/owner";
+    for legacy in [false, true] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"dependencies":{"owner":"1"}},
+                (owner):{"version":"1.0.0"},
+                "node_modules/leaf":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::new(".")
+            .with_legacy_peer_deps(legacy)
+            .read_virtual(lock, None)
+            .unwrap();
+        let manifest = json!({"dependencies":{"leaf":"1"},"peerDependencies":{"bad":31}});
+        assert_eq!(tree.restore_ancient_requests(owner, &manifest), legacy);
+        tree.resolve_edges();
+        let node = tree.inventory.get(owner).unwrap();
+        assert!(!node.edges_out.contains_key("bad"));
+        if legacy {
+            assert_eq!(node.package["peerDependencies"]["bad"], 31);
+            assert!(tree.edge_valid(&node.edges_out["leaf"]));
+        } else {
+            assert!(node.edges_out.is_empty());
         }
     }
 }

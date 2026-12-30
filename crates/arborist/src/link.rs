@@ -111,7 +111,9 @@ impl PendingLink {
     /// Resolve the provisional target relative to its proposed install path.
     /// A pathless link cannot yet supply a relative file spec.
     pub fn resolved_at(&self, path: Option<&Path>) -> Option<String> {
-        resolved_link(path, Path::new(&self.realpath))
+        let parent = path?.parent()?;
+        let relative = crate::relpath::relpath(parent, Path::new(&self.realpath));
+        Some(format!("file:{relative}"))
     }
 
     pub fn realpath(&self) -> &str {
@@ -151,11 +153,14 @@ impl PendingLink {
                 &node.location
             };
             check_path(path)?;
-            let target = Node::new(path, node.package)?;
+            let target = Node::for_install(path, node.package, node.legacy_peer_deps)?;
             self.realpath.clone_from(&target.location);
             self.target = Some(target);
-        } else if self.target.take().is_some() {
-            self.fallback = json!({});
+        } else if let Some(previous) = self.target.take() {
+            // A temporary link has no indexed path. npm drops its target
+            // but leaves the last package available to the version getter.
+            // Detaching an installed link clears the package in set_link_target.
+            self.fallback = previous.package;
         }
         Ok(())
     }
@@ -224,11 +229,15 @@ impl PendingLink {
     }
 }
 
-fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
-    let mut link = Node::new(location, target.package.clone())?;
-    link.target = Some(target.location.clone());
-    link.edges_out.clear();
-    Ok(link)
+pub(crate) fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
+    // Link._loadDeps is a no-op. Validate declarations without building a
+    // second outgoing edge map whose capacity survives clear().
+    Node::with_target_mode(
+        location,
+        target.package.clone(),
+        Some(target.location.clone()),
+        target.legacy_peer_deps,
+    )
 }
 
 impl Tree {
@@ -324,6 +333,37 @@ mod tests {
         let data = json!({"lockfileVersion":3,"packages":packages});
         let lock = Shrinkwrap::from_json(data).unwrap();
         Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    }
+
+    // npm/cli 7acc3775 lib/link.js target setter and Link._loadDeps.
+    // A link follows a legacy target without revalidating disabled peers.
+    #[test]
+    fn legacy_target_survives_pending_and_installed_link_changes() {
+        let mut graph = tree(json!({
+            "":{"name":"root"},
+            "one":{"name":"leaf","version":"1.0.0"},
+            "node_modules/leaf":{"link":true,"resolved":"one"}
+        }));
+        let package = json!({
+            "name":"leaf","version":"2.0.0",
+            "peerDependencies":{"bad":31},"dependencies":{"other":"1"}
+        });
+        let target = Node::for_install("two", package.clone(), true).unwrap();
+        let mut pending = PendingLink::new("alias", "two", json!({})).unwrap();
+        pending.set_target(Some(target)).unwrap();
+        pending.attach(&mut graph, LinkParent::Parent("")).unwrap();
+        let slot = "node_modules/leaf";
+        graph.set_link_target(slot, Some("two")).unwrap();
+        for path in [slot, "node_modules/alias"] {
+            let link = graph.link(path).unwrap();
+            assert_eq!(link.package(), &package);
+            assert_eq!(link.version(), "2.0.0");
+            assert!(link.node().edges_out.is_empty());
+            assert!(link.target().edges_out.contains_key("other"));
+            assert!(!link.target().edges_out.contains_key("bad"));
+        }
+        assert!(graph.links_in("one").is_empty());
+        assert_eq!(graph.links_in("two").len(), 2);
     }
 
     #[test]

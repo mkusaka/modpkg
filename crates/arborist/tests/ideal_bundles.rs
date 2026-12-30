@@ -340,3 +340,83 @@ fn preview_empty_bundle() {
 fn preview_installed_bundle() {
     preview_bundle(true);
 }
+
+// npm/cli 7acc3775 lib/arborist/build-ideal-tree.js #problemEdges.
+// A local linked package supplies its bundles. A workspace installs them.
+#[test]
+fn local_bundle_requests_respect_the_owner_and_edge_type() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let owner = tmp.path().join("owner");
+    fs::create_dir(&owner).unwrap();
+    for kind in ["dependencies", "optionalDependencies"] {
+        let package = json!({
+            "name":"owner","version":"1.0.0",
+            (kind):{"util":"1"},"bundleDependencies":["util"]
+        });
+        fs::write(owner.join("package.json"), package.to_string()).unwrap();
+        for field in [
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "workspaces",
+        ] {
+            let workspace = field == "workspaces";
+            let mut root = json!({"name":"root","version":"1.0.0"});
+            root[field] = if workspace {
+                json!(["owner"])
+            } else {
+                json!({"owner":"file:owner"})
+            };
+            fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+            let mut calls = Vec::new();
+            let tree = arb
+                .build_ideal_tree_at(root, None, &[], |edge| {
+                    calls.push(edge.name.clone());
+                    Ok(json!({"name":edge.name,"version":"1.0.0"}))
+                })
+                .unwrap();
+            let child = &tree.inventory.get("owner").unwrap().edges_out["util"];
+            if workspace {
+                assert_eq!(calls, ["util"]);
+                assert_eq!(child.to.as_deref(), Some("node_modules/util"));
+            } else {
+                assert!(calls.is_empty(), "{field} / {kind}");
+                assert!(child.to.is_none());
+                assert!(tree.inventory.get("node_modules/util").is_none());
+            }
+        }
+    }
+    assert!(!owner.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 #problemEdges also skips invalid bundle edges.
+// The project's incompatible util remains visible to diagnostics.
+#[test]
+fn local_bundle_does_not_repair_an_incompatible_root_fallback() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = tmp.path().join("owner");
+    fs::create_dir(&owner).unwrap();
+    let root = json!({"name":"root","dependencies":{"owner":"file:owner","util":"2"}});
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    for kind in ["dependencies", "optionalDependencies"] {
+        let package = json!({
+            "name":"owner","version":"1.0.0",
+            (kind):{"util":"1"},"bundleDependencies":["util"]
+        });
+        fs::write(owner.join("package.json"), package.to_string()).unwrap();
+        let mut calls = Vec::new();
+        let tree = Arborist::new(tmp.path())
+            .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                calls.push((edge.from.clone(), edge.spec.clone()));
+                Ok(json!({"name":"util","version":"2.0.0"}))
+            })
+            .unwrap();
+        assert_eq!(calls, [(String::new(), "2".to_owned())]);
+        let child = &tree.inventory.get("owner").unwrap().edges_out["util"];
+        assert_eq!(child.to.as_deref(), Some("node_modules/util"));
+        assert!(!tree.edge_valid(child));
+        assert!(tree.edge_valid(&tree.root().unwrap().edges_out["util"]));
+        assert!(!owner.join("node_modules").exists());
+    }
+}

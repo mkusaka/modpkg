@@ -94,6 +94,22 @@ class Replay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Seed content differs"):
             bench["seed_archives"](self.seed.parent, lock, entries)
 
+    def test_both_modes_require_the_same_binary_tree_and_locks(self):
+        args = self.mod, self.npm, self.project, self.checkout, self.cache, 2
+        compare = bench["paired_cache_reports"]
+        with patch.object(subprocess, "check_output", self.measure):
+            seeded = self.replay()
+        empty = dict(seeded, cache_state="empty", offline=False)
+        with patch.dict(compare.__globals__, replay=lambda *a, **kw: empty if kw.get("cold") else seeded):
+            self.assertEqual(compare(*args), (seeded, empty))
+            for key in ("public_sha256", "hidden_sha256", "tree_sha256"):
+                with self.subTest(key=key), patch.dict(empty, tree={**seeded["tree"], key: "changed"}):
+                    with self.assertRaisesRegex(ValueError, "tree differ"):
+                        compare(*args)
+            with patch.dict(empty, mod_sha256="changed"):
+                with self.assertRaisesRegex(ValueError, "mod_sha256 differ"):
+                    compare(*args)
+
     def test_replay_and_isolation(self):
         with patch("subprocess.check_output", self.measure):
             result = self.replay()
@@ -255,6 +271,20 @@ class Replay(unittest.TestCase):
         self.assertEqual(len(caches), 4)
         self.assertEqual(result["median_mod_minus_npm"], {"elapsed_ms": 0, "max_rss_bytes": 0})
         self.assertEqual(self.seed.read_bytes(), b"original")
+
+    def test_rejects_an_executable_replaced_after_warmup(self):
+        for name, path in (("mod", self.mod), ("baseline", self.base), ("npm", self.npm)):
+            self.calls.clear()
+
+            def mutate(command, **opts):
+                value = self.measure(command, **opts)
+                if len(self.calls) == 4:
+                    path.write_bytes(b"replacement")
+                return value
+
+            with self.subTest(name=name), patch("subprocess.check_output", mutate):
+                with self.assertRaisesRegex(ValueError, f"{name} executable changed"):
+                    self.replay(baseline=self.base)
 
     def test_refuses_input_and_tree_drift_even_after_warmup(self):
         for name in ("package.json", "package-lock.json", "node_modules/.package-lock.json",

@@ -82,22 +82,36 @@ fn same_field(locked: &Value, manifest: &Value, key: &str) -> bool {
     required(locked).is_some_and(|deps| Some(deps) == required(manifest))
 }
 
-// npm --save-peer on an existing optional peer writes optional:false to
-// the lock but preserves the manifest metadata. A subsequent ci follows
-// the manifest. Other metadata changes must still fail validation.
+// npm --save-peer can write optional:false to the lock while preserving
+// optional:true in the manifest. Also allow adding/removing an optional
+// peer declaration. Compare every other piece of metadata verbatim.
 fn saved_optional_peer(locked: &Value, manifest: &Value) -> bool {
-    let Some(mut meta) = locked["peerDependenciesMeta"].as_object().cloned() else {
-        return false;
+    let mut meta = match locked.get("peerDependenciesMeta") {
+        None => serde_json::Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        _ => return false,
     };
-    for (name, entry) in &mut meta {
-        if entry["optional"] == false
-            && manifest["peerDependenciesMeta"][name]["optional"] == true
-            && manifest["peerDependencies"][name].is_string()
-        {
-            entry["optional"] = true.into();
+    meta.retain(|name, entry| {
+        !(locked["peerDependencies"][name].is_string()
+            && manifest["peerDependencies"].get(name).is_none()
+            && entry["optional"] == true
+            && entry.as_object().is_some_and(|m| m.len() == 1))
+    });
+    let Some(next) = manifest["peerDependenciesMeta"].as_object() else {
+        return manifest.get("peerDependenciesMeta").is_none() && meta.is_empty();
+    };
+    for (name, entry) in next {
+        if entry["optional"] != true || !manifest["peerDependencies"][name].is_string() {
+            continue;
+        }
+        let old = meta
+            .entry(name.clone())
+            .or_insert_with(|| serde_json::json!({}));
+        if old.is_object() && old.get("optional").is_none_or(|v| v == false) {
+            old["optional"] = true.into();
         }
     }
-    Value::Object(meta) == manifest["peerDependenciesMeta"]
+    &meta == next
 }
 
 pub(super) fn valid_part(part: &str) -> bool {
@@ -201,7 +215,7 @@ pub struct EnginePolicy {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReifyOptions<'a> {
-    /// The install target can differ from the host running the CLI.
+    /// Optional dependencies can target a different platform from the host.
     pub platform: Option<Environment<'a>>,
     pub dependency_engines: Option<EnginePolicy>,
     pub ignore_scripts: bool,
@@ -265,15 +279,65 @@ impl Tree {
         self.inert_with_flags(options, &self.calc_dep_flags(Flags::default()))
     }
 
+    /// Return failed versionless optional entries before the reify diff.
+    pub fn versionless_optional_failures(
+        &self,
+        options: ReifyOptions,
+    ) -> Result<IndexSet<String>, Error> {
+        self.versionless_lock_omissions(options, false)
+    }
+
+    /// Shrinkwrap.commit skips inert nodes without a package version.
+    /// Lock-only skips the diff and linked installs diff a separate tree.
+    pub fn versionless_lock_omissions(
+        &self,
+        options: ReifyOptions,
+        apply_omit: bool,
+    ) -> Result<IndexSet<String>, Error> {
+        if !self
+            .inventory
+            .iter()
+            .any(|(loc, node)| !loc.is_empty() && node.version().is_empty() && !node.inert())
+        {
+            return Ok(IndexSet::new());
+        }
+        let flags = self.calc_dep_flags(Flags::default());
+        let mut failed = self.checked_inert(options, &flags, true)?;
+        failed.retain(|loc| {
+            flags[loc.as_str()].optional && self.inventory.nodes[loc].version().is_empty()
+        });
+        if apply_omit && (options.omit.dev || options.omit.optional || options.omit.peer) {
+            for (loc, node) in self.inventory.iter() {
+                // Diff visits package slots, not physical filesystem tops.
+                // Omitting a file: link does not mark its target inert.
+                if node.version().is_empty()
+                    && node.in_node_modules().is_some()
+                    && self.should_omit_at(loc, flags[loc], options.omit)
+                {
+                    failed.insert(loc.to_owned());
+                }
+            }
+        }
+        Ok(failed)
+    }
+
     pub(super) fn inert_with_flags(
         &self,
         options: ReifyOptions,
         flags: &indexmap::IndexMap<&str, Flags>,
     ) -> Result<IndexSet<String>, Error> {
-        let environment = match options.platform {
-            Some(platform) => platform,
-            None => Environment::current(),
-        };
+        self.checked_inert(options, flags, false)
+    }
+
+    fn checked_inert(
+        &self,
+        options: ReifyOptions,
+        flags: &indexmap::IndexMap<&str, Flags>,
+        failures_only: bool,
+    ) -> Result<IndexSet<String>, Error> {
+        // npm checks required dependencies on the running host. Only
+        // optional packages use the requested os, cpu and libc overrides.
+        let host = Environment::current();
         // npm checks optional failures in build-ideal-tree before diff.js
         // marks omitted nodes inert. An omitted consumer still protects its
         // shared descendants during optionalSet, regardless of lock order.
@@ -285,7 +349,10 @@ impl Tree {
                 continue;
             }
             let optional = flags[location].optional;
-            if self.should_omit_at(location, flags[location], options.omit) {
+            if failures_only && !optional {
+                continue;
+            }
+            if !failures_only && self.should_omit_at(location, flags[location], options.omit) {
                 omitted.push(location);
                 if !optional {
                     continue;
@@ -295,9 +362,10 @@ impl Tree {
                 continue;
             }
             if let Some(policy) = options.dependency_engines {
-                // The CLI checks the root before resolving packages. Check
-                // a local dependency once, at the link that carries its flags.
-                if !location.is_empty() && !node.is_top() && node.package["engines"].is_object() {
+                // The CLI checks the project root separately. npm visits
+                // both a local link and its target. Omitting the link does
+                // not exempt a non-workspace physical top from engine checks.
+                if !location.is_empty() && node.package["engines"].is_object() {
                     let version = if node.package["engines"]["node"].is_string() {
                         (policy.node_version)()
                     } else {
@@ -322,7 +390,9 @@ impl Tree {
                                 err.required
                             ),
                         );
-                        if policy.strict && !policy.force {
+                        // check_engine already applies force to engines.node.
+                        // A remaining engines.npm mismatch still obeys strict.
+                        if policy.strict {
                             return Err(error);
                         }
                         if let Some(warn) = policy.warn {
@@ -332,6 +402,11 @@ impl Tree {
                 }
             }
             let force = options.dependency_engines.is_some_and(|p| p.force) && !optional;
+            let environment = if optional {
+                options.platform.unwrap_or(host)
+            } else {
+                host
+            };
             if let Err(err) = check_platform(&node.package, force, environment) {
                 if !optional {
                     return Err(Error::new(
@@ -412,7 +487,12 @@ impl Arborist {
         self.validate_graph(&previous, true)?;
         let flags = previous.calc_dep_flags(Flags::default());
         let empty = serde_json::Map::new();
-        for key in ["dependencies", "devDependencies"] {
+        for key in ["dependencies", "devDependencies", "peerDependencies"] {
+            if key == "peerDependencies"
+                && (self.legacy_peer_deps || same_field(&lock.packages[""], pkg, key))
+            {
+                continue;
+            }
             let old = match lock.packages[""].get(key) {
                 None => &empty,
                 Some(Value::Object(map)) => map,
@@ -440,6 +520,16 @@ impl Arborist {
                 .filter(|(name, spec)| old.get(*name) != Some(*spec))
             {
                 let Some(node) = previous.inventory.get(&format!("node_modules/{name}")) else {
+                    // A missing optional peer needs neither a fetch nor a
+                    // lock entry. Never extend this to local or git requests.
+                    if key == "peerDependencies"
+                        && pkg["peerDependenciesMeta"][name]["optional"] == true
+                        && spec
+                            .as_str()
+                            .is_some_and(|s| modpkg_node_semver::Range::parse(s).is_ok())
+                    {
+                        continue;
+                    }
                     return Ok(false);
                 };
                 if flags[node.location.as_str()].extraneous
@@ -465,7 +555,7 @@ impl Arborist {
         if lock.packages.is_empty() {
             lock.packages.insert(String::new(), serde_json::json!({}));
         }
-        lock.validate_install_format()?;
+        lock.validate_install_locations(self.legacy_peer_deps, |_| false)?;
         let pkg = read_manifest(&self.path)?;
         check_supported(&pkg)?;
         crate::package_extensions::PackageExtensions::new(pkg.get("packageExtensions"))?
@@ -476,13 +566,15 @@ impl Arborist {
             .ok_or_else(|| Error::new("EUSAGE", "Lockfile has no root"))?;
         let edited = !same_field(root, &pkg, "dependencies")
             || !same_field(root, &pkg, "devDependencies")
-            || !same_field(root, &pkg, "peerDependenciesMeta");
-        for key in [
-            "workspaces",
-            "optionalDependencies",
-            "peerDependencies",
-            "peerDependenciesMeta",
-        ] {
+            || !self.legacy_peer_deps
+                && (!same_field(root, &pkg, "peerDependencies")
+                    || !same_field(root, &pkg, "peerDependenciesMeta"));
+        for key in ["workspaces", "optionalDependencies", "peerDependenciesMeta"] {
+            // Legacy mode creates no peer edges. Ordinary peer range edits
+            // must pass the same registry checks as production requests.
+            if self.legacy_peer_deps && key == "peerDependenciesMeta" {
+                continue;
+            }
             if !(same_field(root, &pkg, key)
                 || key == "peerDependenciesMeta" && saved_optional_peer(root, &pkg))
             {
@@ -605,12 +697,13 @@ impl Arborist {
         preview: bool,
     ) -> Result<(Vec<String>, Vec<Node>), Error> {
         let mut paths = std::collections::HashSet::new();
-        let mut root = Node::new(
+        let mut root = Node::for_install(
             "",
             lock.packages
                 .get("")
                 .ok_or_else(|| Error::new("EUSAGE", "Missing lockfile root"))?
                 .clone(),
+            self.legacy_peer_deps,
         )?;
         // The public lock omits root overrides. Only the actual manifest
         // can authorize a workspace to redirect a local directory request.
@@ -680,6 +773,13 @@ impl Arborist {
                     // ci links the workspace on disk but reports the locked
                     // version. An incremental install still checks for drift.
                     if frozen && field == "version" && workspaces.contains(location) {
+                        continue;
+                    }
+                    if frozen
+                        && self.legacy_peer_deps
+                        && node.is_top()
+                        && matches!(field, "peerDependencies" | "peerDependenciesMeta")
+                    {
                         continue;
                     }
                     if !same_field(meta, &node.package, field) {
@@ -783,7 +883,9 @@ impl Arborist {
                         edge.raw_spec == edge.spec
                             && edge.raw_spec.starts_with("git+file:///")
                             && candidate
-                                .get_or_init(|| Node::new(location, meta.clone()))
+                                .get_or_init(|| {
+                                    Node::for_install(location, meta.clone(), self.legacy_peer_deps)
+                                })
                                 .as_ref()
                                 .is_ok_and(|node| node.dep_valid(&edge.raw_spec))
                     };
@@ -1368,8 +1470,8 @@ impl Arborist {
                     .symlink_metadata()
                     .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
         };
-        // Load failures exist only in the ideal inventory. Unlike a platform
-        // exclusion they have no valid package metadata to install or save.
+        // Remove the entire failed branch from the physical installation.
+        // Resolved owners can still have a valid public lock entry.
         let failed: Vec<_> = tree
             .inventory
             .iter()
@@ -1529,6 +1631,13 @@ impl Arborist {
         let mut staged = Vec::new();
         let mut payload_peers = Vec::new();
         let old_version = tree.original.as_ref().map(|lock| lock.version);
+        // With both build operations disabled npm skips the queues. Keep
+        // tasks for linked publication and the old-lock peer flag check.
+        // Workspace links below still supply their current hidden metadata.
+        let queue_payloads = !options.ignore_scripts
+            || !options.no_bin_links
+            || self.linked
+            || (mode != InstallMode::Frozen && matches!(old_version, Some(1 | 2)));
 
         let sparse = crate::timing::start("reify:createSparse");
         let stage = workspace::sparse_tree(&self.path, workspace::Filesystem, || {
@@ -1813,14 +1922,16 @@ impl Arborist {
                         fs::remove_dir_all(dest.join("node_modules").join(name))
                             .map_err(io_error)?;
                     }
-                    staged.push(super::rebuild::Task {
-                        location: location.to_owned(),
-                        path: dest,
-                        manifest: pkg,
-                        metadata: node.package.clone(),
-                        flags: flags[location],
-                        link: false,
-                    });
+                    if queue_payloads {
+                        staged.push(super::rebuild::Task {
+                            location: location.to_owned(),
+                            path: dest,
+                            manifest: pkg,
+                            metadata: node.package.clone(),
+                            flags: flags[location],
+                            link: false,
+                        });
+                    }
                 }
             }
         }
@@ -1880,7 +1991,7 @@ impl Arborist {
                     manifest,
                     path: stage.0.join(location),
                     metadata: serde_json::json!({"resolved":format!("file:{target}")}),
-                    flags: flags[location],
+                    flags: super::rebuild::lifecycle_flags(node, &flags),
                     link: true,
                 });
             }
@@ -1900,11 +2011,19 @@ impl Arborist {
         let mut hidden = if payload_peers.is_empty() {
             tree.hidden_lockfile_for(&flags, hidden_inert)?
         } else {
+            let original: Vec<_> = staged
+                .iter()
+                .map(|task| flags[task.location.as_str()])
+                .collect();
             tree.restore_payload_peers(payload_peers)?;
             self.validate_graph(&tree, false)?;
             let updated = tree.calc_dep_flags(Flags::default());
-            for task in &staged {
-                if updated[task.location.as_str()] != task.flags {
+            for (task, own) in staged.iter().zip(original) {
+                let location = task.location.as_str();
+                let node = &tree.inventory.nodes[location];
+                if updated[location] != own
+                    || super::rebuild::lifecycle_flags(node, &updated) != task.flags
+                {
                     return Err(Error::new("EINVALIDPACKAGEDATA", &task.location));
                 }
             }
@@ -1935,11 +2054,26 @@ impl Arborist {
             let Some(target) = tree.inventory.nodes[&task.location].target.as_deref() else {
                 continue;
             };
-            if !declared.contains(target) {
+            let Some(meta) = hidden["packages"]
+                .get_mut(target)
+                .and_then(Value::as_object_mut)
+            else {
                 continue;
-            }
-            if let Some(meta) = hidden["packages"][target].as_object_mut() {
+            };
+            if declared.contains(target) {
                 Shrinkwrap::refresh_hidden_workspace(meta, &task.manifest);
+            }
+            // Legacy ci links the live manifest without loading peer edges.
+            // Cache its current declarations, retaining the public lock.
+            if mode == InstallMode::Frozen && self.legacy_peer_deps {
+                for key in ["peerDependencies", "peerDependenciesMeta"] {
+                    let field = &task.manifest[key];
+                    if field.as_object().is_some_and(|map| !map.is_empty()) {
+                        meta.insert(key.to_owned(), field.clone());
+                    } else {
+                        meta.shift_remove(key);
+                    }
+                }
             }
         }
         // npm constructs the isolated proxy graph before pruning omitted

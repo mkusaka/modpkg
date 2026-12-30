@@ -174,6 +174,12 @@ fn workspace_prepare_creates_bin_before_linking() {
             ("node_modules/b".to_owned(), "prepare".to_owned()),
         ]
     );
+    // npm/cli 7acc3775 rebuild.js #runScripts logs the physical
+    // location, even when both entries came from the link queue.
+    assert_eq!(report.run_log[0][4], "a");
+    assert_eq!(report.run_log[2][4], "b");
+    assert_eq!(report.script_results[0]["location"], "a");
+    assert_eq!(report.script_results[1]["location"], "b");
     assert!(root.join("node_modules/a/foo").is_file());
     assert!(root.join("node_modules/.bin/a").is_file());
 }
@@ -319,4 +325,60 @@ fn external_link_stays_outside_rebuild() {
     let err = arb(&project).rebuild(Default::default(), &[]).unwrap_err();
     assert_eq!(err.code, "EINVALIDLOCATION");
     assert!(!target.join("marker").exists());
+}
+
+// npm/cli 7acc3775 lib/arborist/rebuild.js rebuild() early return.
+// Extraction and identity checks still run when there is no build queue.
+#[test]
+fn disabled_install_queues_still_check_and_publish_payloads() {
+    use std::{cell::Cell, rc::Rc};
+
+    for valid in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let project = json!({"name":"project","dependencies":{"lib":"1"}});
+        manifest(root, &project);
+        let tree = Arborist::build_ideal_tree(project, |_| {
+            Ok(json!({
+                "name":"lib","version":"1.0.0","hasInstallScript":true,
+                "resolved":"https://registry.example/lib/-/lib-1.0.0.tgz",
+                "integrity":"sha512-fixture","bin":{"lib":"bin.js"}
+            }))
+        })
+        .unwrap();
+        let options = ReifyOptions {
+            ignore_scripts: true,
+            no_bin_links: true,
+            ..Default::default()
+        };
+        let queued = Rc::new(Cell::new(false));
+        let observed = queued.clone();
+        let _guard = modpkg_arborist::timing::listen(move |name, _| {
+            if name == "build:queue" {
+                observed.set(true);
+            }
+        });
+        let result = arb(root).reify_tree(tree, options, |node, path| {
+            let mut pkg = node.package.clone();
+            if !valid {
+                pkg["version"] = json!("2.0.0");
+            }
+            pkg["scripts"] = json!({"install":"node -e \"process.exit(9)\""});
+            manifest(path, &pkg);
+            fs::write(path.join("bin.js"), "").unwrap();
+            Ok(())
+        });
+        assert!(!queued.get());
+        assert!(!root.join("node_modules/.bin/lib").exists());
+        assert!(!root.join("node_modules/.bin/lib.cmd").exists());
+        let installed = root.join("node_modules/lib/package.json");
+        if valid {
+            result.unwrap();
+            assert!(installed.is_file());
+            assert!(root.join("node_modules/.package-lock.json").is_file());
+        } else {
+            assert_eq!(result.unwrap_err().code, "EINVALIDPACKAGEDATA");
+            assert!(!installed.exists());
+        }
+    }
 }

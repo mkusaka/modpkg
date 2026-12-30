@@ -404,3 +404,51 @@ fn bin_paths_require_a_physical_package_parent() {
         path.join("node_modules/container/node_modules/.bin/tool")
     );
 }
+
+// npm/cli 7acc3775 test/tree-check.js "tree with dev edges on a nested
+// dep node" and test/node.js "children of the global root are considered tops".
+#[test]
+fn dev_edges_are_allowed_on_physical_and_global_tops() {
+    let mut tree = basic();
+    let base = Path::new("/some/path");
+    let folder = "node_modules/foo/fixture";
+    let package = json!({"name":"fixture","devDependencies":{"tool":"1"}});
+    let target = Node::new(folder, package).unwrap();
+    assert!(target.edges_out["tool"].dev());
+    tree.inventory.add(target);
+    assert!(tree.parent_of(folder).is_none());
+    let parent = tree.fs_parent_of(folder).unwrap();
+    assert_eq!(parent.location, "node_modules/foo");
+    TreeCheck::new(&tree, base).check("", true).unwrap();
+
+    let path = "node_modules/foo";
+    let mut temp = Node::new("", json!({"devDependencies":{"x":"1"}})).unwrap();
+    let mut edge = temp.edges_out.shift_remove("x").unwrap();
+    edge.from = path.into();
+    let foo = tree.inventory.nodes.get_mut(path).unwrap();
+    foo.edges_out.insert("x".into(), edge);
+    let check = TreeCheck::new(&tree, base);
+    failure(&check, "", "dev edges on non-top node");
+    tree.inventory.global_root = Some(std::sync::Arc::new(base.to_owned()));
+    TreeCheck::new(&tree, base).check("", true).unwrap();
+}
+
+// npm/cli 7acc3775 test/tree-check.js "break some stuff": the first error
+// and its viaType follow traversal order, not the order of inventory rows.
+#[test]
+fn diagnose_package_children_before_filesystem_children() {
+    let tree = graph(json!({
+        "":{},
+        "packages/first":{"name":"first","version":"1.0.0"},
+        "node_modules/second":{"version":"1.0.0"}
+    }));
+    let base = Path::new("/some/path");
+    let mut check = TreeCheck::new(&tree, base);
+    for key in ["packages/first", "node_modules/second"] {
+        check.observation_mut(key).unwrap().realpath = base.join("wrong");
+    }
+    let message = "non-link with mismatched path/realpath";
+    let error = failure(&check, "", message);
+    assert_eq!(error["viaType"], "children");
+    assert_eq!(error["node"], json!(base.join("node_modules/second")));
+}

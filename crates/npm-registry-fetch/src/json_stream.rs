@@ -51,34 +51,40 @@ pub enum Selector<'a> {
     Test(fn(&str) -> bool),
 }
 
-type Callback<'a> = dyn FnMut(&[String], Value) + 'a;
+type Callback<'a> = dyn FnMut(&[String], Value, Option<Value>) + 'a;
 struct Selection<'a, 'b> {
     path: &'a [Selector<'a>],
     keys: &'a mut Vec<String>,
     emit: &'a mut Callback<'b>,
+    emit_key: bool,
 }
 
 impl Selection<'_, '_> {
     fn child(&self, index: Option<usize>) -> Option<(usize, bool)> {
         let name = self.keys.last()?;
-        let start = self
-            .path
-            .iter()
-            .take_while(|s| matches!(s, Selector::Recursive))
-            .count();
-        let selector = self.path.get(start)?;
+        // JSONStream treats a falsy array element as recursive descent.
+        // A falsy element *after* that marker instead stops the match.
+        let recursive = matches!(
+            self.path.first(),
+            Some(Selector::Recursive | Selector::Undefined | Selector::Key(""))
+        );
+        let selector = self.path.get(usize::from(recursive))?;
         let matched = match selector {
+            Selector::Undefined | Selector::Key("") => return None,
             Selector::Key(key) => key == name,
             Selector::Index(n) => Some(*n) == index,
             Selector::Any | Selector::EmitKey => true,
             Selector::Test(test) => test(name),
-            Selector::Undefined => return None,
-            Selector::Recursive => unreachable!(),
+            // In a dotted string path the second recursive marker is an object
+            // and matches one child when tested by the first marker.
+            Selector::Recursive => true,
         };
-        if matched {
-            Some((start + 1, matches!(selector, Selector::EmitKey)))
-        } else if start > 0 {
-            Some((0, false))
+        if recursive {
+            // The recursive branch consumes the next selector without
+            // changing the key flag established by the last direct match.
+            Some((if matched { 2 } else { 0 }, self.emit_key))
+        } else if matched {
+            Some((1, matches!(selector, Selector::EmitKey)))
         } else {
             None
         }
@@ -96,21 +102,20 @@ impl<'de> DeserializeSeed<'de> for Item<'_, '_> {
             return IgnoredAny::deserialize(d).map(|_| ());
         };
         if skip == s.path.len() {
-            let mut value = Value::deserialize(d)?;
+            let value = Value::deserialize(d)?;
             if !value.is_null() {
-                if emit_key {
-                    let key = self
-                        .index
+                let key = emit_key.then(|| {
+                    self.index
                         .map(Value::from)
-                        .unwrap_or_else(|| Value::from(s.keys.last().unwrap().clone()));
-                    value = json!({"key":key,"value":value});
-                }
-                (s.emit)(s.keys, value);
+                        .unwrap_or_else(|| Value::from(s.keys.last().unwrap().clone()))
+                });
+                (s.emit)(s.keys, value, key);
             }
             Ok(())
         } else {
             d.deserialize_any(Selection {
                 path: &s.path[skip..],
+                emit_key,
                 ..s
             })
         }
@@ -130,6 +135,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                     path: self.path,
                     keys: self.keys,
                     emit: self.emit,
+                    emit_key: self.emit_key,
                 },
             })?;
             self.keys.pop();
@@ -145,6 +151,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                     path: self.path,
                     keys: self.keys,
                     emit: self.emit,
+                    emit_key: self.emit_key,
                 },
             })?;
             self.keys.pop();
@@ -174,16 +181,48 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
     }
 }
 
+// npm/cli 7acc3775 jsonparse.js NUMBER3 preserves a digit-only token as
+// a string when Number(token).toString() changes its spelling. Limit this
+// correction to integers whose exact digits serde_json retained as u64.
+fn preserve_integer_ids(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(preserve_integer_ids),
+        Value::Object(map) => map.values_mut().for_each(preserve_integer_ids),
+        Value::Number(number) => {
+            if let Some(id) = number.as_u64().filter(|&n| n > (1_u64 << 53)) {
+                let digits = id.to_string();
+                if (id as f64).to_string() != digits {
+                    *value = Value::String(digits);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// An empty selector slice requests the complete document.
 pub fn select(
     raw: &str,
     c: &Config,
     path: &[Selector<'_>],
+    emit: impl FnMut(&[String], Value),
+) -> io::Result<()> {
+    map_json(raw, c, path, |value, _| value, emit)
+}
+
+/// npm-registry-fetch mapJSON runs on non-null selected values before
+/// emitKey wraps the result. A null result discards that match. Whole
+/// documents bypass mapping, just as in JSONStream's onToken handler.
+pub fn map_json(
+    raw: &str,
+    c: &Config,
+    path: &[Selector<'_>],
+    mut map: impl FnMut(Value, &[String]) -> Value,
     mut emit: impl FnMut(&[String], Value),
 ) -> io::Result<()> {
     request_with(raw, c, false, None, &super::GetOptions::default(), |body| {
         let reader = body.with_config().limit(256 * 1024 * 1024).reader();
-        select_reader(reader, path, &mut emit)?;
+        map_reader(reader, path, &mut map, &mut emit, |_| 0)?;
         Ok(Some(()))
     })
     .map(|_| ())
@@ -223,6 +262,8 @@ pub fn select_chunks<'a>(
     struct Reader<'a, I> {
         chunks: I,
         pending: &'a [u8],
+        start: usize,
+        next: usize,
     }
 
     impl<'a, I: Iterator<Item = Chunk<'a>>> io::Read for Reader<'a, I> {
@@ -236,6 +277,10 @@ pub fn select_chunks<'a>(
                     }
                     None => return Ok(0),
                 };
+                // jsonparse.charError indexes the current write buffer.
+                // A short internal read is not a new write.
+                self.start = self.next;
+                self.next = self.next.saturating_add(self.pending.len());
             }
             io::Read::read(&mut self.pending, buf)
         }
@@ -244,8 +289,10 @@ pub fn select_chunks<'a>(
     let reader = Reader {
         chunks: chunks.into_iter(),
         pending: &[],
+        start: 0,
+        next: 0,
     };
-    select_reader(reader, path, emit)
+    map_reader(reader, path, |v, _| v, emit, |r| r.start)
 }
 
 /// Feed a streaming HTTP body or local reader through identical selection
@@ -253,30 +300,47 @@ pub fn select_chunks<'a>(
 pub fn select_reader(
     input: impl io::Read,
     path: &[Selector<'_>],
+    emit: impl FnMut(&[String], Value),
+) -> io::Result<()> {
+    map_reader(input, path, |value, _| value, emit, |_| 0)
+}
+
+fn map_reader<R: io::Read>(
+    input: R,
+    path: &[Selector<'_>],
+    mut map: impl FnMut(Value, &[String]) -> Value,
     mut emit: impl FnMut(&[String], Value),
+    chunk_start: impl FnOnce(&R) -> usize,
 ) -> io::Result<()> {
     // Keep only the leading literal to diagnose invalid true/false/null
     // tokens. BufReader avoids forcing the remainder of a stream into RAM.
-    struct Prefix<R> {
+    struct Prefix<'a, R> {
         inner: R,
+        eof: &'a std::cell::Cell<bool>,
         head: [u8; 5],
         len: usize,
-        first: Option<u8>,
+        offset: usize,
         has_more: bool,
     }
-    impl<R: io::Read> io::Read for Prefix<R> {
+    impl<R: io::Read> io::Read for Prefix<'_, R> {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             let n = self.inner.read(buf)?;
-            let keep = n.min(self.head.len() - self.len);
-            self.head[self.len..self.len + keep].copy_from_slice(&buf[..keep]);
-            self.len += keep;
-            if !self.has_more {
+            if n == 0 && !buf.is_empty() {
+                self.eof.set(true);
+            }
+            if self.len < self.head.len() || !self.has_more {
                 for &byte in &buf[..n] {
-                    if matches!(byte, b' ' | b'\r' | b'\n' | b'\t') {
+                    let space = matches!(byte, b' ' | b'\r' | b'\n' | b'\t');
+                    if self.len == 0 && space {
+                        self.offset += 1;
                         continue;
                     }
-                    if self.first.replace(byte).is_some() {
-                        self.has_more = true;
+                    self.has_more |= self.len != 0 && !space;
+                    if self.len < self.head.len() {
+                        self.head[self.len] = byte;
+                        self.len += 1;
+                    }
+                    if self.has_more && self.len == self.head.len() {
                         break;
                     }
                 }
@@ -284,21 +348,49 @@ pub fn select_reader(
             Ok(n)
         }
     }
+    let eof = std::cell::Cell::new(false);
     let mut input = Prefix {
         inner: input,
+        eof: &eof,
         head: [0; 5],
         len: 0,
-        first: None,
+        offset: 0,
         has_more: false,
     };
     let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(&mut input));
     let parse = if path.is_empty() {
-        Value::deserialize(&mut de).map(|v| emit(&[], v))
+        Value::deserialize(&mut de).map(|mut v| {
+            // jsonparse finishes a number on its next delimiter. end()
+            // does not synthesize one for a bare numeric document.
+            if v.is_number() && eof.get() {
+                return;
+            }
+            preserve_integer_ids(&mut v);
+            // JSONStream's onToken only publishes a truthy document root.
+            // A selected child, in contrast, can be false, zero or empty.
+            match &v {
+                Value::Null | Value::Bool(false) => {}
+                Value::Number(n) if n.as_f64() == Some(0.0) => {}
+                Value::String(s) if s.is_empty() => {}
+                _ => emit(&[], v),
+            }
+        })
     } else {
         (&mut de).deserialize_any(Selection {
             path,
             keys: &mut Vec::new(),
-            emit: &mut emit,
+            emit: &mut |keys, mut value, key| {
+                preserve_integer_ids(&mut value);
+                let mut mapped = map(value, keys);
+                if mapped.is_null() {
+                    return;
+                }
+                if let Some(key) = key {
+                    mapped = json!({"value":mapped,"key":key});
+                }
+                emit(keys, mapped);
+            },
+            emit_key: false,
         })
     };
     let result = parse.and_then(|_| de.end());
@@ -306,7 +398,7 @@ pub fn select_reader(
     // Whole documents, partially read members and I/O failures stay strict.
     if !path.is_empty()
         && result.as_ref().is_err_and(serde_json::Error::is_eof)
-        && matches!(input.first, Some(b'{' | b'['))
+        && matches!(input.head[0], b'{' | b'[')
         && !input.has_more
     {
         return Ok(());
@@ -321,22 +413,29 @@ pub fn select_reader(
             err.column()
         ));
         let head = &input.head[..input.len];
-        let pos = err.column().saturating_sub(1);
-        if err.line() == 1
-            && pos > 0
-            && pos < head.len()
-            && [b"true".as_slice(), b"false", b"null"].iter().any(|word| {
-                word.starts_with(&head[..pos])
-                    && word.get(pos).is_some_and(|byte| *byte != head[pos])
-            })
-        {
-            failure.message = Some(format!(
-                "Unexpected {:?} at position {pos} in state STOP",
-                char::from(head[pos]).to_string()
-            ));
+        // jsonparse charError quotes the offending byte as JSON. Keep
+        // it out of Display, which may be used in transport diagnostics.
+        if let Some(index) = invalid_literal_byte(head) {
+            let pos = (input.offset + index).saturating_sub(chunk_start(&input.inner));
+            let quoted = Value::String(char::from(head[index]).to_string());
+            let message = format!("Unexpected {quoted} at position {pos} in state STOP");
+            failure.message = Some(message);
         }
         io::Error::new(io::ErrorKind::InvalidData, failure)
     })
+}
+
+fn invalid_literal_byte(head: &[u8]) -> Option<usize> {
+    let token: &[u8] = match *head.first()? {
+        b't' => b"true",
+        b'f' => b"false",
+        b'n' => b"null",
+        // Other recognized START tokens, including jsonparse's numeric
+        // byte range 0x30..0x40, get their own parser-state diagnostics.
+        b'"' | b',' | b'-' | b'0'..=b'?' | b'[' | b']' | b'{' | b'}' => return None,
+        _ => return Some(0),
+    };
+    head.iter().zip(token).position(|(a, b)| a != b)
 }
 
 /// Dot paths support wildcards, keyed entries and recursive descent.
@@ -359,7 +458,8 @@ pub fn stream(
     select(raw, c, &selectors, emit)
 }
 
-/// Map each match before forwarding it. Returning None discards the match.
+/// Map emitted items, including any key wrapper. Use map_json to transform
+/// the original value before wrapping. Returning None discards the match.
 pub fn filter_map<T>(
     raw: &str,
     c: &Config,

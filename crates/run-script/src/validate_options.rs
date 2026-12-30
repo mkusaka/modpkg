@@ -63,11 +63,52 @@ pub fn validate_options(options: &Value) -> Result<(), TypeError> {
     Ok(())
 }
 
+// Node stringifies caller-supplied environment values at spawn time. This
+// differs from npm's recursive flattening of the manifest's package fields.
+pub(super) fn js_text(value: &Value) -> Result<String, TypeError> {
+    match value {
+        Value::String(s) => Ok(s.clone()),
+        Value::Number(n) => Ok(crate::package_envs::number_text(n)),
+        Value::Object(map) if map.contains_key("toString") => Err(ENV),
+        Value::Object(_) => Ok("[object Object]".into()),
+        Value::Array(items) => {
+            let mut text = String::new();
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    text.push(',');
+                }
+                if !item.is_null() {
+                    text.push_str(&js_text(item)?);
+                }
+            }
+            Ok(text)
+        }
+        Value::Null | Value::Bool(_) => Ok(value.to_string()),
+    }
+}
+
+fn env_entry(key: &str, value: &Value) -> Result<String, TypeError> {
+    // set-path.js filters falsy PATH values before calling split on the rest.
+    if key.eq_ignore_ascii_case("path") {
+        return match value {
+            Value::String(s) => Ok(s.clone()),
+            Value::Null | Value::Bool(false) => Ok(String::new()),
+            Value::Number(n) if n.as_f64() == Some(0.0) => Ok(String::new()),
+            _ => Err(ENV),
+        };
+    }
+    // A configured node-gyp is a path consumed before the child is spawned.
+    if key.eq_ignore_ascii_case("npm_config_node_gyp") && !value.is_string() {
+        return Err(ENV);
+    }
+    js_text(value)
+}
+
 impl TryFrom<&Value> for RunOptions {
     type Error = TypeError;
 
     /// Convert supported JSON fields without starting a subprocess. Native
-    /// execution requires string environment values and a uniform stdio mode.
+    /// execution requires a uniform stdio mode.
     fn try_from(options: &Value) -> Result<Self, Self::Error> {
         validate_options(options)?;
         let mut result = Self::new(
@@ -90,12 +131,18 @@ impl TryFrom<&Value> for RunOptions {
                 result.args.push(arg.as_str().ok_or(ARGS)?.to_owned());
             }
         }
-        if let Some(env) = options.get("env") {
-            for (key, value) in env.as_object().ok_or(ENV)? {
-                result
-                    .env
-                    .insert(key.clone(), value.as_str().ok_or(ENV)?.into());
+        match options.get("env") {
+            Some(Value::Object(env)) => {
+                for (key, value) in env {
+                    result.env.insert(key.clone(), env_entry(key, value)?);
+                }
             }
+            Some(Value::Array(env)) => {
+                for (index, value) in env.iter().enumerate() {
+                    result.env.insert(index.to_string(), js_text(value)?);
+                }
+            }
+            _ => {}
         }
         if let Some(stdio) = options.get("stdio") {
             let mode = |name: &str| {

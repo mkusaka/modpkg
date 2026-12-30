@@ -1567,6 +1567,7 @@ version = "0.1.0"
 dependencies = [
  "modpkg-hosted-git-info",
  "modpkg-node-semver",
+ "ryu-js",
  "serde",
  "serde_json",
  "spdx",
@@ -1607,6 +1608,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "modpkg-config",
+ "modpkg-package-json",
  "ryu-js",
  "serde_json",
  "tempfile",

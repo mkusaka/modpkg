@@ -206,24 +206,18 @@ impl Tree {
         strategy: InstallStrategy,
     ) -> Result<String, Error> {
         let mut best = None;
-        let mut parent = self
+        let mut target = self
             .deepest_nesting_target(&edge.from, &edge.name)
-            .ok_or_else(|| Error::new("ENOENT", &edge.from))?
-            .location
-            .as_str();
+            .ok_or_else(|| Error::new("ENOENT", &edge.from))?;
         loop {
-            let target = self
-                .inventory
-                .get(parent)
-                .ok_or_else(|| Error::new("ENOENT", parent))?;
-            if self.is_top_for_peers(target)
-                || !target.placement_edge(&edge.name).is_some_and(Edge::peer)
-            {
+            let parent = target.location.as_str();
+            let eligible = self.is_top_for_peers(target)
+                || !target.placement_edge(&edge.name).is_some_and(Edge::peer);
+            if eligible {
                 let action = policy.check(self, target, edge, dep);
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {
-                        self.inventory
-                            .get(&child_location(parent, &peer.edge.name))
+                        self.placement_child(parent, &peer.edge.name)
                             .is_some_and(|provider| !peer.satisfied_by(provider))
                     })
                 {
@@ -232,17 +226,24 @@ impl Tree {
                 best = Some((child_location(parent, &edge.name), action));
                 // Test peer targets before applying the depth limit. A peer
                 // provider must live alongside its consumer, never inside it.
-                if strategy == InstallStrategy::Nested
-                    || strategy == InstallStrategy::Shallow
-                        && self.placement_parent(target).is_empty()
-                {
+                // A failed load belongs to the first attempted slot. Continuing
+                // would let the placeholder replace an unrelated ancestor.
+                if !dep.errors.is_empty() || strategy == InstallStrategy::Nested {
                     break;
                 }
             }
-            if parent.is_empty() {
+            // An external filesystem top has no resolveParent. The project
+            // root is not a placement candidate for its dependencies.
+            let Some(next) = self.resolve_parent_location(target) else {
+                break;
+            };
+            target = self
+                .inventory
+                .get(next)
+                .ok_or_else(|| Error::new("ENOENT", next))?;
+            if eligible && strategy == InstallStrategy::Shallow && self.is_project_root(target) {
                 break;
             }
-            parent = self.placement_parent(target);
         }
         if best.is_none()
             && strategy == InstallStrategy::Hoisted
@@ -293,16 +294,16 @@ impl Tree {
                     .get(target)
                     .filter(|node| node.target.is_none() && node.location != location)
                     .ok_or_else(|| Error::new("EMISSINGTARGET", target))?;
-                let mut link = Node::new(&location, source.package.clone())?;
-                link.target = Some(target.to_owned());
-                link.edges_out.clear();
-                link
+                crate::link::link_node(&location, source)?
             } else {
-                Node::new(&location, dep.package.clone())?
+                Node::for_install(&location, dep.package.clone(), self.legacy_peer_deps)?
             };
             next.errors.clone_from(&dep.errors);
             if self.legacy_peer_deps {
                 next.ignore_peers();
+            }
+            if action == Placement::Replace && self.inventory.get(&location).is_none() {
+                self.align_replacement_slot(&next)?;
             }
             requests.add(self, next, &edge.from);
             self.apply_overrides()?;
@@ -349,11 +350,7 @@ impl Tree {
                             &node.package["dependencies"],
                             &provider.package["dependencies"],
                         )))
-                || !self.can_dedupe(
-                    &node.location,
-                    policy.prefer_dedupe,
-                    policy.explicit_request,
-                )
+                || !self.can_prune_placed(node, provider, policy)
             {
                 continue;
             }

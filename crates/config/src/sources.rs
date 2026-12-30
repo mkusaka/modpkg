@@ -104,7 +104,11 @@ impl Config {
                 .iter()
                 .copied()
                 .find(|key| self.source(key).is_some_and(|s| s != Source::Default));
-            for &key in *group {
+            // File layers retain declaration order even though the values
+            // live in a sorted map. Fall back to definition order for keys
+            // supplied programmatically or through the environment.
+            let declared = self.file_keys(source).filter(|key| group.contains(key));
+            for key in declared.chain(group.iter().copied()) {
                 if !layer.contains_key(key) {
                     continue;
                 }

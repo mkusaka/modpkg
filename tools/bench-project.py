@@ -179,6 +179,11 @@ def paired_changes(samples, runs, reference):
     }
 
 
+def executable_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None):
     if not 1 <= runs <= 10:
         raise ValueError("Expected 1 to 10 measured pairs")
@@ -196,6 +201,10 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
         if baseline.samefile(mod):
             raise ValueError("Expected a separate baseline executable")
         commands["baseline"] = [baseline]
+    # Hash outside the measured commands. Do not attribute a run to a
+    # different build if an executable was replaced during the trials.
+    executables = {name: command[-1] for name, command in commands.items()}
+    digests = {name: executable_digest(path) for name, path in executables.items()}
     timeout = install_timeout(project)
     expected = None
     samples = []
@@ -225,22 +234,33 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                     samples.append(dict(runner=name, pair=pair, **sample))
     medians = {name: statistics.median(row["elapsed_ms"] for row in samples
                                        if row["runner"] == name) for name in commands}
-    with mod.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    for name, path in executables.items():
+        if executable_digest(path) != digests[name]:
+            raise ValueError(f"{name} executable changed during benchmark")
     result = dict(project=project, revision=PINS[project][0], platform=sys.platform,
                   arch=platform.machine(), kernel=platform.release(), logical_cpus=os.cpu_count(),
                   python=platform.python_version(), command="ci", offline=not cold, ignore_scripts=True,
                   cache_state="empty" if cold else "seeded", validation_offline=True,
-                  npm_version=NPM, mod_sha256=digest, runs=runs, warmup_pairs=1,
+                  npm_version=NPM, mod_sha256=digests["mod"], runs=runs, warmup_pairs=1,
                   tree=TREE["summary"](expected), median_ms=medians, samples=samples,
                   seed_archives=seed_archives(seed, files["package-lock.json"], expected),
                   command_timeout_seconds=timeout,
                   median_mod_minus_npm=paired_changes(samples, runs, "npm"))
     if baseline is not None:
-        with baseline.open("rb") as stream:
-            result["baseline_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        result["baseline_sha256"] = digests["baseline"]
         result["median_mod_minus_baseline"] = paired_changes(samples, runs, "baseline")
     return result
+
+
+def paired_cache_reports(mod, npm, project, checkout, cache, runs, baseline=None):
+    """Reject cross-mode drift even if each mode separately matches its own oracle."""
+    args = mod, npm, project, checkout, cache, runs
+    seeded = replay(*args, baseline=baseline)
+    empty = replay(*args, cold=True)
+    for field in ("mod_sha256", "revision", "npm_version", "tree"):
+        if seeded[field] != empty[field]:
+            raise ValueError(f"{project}: seeded and empty-cache {field} differ")
+    return seeded, empty
 
 
 def main():
@@ -252,10 +272,22 @@ def main():
     parser.add_argument("cache", type=Path, help="Dedicated warm npm cache")
     parser.add_argument("--runs", type=int, choices=range(1, 11), default=3)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--baseline", type=Path, help="Second native binary for paired offline trials")
+    parser.add_argument("--baseline", type=Path, help="Second native binary for paired offline trials")
     mode.add_argument("--cold", action="store_true",
                         help="Allow registry requests with an empty cache per measured command")
+    mode.add_argument("--both", action="store_true",
+                      help="Measure both states and require the same executable, tree and locks")
     args = parser.parse_args()
+    if args.cold and args.baseline:
+        parser.error("--baseline requires offline trials")
+    if args.both:
+        reports = paired_cache_reports(
+            args.mod.resolve(strict=True), args.npm.resolve(strict=True),
+            args.project, args.checkout, args.cache, args.runs,
+            args.baseline.resolve(strict=True) if args.baseline else None)
+        for result in reports:
+            print(json.dumps(result, sort_keys=True))
+        return
     result = replay(args.mod.resolve(strict=True), args.npm.resolve(strict=True),
                     args.project, args.checkout, args.cache, args.runs, cold=args.cold,
                     baseline=args.baseline.resolve(strict=True) if args.baseline else None)

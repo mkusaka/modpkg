@@ -27,23 +27,22 @@ pub struct DetachedOptions {
 
 fn standalone(name: String, package: Value, options: &DetachedOptions) -> Result<Node, Error> {
     let unnamed = package.get("name").is_none();
-    let mut node = if options.is_in_store || options.legacy_peer_deps {
+    let preserve_null = options.legacy_peer_deps && package.get("name") == Some(&Value::Null);
+    let mut node = if options.is_in_store {
         // Omit declarations before loading edges so a disabled dependency
         // cannot shadow a production edge with the same name.
         let mut declarations = package.clone();
         let fields = declarations.as_object_mut().unwrap();
-        if options.is_in_store {
-            fields.shift_remove("devDependencies");
-        }
-        if options.legacy_peer_deps {
-            fields.shift_remove("peerDependencies");
-        }
-        let mut node = Node::new("", declarations)?;
+        fields.shift_remove("devDependencies");
+        let mut node = Node::for_install("", declarations, options.legacy_peer_deps)?;
         node.package = package;
         node
     } else {
-        Node::new("", package)?
+        Node::for_install("", package, options.legacy_peer_deps)?
     };
+    if preserve_null {
+        node.package["name"] = Value::Null;
+    }
     node.name = name;
     if unnamed {
         // An implicit name is a property of the directory, not the manifest.
@@ -263,7 +262,8 @@ impl DetachedNode {
         if tree.inventory.get(&location).is_some() {
             return Err(Error::new("EEXIST", location));
         }
-        let mut child = Node::new(&location, self.node.package)?;
+        let legacy = self.node.legacy_peer_deps || tree.legacy_peer_deps;
+        let mut child = Node::for_install(&location, self.node.package, legacy)?;
         child.errors = self.node.errors;
         tree.inventory.add(child);
         if let Err(error) = tree.reload_edges() {
@@ -324,6 +324,40 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cli 7acc3775 lib/node.js _loadDeps, parent and fsParent.
+    // Attaching a legacy node must not create previously disabled peers.
+    #[test]
+    fn legacy_peer_mode_survives_attachment_and_manifest_replacement() {
+        let base = Path::new("project");
+        let path = base.join("owner");
+        for physical in [false, true] {
+            for spec in [json!("*"), json!(31)] {
+                let options = DetachedOptions {
+                    legacy_peer_deps: true,
+                    ..Default::default()
+                };
+                let mut node =
+                    DetachedNode::with_options(Some(&path), None, json!({}), options).unwrap();
+                let package = json!({
+                    "name":"owner","version":"1.0.0","dependencies":{"leaf":"1"},
+                    "peerDependencies":{"peer":spec}
+                });
+                node.set_package(package.clone()).unwrap();
+                let empty = crate::Arborist::build_ideal_tree(json!({}), |_| unreachable!());
+                let mut tree = empty.unwrap();
+                let location = if physical {
+                    node.attach_fs(&mut tree, base, "").unwrap()
+                } else {
+                    node.attach(&mut tree, "").unwrap()
+                };
+                let attached = tree.inventory.get(&location).unwrap();
+                assert_eq!(attached.package, package);
+                assert!(attached.edges_out.contains_key("leaf"));
+                assert!(!attached.edges_out.contains_key("peer"));
+            }
+        }
+    }
 
     #[test]
     fn detached_options_preserve_manifest_and_filter_edges() {

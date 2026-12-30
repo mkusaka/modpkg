@@ -99,11 +99,22 @@ def fingerprint(path):
     return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
 
 
+def directory_ids(root, retained):
+    # Keep directory identity separate from the file and lock counters.
+    # A new directory can contain the very same files after a rename.
+    return [fingerprint(root / "node_modules" / name)[:2] for name in retained]
+
+
 def observed(root, retained, asset):
     paths = [root / "node_modules" / name / file for name in retained
              for file in (asset, "package.json")]
     paths.extend([root / "package-lock.json", root / "node_modules" / ".package-lock.json"])
     return [fingerprint(path) for path in paths]
+
+
+def retained_state(root, retained, asset, *, locks=False):
+    files = observed(root, retained, asset)
+    return directory_ids(root, retained), files if locks else files[:-2]
 
 
 def check_alias_manifest(root, targets, name, development, asset, cache, binary, env, server):
@@ -140,20 +151,20 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
             entry["integrity"] = "sha512-" + base64.b64encode(digest).decode()
             lock.write_text(json.dumps(data, indent=2) + "\n")
         before = snapshot(root)
-        observed_before = observed(root, targets, asset)
-        retained = observed(root, [name], asset)[:-2]
+        observed_before = retained_state(root, targets, asset, locks=True)
+        retained = retained_state(root, [name], asset)
         result = subprocess.run([*command, "--omit=dev"], cwd=root, env=env, capture_output=True, timeout=60)
         if (actual, version) != (target, "1.0.0"):
             if result.returncode == 0 or b"EINVALIDPACKAGEDATA" not in result.stderr:
                 raise RuntimeError(f"Unexpected result for {actual}@{version}: {result.stderr!r}")
-            if before != snapshot(root) or observed_before != observed(root, targets, asset):
-                raise RuntimeError("Rejecting an alias identity replaced files or locks")
+            if before != snapshot(root) or observed_before != retained_state(root, targets, asset, locks=True):
+                raise RuntimeError("Rejecting an alias identity replaced directories, files or locks")
         else:
             # The same fixture with the target identity must actually reuse
             # its files. A fallback that always rejects aliases would fail.
             result.check_returncode()
             if ((root / "node_modules" / development).exists()
-                    or retained != observed(root, [name], asset)[:-2]):
+                    or retained != retained_state(root, [name], asset)):
                 raise RuntimeError("Valid alias control did not retain its verified files")
             subprocess.run([*command, "--include=dev"], cwd=root, env=env, check=True, timeout=60,
                            capture_output=True)
@@ -332,9 +343,14 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                     scope_id = fingerprint(parent)[:2] if scoped else None
                     if label == "mod-restage":
                         (root / "node_modules" / names[0] / asset).chmod(0o600)
+                    original_dirs = directory_ids(root, names)
                     before = observed(root, names, asset)
                     sample = invoke(label, "install", "--offline", flag)
                     after = observed(root, names, asset)
+                    current_dirs = directory_ids(root, names)
+                    replaced = sum(a != b for a, b in zip(original_dirs, current_dirs, strict=True))
+                    if replaced != (len(names) if label == "mod-restage" else 0):
+                        raise RuntimeError(f"{label} {phase}: {replaced} retained package directories replaced")
                     trees[label] = snapshot(root)
                     if conflict:
                         leaf = root / child
@@ -360,7 +376,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                             raise RuntimeError(f"{label}: restage retained files during {phase}")
                     elif phase in ("omit-one", "restore-one") and any(changed[:-2]):
                         raise RuntimeError(f"{label}: retained package files changed during {phase}")
-                    sample.update(changed_files=sum(changed[:-2]),
+                    sample.update(replaced_directories=replaced, changed_files=sum(changed[:-2]),
                                   changed_bytes=sum(info[-1] for info, new in zip(after[:-2], changed) if new),
                                   public_lock_replaced=int(changed[-2]), hidden_lock_replaced=int(changed[-1]))
                     records.setdefault((label, phase), []).append(sample)
@@ -419,11 +435,11 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 root = work / label
                 invoke(label, "install", "--offline", "--omit=dev")
                 (root / "node_modules" / "@fixture").rmdir()
-                before = observed(root, names, asset)
+                before = retained_state(root, names, asset)
                 invoke(label, "install", "--offline", "--include=dev")
-                after = observed(root, names, asset)
-                if before[:-2] != after[:-2] or server.connections != connections:
-                    raise RuntimeError(f"{label}: scope creation changed another file or used the network")
+                after = retained_state(root, names, asset)
+                if before != after or server.connections != connections:
+                    raise RuntimeError(f"{label}: scope creation changed a retained directory or file, or used the network")
                 if snapshot(root) != snapshot(npm):
                     raise RuntimeError(f"{label}: creating a new scope differs from npm")
             print("Scope creation matched npm with all production identities retained", file=sys.stderr)
@@ -466,7 +482,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
             digest = hashlib.sha512(archive).hexdigest()
             root = work / label
             before = snapshot(root)
-            retained = observed(root, names, asset)
+            retained = retained_state(root, names, asset, locks=True)
             cache = work / (label + "-cache")
             content = cache / "_cacache" / "content-v2" / "sha512" / digest[:2] / digest[2:4] / digest[4:]
             if content.read_bytes() != archive:
@@ -480,7 +496,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
             result = subprocess.run(command, env=env, cwd=root, capture_output=True, timeout=60)
             if result.returncode == 0 or b"EINTEGRITY" not in result.stderr:
                 raise RuntimeError(f"{label}: corrupt required cache entry did not fail with EINTEGRITY")
-            if (before != snapshot(root) or retained != observed(root, names, asset)
+            if (before != snapshot(root) or retained != retained_state(root, names, asset, locks=True)
                     or server.connections != connections or list(root.glob(".modpkg-stage-*"))
                     or list(root.glob(".modpkg-restore-*"))):
                 raise RuntimeError(f"{label}: failed integrity check changed project or left staged data")
@@ -512,12 +528,12 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 raise RuntimeError("Promotion input already has the package installed")
             for file in ("package.json", "package-lock.json"):
                 shutil.copyfile(npm / file, root / file)
-            before = observed(root, names, asset)
+            before = retained_state(root, names, asset)
             reject_corrupt_edit(label, promoted)
             invoke(label, "install", "--offline", "--omit=dev")
-            after = observed(root, names, asset)
-            if before[:-2] != after[:-2] or snapshot(root) != oracle or server.connections != connections:
-                raise RuntimeError(f"{label}: production addition changed retained files or diverged from npm")
+            after = retained_state(root, names, asset)
+            if before != after or snapshot(root) != oracle or server.connections != connections:
+                raise RuntimeError(f"{label}: production addition changed retained directories or files, or diverged from npm")
         if nested:
             if (outside / "asset.bin").read_bytes() != payload or target.parent.is_symlink():
                 raise RuntimeError("The edit altered an external directory or retained its symlink")
@@ -552,15 +568,15 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 raise RuntimeError("npm did not perform both edits")
             for label in variants:
                 root = work / label
-                before = observed(root, names, asset)
+                before = retained_state(root, names, asset)
                 reject_corrupt_edit(label, promoted)
                 scope = root / "node_modules" / "@fixture"
                 identity = fingerprint(scope)[:2]
                 invoke(label, "install", "--offline", "--omit=dev", trace=scoped)
                 if fingerprint(scope)[:2] != identity:
                     raise RuntimeError(f"{label}: mixed edit replaced the retained scope")
-                after = observed(root, names, asset)
-                if (before[:-2] != after[:-2] or snapshot(root) != mixed
+                after = retained_state(root, names, asset)
+                if (before != after or snapshot(root) != mixed
                         or server.connections != connections or list(root.glob(".modpkg-stage-*"))
                         or list(root.glob(".modpkg-restore-*"))):
                     raise RuntimeError(f"{label}: mixed edit diverged or replaced retained files")

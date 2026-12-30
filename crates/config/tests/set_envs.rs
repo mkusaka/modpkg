@@ -246,3 +246,73 @@ fn scope_is_exported_before_flattening_with_resets_and_interpolation_guards() {
         );
     }
 }
+
+// npm/cli 7acc3775 workspaces/config/test/set-envs.js "boolean edition"
+// and test/lib/commands/init.js "false init-private is forwarded".
+#[test]
+fn init_private_exports_the_effective_boolean_only_when_needed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let key = "npm_config_init_private";
+    let disabled = [("init-private", "false")];
+    for cli in [&[][..], &disabled] {
+        let mut child = Env::new();
+        load(root, &[], cli).set_script_config(&mut child);
+        assert!(!child.contains_key(key));
+    }
+    fs::write(root.join(".npmrc"), "init-private=true\n").unwrap();
+    let mut child = Env::new();
+    load(root, &[], &[]).set_script_config(&mut child);
+    assert_eq!(child[key], "true");
+    let mut reset = Env::new();
+    load(root, &[], &disabled).set_script_config(&mut reset);
+    assert_eq!(reset[key], "");
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/set-envs.js serializes numeric
+// choices and explicitly resets inherited settings with an empty string.
+#[test]
+fn lockfile_version_exports_choices_and_null_resets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".npmrc"), "lockfile-version=2\n").unwrap();
+    for (choice, expected) in [("3", "3"), ("null", "")] {
+        let mut child = Env::new();
+        load(root, &[], &[("lockfile-version", choice)]).set_script_config(&mut child);
+        assert_eq!(child["npm_config_lockfile_version"], expected);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/set-envs.js exports non-default
+// platform strings, including an empty override of lower-layer settings.
+#[test]
+fn platform_overrides_and_resets_reach_script_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".npmrc"), "os=linux\ncpu=arm64\nlibc=musl\n").unwrap();
+    let mut child = Env::new();
+    load(root, &[], &[]).set_script_config(&mut child);
+    assert_eq!(child["npm_config_os"], "linux");
+    assert_eq!(child["npm_config_cpu"], "arm64");
+    assert_eq!(child["npm_config_libc"], "musl");
+
+    let cli = [("os", "null"), ("cpu", "x64"), ("libc", "")];
+    let mut child = Env::new();
+    load(root, &[], &cli).set_script_config(&mut child);
+    assert_eq!(child["npm_config_os"], "");
+    assert_eq!(child["npm_config_cpu"], "x64");
+    assert_eq!(child["npm_config_libc"], "");
+}
+
+// npm/cli 7acc3775 config definitions depth and set-envs.js.
+#[test]
+fn depth_exports_numeric_zero_and_explicit_resets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".npmrc"), "depth=2\n").unwrap();
+    for (value, expected) in [("0", "0"), ("4", "4"), ("null", "")] {
+        let mut child = Env::new();
+        load(root, &[], &[("depth", value)]).set_script_config(&mut child);
+        assert_eq!(child["npm_config_depth"], expected);
+    }
+}

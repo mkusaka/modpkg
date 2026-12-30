@@ -4,6 +4,7 @@ use crate::{
     fetcher::{FetchSource, Fetcher},
     file::{FileEvent, FileFetcher, FileOptions},
     registry::RegistryFetcher,
+    truthy,
 };
 use modpkg_config::Config;
 use modpkg_npm_package_arg::npa;
@@ -126,6 +127,10 @@ pub struct MainOutput {
     pub exit_code: Option<u8>,
 }
 
+fn wants_help(conf: &Value) -> bool {
+    truthy(&conf["help"]) || truthy(&conf["h"])
+}
+
 pub fn main(
     args: &[String],
     home: &str,
@@ -134,8 +139,7 @@ pub fn main(
 ) -> MainOutput {
     let conf = parse(args, home);
     let mut output = MainOutput::default();
-    if conf["help"] != true
-        && conf["h"] != true
+    if !wants_help(&conf)
         && let Err(error) = command(&conf)
         && error.starts_with("bad command: ")
     {
@@ -153,18 +157,18 @@ pub fn main(
 }
 
 /// Return a raw string, a preformatted JSON string, or a structured value
-/// for the caller to inspect. None means binary output was already written.
+/// for the caller to inspect. None means no further output is needed.
 pub fn run(
     conf: &Value,
     tty: bool,
     fetch: impl FnOnce(Command<'_>, &str) -> Result<Option<Value>, String>,
 ) -> Result<Option<Value>, String> {
-    if conf["help"] == true || conf["h"] == true {
+    if wants_help(conf) {
         return Ok(Some(USAGE.into()));
     }
     let request = command(conf)?;
     let spec = conf["_"][1].as_str().ok_or("missing package spec")?;
-    let value = if request == Command::Resolve && conf["long"] == true {
+    let value = if request == Command::Resolve && truthy(&conf["long"]) {
         let manifest = fetch(Command::Manifest, spec)?.ok_or("missing manifest")?;
         let mut info = json!({});
         for key in ["resolved", "integrity", "from"] {
@@ -178,10 +182,15 @@ pub fn run(
     } else {
         return Ok(None);
     };
-    if conf["json"]
-        .as_bool()
-        .unwrap_or(!tty && (value.is_object() || value.is_array()))
-    {
+    // main only logs a truthy result, even with an explicit --json.
+    if !truthy(&value) {
+        return Ok(None);
+    }
+    let pretty = match conf.get("json") {
+        Some(flag) => truthy(flag),
+        None => !tty && (value.is_object() || value.is_array()),
+    };
+    if pretty {
         Ok(Some(
             serde_json::to_string_pretty(&value)
                 .map_err(|e| e.to_string())?
@@ -247,6 +256,7 @@ pub fn fetch(
                     | "allowRegistry"
                     | "defaultTag"
                     | "fullReadJson"
+                    | "allowGitIgnore"
                     | "integrity"
                     | "registry"
                     | "offline"
@@ -294,6 +304,7 @@ pub fn fetch(
         .map(|s| s.as_str().ok_or("invalid integrity option"))
         .transpose()?;
     let tag = config.get("tag").unwrap_or("latest");
+    let allow_git_ignore = truthy(&conf["allowGitIgnore"]);
     match Fetcher::get_with_policy(&input, &config, Some(true))? {
         Fetcher::File(package) => {
             FileFetcher::check_type(package)?;
@@ -303,7 +314,7 @@ pub fn fetch(
                 &root.join(cache),
                 &FileOptions {
                     integrity,
-                    full_read_json: conf["fullReadJson"] == true,
+                    full_read_json: truthy(&conf["fullReadJson"]),
                     ..Default::default()
                 },
                 |source, event| {
@@ -311,7 +322,16 @@ pub fn fetch(
                         verbose_file_event(source, event);
                     }
                 },
-            )?;
+            )?
+            .with_git_ignore(allow_git_ignore);
+            if let Command::Tarball(Some(name)) = command {
+                // The file fetcher already knows which digests were read
+                // from cache and which were computed during a source read.
+                return source
+                    .tarball_file_with_info(&root.join(name))
+                    .map(Some)
+                    .map_err(|e| e.to_string());
+            }
             execute(&mut source, root, command, tag, stdout)
         }
         Fetcher::Registry(package) => {
@@ -321,11 +341,17 @@ pub fn fetch(
                 .as_deref()
                 .ok_or("missing registry package name")?;
             let mut source = RegistryFetcher::new(&config, name, &package.raw_spec, integrity)?
-                .with_full_metadata();
+                .with_full_metadata()
+                .with_git_ignore(allow_git_ignore);
             if command == Command::Manifest {
-                let mut value = source.inspect_manifest()?;
-                value["_from"] = spec.into();
-                return Ok(Some(value));
+                let mut record = source.inspect_manifest()?;
+                // The installer keeps resolved and integrity for lockfile
+                // construction. Pacote reports its additions under _ names.
+                if let Some(fields) = record.as_object_mut() {
+                    fields.shift_remove("resolved");
+                    fields.shift_remove("integrity");
+                }
+                return Ok(Some(record));
             }
             execute(&mut source, root, command, tag, stdout)
         }
@@ -344,14 +370,23 @@ fn execute(
         Command::Resolve => source.resolve()?.into(),
         Command::Manifest => source.manifest()?,
         Command::Packument => source.packument(tag)?,
-        Command::Tarball(dest) => {
+        Command::Tarball(None) => {
             let bytes = source.tarball()?;
-            if let Some(name) = dest {
-                save(&root.join(name), &bytes)?;
-            } else {
-                stdout.write_all(&bytes).map_err(|e| e.to_string())?;
-            }
+            stdout.write_all(&bytes).map_err(|e| e.to_string())?;
             return Ok(None);
+        }
+        Command::Tarball(Some(name)) => {
+            // Only streaming to stdout suppresses the result. A named
+            // destination returns metadata after successful publication.
+            let manifest = source.manifest()?;
+            let bytes = source.tarball()?;
+            let integrity = crate::registry::download_integrity(&bytes, &manifest["_integrity"])?;
+            save(&root.join(name), &bytes)?;
+            json!({
+                "integrity":integrity,
+                "resolved":manifest["_resolved"],
+                "from":manifest["_from"]
+            })
         }
         Command::Extract(dir) => {
             let path = root.join(dir);

@@ -339,9 +339,46 @@ fn relative_path(base: &Path, path: &Path, fold_case: bool) -> PathBuf {
     rel
 }
 
+// npm-package-arg fromFile decodes the standalone URL before resolving
+// the home shorthand. In a URL, ".." can cancel an empty segment. Path
+// components would collapse repeated separators before seeing the parent.
+#[cfg(unix)]
+fn url_path(source: &str) -> PathBuf {
+    let mut parts = Vec::new();
+    for part in source.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    if matches!(source.rsplit('/').next(), Some("." | "..")) {
+        parts.push("");
+    }
+    parts.join("/").into()
+}
+
+fn resolved_file(base: &Path, path: &Path) -> PathBuf {
+    let joined = base.join(path);
+    // npm resolves a second URL against where. Repeated separators
+    // survive until dot removal in that URL too. Keep the absolute root
+    // even when the path contains more parents than its base has parts.
+    #[cfg(unix)]
+    if let Some(raw) = joined.to_str().and_then(|s| s.strip_prefix('/'))
+        && raw.contains("//")
+        && raw.contains("/..")
+    {
+        return normalize(&Path::new("/").join(url_path(raw)));
+    }
+    normalize(&joined)
+}
+
 // Preserve the home shorthand in the saved spec. Like URL resolution,
 // collapse dot segments within it and keep a final directory slash.
 // A parent outside the home subtree must not be silently re-rooted.
+#[cfg(not(unix))]
 fn home_save(path: &Path, source: &str) -> PathBuf {
     if !source
         .split(std::path::is_separator)
@@ -400,8 +437,14 @@ fn from_file_with(
         )
     })?);
     let source = res.raw_spec.strip_prefix("file:").unwrap_or(&res.raw_spec);
+    #[cfg(unix)]
+    let original = source;
     let trimmed = source.trim_start_matches('/');
-    let source = if matches!(trimmed.split('/').next(), Some("." | ".." | "~"))
+    // npm only rewrites one to three URL slashes before a relative segment.
+    // Four or more keep a rooted POSIX path, including a literal /~/ directory.
+    let source = if cfg!(unix) && source.starts_with("////") {
+        source
+    } else if matches!(trimmed.split('/').next(), Some("." | ".." | "~"))
         || (cfg!(windows) && trimmed.as_bytes().get(1) == Some(&b':'))
     {
         trimmed
@@ -442,12 +485,39 @@ fn from_file_with(
     #[cfg(windows)]
     let source = unc.as_deref().unwrap_or(source);
     let path = Path::new(source);
-    let (fetch, save) = if let Ok(tail) = path.strip_prefix("~") {
+    // npm checks for a home marker on the standalone URL after dot removal.
+    // Resolve ordinary paths against the base separately, preserving leading ..
+    // and the root of an absolute URL whose tilde was cancelled.
+    #[cfg(unix)]
+    let normalized;
+    #[cfg(unix)]
+    let (path, home_path) = if source.split('/').any(|s| s == "~")
+        && source.split('/').any(|s| matches!(s, "." | ".."))
+    {
+        // Beyond the three file URL slashes, each remaining slash is
+        // an empty segment. A parent can cancel it and expose a tilde.
+        normalized = url_path(source.strip_prefix("///").unwrap_or(trimmed));
+        let ordinary = if path.starts_with("~") {
+            Path::new(original)
+        } else {
+            path
+        };
+        (ordinary, normalized.as_path())
+    } else {
+        (path, path)
+    };
+    #[cfg(not(unix))]
+    let home_path = path;
+    let (fetch, save) = if let Ok(tail) = home_path.strip_prefix("~") {
         let home =
             std::env::home_dir().ok_or_else(|| error("EINVALIDFILE", "Missing home directory"))?;
-        (normalize(&home.join(tail)), home_save(path, source))
+        #[cfg(unix)]
+        let save = home_path.to_owned();
+        #[cfg(not(unix))]
+        let save = home_save(home_path, source);
+        (normalize(&home.join(tail)), save)
     } else {
-        let resolved = normalize(&base.join(path));
+        let resolved = resolved_file(&base, path);
         let save = if path.has_root() {
             resolved.clone()
         } else {
@@ -457,10 +527,17 @@ fn from_file_with(
         (resolved, save)
     };
     res.fetch_spec = Some(fetch.to_string_lossy().into_owned());
-    res.save_spec = Some(format!(
-        "file:{}",
-        save.to_string_lossy().replace('\\', "/")
-    ));
+    let save = save.to_string_lossy().replace('\\', "/");
+    // fromFile shortens exactly one slash after replacing backslashes.
+    // On POSIX the fetch path still contains the literal filename bytes.
+    // Keep native Windows UNC and verbatim drive paths unchanged.
+    #[cfg(unix)]
+    let save = if save.starts_with("//") {
+        &save[1..]
+    } else {
+        &save
+    };
+    res.save_spec = Some(format!("file:{save}"));
     Ok(())
 }
 
@@ -488,6 +565,150 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Extend npm/npm-package-arg e63b9418 test/basic.js, file:/../path/to/foo
+    // and file:////path/to/foo, across the relative URL compatibility boundary.
+    #[cfg(unix)]
+    #[test]
+    fn four_slashes_keep_dot_and_tilde_paths_rooted() {
+        let base = Path::new("/test/a/b");
+        for (raw, fetch, save) in [
+            ("file:///../pkg", "/test/a/pkg", "file:../pkg"),
+            ("file:////../pkg", "/pkg", "file:/pkg"),
+            ("file:////./pkg", "/pkg", "file:/pkg"),
+            ("file:////~/pkg", "/~/pkg", "file:/~/pkg"),
+            ("file://///../pkg", "/pkg", "file:/pkg"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 test/basic.js relative file: variants,
+    // with an empty URL segment immediately before a parent component.
+    #[cfg(unix)]
+    #[test]
+    fn parent_components_cancel_empty_segments_in_ordinary_urls() {
+        let base = Path::new("/test/a/b");
+        for (raw, fetch, save) in [
+            ("file:foo//../bar", "/test/a/b/foo/bar", "file:foo/bar"),
+            ("./foo//./../bar", "/test/a/b/foo/bar", "file:foo/bar"),
+            ("file:foo//../../bar", "/test/a/b/bar", "file:bar"),
+            ("file:/dir///../../bar", "/dir/bar", "file:/dir/bar"),
+            ("file:../../x//../bar", "/test/x/bar", "file:../../x/bar"),
+            ("file:~/../../x//../b", "/test/a/x/b", "file:../x/b"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 lib/npa.js fromFile uses specUrl.pathname
+    // for the home marker even when the file URL has extra leading slashes.
+    #[cfg(unix)]
+    #[test]
+    fn extra_slashes_can_be_cancelled_before_the_home_marker() {
+        let base = Path::new("/test/a/b");
+        let home = npa("file:~/pkg", base).unwrap();
+        for raw in ["file:////../~/pkg", "file://///../../~/pkg"] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec, home.fetch_spec, "{raw}");
+            assert_eq!(spec.save_spec, home.save_spec, "{raw}");
+        }
+        for raw in [
+            "file://///../~/pkg",
+            "file:////./~/pkg",
+            "file:////~/foo/../pkg",
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec.as_deref(), Some("/~/pkg"), "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some("file:/~/pkg"), "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 test/basic.js file:~/ and file:/~/ variants.
+    #[cfg(unix)]
+    #[test]
+    fn dot_segments_are_removed_before_expanding_home() {
+        let base = Path::new("/test/a/b");
+        for (raw, fetch, save) in [
+            ("file:~/../lib", "/test/a/b/lib", "file:lib"),
+            ("file:~/../..", "/test/a", "file:.."),
+            ("file:~/sub/../../pkg", "/test/a/b/pkg", "file:pkg"),
+            ("file:/~/../pkg", "/pkg", "file:/pkg"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+        let plain = npa("file:~/pkg", base).unwrap();
+        for raw in [
+            "file:../~/pkg",
+            "file:foo/../~/pkg",
+            "file:~/../~/pkg",
+            "file:/tmp/../~/pkg",
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec, plain.fetch_spec, "{raw}");
+            assert_eq!(spec.save_spec, plain.save_spec, "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 lib/npa.js fromFile: the save spec
+    // uses specUrl.pathname, while fetchSpec uses path.resolve.
+    #[cfg(unix)]
+    #[test]
+    fn home_urls_remove_dot_segments_before_collapsing_empty_segments() {
+        let base = Path::new("/test/a/b");
+        for (raw, fetch, save) in [
+            ("file:~/one//../two", "one/two", "file:~/one/two"),
+            ("file:~/one///../two", "one/two", "file:~/one//two"),
+            ("file:~/one//./two/", "one/two", "file:~/one//two/"),
+            ("file:~/one//..", "one", "file:~/one/"),
+            ("file:~/one//../..", "", "file:~/"),
+            ("file:~/one//../../pkg", "pkg", "file:~/pkg"),
+            ("file:~/one///.", "one", "file:~/one///"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            let plain = npa(&format!("file:~/{fetch}"), base).unwrap();
+            assert_eq!(spec.fetch_spec, plain.fetch_spec, "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 fromFile preserves repeated slashes
+    // in saveSpec. Native fetch paths intentionally keep a doubled
+    // separator after "~" from selecting a different filesystem root.
+    #[cfg(unix)]
+    #[test]
+    fn doubled_home_separator_preserves_the_saved_url_and_home_root() {
+        let base = Path::new("/test/a/b");
+        let ordinary = npa("file:~/pkg", base).unwrap();
+        for raw in ["file:~//pkg", "file:~/part/..//pkg", "file:/~//pkg"] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec, ordinary.fetch_spec, "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some("file:~//pkg"), "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 lib/npa.js fromFile saveSpec cleanup.
+    #[cfg(unix)]
+    #[test]
+    fn literal_backslashes_change_only_the_saved_file_spec() {
+        let base = Path::new("/test");
+        for (raw, fetch, save) in [
+            (r"file:\\pkg.tgz", r"/test/\\pkg.tgz", "file:/pkg.tgz"),
+            (r"file:\\\pkg.tgz", r"/test/\\\pkg.tgz", "file://pkg.tgz"),
+            (r"file:/\pkg.tgz", r"/\pkg.tgz", "file:/pkg.tgz"),
+            (r"file:/\\pkg.tgz", r"/\\pkg.tgz", "file://pkg.tgz"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+    }
 
     // Extend npm/npm-package-arg e63b9418 test/basic.js:395-401.
     #[test]

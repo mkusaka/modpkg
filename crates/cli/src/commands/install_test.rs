@@ -27,7 +27,18 @@ pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
     } else {
         args
     };
-    let selection = super::workspaces::select_for_scripts(args)?;
+    // A missing explicit prefix leaves cwd at the caller. Keep both
+    // phases on that prefix, even if the install creates it.
+    let missing = if clean {
+        crate::utils::cmd_list::missing_project_prefix()
+    } else {
+        crate::utils::cmd_list::missing_install_prefix()
+    };
+    let selection = if let Some(path) = missing {
+        super::workspaces::select_at(args, false, path.to_owned(), path)?
+    } else {
+        super::workspaces::select_for_scripts(args)?
+    };
     let command = if clean {
         "install-ci-test"
     } else {
