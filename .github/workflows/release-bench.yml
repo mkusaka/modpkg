@@ -213,7 +213,5 @@ jobs:
               node "$oracle" ci --ignore-scripts --no-audit --no-fund --cache "$base/cache"
             )
             python3 tools/bench-project.py "$binary" "$oracle" "$project" \
-              "$base/inputs" "$base/cache" "${offline_args[@]}"
-            python3 tools/bench-project.py "$binary" "$oracle" "$project" \
-              "$base/inputs" "$base/cache" --runs "$REPEATS" --cold
+              "$base/inputs" "$base/cache" "${offline_args[@]}" --both
           done

@@ -250,3 +250,21 @@ fn distinct_packages_do_not_conflict() {
         );
     }
 }
+
+// npm/cli 7acc3775 lib/override-set.js constructor and test/override-set.js
+// "directory specs work" / "file specs work", with local specs on the key.
+#[test]
+fn local_override_keys_use_the_normalized_unnamed_spec() {
+    let set = OverrideSet::new(&json!({
+        "foo@file:./foo":{"child":"1"},
+        "bar@file:./bar.tgz":{".":"file:other.tgz"}
+    }))
+    .unwrap();
+    let root = set.rule(0);
+    let foo = set.rule(root.children["foo@file:./foo"]);
+    assert_eq!(foo.key_spec, "file:foo");
+    assert_eq!(foo.value, "file:foo");
+    let bar = set.rule(root.children["bar@file:./bar.tgz"]);
+    assert_eq!(bar.key_spec, "file:bar.tgz");
+    assert_eq!(bar.value, "file:other.tgz");
+}

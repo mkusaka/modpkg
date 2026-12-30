@@ -1,5 +1,5 @@
 //! Manifest edits before reification, from Arborist's add-rm-pkg-deps.js.
-use crate::node::optional_peer;
+use crate::node::{optional_peer, truthy};
 use serde_json::Value;
 use std::sync::LazyLock;
 
@@ -91,6 +91,14 @@ pub fn rm(pkg: &mut Value, names: &[&str]) {
     }
 }
 
+// npm initializes falsy declarations with an empty map before assigning
+// a named property. serde_json only does this automatically for null.
+fn ensure_map(value: &mut Value) {
+    if !truthy(value) {
+        *value = Value::Object(Default::default());
+    }
+}
+
 /// Apply raw specs to normalized dependency maps. Reify later reconciles
 /// saved ranges and removes temporary production copies of optional deps.
 pub fn add(
@@ -120,14 +128,20 @@ pub fn add(
                 warnings.push(("idealTree", msg));
             }
         }
+        ensure_map(&mut pkg[key]);
         if raw != "*" || pkg[key].get(name).is_none() {
             pkg[key][name] = raw.into();
         }
         if kind == Optional {
+            ensure_map(&mut pkg[Prod.section()]);
             pkg[Prod.section()][name] = pkg[key][name].clone();
         }
         if matches!(kind, Peer | PeerOptional) {
             let meta = "peerDependenciesMeta";
+            if kind == PeerOptional {
+                ensure_map(&mut pkg[meta]);
+                ensure_map(&mut pkg[meta][name]);
+            }
             if kind == PeerOptional || optional_peer(&pkg[meta][name]) {
                 pkg[meta][name]["optional"] = (kind == PeerOptional).into();
             }

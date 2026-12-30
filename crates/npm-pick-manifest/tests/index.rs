@@ -370,7 +370,7 @@ fn absent_and_malformed_release_times_have_distinct_outcomes() {
             assert_eq!(version(&p, w, &o), "1.0.0");
         }
         assert_eq!(pick_manifest(&p, "1.1.0", &o).unwrap_err().code, "ETARGET");
-        for date in [json!(""), Value::Null] {
+        for date in [json!(""), Value::Null, json!(false), json!(0)] {
             let mut unknown = p.clone();
             unknown["time"]["1.1.0"] = date;
             assert_eq!(version(&unknown, "latest", &o), "1.1.0");
@@ -610,5 +610,33 @@ assert.equal(JSON.stringify(pick(pack, '*')), JSON.stringify(expected))
             .status()
             .unwrap();
         assert!(status.success());
+    }
+}
+
+// npm-pick-manifest v12.0.0 test/index.js,
+// "accepts opts.before option to do date-based cutoffs", with JSON date coercion.
+#[test]
+fn non_string_publication_dates_follow_date_parse() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    p["dist-tags"] = json!({"latest":"1.1.0"});
+    let opts = Options {
+        before: timestamp("2026-03-01"),
+        ..Default::default()
+    };
+    for date in [
+        json!(true),
+        json!({}),
+        json!([]),
+        json!(1_718_820_000_000_i64),
+    ] {
+        p["time"] = json!({"1.1.0":date});
+        for o in [&Options::default(), &opts] {
+            assert_eq!(version(&p, "latest", o), "1.0.0");
+            assert_eq!(pick_manifest(&p, "1.1.0", o).unwrap_err().code, "ETARGET");
+        }
+    }
+    for (date, expected) in [("2026-03-01", "1.1.0"), ("2026-03-02", "1.0.0")] {
+        p["time"] = json!({"1.1.0":[date]});
+        assert_eq!(version(&p, "*", &opts), expected);
     }
 }

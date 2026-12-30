@@ -54,6 +54,9 @@ jobs:
     # The matrix links hundreds of test executables. Keep debug assertions
     # and overflow checks enabled without emitting full debug symbols.
     env:
+      # Fresh hosted runners build a fixed source tree. Keep Cargo's target
+      # reuse across steps without writing per-crate incremental state.
+      CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
     # A queued macOS runner must not block Linux checks on later commits.
@@ -120,12 +123,14 @@ jobs:
             exit 1
           fi
           python3 tools/port-results.py target/port-nextest.log --job-output
-      - name: Repeat stale lease takeover on Windows
+      - name: Repeat lease takeover and mixed audit repair on Windows
         if: runner.os == 'Windows'
         shell: bash
         run: |
           cargo nextest run --locked -p modpkg-libnpmexec --stress-count 20 \
             -E 'test(=with_lock::tests::takeover_race)'
+          cargo nextest run --locked -p modpkg-cli --test audit_transitive --stress-count 20 \
+            -E 'test(=mixed_direct_and_transitive_repairs_commit_together)'
       # Report independent compatibility failures together. Each check is required.
       - name: Run doctests and verify mapped compile-fail examples
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

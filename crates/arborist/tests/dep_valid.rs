@@ -116,3 +116,39 @@ fn serialized_requests_use_the_parsed_source() {
     assert!(!kid.dep_valid_request(&inconsistent, Some("*"), &mut errors));
     assert_eq!(errors[0]["message"], "Inconsistent dependency type");
 }
+
+// npm/cli 7acc3775 test/dep-valid.js: "probably the same-ish, hopefully"
+// and "too uncertain, nope". An empty resolution is also falsy in tarballValid.
+#[test]
+fn legacy_tarball_request_only_fills_a_missing_resolution() {
+    let mut package = json!({"_requested":{"saveSpec":"file:tarball.tgz"}});
+    let valid = |pkg| {
+        Node::new("node_modules/kid", pkg)
+            .unwrap()
+            .dep_valid("./tarball.tgz")
+    };
+    assert!(valid(package.clone()));
+    package["resolved"] = json!("");
+    assert!(valid(package.clone()));
+    package["resolved"] = json!("file:other.tgz");
+    assert!(!valid(package));
+    assert!(!valid(json!({})));
+}
+
+// npm/cli 7acc3775 test/dep-valid.js "same tarball" / "different tarball".
+// Resolve the relative request against its own base, not the process cwd.
+#[test]
+fn relative_tarball_request_matches_its_absolute_fetch_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("tarball.tgz");
+    let node = Node::new(
+        "node_modules/kid",
+        json!({"resolved":format!("file:{}", path.display())}),
+    )
+    .unwrap();
+    let other = tmp.path().join("other");
+    for (base, expected) in [(tmp.path(), true), (other.as_path(), false)] {
+        let spec = modpkg_npm_package_arg::npa("./tarball.tgz", base).unwrap();
+        assert_eq!(node.satisfies_spec(&spec), expected);
+    }
+}

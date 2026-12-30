@@ -245,6 +245,25 @@ fn interactive_abort_and_confirmation() {
     assert!(saved.find("\"keywords\"").unwrap() < saved.find("\"main\"").unwrap());
 }
 
+// npm/cli 7acc3775 test/lib/commands/init.js "classic interactive npm init".
+// A nullable yes operand restores prompting instead of selecting create-null.
+#[test]
+fn init_null_yes_restores_the_interactive_template() {
+    for flags in [&["--no-yes", "null"][..], &["--yes=null"]] {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("npm_config_yes", "true")
+            .args(["init", "--offline"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("package name:"));
+        assert!(!tmp.path().join("package.json").exists());
+    }
+}
+
 #[test]
 #[cfg(unix)]
 fn local_initializer_only() {
@@ -287,6 +306,21 @@ fn local_initializer_only() {
         fs::read_to_string(root.join("arguments")).unwrap(),
         "--token\nopaque-marker\n"
     );
+    // npm/cli 7acc3775 test/lib/commands/init.js "npm init @scope/name@spec".
+    // execCreate passes the default shell when nopt resets script-shell to null.
+    fs::write(root.join(".npmrc"), "script-shell=missing-init-shell\n").unwrap();
+    init(
+        root,
+        &["@demo/app@1", "--script-shell=null", "--", "after-reset"],
+        true,
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("arguments")).unwrap(),
+        "after-reset\n"
+    );
+    // nopt accepts the same nullable shell reset after the initializer.
+    init(root, &["@demo/app@1", "--no-script-shell"], true);
+    assert_eq!(fs::read_to_string(root.join("arguments")).unwrap(), "\n");
     init(root, &["@demo/app@2"], false);
     assert!(!root.join("package.json").exists());
 }
@@ -583,6 +617,28 @@ fn init_workspace_forwards_lock_and_link_settings_to_install() {
             let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
             assert_eq!(data["lockfileVersion"], 2);
         }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "no args -- yes" and
+// workspaces/config/test/definitions/definitions.js "lockfile version".
+#[test]
+fn workspace_init_resets_the_configured_lockfile_version() {
+    for (args, expected) in [
+        (&["--no-lockfile-version"][..], 3),
+        (&["--no-lockfile-version", "2"], 2),
+        (&["--no-lockfile-version=2"], 2),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        fs::write(root.join(".npmrc"), "lockfile-version=1\n").unwrap();
+        let mut flags = vec!["-y", "-w", "member", "--offline", "--ignore-scripts"];
+        flags.extend_from_slice(args);
+        init(root, &flags, true);
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+        assert_eq!(data["lockfileVersion"], expected, "{args:?}");
     }
 }
 

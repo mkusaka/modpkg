@@ -66,12 +66,7 @@ fn names(
 }
 
 pub(super) fn complete(previous: &[String], prefix: &str) -> Result<bool, String> {
-    let deep = match crate::utils::cmd_list::deref(&previous[1]) {
-        Some("update" | "ls" | "fund" | "explain" | "rebuild") => true,
-        Some("uninstall" | "edit" | "explore") => false,
-        _ => return Ok(false),
-    };
-    let local = super::super::prefix::local_prefix()?;
+    let mut command = None;
     let mut global = false;
     let mut depth = None;
     // Do not scan an arbitrary global prefix selected by a project's .npmrc.
@@ -79,19 +74,32 @@ pub(super) fn complete(previous: &[String], prefix: &str) -> Result<bool, String
         .or_else(|| env::var_os("NPM_CONFIG_PREFIX"))
         .or_else(|| env::var_os("PREFIX"))
         .map(PathBuf::from);
-    let mut args = previous[2..].iter();
+    let mut args = previous[1..].iter().peekable();
     let mut remain = 2;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--global" | "--global=true" | "-g" => global = true,
-            "--no-global" | "--global=false" => global = false,
+            "--global" | "--no-global" | "-g" => {
+                let enabled = args
+                    .next_if(|s| matches!(s.as_str(), "true" | "false"))
+                    .is_none_or(|s| s == "true");
+                global = enabled != (arg == "--no-global");
+            }
+            "--global=true" | "--no-global=false" | "-g=true" => global = true,
+            "--global=false" | "--no-global=true" | "-g=false" => global = false,
             "--prefix" => base = args.next().map(PathBuf::from),
             "--depth" => depth = Some(args.next().map_or("1", String::as_str)),
             s if s.starts_with("--prefix=") => base = Some(s[9..].into()),
             s if s.starts_with("--depth=") => depth = Some(&s[8..]),
+            _ if command.is_none() => command = Some(arg.as_str()),
             _ => remain += 1,
         }
     }
+    let deep = match command.and_then(crate::utils::cmd_list::deref) {
+        Some("update" | "ls" | "fund" | "explain" | "rebuild") => true,
+        Some("uninstall" | "edit" | "explore") => false,
+        _ => return Ok(false),
+    };
+    let local = super::super::prefix::local_prefix()?;
     // Local completion also offers global packages with a -g suffix.
     // Honor the user's configured prefix even without an environment override.
     let mut limit = depth.and_then(inspection_number);

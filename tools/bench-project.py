@@ -243,6 +243,17 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
     return result
 
 
+def paired_cache_reports(mod, npm, project, checkout, cache, runs, baseline=None):
+    """Reject cross-mode drift even if each mode separately matches its own oracle."""
+    args = mod, npm, project, checkout, cache, runs
+    seeded = replay(*args, baseline=baseline)
+    empty = replay(*args, cold=True)
+    for field in ("mod_sha256", "revision", "npm_version", "tree"):
+        if seeded[field] != empty[field]:
+            raise ValueError(f"{project}: seeded and empty-cache {field} differ")
+    return seeded, empty
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mod", type=Path, help="Release mod executable")
@@ -252,10 +263,22 @@ def main():
     parser.add_argument("cache", type=Path, help="Dedicated warm npm cache")
     parser.add_argument("--runs", type=int, choices=range(1, 11), default=3)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--baseline", type=Path, help="Second native binary for paired offline trials")
+    parser.add_argument("--baseline", type=Path, help="Second native binary for paired offline trials")
     mode.add_argument("--cold", action="store_true",
                         help="Allow registry requests with an empty cache per measured command")
+    mode.add_argument("--both", action="store_true",
+                      help="Measure both states and require the same executable, tree and locks")
     args = parser.parse_args()
+    if args.cold and args.baseline:
+        parser.error("--baseline requires offline trials")
+    if args.both:
+        reports = paired_cache_reports(
+            args.mod.resolve(strict=True), args.npm.resolve(strict=True),
+            args.project, args.checkout, args.cache, args.runs,
+            args.baseline.resolve(strict=True) if args.baseline else None)
+        for result in reports:
+            print(json.dumps(result, sort_keys=True))
+        return
     result = replay(args.mod.resolve(strict=True), args.npm.resolve(strict=True),
                     args.project, args.checkout, args.cache, args.runs, cold=args.cold,
                     baseline=args.baseline.resolve(strict=True) if args.baseline else None)

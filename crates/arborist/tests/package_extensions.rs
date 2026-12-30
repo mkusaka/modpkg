@@ -127,13 +127,18 @@ fn isolated_input() {
     result.pkg["dependencies"]["a"] = json!("other");
     assert_eq!(input["dependencies"], json!({"a":"1"}));
 }
+// npm/cli 7acc3775 test/package-extensions.js "apply: rejects replacing
+// an existing normal dependency". Identify both sides of the conflict.
 #[test]
 fn duplicates() {
     for old in ["dependencies", "optionalDependencies"] {
         for new in ["dependencies", "optionalDependencies"] {
             let ext = rules(json!({"foo":{(new):{"bar":"^2"}}}));
             let input = json!({"name":"foo","version":"1.0.0",(old):{"bar":"^1"}});
-            assert_eq!(ext.apply(&input).unwrap_err().code, "EEXTENSIONDUPDEP");
+            let error = ext.apply(&input).unwrap_err();
+            assert_eq!(error.code, "EEXTENSIONDUPDEP");
+            let detail = format!(".{new}.bar conflicts with the package's existing {old}.bar");
+            assert!(error.message.contains(&detail), "{}", error.message);
         }
     }
 }
@@ -228,4 +233,62 @@ fn hash_order() {
 fn instance_hash() {
     let v = json!({"foo":{"dependencies":{"bar":"^1"}}});
     assert_eq!(rules(v.clone()).hash, Some(canonical_hash(&v).unwrap()));
+}
+
+// npm/cli 7acc3775 test/package-extensions.js "parseSelector" and the
+// corresponding diagnostics in lib/package-extensions.js.
+#[test]
+fn selector_errors_distinguish_name_blank_range_and_non_semver() {
+    for (key, reason) in [
+        (".hidden", "Invalid package name"),
+        ("@scope/foo@", "Use the name only"),
+        ("foo@\u{feff}", "Use the name only"),
+        ("foo@latest", "Invalid version range"),
+    ] {
+        let error = parse_selector(key).unwrap_err();
+        assert_eq!(error.code, "EEXTENSIONSELECTOR");
+        assert!(error.message.contains(reason), "{}", error.message);
+        assert!(error.message.contains(key));
+    }
+}
+
+// npm/cli 7acc3775 test/package-extensions.js "constructor validation",
+// combining failures to check validateExtensionObject's error priority.
+#[test]
+fn extension_field_errors_precede_entry_errors() {
+    for (fields, code, detail) in [
+        (
+            json!({"dependencies":{"a":false},"scripts":{}}),
+            "EEXTENSIONFIELD",
+            "scripts",
+        ),
+        (
+            json!({"dependencies":{"a":false},"peerDependencies":[]}),
+            "EEXTENSIONVALUE",
+            ".peerDependencies must be an object",
+        ),
+        (
+            json!({"peerDependenciesMeta":{"x":false},"dependencies":{"a":null}}),
+            "EEXTENSIONDELETE",
+            ".dependencies.a attempts deletion",
+        ),
+    ] {
+        let error = PackageExtensions::new(Some(&json!({"foo":fields}))).unwrap_err();
+        assert_eq!(error.code, code);
+        assert!(error.message.contains(detail), "{}", error.message);
+    }
+}
+
+// npm/cli 7acc3775 test/package-extensions.js "match": include every
+// overlapping selector in declaration order, skipping nonmatching ranges.
+#[test]
+fn conflict_lists_all_matching_selectors() {
+    let ext = rules(json!({"foo@^1":{},"foo@2":{},"foo":{},"foo@1.2":{}}));
+    let error = ext.selector("foo", "1.2.3").unwrap_err();
+    assert_eq!(error.code, "EEXTENSIONCONFLICT");
+    assert_eq!(
+        error.message,
+        "Multiple packageExtensions selectors match foo@1.2.3: \
+         \"foo@^1\", \"foo\", \"foo@1.2\". Narrow or remove one of the overlapping rules."
+    );
 }

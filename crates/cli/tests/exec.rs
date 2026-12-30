@@ -10,6 +10,30 @@ fn run(dir: &Path, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+// npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config", exercised
+// through workspaces/libnpmexec/lib/run-script.js and config/lib/set-envs.js.
+#[test]
+fn exec_forwards_the_configured_node_gyp_to_the_child() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let binary = root.join("custom node-gyp.js");
+    fs::write(
+        root.join("read-gyp.cjs"),
+        "process.stdout.write(process.env.npm_config_node_gyp || '')",
+    )
+    .unwrap();
+    let path = binary.to_str().unwrap();
+    let inline = format!("--node-gyp={path}");
+    for flags in [&["--node-gyp", path][..], &[inline.as_str()]] {
+        let mut args = flags.to_vec();
+        args.extend(["--call", "node read-gyp.cjs"]);
+        let out = run(root, &args);
+        assert!(out.status.success(), "{out:?}");
+        let actual = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(Path::new(&actual), binary);
+    }
+}
+
 fn fixture() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -43,6 +67,11 @@ fn local_bins_and_packages() {
         vec!["--loglevel", "silent", "tool", "--", "--json", "one two"],
         vec!["--silent", "--", "tool", "--json", "one two"],
         vec!["-q", "--yes", "false", "--", "tool", "--json", "one two"],
+        // npm/cli 7acc3775 lib/commands/exec.js and the nullable yes definition.
+        // nopt consumes null before deciding which operand is the executable.
+        vec!["--yes", "null", "--", "tool", "--json", "one two"],
+        vec!["--yes", "--yes=null", "--", "tool", "--json", "one two"],
+        vec!["-n", "null", "--", "tool", "--json", "one two"],
         vec!["-c=tool --json \"one two\""],
         vec!["-n", "false", "--", "tool", "--json", "one two"],
         vec!["-p", "--offline=true", "--", "tool", "--json", "one two"],
