@@ -1,8 +1,33 @@
 //! Port of npm-registry-fetch/test/json-stream.js.
 use modpkg_npm_registry_fetch::json_stream::{
-    Chunk, ChunkTypeError, JsonStreamError, Selector, select_chunks,
+    Chunk, ChunkTypeError, JsonStreamError, Selector, select_chunks, selectors_from_json,
 };
 use serde_json::json;
+
+// npm/npm-registry-fetch v20.0.1 lib/json-stream.js constructor and check().
+// Exercise the untyped path input used by test/stream.js with recursive keys.
+#[test]
+fn json_paths_distinguish_literal_array_keys_from_dotted_wildcards() {
+    let input = br#"{"a":{"*":2,"1":3}}"#;
+    let keyed = json!([{"key":"*","value":2},{"key":"1","value":3}]);
+    for (path, expected) in [
+        (json!("a.*"), json!([2, 3])),
+        (json!(["a", "*"]), json!([2])),
+        (json!(["a", true]), json!([2, 3])),
+        (json!(["a", {"emitKey":true}]), keyed),
+        (json!(["a", 1]), json!([])),
+        (json!(["a", "1"]), json!([3])),
+        (json!([false, "1"]), json!([3])),
+        (json!([0, "1"]), json!([3])),
+        (json!([{}, null, "1"]), json!([3])),
+        (json!([{"recurse":true}, "1"]), json!([3])),
+    ] {
+        let selectors = selectors_from_json(&path);
+        let mut items = Vec::new();
+        select_chunks([Chunk::Buffer(input)], &selectors, |_, v| items.push(v)).unwrap();
+        assert_eq!(json!(items), expected, "{path}");
+    }
+}
 
 // npm/npm-registry-fetch v20.0.1 test/json-stream.js "JSONStream.end".
 // End flushes no selection until a token has been read. JSON whitespace

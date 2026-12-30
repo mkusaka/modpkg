@@ -145,8 +145,7 @@ enum Kind {
     NoManifest,
 }
 
-fn excluded(key: &str, kind: Kind) -> bool {
-    let lower = key.to_ascii_lowercase();
+fn excluded(key: &str, lower: &str, kind: Kind) -> bool {
     if lower
         .split('/')
         .any(|p| matches!(p, ".npmrc" | ".git" | ".svn" | ".hg" | "cvs") || p.contains('*'))
@@ -418,6 +417,13 @@ fn walk(
             required.push(path.trim_start_matches('/').to_owned());
         }
     }
+    // Reuse the lowercase lookup key from default exclusions. A package
+    // with many commands need not scan its bin list for each source file.
+    for path in &mut required {
+        path.make_ascii_lowercase();
+    }
+    required.sort_unstable();
+    required.dedup();
     // npm-packlist uses Object.values on any object, including arrays.
     let declared = &pkg["patchedDependencies"];
     // Object.values enumerates array-index properties before the remaining
@@ -575,15 +581,17 @@ fn walk(
             *named = selected(relative);
             continue;
         }
-        if excluded(&key, kind) {
+        let lower = key.to_ascii_lowercase();
+        if excluded(&key, &lower, kind) {
             continue;
         }
         let mut included = whitelist.is_none();
-        let global_excluded =
-            global.is_some_and(|g| g.matched_path_or_any_parents(path, false).is_ignore());
-        for (matcher, allow) in &rules {
+        // Each matching files rule replaces the previous decision.
+        // Stop at the last match, including a match on an ancestor.
+        for (matcher, allow) in rules.iter().rev() {
             if matches(&key, matcher) {
                 included = *allow;
+                break;
             }
         }
         if !folded.is_empty() && folded.contains(&key.to_lowercase()) {
@@ -598,7 +606,9 @@ fn walk(
         // ignores are applied in their own directories after the files list.
         let mut ignore_file_allowed = whitelist.is_some() && entry.depth() == 1;
         if included {
-            if whitelist.is_none() && global_excluded {
+            if whitelist.is_none()
+                && global.is_some_and(|g| g.matched_path_or_any_parents(path, false).is_ignore())
+            {
                 included = false
             }
             for dir in path.ancestors().skip(1) {
@@ -623,7 +633,7 @@ fn walk(
         }
         // main, browser and bin are strict ignore-walk rules with nocase.
         // Never change the spelling of the actual filesystem entry.
-        if included || mandatory(&key) || required.iter().any(|p| p.eq_ignore_ascii_case(&key)) {
+        if included || mandatory(&key) || required.binary_search(&lower).is_ok() {
             result.push(key);
         }
     }

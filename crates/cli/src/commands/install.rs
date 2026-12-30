@@ -845,6 +845,7 @@ pub(super) fn install_with_config(
         .with_yarn_hints(use_lock && cmd != "update")
         .with_install_links(cfg.get("install-links") == Some("true"))
         .with_install_strategy(super::ci::strategy(&cfg)?)
+        .with_omit_registry_resolved(cfg.get("omit-lockfile-registry-resolved") == Some("true"))
         .with_prefer_dedupe(cfg.get("prefer-dedupe") == Some("true"))
         .with_strict_peer_deps(super::ci::strict_peers(&cfg))
         .with_force_peer_deps(cfg.get("force") == Some("true"))
@@ -1430,6 +1431,9 @@ pub(super) fn install_with_config(
     if !save_ideal {
         if lock_only {
             report = lock_only_report(&cfg, &ideal, started)?;
+            let options = super::ci::options(&cfg, false);
+            arb.save_lock_only_with_options(&ideal, options, || Ok(()))
+                .map_err(|e| e.to_string())?;
         } else {
             reify(&cfg, Some(ideal))?;
         }
@@ -1599,7 +1603,7 @@ pub(super) fn install_with_config(
         staged.push((path, file));
     }
     drop(preparation);
-    if !lock_only {
+    let hidden = if !lock_only {
         if let Some(corrected) = reify(&cfg, Some(ideal))?
             && use_lock
         {
@@ -1614,25 +1618,39 @@ pub(super) fn install_with_config(
             // Patch recovery replaced the staged tree.
             yarn_edit = None;
         }
+        None
     } else {
         report = lock_only_report(&cfg, &ideal, started)?;
-    }
+        Some(ideal)
+    };
     super::patch::warn_lock_upgrade(&cfg, warning);
     let _publication = saving
         .as_mut()
         .filter(|_| !staged.is_empty() || lock_file.is_some())
         .map(|batch| batch.interval());
-    for (path, file) in staged {
-        file.persist(path).map_err(|e| e.to_string())?;
-    }
-    if let Some(f) = lock_file {
-        f.persist("package-lock.json").map_err(|e| e.to_string())?;
-        if let Some((original, file)) = yarn_edit
-            && yarn_path.symlink_metadata().is_ok_and(|m| m.is_file())
-            && fs::read_to_string(&yarn_path).is_ok_and(|text| text == original)
-        {
-            file.persist(&yarn_path).map_err(|e| e.to_string())?;
+    let publish = || -> Result<(), String> {
+        for (path, file) in staged {
+            file.persist(path).map_err(|e| e.to_string())?;
         }
+        if let Some(f) = lock_file {
+            f.persist("package-lock.json").map_err(|e| e.to_string())?;
+            if let Some((original, file)) = yarn_edit
+                && yarn_path.symlink_metadata().is_ok_and(|m| m.is_file())
+                && fs::read_to_string(&yarn_path).is_ok_and(|text| text == original)
+            {
+                file.persist(&yarn_path).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    };
+    if let Some(ideal) = hidden {
+        let options = super::ci::options(&cfg, false);
+        arb.save_lock_only_with_options(&ideal, options, || {
+            publish().map_err(|e| Error::new("EIO", e))
+        })
+        .map_err(|e| e.to_string())?;
+    } else {
+        publish()?;
     }
     finish_owner_hooks(report)?;
     Ok(cfg)

@@ -155,6 +155,38 @@ fn files_extglobs_expand_optional_suffixes_and_alternatives_before_exclusion() {
     }
 }
 
+// npm/npm-packlist v11.3.0 lib/index.js processPackage emits file and
+// directory rules in declaration order. The last matching rule wins.
+#[test]
+fn later_file_rules_can_reopen_or_reexclude_a_directory_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", "other":{"x.js":""},
+            "lib":{"a.js":"", "b.js":"", "sub":{"c.js":"", "d.js":""}}
+        }),
+    );
+    let (a, b, c, d) = ("lib/a.js", "lib/b.js", "lib/sub/c.js", "lib/sub/d.js");
+    for (rules, mut expected) in [
+        (vec!["lib", "!lib/sub", c], vec![a, b, c]),
+        (vec![c, "!lib", a], vec![a]),
+        (
+            vec!["lib/**/*.js", "!lib/sub/c.js", "lib/sub"],
+            vec![a, b, c, d],
+        ),
+        (
+            vec!["lib", "!lib/sub", "lib/sub", "!lib/sub/d.js"],
+            vec![a, b, c],
+        ),
+    ] {
+        expected.push("package.json");
+        let pkg = serde_json::json!({"files":rules});
+        assert_eq!(modpkg_npm_packlist::packlist(root, &pkg).unwrap(), expected);
+    }
+}
+
 // npm/npm-packlist v11.3.0 processPackage, non-expanding brace forms.
 #[test]
 fn literal_file_entries_with_braces_do_not_select_unbraced_siblings() {
@@ -294,6 +326,28 @@ fn required_entry_points_use_case_insensitive_matching() {
         "package.json",
     ];
     assert_eq!(files, expected);
+}
+
+// npm/npm-packlist v11.3.0 test/package-json-bin-multiple.js, extended
+// to many commands and duplicate aliases for the same on-disk path.
+#[test]
+fn many_bin_aliases_include_each_declared_file_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("Tools")).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(root.join("Tools/extra.js"), "").unwrap();
+    let mut pkg = serde_json::json!({"name":"demo","files":[],"bin":{}});
+    let mut expected = Vec::new();
+    for i in 0..64 {
+        let path = format!("Tools/Command{i:02}.js");
+        fs::write(root.join(&path), "").unwrap();
+        pkg["bin"][format!("cmd{i}")] = path.to_ascii_lowercase().into();
+        pkg["bin"][format!("alias{i}")] = path.to_ascii_uppercase().into();
+        expected.push(path);
+    }
+    expected.push("package.json".into());
+    assert_eq!(modpkg_npm_packlist::packlist(root, &pkg).unwrap(), expected);
 }
 
 // npm/npm-packlist v11.3.0 test/cannot-exclude-readme.js plus the strict

@@ -47,19 +47,30 @@ impl Tree {
     // required peer consumers, a later sibling cannot use a third
     // placement. Keep its invalid edge visible for warning and strict mode.
     pub(super) fn sibling_peer_wins(&self, edge: &Edge, owner: &Node, target: &Node) -> bool {
-        if owner.in_node_modules() != Some("")
+        let Some(parent) = owner.in_node_modules() else {
+            return false;
+        };
+        if !owner.location.starts_with("node_modules/")
+            || owner.target.is_some()
             || target.in_node_modules() != Some(owner.location.as_str())
             || self.inventory.nodes[""].has_overrides()
             || target.name != target.package_name()
         {
             return false;
         }
-        let Some(outer) = self.placement_child("", &edge.name) else {
+        let outer = self.placement_child(parent, &edge.name);
+        // A nested install can have a private peer several levels down.
+        // A provider above that owner requires a separate placement walk.
+        if !parent.is_empty() && self.resolve(parent, &edge.name).is_some() {
             return false;
-        };
+        }
         let sibling = |node: &Node| {
             node.target.is_none()
-                && node.edges_out.len() == 1
+                && node.edges_out.values().all(|request| {
+                    request.name == edge.name
+                        || pending_child(request)
+                        || request.kind == EdgeType::Prod && self.edge_valid(request)
+                })
                 && self
                     .sole_owner(node)
                     .is_some_and(|source| source.location == owner.location)
@@ -73,8 +84,17 @@ impl Tree {
                     && (!request.optional() || node.requested_optional_peer)
                     && self.edge_valid(request)
                     && other.in_node_modules() == node.in_node_modules()
-                    && (node.location == outer.location || self.competing_peer(edge, other))
+                    && (outer.is_some_and(|top| node.location == top.location)
+                        || self.competing_peer(edge, other))
             })
+        };
+        let Some(outer) = outer else {
+            // A depth-limited install can only place a provider in the
+            // owner's private slot. On replay that peer still takes
+            // precedence, even when the requested strategy has changed.
+            return owner.edges_out.get(&edge.name).is_none_or(|request| {
+                request.kind == EdgeType::Prod && request.to == edge.to && self.edge_valid(request)
+            }) && anchored(target);
         };
         if outer.target.is_some() || !anchored(outer) {
             return false;
@@ -330,19 +350,24 @@ impl Tree {
                 {
                     return None;
                 }
+                retired = Some(provider.location.clone());
             } else {
                 let key = (peer.name.clone(), peer.spec.clone());
                 let pkg = group.manifests.get(&key)?;
                 let candidate = Node::new(&provider.location, pkg.clone()).ok()?;
                 if !ordinary(&candidate)
                     || !candidate.edges_out.is_empty()
-                    || !candidate.dep_valid(&request.spec)
                     || !candidate.dep_valid(&peer.spec)
                 {
                     return None;
                 }
+                // Intersecting ranges need not select compatible versions.
+                // If neither selected version is shared, keep the parent's
+                // provider private and let the peer take the outer slot.
+                if candidate.dep_valid(&request.spec) {
+                    retired = Some(provider.location.clone());
+                }
             }
-            retired = Some(provider.location.clone());
         }
         // #8726: no-save still hoists the consumer but leaves its
         // advisory peer invalid unless an explicit edit requests repair.
@@ -606,6 +631,69 @@ impl Tree {
             plan.moves.insert(edge.from.clone(), target);
         }
         Ok(())
+    }
+
+    // In a depth-limited install these peers have only one eligible slot.
+    // #loadPeerSet narrows a broad parent request to the first peer before
+    // a later consumer can anchor the initially selected version.
+    pub(in crate::arborist) fn private_peer_leaf(
+        &self,
+        parent: &str,
+        start: usize,
+        group: &super::PeerSet,
+        peers: &VecDeque<String>,
+    ) -> Option<Node> {
+        let owner = self.inventory.get(parent)?;
+        let first = self.inventory.get(peers.get(start)?)?;
+        let peer = first.edges_out.values().next()?;
+        let pin = owner.edges_out.get(&peer.name)?;
+        let host = self.inventory.get(pin.to.as_deref()?)?;
+        if self.original.is_some()
+            || !parent.starts_with("node_modules/")
+            || self.inventory.nodes[""].has_overrides()
+            || self.edge_valid(peer)
+            || pin.kind != EdgeType::Prod
+            || !self.edge_valid(pin)
+            || owner.target.is_some()
+            || owner.bundles(&peer.name)
+            || host.inert()
+            || host.package["inBundle"] == true
+            || host.in_node_modules() != Some(parent)
+            || host.target.is_some()
+            || !host.edges_out.is_empty()
+            || host.name != host.package_name()
+            || !self.links_in(&host.location).is_empty()
+            || host.edges_in.len() != peers.len() - start + 1
+            || self.inventory.iter().any(|(loc, _)| {
+                loc.strip_prefix(&host.location)
+                    .is_some_and(|suffix| suffix.starts_with("/node_modules/"))
+            })
+        {
+            return None;
+        }
+        let mut seen = HashSet::new();
+        for location in peers.iter().skip(start) {
+            let node = self.inventory.get(location)?;
+            let request = node.edges_out.get(&peer.name)?;
+            if !seen.insert(location)
+                || node.in_node_modules() != Some(parent)
+                || node.edges_out.len() != 1
+                || self.sole_owner(node)?.location != parent
+                || request.kind != EdgeType::Peer
+                || request.to != pin.to
+                || request.spec != peer.spec
+                    && modpkg_node_semver::intersects(&request.spec, &peer.spec) != Ok(false)
+            {
+                return None;
+            }
+        }
+        let key = (peer.name.clone(), peer.spec.clone());
+        let next = Node::new(&host.location, group.manifests.get(&key)?.clone()).ok()?;
+        (next.edges_out.is_empty()
+            && next.package_name() == host.package_name()
+            && next.dep_valid(&pin.spec)
+            && next.dep_valid(&peer.spec))
+        .then_some(next)
     }
 
     // npm/arborist #325: two consumers placed in the same dependency step

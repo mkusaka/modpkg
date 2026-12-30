@@ -216,3 +216,67 @@ fn lock_only_prune_drops_unreachable_records_without_retiring_packages() {
         }
     }
 }
+
+// npm/cli 7acc3775 reify.js saves the ideal hidden lock independently of
+// saveIdealTree. A missing required dependency belongs in that graph too.
+#[test]
+fn lock_only_no_save_prune_uses_the_public_graph_without_writing_it() {
+    use serde_json::{Value, json};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let modules = root.join("node_modules");
+    fs::create_dir_all(modules.join("extra")).unwrap();
+    let owner = json!({"name":"fixture","version":"1.0.0","dependencies":{"x":"1.0.0"}});
+    let resolved = "https://registry.npmjs.org/x/-/x-1.0.0.tgz";
+    let lock = json!({
+        "name":"fixture","version":"1.0.0","lockfileVersion":2,"requires":true,
+        "dependencies":{
+            "x":{"version":"1.0.0","resolved":resolved},
+            "extra":{"version":"1.0.0"}
+        },
+        "packages":{
+            "":owner,
+            "node_modules/x":{"version":"1.0.0","resolved":resolved},
+            "node_modules/extra":{"version":"1.0.0"}
+        }
+    });
+    let public = root.join("package-lock.json");
+    let hidden = modules.join(".package-lock.json");
+    let extra = modules.join("extra/package.json");
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    fs::write(&public, lock.to_string()).unwrap();
+    fs::write(&extra, r#"{"name":"extra","version":"1.0.0"}"#).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["prune", "--offline", "--package-lock-only", "--no-save"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(&public).unwrap(), lock.to_string());
+    let cache: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+    assert_eq!(cache["packages"]["node_modules/x"]["resolved"], resolved);
+    assert!(cache["packages"].get("node_modules/extra").is_none());
+    assert!(extra.is_file());
+    assert!(!modules.join("x").exists());
+
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["prune", "--offline", "--package-lock-only"])
+        .arg("--omit-lockfile-registry-resolved")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let saved: Value = serde_json::from_slice(&fs::read(&public).unwrap()).unwrap();
+    let cache: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+    for entry in [
+        &saved["dependencies"]["x"],
+        &saved["packages"]["node_modules/x"],
+        &cache["packages"]["node_modules/x"],
+    ] {
+        assert_eq!(entry["version"], "1.0.0");
+        assert!(entry.get("resolved").is_none(), "{entry}");
+    }
+    assert!(extra.is_file());
+    assert!(!modules.join("x").exists());
+}

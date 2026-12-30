@@ -62,12 +62,13 @@ impl Comparator {
         let Some(target) = &self.semver else {
             return true;
         };
+        let order = v.compare_npm(target);
         match self.operator {
-            "<" => v < target,
-            ">" => v > target,
-            "<=" => v <= target,
-            ">=" => v >= target,
-            _ => v == target,
+            "<" => order.is_lt(),
+            ">" => order.is_gt(),
+            "<=" => order.is_le(),
+            ">=" => order.is_ge(),
+            _ => order.is_eq(),
         }
     }
     // node-semver compares normalized version strings here. Distinct large

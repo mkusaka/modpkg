@@ -59,7 +59,8 @@ pub fn compare_build_input<'a>(
     Ok(order_with_build(&left, &right))
 }
 fn order_with_build(left: &SemVer, right: &SemVer) -> Ordering {
-    left.cmp(right).then_with(|| left.compare_build(right))
+    left.compare_npm(right)
+        .then_with(|| left.compare_build(right))
 }
 pub fn rcompare(a: &str, b: &str) -> Result<Ordering, Error> {
     rcompare_with(a, b, Options::default())
@@ -152,7 +153,7 @@ fn sorted<'a, T: Copy + Into<VersionInput<'a>>>(
     // Only leading zeroes and integers beyond binary64 precision can
     // introduce ties between distinct numeric spellings.
     if pairs.iter().any(|(v, _)| {
-        v.build.iter().any(|s| {
+        v.prerelease.iter().chain(&v.build).any(|s| {
             (s.len() >= 16 || s.len() > 1 && s.starts_with('0'))
                 && s.bytes().all(|b| b.is_ascii_digit())
         })
@@ -366,6 +367,28 @@ fn build_only_and_full_comparisons_have_different_precedence() {
         assert_eq!(sort(&[hi, lo]).unwrap(), [lo, hi]);
         assert_eq!(rsort(&[lo, hi]).unwrap(), [hi, lo]);
     }
+}
+
+// npm/node-semver@10745038 classes/semver.js comparePre, extending
+// test/functions/compare-build.js to differing prerelease digits.
+#[test]
+fn different_prerelease_numbers_can_round_to_the_same_js_number() {
+    let a = "1.0.0-9007199254740992.a";
+    let b = "1.0.0-9007199254740993.b";
+    let left = SemVer::parse(a).unwrap();
+    let right = SemVer::parse(b).unwrap();
+    assert_eq!(left.compare_pre(&right), Ordering::Equal);
+    assert_eq!(left.compare_str(b), Ok(Ordering::Equal));
+    assert_eq!(crate::compare(a, b), Ok(Ordering::Equal));
+    assert_eq!(crate::diff(a, b), Ok(None));
+    assert!(crate::satisfies(a, b));
+    assert!(!crate::satisfies(a, &format!("<{b}")));
+    let order = compare_build(&format!("{a}+z"), &format!("{b}+a"));
+    assert_eq!(order, Ok(Ordering::Greater));
+    assert_eq!(sort(&[b, a]).unwrap(), [b, a]);
+    assert_eq!(rsort(&[a, b]).unwrap(), [a, b]);
+    // Rust's Ord must remain transitive even for numerically equal prefixes.
+    assert!(left < right);
 }
 
 // npm/node-semver@10745038 classes/semver.js compareBuild and

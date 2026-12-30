@@ -49,7 +49,7 @@ impl Arborist {
         baseline: &mut Option<Tree>,
     ) -> Result<Option<LockfileEditor>, Error> {
         let shrinkwrap = root.join("npm-shrinkwrap.json");
-        if !self.save || self.linked || shrinkwrap.try_exists().map_err(io_error)? {
+        if self.linked || shrinkwrap.try_exists().map_err(io_error)? {
             return Ok(None);
         }
         // Link targets and stores need the full reifier's placement decisions.
@@ -102,7 +102,7 @@ impl Arborist {
         if linked(&tree) {
             return Ok(None);
         }
-        let mut changed = false;
+        let mut changed = self.omit_registry_resolved && editor.omit_registry_urls(&tree);
         for (loc, flags) in tree.calc_dep_flags(Flags::default()) {
             if flags.extraneous && loc.starts_with("node_modules/") {
                 let detached = loc
@@ -127,7 +127,11 @@ impl Arborist {
         }
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut baseline = None;
-        let editor = self.prune_lock(&root, &actual, &mut baseline)?;
+        // --no-save disables the public write, but packageLockOnly still
+        // reads the existing lock to construct the hidden ideal graph.
+        let editor = self
+            .prune_lock(&root, &actual, &mut baseline)?
+            .filter(|_| self.save);
         let ideal = baseline.as_ref().unwrap_or(&actual);
         let flags = ideal.calc_dep_flags(Flags::default());
         let inert: indexmap::IndexSet<_> = ideal
@@ -139,7 +143,11 @@ impl Arborist {
         // Without a validated public baseline only an empty package table
         // is safe. Do not take source provenance from installed manifests.
         let data = if baseline.is_some() || ideal.inventory.iter().len() == inert.len() + 1 {
-            Some(ideal.hidden_lockfile_for(&flags, &inert)?)
+            let mut hidden = ideal.hidden_lockfile_for(&flags, &inert)?;
+            if self.omit_registry_resolved {
+                ideal.omit_registry_urls(&mut hidden);
+            }
+            Some(hidden)
         } else {
             None
         };
@@ -160,8 +168,29 @@ impl Arborist {
         ideal: &Tree,
         publish: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
+        self.save_lock_only_with_options(ideal, ReifyOptions::default(), publish)
+    }
+
+    /// Linked installations serialize the isolated layout, not the
+    /// logical package table used for the public lock.
+    pub fn save_lock_only_with_options(
+        &self,
+        ideal: &Tree,
+        options: ReifyOptions,
+        publish: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
-        publish_locks(&root, Some(ideal.hidden_lockfile()?), publish)
+        let modules = root.join("node_modules");
+        if !modules.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return publish();
+        }
+        let inert = if self.linked {
+            ideal.inert(options)?
+        } else {
+            indexmap::IndexSet::new()
+        };
+        let data = self.lock_only_hidden(ideal, options, &inert)?;
+        publish_locks(&root, Some(data), publish)
     }
 
     /// Only retire installed entries under the project and its declared workspaces.
@@ -267,7 +296,8 @@ impl Arborist {
             return Ok((removals, tree));
         }
         let mut baseline = None;
-        let lock = if matches!(policy, CachePolicy::Selected(_))
+        let lock = if !self.save
+            || matches!(policy, CachePolicy::Selected(_))
             || removals.is_empty() && !root.join("package-lock.json").is_file()
         {
             None
@@ -348,7 +378,12 @@ impl Arborist {
                 .as_ref()
                 .and_then(|ideal| ideal.pruned_hidden(&tree, &removals))
         };
-        let cache = if let Some(data) = data {
+        let cache = if let Some(mut data) = data {
+            if self.omit_registry_resolved
+                && let Some(ideal) = &baseline
+            {
+                ideal.omit_registry_urls(&mut data);
+            }
             let reference = fs::read(root.join("package.json")).map_err(io_error)?;
             Some((data, reference))
         } else {
@@ -447,7 +482,11 @@ fn publish_locks(
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         _ => return publish(),
     };
-    let reference = fs::read(root.join("package.json")).map_err(io_error)?;
+    let reference = match fs::read(root.join("package.json")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(io_error(error)),
+    };
     retire(root, &paths, Some((data, reference)), publish)
 }
 

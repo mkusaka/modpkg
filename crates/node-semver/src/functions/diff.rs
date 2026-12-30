@@ -12,10 +12,11 @@ pub fn diff_input<'a>(
 ) -> Result<Option<&'static str>, Error> {
     let a = parse(a).ok_or(Error::InvalidVersion)?;
     let b = parse(b).ok_or(Error::InvalidVersion)?;
-    if a == b {
+    let order = a.compare_npm(&b);
+    if order.is_eq() {
         return Ok(None);
     }
-    let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+    let (hi, lo) = if order.is_gt() { (a, b) } else { (b, a) };
     let pre = !hi.prerelease.is_empty();
     if !lo.prerelease.is_empty() && !pre {
         if lo.minor == 0 && lo.patch == 0 {

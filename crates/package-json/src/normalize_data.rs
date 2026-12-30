@@ -17,23 +17,26 @@ pub(crate) fn present(value: &Value) -> bool {
 pub(crate) fn description(readme: &str) -> String {
     // extractDescription splits on LF only. CR remains part of an
     // internal line when joining a paragraph that used Windows endings.
-    readme
-        .trim_matches(js_space)
-        .split('\n')
-        .skip_while(|line| {
-            let text = line.trim_matches(js_space);
-            text.is_empty() || text.starts_with('#')
-        })
-        .take_while(|line| !line.trim_matches(js_space).is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_matches(js_space)
-        .into()
+    let mut lines = readme.split('\n').skip_while(|line| {
+        let text = line.trim_matches(js_space);
+        text.is_empty() || text.starts_with('#')
+    });
+    let Some(first) = lines.next() else {
+        return String::new();
+    };
+    let mut summary = first.trim_start_matches(js_space).to_owned();
+    for line in lines.take_while(|line| !line.trim_matches(js_space).is_empty()) {
+        summary.push(' ');
+        summary.push_str(line);
+    }
+    summary.truncate(summary.trim_end_matches(js_space).len());
+    summary
 }
 
 fn person(value: &Value) -> Result<Value, String> {
+    let rendered;
     let raw = if let Some(text) = value.as_str() {
-        text.to_owned()
+        text
     } else {
         if value.is_null() {
             return Err("Cannot read properties of null (reading 'name')".into());
@@ -47,12 +50,17 @@ fn person(value: &Value) -> Result<Value, String> {
             .unwrap_or_default()
             .into_owned();
         if let Some(email) = field("email").or_else(|| field("mail")) {
-            text.push_str(&format!(" <{}>", super::field_label(email)?));
+            text.push_str(" <");
+            text.push_str(&super::field_label(email)?);
+            text.push('>');
         }
         if let Some(url) = field("url").or_else(|| field("web")) {
-            text.push_str(&format!(" ({})", super::field_label(url)?));
+            text.push_str(" (");
+            text.push_str(&super::field_label(url)?);
+            text.push(')');
         }
-        text
+        rendered = text;
+        rendered.as_str()
     };
     let mut parsed = json!({});
     let name = raw
@@ -248,11 +256,11 @@ fn normalize_list(
         change!(changes, "{message}");
         return Ok(());
     };
-    let mut valid = Vec::new();
+    let mut valid = 0;
     let mut deps = Fields::new();
     for item in items {
         if let Some(name) = item.as_str().filter(|s| !s.is_empty()) {
-            valid.push(item.clone());
+            valid += 1;
             if key == "bundleDependencies"
                 && !data
                     .get("dependencies")
@@ -288,7 +296,8 @@ fn normalize_list(
             }
         }
     }
-    if key == "bundleDependencies" && !valid.is_empty() {
+    let filtered = valid != items.len();
+    if key == "bundleDependencies" && valid > 0 {
         // npm initializes a missing or falsy dependencies field only when
         // the first valid bundled name needs to be declared.
         let dependencies = data.entry("dependencies").or_insert(Value::Null);
@@ -306,7 +315,11 @@ fn normalize_list(
             }
         }
     }
-    data.insert(key.into(), Value::Array(valid));
+    // Keep the original list intact until any diagnostic conversions
+    // have succeeded. Retain moves the strings without cloning their data.
+    if filtered && let Some(items) = data.get_mut(key).and_then(Value::as_array_mut) {
+        items.retain(|item| item.as_str().is_some_and(|name| !name.is_empty()));
+    }
     Ok(())
 }
 
@@ -581,6 +594,23 @@ fn inferred_bundles_replace_falsy_dependencies_only_for_valid_members() {
     assert_eq!(fields["dependencies"], json!({"demo":false}));
 }
 
+// npm/package-json v8.0.0 test/normalize-data.js "filters non strings".
+#[test]
+fn valid_list_entries_keep_their_order_and_storage_after_filtering() {
+    for key in ["files", "keywords", "bundleDependencies"] {
+        let mut data = json!({(key):[false, "first", "", "last", null, "first"]});
+        let fields = data.as_object_mut().unwrap();
+        let first = fields[key][1].as_str().unwrap().as_ptr();
+        normalize_list(fields, key, None).unwrap();
+        assert_eq!(fields[key], json!(["first", "last", "first"]));
+        assert_eq!(fields[key][0].as_str().unwrap().as_ptr(), first);
+        let mut changes = Vec::new();
+        normalize_list(fields, key, Some(&mut changes)).unwrap();
+        assert!(changes.is_empty());
+        assert_eq!(fields[key][0].as_str().unwrap().as_ptr(), first);
+    }
+}
+
 // npm/package-json v8.0.0 test/normalize-data.js "invalid entry" and
 // "filters non strings", extended to optional diagnostic interpolation.
 #[test]
@@ -634,6 +664,17 @@ fn list_diagnostics_use_javascript_string_conversion() {
         assert_eq!(changes, expected);
     }
     assert_eq!(fields["dependencies"].to_string(), r#"{"z":"*","a":"*"}"#);
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js "summarizes readme".
+// Only initial headings are skipped. The final trim applies to the
+// entire paragraph rather than changing internal spacing.
+#[test]
+fn readme_preserves_internal_spaces_and_headings_in_a_paragraph() {
+    let readme = "\n  # title\n\n   text  \n  ## second\nend  \n \nignored";
+    assert_eq!(description(readme), "text     ## second end");
+    assert_eq!(description("  # one\n## two\n\n"), "");
+    assert_eq!(description("  first\r\n  last  \r\n"), "first\r   last");
 }
 
 // npm/package-json v8.0.0 test/normalize-data.js "summarizes readme"

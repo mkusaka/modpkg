@@ -63,10 +63,14 @@ struct Keys {
 
 impl Keys {
     fn actual_path(&self) -> Vec<Value> {
-        let mut path: Vec<_> = self.names.iter().cloned().map(Value::String).collect();
+        let mut path = Vec::with_capacity(self.names.len());
+        let mut start = 0;
         for &(depth, index) in &self.indices {
-            path[depth] = index.into();
+            path.extend(self.names[start..depth].iter().cloned().map(Value::String));
+            path.push(index.into());
+            start = depth + 1;
         }
+        path.extend(self.names[start..].iter().cloned().map(Value::String));
         path
     }
 }
@@ -417,11 +421,8 @@ fn map_reader<R: io::Read>(
                 preserve_integer_ids(&mut v);
                 // JSONStream's onToken only publishes a truthy document root.
                 // A selected child, in contrast, can be false, zero or empty.
-                match &v {
-                    Value::Null | Value::Bool(false) => {}
-                    Value::Number(n) if n.as_f64() == Some(0.0) => {}
-                    Value::String(s) if s.is_empty() => {}
-                    _ => emit(&[], v),
+                if truthy(&v) {
+                    emit(&[], v);
                 }
             })
         } else {
@@ -498,6 +499,46 @@ fn invalid_literal_byte(head: &[u8]) -> Option<usize> {
     head.iter().zip(token).position(|(a, b)| a != b)
 }
 
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+fn dot_path(path: &str) -> Vec<Selector<'_>> {
+    path.split('.')
+        .map(|s| match s {
+            "*" => Selector::Any,
+            "$*" => Selector::EmitKey,
+            "" => Selector::Recursive,
+            key => Selector::Key(key),
+        })
+        .collect()
+}
+
+/// JSONStream interprets wildcard strings only in dotted paths. Arrays
+/// preserve literal keys, including "*" and "$*", and use true for a wildcard.
+pub fn selectors_from_json(path: &Value) -> Vec<Selector<'_>> {
+    match path {
+        Value::String(s) => dot_path(s),
+        Value::Array(keys) => keys
+            .iter()
+            .map(|key| match key {
+                Value::String(s) => Selector::Key(s),
+                _ if !truthy(key) => Selector::Undefined,
+                Value::Number(_) => Selector::Test(|_| false),
+                _ if key.get("recurse").is_some_and(truthy) => Selector::Recursive,
+                _ if key.get("emitKey").is_some_and(truthy) => Selector::EmitKey,
+                _ => Selector::Any,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Dot paths support wildcards, keyed entries and recursive descent.
 pub fn stream(
     raw: &str,
@@ -505,16 +546,7 @@ pub fn stream(
     path: Option<&str>,
     emit: impl FnMut(&[String], Value),
 ) -> io::Result<()> {
-    let selectors: Vec<_> = path
-        .into_iter()
-        .flat_map(|p| p.split('.'))
-        .map(|s| match s {
-            "*" => Selector::Any,
-            "$*" => Selector::EmitKey,
-            "" => Selector::Recursive,
-            key => Selector::Key(key),
-        })
-        .collect();
+    let selectors = path.map(dot_path).unwrap_or_default();
     select(raw, c, &selectors, emit)
 }
 

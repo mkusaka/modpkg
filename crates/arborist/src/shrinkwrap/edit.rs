@@ -346,6 +346,34 @@ impl LockfileEditor {
         Ok(())
     }
 
+    /// Prune edits a link-free tree, so v2 legacy paths follow the same
+    /// package hierarchy. Leave any unrelated legacy metadata untouched.
+    pub(crate) fn omit_registry_urls(&mut self, tree: &crate::Tree) -> bool {
+        let mut changed = false;
+        for loc in tree.registry_resolutions() {
+            let Some(meta) = self.data["packages"].get_mut(loc) else {
+                continue;
+            };
+            let Some(url) = meta.as_object_mut().and_then(|m| m.shift_remove("resolved")) else {
+                continue;
+            };
+            changed = true;
+            if let Some(path) = loc.strip_prefix("node_modules/") {
+                let entry = path
+                    .split("/node_modules/")
+                    .try_fold(&mut self.data, |obj, key| {
+                        obj.get_mut("dependencies")?.get_mut(key)
+                    });
+                if let Some(meta) = entry.and_then(Value::as_object_mut)
+                    && meta.get("resolved") == Some(&url)
+                {
+                    meta.shift_remove("resolved");
+                }
+            }
+        }
+        changed
+    }
+
     pub fn delete(&mut self, location: &str) {
         self.data["packages"]
             .as_object_mut()

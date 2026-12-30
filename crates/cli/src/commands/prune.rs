@@ -116,6 +116,7 @@ fn pruner(cfg: &modpkg_config::Config, root: &Path) -> Result<modpkg_arborist::A
     let lock =
         cfg.get("package-lock-only") == Some("true") || cfg.get("package-lock") != Some("false");
     Ok(project(cfg, root)?
+        .with_omit_registry_resolved(cfg.get("omit-lockfile-registry-resolved") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"))
         .with_save(cfg.get("save") != Some("false") && lock))
 }

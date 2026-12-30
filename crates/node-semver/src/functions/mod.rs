@@ -17,7 +17,7 @@ pub fn compare_input<'a>(
 ) -> Result<std::cmp::Ordering, Error> {
     let left = a.into().construct(options)?;
     let right = b.into().construct(options)?;
-    Ok(left.cmp(&right))
+    Ok(left.compare_npm(&right))
 }
 pub fn satisfies(s: &str, r: &str) -> bool {
     satisfies_with(s, r, Options::default())

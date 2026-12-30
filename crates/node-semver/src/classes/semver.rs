@@ -124,7 +124,7 @@ impl SemVer {
     /// parsing added a separator and pushed it over the input length limit.
     pub fn compare_str(&self, raw: &str) -> Result<Ordering, Error> {
         match Self::parse_with(raw, self.options) {
-            Ok(other) => Ok(self.cmp(&other)),
+            Ok(other) => Ok(self.compare_npm(&other)),
             Err(_) if raw == self.to_string() => Ok(Ordering::Equal),
             Err(error) => Err(error),
         }
@@ -145,19 +145,18 @@ impl SemVer {
     pub fn compare_pre(&self, other: &Self) -> Ordering {
         let a = &self.prerelease;
         let b = &other.prerelease;
-        a.is_empty().cmp(&b.is_empty()).then_with(|| cmp_ids(a, b))
+        a.is_empty()
+            .cmp(&b.is_empty())
+            .then_with(|| compare_parts(a, b))
+    }
+    pub(crate) fn compare_npm(&self, other: &Self) -> Ordering {
+        self.compare_main(other)
+            .then_with(|| self.compare_pre(other))
     }
     /// SemVer.prototype.compareBuild compares only build identifiers.
     /// The top-level compare_build function checks version precedence first.
     pub fn compare_build(&self, other: &Self) -> Ordering {
-        // npm stops at the first different spelling, even if the numeric
-        // values compare equal. Keep this separate from SemVer's Ord.
-        for (a, b) in self.build.iter().zip(&other.build) {
-            if a != b {
-                return crate::compare_identifiers(a, b);
-            }
-        }
-        self.build.len().cmp(&other.build.len())
+        compare_parts(&self.build, &other.build)
     }
 }
 impl fmt::Display for SemVer {
@@ -169,6 +168,17 @@ impl fmt::Display for SemVer {
         Ok(())
     }
 }
+// Both npm comparisons stop at the first different spelling even when
+// conversion to Number ties. Keep this non-transitive equality out of Ord.
+fn compare_parts(a: &[String], b: &[String]) -> Ordering {
+    for (l, r) in a.iter().zip(b) {
+        if l != r {
+            return crate::compare_identifiers(l, r);
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
 fn cmp_ids(a: &[String], b: &[String]) -> Ordering {
     for (l, r) in a.iter().zip(b) {
         let ord = crate::compare_identifiers(l, r);
@@ -191,8 +201,11 @@ impl PartialOrd for SemVer {
 }
 impl Ord for SemVer {
     fn cmp(&self, other: &Self) -> Ordering {
+        let a = &self.prerelease;
+        let b = &other.prerelease;
         self.compare_main(other)
-            .then_with(|| self.compare_pre(other))
+            .then_with(|| a.is_empty().cmp(&b.is_empty()))
+            .then_with(|| cmp_ids(a, b))
     }
 }
 

@@ -345,27 +345,46 @@ fn update_lock_format(
     lock: &mut serde_json::Value,
     cfg: &modpkg_config::Config,
 ) -> Result<(), String> {
-    let Some(to) = super::ci::lockfile_version(cfg)? else {
-        return Ok(());
-    };
+    let requested = super::ci::lockfile_version(cfg)?;
     let Some(from) = lock["lockfileVersion"].as_u64() else {
         return Ok(());
     };
-    if !matches!((from, to), (2, 3) | (3, 2)) {
+    let to = match (from, requested) {
+        (2, Some(3)) => 3,
+        (3, Some(2)) => 2,
+        _ => from,
+    };
+    let convert = from != to;
+    let omit = cfg.get("omit-lockfile-registry-resolved") == Some("true");
+    if !convert && !omit {
         return Ok(());
     }
     let sw = Shrinkwrap::from_json(lock.clone()).map_err(|e| e.to_string())?;
     let tree = Arborist::load_from_shrinkwrap(sw, None).map_err(|e| e.to_string())?;
+    if omit {
+        tree.omit_registry_urls(lock);
+    }
+    if !convert && from != 2 {
+        return Ok(());
+    }
     let mut legacy = tree
         .lockfile_with_version(Some(2))
         .map_err(|e| e.to_string())?;
     if !lock["dependencies"].is_null() && lock["dependencies"] != legacy["dependencies"] {
         return Err("EINVALIDLOCK: conflicting legacy dependency table".into());
     }
+    if omit && to == 2 {
+        legacy = tree
+            .lockfile_for_install(Some(2), true)
+            .map_err(|e| e.to_string())?;
+    }
     if to == 2 && !legacy["dependencies"].is_null() {
         lock["dependencies"] = legacy["dependencies"].take();
     } else {
         lock.as_object_mut().unwrap().remove("dependencies");
+    }
+    if !convert {
+        return Ok(());
     }
     lock["lockfileVersion"] = to.into();
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
@@ -384,7 +403,9 @@ fn create_workspace_lock(
 ) -> Result<(), String> {
     use std::io::Write;
 
+    let omit = cfg.get("omit-lockfile-registry-resolved") == Some("true");
     let arb = Arborist::new(root)
+        .with_omit_registry_resolved(omit)
         .with_prefer_dedupe(cfg.get("prefer-dedupe") == Some("true"))
         .with_strict_peer_deps(super::ci::strict_peers(cfg))
         .with_force_peer_deps(cfg.get("force") == Some("true"))
@@ -409,7 +430,6 @@ fn create_workspace_lock(
         })
         .map_err(|e| e.to_string())?;
     let version = super::ci::lockfile_version(cfg)?;
-    let omit = cfg.get("omit-lockfile-registry-resolved") == Some("true");
     let data = arb
         .lockfile_for_install(&tree, version, omit)
         .map_err(|e| e.to_string())?;

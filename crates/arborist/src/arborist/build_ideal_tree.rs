@@ -374,6 +374,7 @@ impl Arborist {
         let mut deferred_peers = VecDeque::new();
         let mut failures = Vec::<(Edge, Error)>::new();
         let mut repaired = HashSet::new();
+        let mut retried_peers = HashSet::new();
         let mut replacements = HashSet::new();
         let mut visited = HashSet::new();
         let mut updated = Vec::new();
@@ -506,7 +507,12 @@ impl Arborist {
                     }
                     continue;
                 }
-                if !explicit && self.check_peer_override(&tree, &edge)? {
+                // #fetchManifest caches a registry request across the
+                // siblings reporting the same unsatisfied range.
+                let retry_private = !explicit
+                    && tree.retry_private_peer(&edge)
+                    && retried_peers.insert((edge.name.clone(), edge.spec.clone()));
+                if !explicit && !retry_private && self.check_peer_override(&tree, &edge)? {
                     continue;
                 }
                 if !displaced
@@ -599,7 +605,7 @@ impl Arborist {
                     other => other,
                 };
                 let manifest = match fetched {
-                    Err(e) if displaced => return Err(e),
+                    Err(e) if displaced || retry_private => return Err(e),
                     Err(e)
                         if (edge.to.is_none() || tree.shadowed_optional_failure(&edge, &edge))
                             && tree.optional_failure_candidate(&edge)
@@ -637,6 +643,9 @@ impl Arborist {
                         "ETARGET",
                         format!("No matching version for {name}@{}", edge.spec),
                     ));
+                }
+                if retry_private && self.check_peer_override(&tree, &edge)? {
+                    continue;
                 }
                 if from.is_empty()
                     && explicit
@@ -805,8 +814,8 @@ impl Arborist {
                 tree.prune_updated_requests(&updated);
                 requests = crate::place_dep::Requests::default();
             }
-            if self.install_strategy == crate::InstallStrategy::Hoisted
-                && tree.split_sibling_peers(
+            let split = if self.install_strategy == crate::InstallStrategy::Hoisted {
+                tree.split_sibling_peers(
                     &from,
                     first_peer,
                     self.strict_peer_conflicts(),
@@ -814,7 +823,17 @@ impl Arborist {
                     &mut peer_queue,
                     &mut pending,
                 )?
+            } else if let Some(next) =
+                tree.private_peer_leaf(&from, first_peer, &peers, &peer_queue)
             {
+                tree.inventory.delete(&next.location);
+                tree.inventory.add(next);
+                tree.resolve_edges();
+                true
+            } else {
+                false
+            };
+            if split {
                 requests = crate::place_dep::Requests::default();
             }
         }
@@ -1133,6 +1152,28 @@ impl Tree {
                     modpkg_node_semver::intersects(constraint, &edge.spec).unwrap_or(false)
                 })
             })
+    }
+
+    // #problemEdges revisits an invalid private peer from the previous
+    // install. Fetch its requested version before #loadPeerSet decides
+    // whether to warn or fail. A hoisted alternative is a separate case.
+    fn retry_private_peer(&self, edge: &Edge) -> bool {
+        let (Some(lock), Some(to)) = (&self.original, edge.to.as_deref()) else {
+            return false;
+        };
+        let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
+            return false;
+        };
+        edge.peer()
+            && edge.registry_request()
+            && edge.raw_spec == edge.spec
+            && to == crate::can_place_dep::child_location(parent, &edge.name)
+            && self.placement_child("", &edge.name).is_none()
+            && lock.packages.get(&edge.from).is_some_and(|pkg| {
+                pkg["peerDependencies"][&edge.name] == edge.spec
+            })
+            && lock.packages.contains_key(to)
+            && self.overridden_peer(edge)
     }
 
     // npm tolerates a preexisting transitive peerOptional conflict when an

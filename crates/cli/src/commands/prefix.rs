@@ -110,14 +110,7 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
         let (key, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
-        if matches!(key, "--location" | "--no-location")
-            && options.dependency(arg, &mut it, &mut cli, |_| {})?
-        {
-            continue;
-        }
-        if crate::utils::cmd_list::inspection_save(key).is_some()
-            && super::ls::listing_option(arg, &mut it, &mut cli, |_| {})?
-        {
+        if key != "--global" && options.dependency(arg, &mut it, &mut cli, |_| {})? {
             continue;
         }
         let switch = match key {
@@ -173,6 +166,9 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             cli.insert(name.to_owned(), value.to_string());
             continue;
         }
+        if super::ls::listing_option(arg, &mut it, &mut cli, |_| {})? {
+            continue;
+        }
         let (key, value) = match arg.as_str() {
             "--" => break,
             "-s" | "--silent" => ("loglevel", "silent"),
@@ -202,6 +198,7 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
     let (cfg, global_prefix) = global_prefix::load(&cwd, std::env::vars_os(), &cli)?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         options.report_invalid();
+        super::script_env::report_legacy(&cfg, args);
     }
     crate::base_cmd::warn_force(&cfg);
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");

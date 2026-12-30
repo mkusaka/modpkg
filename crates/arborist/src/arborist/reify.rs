@@ -532,6 +532,24 @@ impl Arborist {
         self.read_frozen_tree(options, true)
     }
 
+    pub(super) fn lock_only_hidden(
+        &self,
+        tree: &Tree,
+        options: ReifyOptions,
+        inert: &IndexSet<String>,
+    ) -> Result<Value, Error> {
+        let mut hidden = tree.hidden_lockfile()?;
+        if self.omit_registry_resolved {
+            tree.omit_registry_urls(&mut hidden);
+        }
+        if self.linked {
+            let base = self.path.canonicalize().map_err(io_error)?;
+            let layout = tree.isolated_tree_with_options(&base, options, inert)?;
+            hidden = linked::Layout::hidden_for(tree, &layout, &hidden)?;
+        }
+        Ok(hidden)
+    }
+
     /// npm ci still validates and cleans the project with packageLockOnly,
     /// but Arborist skips the diff and package extraction. The hidden lock
     /// describes the complete ideal tree if node_modules already exists.
@@ -549,15 +567,7 @@ impl Arborist {
             .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?;
         let declared = workspace::workspace_paths(root);
         let inert = tree.inert(options)?;
-        let mut hidden = tree.hidden_lockfile()?;
-        if self.omit_registry_resolved {
-            tree.omit_registry_urls(&mut hidden);
-        }
-        if self.linked {
-            let base = self.path.canonicalize().map_err(io_error)?;
-            let layout = tree.isolated_tree_with_options(&base, options, &inert)?;
-            hidden = linked::Layout::hidden_for(&tree, &layout, &hidden)?;
-        }
+        let hidden = self.lock_only_hidden(&tree, options, &inert)?;
         workspace::clean(&self.path, &declared)?;
         self.root_script(&tree, "preinstall", options)?;
         // A hook may have removed or redirected the directory. Check it

@@ -126,6 +126,19 @@ fn missing_lock_preview_does_not_invent_a_lock() {
     assert!(nested.exists() && !path.exists());
     fs::write(&path, "bad data").unwrap();
     assert!(!run(root, "find-dupes").status.success());
+    for action in ["find-dupes", "dedupe"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([action, "--offline", "--json", "--dry-run"])
+            .arg("--no-package-lock")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["removed"], 1);
+        assert_eq!(report["remove"][0]["name"], "x");
+        assert!(nested.exists());
+    }
     assert_eq!(fs::read_to_string(path).unwrap(), "bad data");
 }
 
@@ -320,7 +333,9 @@ fn dedupe_serializes_the_requested_lock_format_and_omits_registry_urls() {
         let snapshot: Value = serde_json::from_str(&cache).unwrap();
         assert_eq!(snapshot["lockfileVersion"], 3);
         assert!(snapshot["packages"].get(duplicate).is_none());
-        assert_eq!(snapshot["packages"]["node_modules/x"]["version"], "1.0.0");
+        let entry = &snapshot["packages"]["node_modules/x"];
+        assert_eq!(entry["version"], "1.0.0");
+        assert!(entry.get("resolved").is_none(), "{entry}");
         assert!(!modules.join("x").exists());
     }
 }

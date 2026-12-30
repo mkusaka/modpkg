@@ -60,12 +60,21 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
         return Err("EDEDUPEGLOBAL: `mod dedupe` does not work in global mode.".into());
     }
-    let arb = project(&cfg, Path::new("."))?;
+    let omit = cfg.get("omit-lockfile-registry-resolved") == Some("true");
+    let arb = project(&cfg, Path::new("."))?.with_omit_registry_resolved(omit);
+    let arb = if lock_only {
+        arb.with_install_strategy(ci::strategy(&cfg)?)
+    } else {
+        arb
+    };
     let path = Path::new("package-lock.json");
     if path.is_symlink() {
         return Err("Refusing to read a symlinked lockfile".into());
     }
-    let has_lock = path.try_exists().map_err(|e| e.to_string())?;
+    // build-ideal-tree.js resets the public baseline when usePackageLock
+    // is false. A lock-only request explicitly opts back into that baseline.
+    let use_lock = lock_only || cfg.get("package-lock") != Some("false");
+    let has_lock = use_lock && path.try_exists().map_err(|e| e.to_string())?;
     let mut tree = if has_lock {
         arb.load_virtual().map_err(|e| e.to_string())?
     } else {
@@ -142,13 +151,11 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     }
     // npm dedupes the full ideal tree and saves its lock, then reconciles
     // unselected actual packages for the physical tree and hidden lock.
-    let persist = lock_only || cfg.get("package-lock") != Some("false");
-    let mut pending = if !dry && removed > 0 && persist {
+    let mut pending = if !dry && removed > 0 && use_lock {
         if !has_lock && lock_only {
             return Err("ENOLOCK: dedupe requires a package-lock.json to reify changes".into());
         }
         let version = ci::lockfile_version(&cfg)?;
-        let omit = cfg.get("omit-lockfile-registry-resolved") == Some("true");
         let lock = tree
             .lockfile_for_install(version, omit)
             .map_err(|e| e.to_string())?;
@@ -169,7 +176,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         None
     };
     if lock_only && !dry && has_lock {
-        arb.save_lock_only(&tree, || {
+        arb.save_lock_only_with_options(&tree, ci::options(&cfg, false), || {
             if let Some(tmp) = pending.take() {
                 tmp.persist(path)
                     .map_err(|e| modpkg_arborist::Error::new("EIO", e.to_string()))?;

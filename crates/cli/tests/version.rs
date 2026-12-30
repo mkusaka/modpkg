@@ -663,6 +663,7 @@ fn version_workspace_lock_only_resolves_registry_metadata_and_reuses_it_offline(
         r#"{"name":"member","version":"1.0.0","dependencies":{"dep":"1"}}"#,
     )
     .unwrap();
+    let modules = root.join("node_modules");
     let update = |offline: bool, expected: &str| {
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
@@ -674,6 +675,7 @@ fn version_workspace_lock_only_resolves_registry_metadata_and_reuses_it_offline(
             .args(["--package-lock-only", "--ignore-scripts"])
             .args(["--registry", &registry, "--fetch-retries=0", "--cache"])
             .arg(root.join("cache"))
+            .arg("--lockfile-version=2")
             .arg(format!("--omit-lockfile-registry-resolved={offline}"))
             .arg(format!("--offline={offline}"))
             .output()
@@ -689,12 +691,30 @@ fn version_workspace_lock_only_resolves_registry_metadata_and_reuses_it_offline(
             assert_eq!(entry["resolved"].is_string(), !offline, "{entry}");
             assert!(entry["integrity"].is_string(), "{entry}");
         }
-        assert!(!root.join("node_modules").exists());
+        for name in ["dep", "leaf"] {
+            let legacy = &lock["dependencies"][name];
+            assert_eq!(legacy["resolved"].is_string(), !offline, "{legacy}");
+            assert!(legacy["integrity"].is_string(), "{legacy}");
+        }
+        if offline {
+            let hidden = read(root, "node_modules/.package-lock.json");
+            assert_eq!(hidden["packages"]["node_modules/member"]["resolved"], "member");
+            for name in ["dep", "leaf"] {
+                let entry = &hidden["packages"][format!("node_modules/{name}")];
+                assert!(entry.get("resolved").is_none(), "{entry}");
+                assert!(entry["integrity"].is_string(), "{entry}");
+                assert!(!modules.join(name).exists());
+            }
+        } else {
+            assert!(!modules.exists());
+        }
     };
     update(false, "1.0.1");
     drop(server);
-    fs::remove_file(root.join("package-lock.json")).unwrap();
+    fs::create_dir(&modules).unwrap();
     update(true, "1.0.2");
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    update(true, "1.0.3");
 }
 
 // npm/cli 7acc3775 Arborist shrinkwrap.js commit and legacyFromNode,

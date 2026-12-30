@@ -700,22 +700,28 @@ impl Tree {
         Ok(lock)
     }
 
-    pub(crate) fn omit_registry_urls(&self, lock: &mut Value) {
+    /// Remove registry resolutions in place from the modern packages table,
+    /// preserving link targets and custom fields in an existing lock.
+    pub fn omit_registry_urls(&self, lock: &mut Value) {
+        for loc in self.registry_resolutions() {
+            let entry = lock["packages"].get_mut(loc);
+            if let Some(meta) = entry.and_then(Value::as_object_mut) {
+                meta.shift_remove("resolved");
+            }
+        }
+    }
+
+    pub(super) fn registry_resolutions(&self) -> impl Iterator<Item = &str> {
         // Node.isRegistryDependency examines every incoming spec, even
         // unsatisfied ones. Fetch authorization uses a separate check.
-        for (loc, node) in self.inventory.iter() {
-            if node.target.is_none()
+        self.inventory.iter().filter_map(|(loc, node)| {
+            let registry = node.target.is_none()
                 && node.package["resolved"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
-                && self.is_registry_dependency(node)
-            {
-                let entry = lock["packages"].get_mut(loc);
-                if let Some(meta) = entry.and_then(Value::as_object_mut) {
-                    meta.shift_remove("resolved");
-                }
-            }
-        }
+                && self.is_registry_dependency(node);
+            registry.then_some(loc)
+        })
     }
 
     // The v2 packages table records physical locations. Its legacy tree

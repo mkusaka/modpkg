@@ -394,11 +394,23 @@ impl Tree {
                 && self.edge_valid(e)
         });
         if edge.optional() {
-            return direct
-                && !self.trust_optional_peers
-                && owner.edges_out.contains_key(&edge.name)
-                && !self.edge_valid(edge)
-                && self.sibling_peer_wins(edge, owner, target);
+            if !direct || self.trust_optional_peers || self.edge_valid(edge) {
+                return false;
+            }
+            // A required sibling can install a previously absent provider
+            // after this optional peer was first visited (#8726).
+            if self.sibling_peer_wins(edge, owner, target) {
+                return true;
+            }
+            // Depth-limited installs and their lock replays retain the
+            // direct pin, subject to the usual strict check.
+            return owner.edges_out.get(&edge.name).is_some_and(|pin| {
+                pin.kind == crate::EdgeType::Prod
+                    && pin.to == edge.to
+                    && self.edge_valid(pin)
+                    && target.in_node_modules() == Some(parent)
+                    && modpkg_node_semver::intersects(&pin.spec, &edge.spec) == Ok(false)
+            });
         }
         let Some(declared) = owner.edges_out.get(&edge.name) else {
             return direct && self.sibling_peer_wins(edge, owner, target);

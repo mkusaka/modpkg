@@ -141,3 +141,42 @@ fn command_with_workspaces_support() {
         "{stdout}"
     );
 }
+
+// npm/cli 7acc3775 test/lib/commands/{root,prefix}.js "prefix".
+// Global config is parsed even though both commands always print a path.
+#[test]
+fn path_commands_accept_inspection_options_without_changing_the_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::write(root.join("package.json"), r#"{"name":"host"}"#).unwrap();
+    for command in ["root", "prefix"] {
+        let invoke = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .arg(command)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let original = invoke(&[]);
+        assert!(original.status.success(), "{original:?}");
+        let out = invoke(&[
+            "--offline",
+            "--no-audit",
+            "--omit=dev",
+            "--include=dev",
+            "--production",
+            "--json",
+        ]);
+        assert!(out.status.success(), "{command} {out:?}");
+        assert_eq!(out.stdout, original.stdout);
+        let warning = String::from_utf8_lossy(&out.stderr);
+        assert!(warning.contains("warn config production"), "{warning}");
+        let silent = invoke(&["--production", "--silent", "--no-fund"]);
+        assert!(silent.status.success(), "{command} {silent:?}");
+        assert_eq!(silent.stdout, original.stdout);
+        assert!(silent.stderr.is_empty(), "{silent:?}");
+    }
+}

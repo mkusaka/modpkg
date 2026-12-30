@@ -652,7 +652,21 @@ fn workspace_entries<'a>(
         let source = pattern.full.glob().glob();
         source != "." && source.contains('.')
     });
-    WalkDir::new(cwd).into_iter().filter_entry(move |entry| {
+    // A common packages/* declaration stops at the workspace root. Count
+    // all separators for brace alternatives and leave globstars and
+    // arbitrary character classes on the unbounded walk.
+    let depth = patterns.patterns.iter().try_fold(0usize, |depth, pattern| {
+        let source = pattern.full.glob().glob();
+        if source.contains("**") || source.contains('[') {
+            return None;
+        }
+        Some(depth.max(source.split('/').count()))
+    });
+    let mut walk = WalkDir::new(cwd);
+    if let Some(depth) = depth {
+        walk = walk.max_depth(depth);
+    }
+    walk.into_iter().filter_entry(move |entry| {
         if !entry.file_type().is_dir() {
             return false;
         }
@@ -700,14 +714,16 @@ fn map_with_reader(
                 .to_string_lossy()
                 .replace('\\', "/")
         };
+        let positive = &patterns.patterns;
         if !patterns.negated.iter().any(|n| n.ignore_match(&key))
-            && patterns.patterns.iter().any(|p| p.directory_match(&key))
+            && let Some(full) = positive.iter().position(|p| p.directory_match(&key))
         {
-            // Only the first matching pattern affects insertion order.
-            let order = patterns
-                .patterns
+            // Only earlier partial matches can change the first full
+            // match's position. Do not repeat any directory glob tests.
+            let order = positive[..full]
                 .iter()
-                .position(|p| p.directory_match(&key) || p.prefix_match(&key, false));
+                .position(|p| p.prefix_match(&key, false))
+                .unwrap_or(full);
             matches.push((order, key, entry.into_path()));
         }
     }
@@ -1103,6 +1119,34 @@ mod tests {
         }
     }
 
+    // npm/map-workspaces 5efc5e30 uses minimatch(partial:true) only
+    // to order discovered directories. Lockfile paths match in full.
+    #[test]
+    fn earlier_partial_matches_order_disk_workspaces_without_adding_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["a", "z", "b"]);
+        let deep = root.join("z/deep");
+        fs::create_dir(&deep).unwrap();
+        let pkg = json!({"name":"z-deep"});
+        fs::write(deep.join("package.json"), pkg.to_string()).unwrap();
+        lock["packages"]["z/deep"] = pkg;
+        for (first, expected, cached) in [
+            (
+                "z/deep",
+                vec!["z", "z-deep", "a", "b"],
+                vec!["z-deep", "a", "z", "b"],
+            ),
+            ("z/absent", vec!["z", "a", "b"], vec!["a", "z", "b"]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([first, "*"]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let virtual_map = map_virtual(&lock, root).unwrap();
+            assert_eq!(disk.into_keys().collect::<Vec<_>>(), expected);
+            assert_eq!(virtual_map.into_keys().collect::<Vec<_>>(), cached);
+        }
+    }
+
     #[test]
     fn overlapping_patterns_read_each_candidate_once_including_missing_manifests() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1141,6 +1185,50 @@ mod tests {
             ]
             .map(|key| Path::new(key).join("package.json"))
         );
+    }
+
+    // npm/map-workspaces 5efc5e30 directory globs do not need to read
+    // inside a matched leaf for a fixed-depth declaration.
+    #[test]
+    fn finite_workspace_globs_stop_before_nested_source_trees() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let keys = [
+            "packages/a",
+            "packages/a/deep",
+            "packages/a/deep/source",
+            "apps/b/test",
+            "apps/b/test/more",
+        ];
+        for key in keys {
+            let dir = root.join(key);
+            fs::create_dir_all(&dir).unwrap();
+            let pkg = json!({"name":key.replace('/', "-")});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        }
+        for (globs, depth, names) in [
+            (json!(["packages/*"]), 2, vec![keys[0]]),
+            (
+                json!(["packages/*", "apps/*/test"]),
+                3,
+                vec![keys[0], keys[3]],
+            ),
+            (
+                json!(["packages/**", "apps/*/test"]),
+                4,
+                vec![keys[0], keys[1], keys[2], keys[3]],
+            ),
+        ] {
+            let pkg = json!({"workspaces":globs});
+            let patterns = get_patterns(&pkg).unwrap();
+            let observed = workspace_entries(root, &patterns)
+                .map(|entry| entry.unwrap().depth())
+                .max();
+            assert_eq!(observed, Some(depth));
+            let result = map_workspaces(&pkg, root, &[]).unwrap();
+            let expected: Vec<_> = names.iter().map(|name| name.replace('/', "-")).collect();
+            assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+        }
     }
 
     #[test]

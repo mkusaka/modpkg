@@ -510,6 +510,9 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
     }
     let mut out: Vec<Comparator> = Vec::new();
     let mut null = None;
+    // Short conjunctions need no extra allocations. Index long lists by
+    // normalized comparator text to avoid scanning all preceding bounds.
+    let mut seen = (list.len() > 16).then(std::collections::HashSet::new);
     for s in list {
         if s == if o.include_prerelease {
             ">=0.0.0-0"
@@ -528,10 +531,13 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
             null = Some(c);
             continue;
         }
-        if !out
-            .iter()
-            .any(|prev| prev.operator == c.operator && prev.same_version(&c))
-        {
+        let fresh = match &mut seen {
+            Some(keys) => keys.insert(c.to_string()),
+            None => !out
+                .iter()
+                .any(|prev| prev.operator == c.operator && prev.same_version(&c)),
+        };
+        if fresh {
             out.push(c);
         }
     }
@@ -855,6 +861,26 @@ mod tests {
         let loose = Range::parse_with("*", options).unwrap();
         assert!(loose.parse_range("garbage").unwrap().is_empty());
         assert_eq!(loose.parse_range("01.2.3").unwrap()[0].to_string(), "1.2.3");
+    }
+
+    // npm/node-semver 10745038 classes/range.js parseRange deduplicates
+    // by Comparator.value, even when two numbers have equal precedence.
+    #[test]
+    fn long_comparator_lists_keep_first_positions_and_distinct_numeric_spellings() {
+        let mut bounds: Vec<_> = (0..40).map(|n| format!(">=1.0.{n}")).collect();
+        let extra = [
+            ">=1.0.0+one",
+            "<=1.0.0",
+            ">=1.0.7+two",
+            "1.2.3-9007199254740992",
+            "1.2.3-9007199254740993",
+            "=1.2.3-9007199254740992",
+        ];
+        let spec = format!("{} {}", bounds.join(" "), extra.join(" "));
+        let range = Range::parse(&spec).unwrap();
+        bounds.extend([extra[1], extra[3], extra[4]].map(String::from));
+        assert_eq!(range.set[0].len(), 43);
+        assert_eq!(range.to_string(), bounds.join(" "));
     }
 
     #[test]

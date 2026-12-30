@@ -116,16 +116,18 @@ fn simple_subset(
                 .filter_map(|c| c.semver.as_ref())
                 .any(|s| !s.prerelease.is_empty() && s.core() == v.core())
     };
-    for c in dom {
-        if c.operator.is_empty() && !same {
+    // The matching prerelease tuple may occur anywhere in the domain.
+    // Scan for it once per bound instead of once per domain comparator.
+    for bound in [gt, lt].into_iter().flatten() {
+        let v = bound.semver.as_ref()?;
+        if !(prerelease_allowed(v) || (bound.operator == "<" && v.prerelease == ["0"])) {
             return Some(false);
         }
-        for bound in [gt, lt].into_iter().flatten() {
-            let v = bound.semver.as_ref()?;
-            if !(prerelease_allowed(v) || (bound.operator == "<" && v.prerelease == ["0"])) {
+        let lower = bound.operator.starts_with('>');
+        for c in dom {
+            if c.operator.is_empty() && !same {
                 return Some(false);
             }
-            let lower = bound.operator.starts_with('>');
             if !c.operator.is_empty() && c.operator.starts_with('>') == lower {
                 if tighter(bound, c, lower) {
                     return Some(false);
@@ -137,4 +139,28 @@ fn simple_subset(
         }
     }
     Some(true)
+}
+
+// npm/node-semver 10745038 ranges/subset.js, needDomGTPre and
+// needDomLTPre, including the exclusive less-than zero exception.
+#[test]
+fn prerelease_tuples_can_be_supplied_by_late_domain_comparators() {
+    let lower = ">=1.2.3-pre";
+    let ordinary = ">=1.0.0 <2.0.0";
+    for (upper, last, expected) in [
+        ("<2.0.0", ">=1.2.3-alpha", true),
+        ("<2.0.0", ">=1.2.2-alpha", false),
+        ("<2.0.0-0", ">=1.2.3-alpha", true),
+        ("<2.0.0-beta", ">=1.2.3-alpha", false),
+        ("<2.0.0-beta", ">=1.2.3-alpha <2.0.0-rc", true),
+    ] {
+        let sub = format!("{lower} {upper}");
+        let dom = format!("{ordinary} {last}");
+        assert_eq!(subset(&sub, &dom), Ok(expected));
+        let options = Options {
+            include_prerelease: true,
+            ..Options::default()
+        };
+        assert_eq!(subset_with(&sub, &dom, options), Ok(true));
+    }
 }

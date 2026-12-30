@@ -2139,3 +2139,43 @@ fn omitted_registry_urls_apply_to_the_hidden_lock_without_changing_ci_input() {
         }
     }
 }
+
+// npm/cli 7acc3775 Arborist reify.js saves the hidden ideal tree even
+// with packageLockOnly and save=false. Preserve installed payloads.
+#[test]
+fn lock_only_refreshes_existing_modules_without_installing_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let modules = root.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    fs::write(modules.join("sentinel"), "keep").unwrap();
+    let hidden = modules.join(".package-lock.json");
+    fs::write(&hidden, "{}").unwrap();
+    manifest(
+        root,
+        json!({"name":"app","version":"1.0.0","dependencies":{"lib":"file:lib"}}),
+    );
+    manifest(&root.join("lib"), json!({"name":"lib","version":"1.0.0"}));
+    for flag in ["--dry-run", "--no-save", "--save", "--install-strategy=linked"] {
+        run(
+            root,
+            &["install", "--package-lock-only", "--ignore-scripts", flag],
+            true,
+        );
+        assert_eq!(fs::read_to_string(modules.join("sentinel")).unwrap(), "keep");
+        assert!(!modules.join("lib").exists());
+        assert!(!modules.join(".store").exists());
+        let saved = matches!(flag, "--save" | "--install-strategy=linked");
+        assert_eq!(root.join("package-lock.json").exists(), saved);
+        if flag == "--dry-run" {
+            assert_eq!(fs::read_to_string(&hidden).unwrap(), "{}");
+            continue;
+        }
+        let cache = read(root, "node_modules/.package-lock.json");
+        assert_eq!(cache.get("name").is_some(), flag == "--save");
+        assert_eq!(cache["lockfileVersion"], 3);
+        assert!(cache["packages"].get("").is_none());
+        assert_eq!(cache["packages"]["lib"]["version"], "1.0.0");
+        assert_eq!(cache["packages"]["node_modules/lib"]["link"], true);
+    }
+}
