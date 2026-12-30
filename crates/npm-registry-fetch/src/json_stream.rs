@@ -181,6 +181,25 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
     }
 }
 
+// npm/cli 7acc3775 jsonparse.js NUMBER3 preserves a digit-only token as
+// a string when Number(token).toString() changes its spelling. Limit this
+// correction to integers whose exact digits serde_json retained as u64.
+fn preserve_integer_ids(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(preserve_integer_ids),
+        Value::Object(map) => map.values_mut().for_each(preserve_integer_ids),
+        Value::Number(number) => {
+            if let Some(id) = number.as_u64().filter(|&n| n > (1_u64 << 53)) {
+                let digits = id.to_string();
+                if (id as f64).to_string() != digits {
+                    *value = Value::String(digits);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// An empty selector slice requests the complete document.
 pub fn select(
     raw: &str,
@@ -325,7 +344,8 @@ fn map_reader(
     };
     let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(&mut input));
     let parse = if path.is_empty() {
-        Value::deserialize(&mut de).map(|v| {
+        Value::deserialize(&mut de).map(|mut v| {
+            preserve_integer_ids(&mut v);
             // JSONStream's onToken only publishes a truthy document root.
             // A selected child, in contrast, can be false, zero or empty.
             match &v {
@@ -339,7 +359,8 @@ fn map_reader(
         (&mut de).deserialize_any(Selection {
             path,
             keys: &mut Vec::new(),
-            emit: &mut |keys, value, key| {
+            emit: &mut |keys, mut value, key| {
+                preserve_integer_ids(&mut value);
                 let mut mapped = map(value, keys);
                 if mapped.is_null() {
                     return;

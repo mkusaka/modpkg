@@ -715,6 +715,14 @@ impl Tree {
         &self,
         packages: &Value,
     ) -> Result<Map<String, Value>, Error> {
+        self.walk_legacy_dependencies(packages, false)
+    }
+
+    fn walk_legacy_dependencies(
+        &self,
+        packages: &Value,
+        strict: bool,
+    ) -> Result<Map<String, Value>, Error> {
         struct Frame<'a> {
             target: &'a str,
             name: &'a str,
@@ -732,6 +740,13 @@ impl Tree {
                 children.entry(parent).or_default().push(node);
             }
         }
+        // The installer must still reject a child whose parent is
+        // missing. Inspection can omit disconnected physical subtrees.
+        let mut unseen: HashSet<_> = if strict {
+            children.keys().copied().collect()
+        } else {
+            HashSet::new()
+        };
         let installed = |path: &str| children.get(path).map(Vec::as_slice).unwrap_or_default();
         let mut stack = vec![Frame {
             target: "",
@@ -763,8 +778,15 @@ impl Tree {
                 continue;
             }
             let mut frame = stack.pop().unwrap();
+            unseen.remove(frame.target);
             frame.dependencies.sort_keys();
             let Some(parent) = stack.last_mut() else {
+                if !unseen.is_empty() {
+                    return Err(Error::new(
+                        "EINVALIDLOCK",
+                        "Missing parent for nested dependency",
+                    ));
+                }
                 return Ok(frame.dependencies);
             };
             if !frame.dependencies.is_empty() {
@@ -785,6 +807,12 @@ impl Tree {
         let mut legacy = json!({});
         if let Some(target) = &node.target {
             legacy["version"] = format!("file:{target}").into();
+            // The v2 link row has no flags. loadVirtual copies the
+            // physical target's flags and #buildLegacyLockfile preserves
+            // extraneous even though links exclude dev/peer/optional.
+            if packages[target]["extraneous"] == true {
+                legacy["extraneous"] = true.into();
+            }
         } else {
             // buildLegacyLockfile selects the nearest incoming declaration.
             // A direct tarball stores its URL in version even if its path
@@ -893,6 +921,19 @@ impl Tree {
                 !node.is_top() && (packages.get(*loc).is_some() || !self.is_archive_member(node))
             })
             .collect();
+        // A bottom-up projection consumes each subtree once. Multiple
+        // links to one target need a copy per branch. For nested links,
+        // physical depth can also invert parent/child order entirely.
+        let mut targets = HashSet::new();
+        if locations.iter().any(|(_, node)| {
+            node.target.as_deref().is_some_and(|target| {
+                node.in_node_modules() != Some("")
+                    || crate::node::package_parent(target).is_some()
+                    || !targets.insert(target)
+            })
+        }) {
+            return self.walk_legacy_dependencies(packages, true);
+        }
         // Descendants of a workspace are physically under its target, but
         // serialized as children of the link in v1.
         locations.sort_by_key(|(loc, _)| {
@@ -1135,6 +1176,131 @@ mod tests {
         let inner = &deps["outer"]["dependencies"]["middle"]["dependencies"];
         assert_eq!(inner["shared"], shared);
         assert_eq!(deps.len(), 2);
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js #buildLegacyLockfile.
+    // npm 11.21.3 commit() expands the physical child under both aliases.
+    #[test]
+    fn legacy_installs_repeat_shared_link_children_without_losing_validation() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        let mut packages = json!({
+            "":{"name":"root","dependencies":{"a":"file:lib","b":"file:lib"}},
+            "lib":{"name":"lib","version":"1.0.0","dependencies":{"leaf":"1"}},
+            "node_modules/a":{"link":true,"resolved":"lib"},
+            "node_modules/b":{"link":true,"resolved":"lib"},
+            "lib/node_modules/leaf":{"version":"1.0.0"}
+        });
+        let build = |packages| {
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap()
+        };
+        let tree = build(packages.clone());
+        for version in [1, 2] {
+            let lock = tree.lockfile_with_version(Some(version)).unwrap();
+            let deps = &lock["dependencies"];
+            assert_eq!(deps["a"], deps["b"]);
+            assert_eq!(deps["a"]["version"], "file:lib");
+            assert_eq!(deps["b"]["dependencies"]["leaf"]["version"], "1.0.0");
+        }
+        packages["node_modules/missing/node_modules/extra"] = json!({"version":"1.0.0"});
+        let tree = build(packages);
+        let error = tree.lockfile_with_version(Some(2)).unwrap_err();
+        assert_eq!(error.code, "EINVALIDLOCK");
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js #buildLegacyLockfile walks
+    // node.target.children, even for a physically shallower target.
+    #[test]
+    fn nested_legacy_alias_expands_a_shallower_target() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        let link = "node_modules/outer/node_modules/middle/node_modules/shared";
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"outer":"1"}},
+                "node_modules/outer":{"version":"1.0.0","dependencies":{"middle":"1"}},
+                "node_modules/outer/node_modules/middle":{
+                    "version":"1.0.0","dependencies":{"shared":"file:../../../../lib"}
+                },
+                (link):{"link":true,"resolved":"lib"},
+                "lib":{"name":"lib","version":"1.0.0","dependencies":{"leaf":"1"}},
+                "lib/node_modules/leaf":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for version in [1, 2] {
+            let lock = tree.lockfile_with_version(Some(version)).unwrap();
+            let middle = &lock["dependencies"]["outer"]["dependencies"]["middle"];
+            let shared = &middle["dependencies"]["shared"];
+            assert_eq!(shared["version"], "file:lib");
+            assert_eq!(shared["requires"]["leaf"], "1");
+            assert_eq!(shared["dependencies"]["leaf"]["version"], "1.0.0");
+        }
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js #buildLegacyLockfile. A slot
+    // can be both a normal installed dependency and a link's target.
+    #[test]
+    fn legacy_alias_and_installed_target_both_include_nested_dependencies() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"a":"file:node_modules/b","b":"1"}},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"leaf":"1"}},
+                "node_modules/a":{"link":true,"resolved":"node_modules/b"},
+                "node_modules/b/node_modules/leaf":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for version in [1, 2] {
+            let lock = tree.lockfile_with_version(Some(version)).unwrap();
+            let deps = &lock["dependencies"];
+            assert_eq!(deps["a"]["version"], "file:node_modules/b");
+            assert_eq!(deps["b"]["version"], "1.0.0");
+            for name in ["a", "b"] {
+                assert_eq!(deps[name]["requires"]["leaf"], "1");
+                assert_eq!(deps[name]["dependencies"]["leaf"]["version"], "1.0.0");
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/arborist/load-virtual.js #loadLink and
+    // lib/shrinkwrap.js #buildLegacyLockfile. The compatibility table,
+    // unlike the link's packages row, reports an extraneous link.
+    #[test]
+    fn legacy_links_keep_only_the_extraneous_flag() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        for declared in [false, true] {
+            let mut root = json!({"name":"root"});
+            if declared {
+                root["devDependencies"] = json!({"a":"file:lib"});
+            }
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":root,
+                    "lib":{"name":"lib","version":"1.0.0","extraneous":!declared},
+                    "node_modules/a":{"link":true,"resolved":"lib"}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let data = tree.lockfile_with_version(Some(2)).unwrap();
+            let alias = &data["dependencies"]["a"];
+            assert_eq!(alias["version"], "file:lib");
+            assert_eq!(alias.get("extraneous").is_some(), !declared);
+            assert!(alias.get("dev").is_none());
+            let row = &data["packages"]["node_modules/a"];
+            assert_eq!(row, &json!({"link":true,"resolved":"lib"}));
+        }
     }
 
     #[test]

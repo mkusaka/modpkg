@@ -35,7 +35,12 @@ fn depth_after_strip_counts_dot_components_before_normalizing() {
             ("package/physical", Regular, 0o644, b"replace"),
             ("package/next", Regular, 0o644, b"next"),
         ]);
-        extract(&bytes, dir.path()).unwrap();
+        let warnings = modpkg_pacote::extract_with_conflicts(&bytes, dir.path()).unwrap();
+        if dots == 1024 {
+            assert_eq!(warnings, [modpkg_pacote::ArchiveConflict::ExcessiveDepth]);
+        } else {
+            assert!(warnings.is_empty());
+        }
         let index = fs::read_to_string(dir.path().join("index.js")).unwrap();
         assert_eq!(index, expected, "{dots}");
         assert!(!dir.path().join("physical").exists());

@@ -4107,6 +4107,17 @@ def pkg_edits(root, command, registry):
         for path in initial:
             snapshots[i, path] = (root / path).read_bytes()
         assert not (root / "package-lock.json").exists()
+    # npm/cli 7acc3775 pkg.js: single workspace values interpolate with
+    # String(), whereas JSON uses binary64 even for integer literals.
+    member = root / "packages/b/package.json"
+    numbers = b'{"name":"b","small":1e-6,"big":9007199254740993,"list":[1e20,1e21,null,1e-7]}'
+    member.write_bytes(numbers)
+    for fields in (["small"], ["list"], ["small", "big", "--json"]):
+        out = subprocess.run(command + ["pkg", "get", *fields, "-w", "b"], cwd=root, env=env,
+                             timeout=30, check=True, stdout=subprocess.PIPE)
+        snapshots["numbers", *fields] = out.stdout
+        assert member.read_bytes() == numbers, fields
+        assert not (root / "package-lock.json").exists()
     return snapshots
 
 

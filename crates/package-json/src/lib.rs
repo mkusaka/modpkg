@@ -34,7 +34,10 @@ pub fn parse(input: &str) -> Result<Value, String> {
 
 fn split_newlines(input: &str) -> (&str, &str) {
     let mut line = input;
-    while let Some(rest) = line.strip_prefix("\r\n").or_else(|| line.strip_prefix('\n')) {
+    while let Some(rest) = line
+        .strip_prefix("\r\n")
+        .or_else(|| line.strip_prefix('\n'))
+    {
         line = rest;
     }
     (&input[..input.len() - line.len()], line)
@@ -121,7 +124,9 @@ impl PackageJson {
         })?;
         // @npmcli/package-json lib/read-package.js uses readFile(..., 'utf8').
         // Keep lockfiles and the pre-save byte comparison strict.
-        let package = filename.file_name().is_some_and(|name| name == "package.json");
+        let package = filename
+            .file_name()
+            .is_some_and(|name| name == "package.json");
         let data = match String::from_utf8(bytes) {
             Ok(text) => text,
             Err(err) if package => String::from_utf8_lossy(err.as_bytes()).into_owned(),

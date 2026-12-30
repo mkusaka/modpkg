@@ -46,8 +46,8 @@ fn manifest_with_pin(
         // The same source policy applies before a cache hit or a network
         // request. Read the manifest only from verified archive bytes.
         allowed(config, resolved).map_err(|e| e.to_string())?;
-        let content = verified_download(config, resolved, pin, true, headers)
-            .map_err(|e| e.to_string())?;
+        let content =
+            verified_download(config, resolved, pin, true, headers).map_err(|e| e.to_string())?;
         // RemoteFetcher requests pickIntegrityAlgorithm() from the
         // transport. Report the actual verified content address, which
         // also lets an offline fetcher locate this exact cache entry.

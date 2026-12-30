@@ -157,3 +157,30 @@ fn recursive_matches_preserve_the_previous_direct_key_flag() {
     check(&[Recursive, Recursive, Key("x")], json!([4]));
     check(&[Recursive, EmitKey], json!([{"x":4},{"inner":{"x":5}},2]));
 }
+
+// npm/cli 7acc3775 jsonparse.js NUMBER3, via npm-registry-fetch/lib/json-stream.js.
+#[test]
+fn integer_ids_keep_their_digits_in_roots_and_keyed_items() {
+    let chunks = || {
+        [
+            Chunk::Buffer(br#"[90071992547409"#),
+            Chunk::Buffer(br#"93,9007199254740994,{"ids":[18446744073709551615]}]"#),
+        ]
+    };
+    let mut roots = Vec::new();
+    select_chunks(chunks(), &[], |_, value| roots.push(value)).unwrap();
+    let nested = json!({"ids":["18446744073709551615"]});
+    let even = 9_007_199_254_740_994_u64;
+    assert_eq!(roots, [json!(["9007199254740993", even, nested])]);
+
+    let mut items = Vec::new();
+    select_chunks(chunks(), &[Selector::EmitKey], |_, value| items.push(value)).unwrap();
+    assert_eq!(
+        json!(items),
+        json!([
+            {"value":"9007199254740993","key":0},
+            {"value":even,"key":1},
+            {"value":nested,"key":2}
+        ])
+    );
+}

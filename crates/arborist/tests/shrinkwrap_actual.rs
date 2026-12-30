@@ -91,3 +91,33 @@ fn actual_shrinkwrap_snapshots() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/shrinkwrap.js commit and #buildLegacyLockfile.
+// The v2 compatibility table retains the link flag even though the
+// packages table drops its stale direct filesystem target.
+#[test]
+fn actual_v2_commit_excludes_stale_direct_targets_and_keeps_nested_ones() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data = json!({
+        "lockfileVersion":2,"requires":true,"packages":{
+            "":{"name":"root"},
+            "lib":{"name":"lib","version":"1.0.0","extraneous":true},
+            "lib/child":{"name":"child","version":"1.0.0","extraneous":true},
+            "node_modules/a":{"link":true,"resolved":"lib"}
+        }
+    });
+    let path = tmp.path().join("package-lock.json");
+    fs::write(&path, data.to_string()).unwrap();
+    let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let editor = LockfileEditor::load(tmp.path()).unwrap();
+    let result = editor.commit_actual(&tree).unwrap();
+    let packages = &result["packages"];
+    assert!(packages.get("lib").is_none());
+    assert_eq!(packages["lib/child"]["extraneous"], true);
+    assert_eq!(packages["node_modules/a"]["resolved"], "lib");
+    assert_eq!(result["dependencies"]["a"]["extraneous"], true);
+    assert_eq!(fs::read_to_string(path).unwrap(), data.to_string());
+}

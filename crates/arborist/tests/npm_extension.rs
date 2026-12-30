@@ -275,7 +275,9 @@ fn invalid_output() {
         let error = ext.apply(&input, true).unwrap_err();
         assert_eq!(error.code, code, "{body}");
         assert!(error.message.contains("foo@1.0.0"), "{error:?}");
-        assert!(error.message.starts_with(".npm-extension transformManifest"));
+        assert!(error
+            .message
+            .starts_with(".npm-extension transformManifest"));
     }
 }
 #[test]

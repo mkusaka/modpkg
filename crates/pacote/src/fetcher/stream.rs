@@ -30,7 +30,11 @@ impl TarballError {
             "Z_BUF_ERROR" => ("Z_BUF_ERROR", -5, "zlib: unexpected end of file".to_owned()),
             "Z_DATA_ERROR" => ("Z_DATA_ERROR", -3, format!("zlib: {error}")),
             // Older handlers identify an invalid gzip header themselves.
-            _ => ("Z_DATA_ERROR", -3, "zlib: incorrect header check".to_owned()),
+            _ => (
+                "Z_DATA_ERROR",
+                -3,
+                "zlib: incorrect header check".to_owned(),
+            ),
         };
         log(json!(["warn", "tar", message]));
         log(json!(["silly", "tar", {
@@ -51,9 +55,7 @@ impl TarballError {
         // Classify native failures by their type, never by text supplied
         // by a stream handler or by the filesystem.
         let native_tar = |e: &io::Error| e.get_ref().is_some_and(|v| v.is::<crate::TarFailure>());
-        let integrity = |error: &crate::file::FileFetchError| {
-            matches!(&error.checksum, Some(c) if c.code == "EINTEGRITY")
-        };
+        let integrity = |error: &crate::file::FileFetchError| matches!(&error.checksum, Some(c) if c.code == "EINTEGRITY");
         let checksum = |error: &io::Error| {
             error
                 .get_ref()

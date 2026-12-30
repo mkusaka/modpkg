@@ -619,12 +619,12 @@ impl<'a> RegistryFetcher<'a> {
         let package = self.package.as_ref().unwrap();
         let integrity = download_integrity(&data, &package["integrity"])?;
         let mode = super::ArchiveMode::with_manifest(self.allow_git_ignore, package);
-        super::extract_with_mode(&data, dest, mode).map_err(|error| {
-            match super::archive_error_code(&error) {
+        super::extract_with_mode(&data, dest, mode).map_err(
+            |error| match super::archive_error_code(&error) {
                 "ETAR" => error.to_string(),
                 code => format!("{code}: {error}"),
-            }
-        })?;
+            },
+        )?;
         Ok(serde_json::json!({
             "resolved":package["resolved"],
             "integrity":integrity,

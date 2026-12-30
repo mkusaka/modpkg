@@ -46,7 +46,10 @@ fn inspect(root: &Path, requested: &Path) -> Result<Option<Source>, Error> {
         &joined
     };
     let invalid = |reason: &str| {
-        path_error(format!("extension-file \"{}\" {reason}", requested.display()))
+        path_error(format!(
+            "extension-file \"{}\" {reason}",
+            requested.display()
+        ))
     };
     let outside = || invalid("must resolve inside the project root");
     let relative = path.strip_prefix(root).map_err(|_| outside())?;
@@ -95,7 +98,10 @@ pub fn discover(root: &Path, configured: Option<&Path>) -> Result<Option<Source>
     let root = fs::canonicalize(root).map_err(|e| path_error(e.to_string()))?;
     if let Some(file) = configured.filter(|f| !f.as_os_str().is_empty()) {
         let source = inspect(&root, file)?.ok_or_else(|| {
-            path_error(format!("extension-file \"{}\" was not found", file.display()))
+            path_error(format!(
+                "extension-file \"{}\" was not found",
+                file.display()
+            ))
         })?;
         return Ok(Some(source));
     }

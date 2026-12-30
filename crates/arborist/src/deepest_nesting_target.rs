@@ -15,7 +15,10 @@ impl Tree {
     pub(crate) fn is_top_for_peers(&self, node: &Node) -> bool {
         // An orphaned package slot in a partial lock can have an fsParent
         // but no package parent. Node.isTop allows peers nested there.
-        let Some(parent) = node.in_node_modules().and_then(|loc| self.inventory.get(loc)) else {
+        let Some(parent) = node
+            .in_node_modules()
+            .and_then(|loc| self.inventory.get(loc))
+        else {
             return true;
         };
         self.inventory.global_root.is_some() && self.is_project_root(parent)

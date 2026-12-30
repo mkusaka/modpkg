@@ -316,6 +316,13 @@ fn walk(
         .filter(|s| !s.split('/').any(|part| part == ".."))
         .collect();
     let mut explicit: HashMap<_, _> = patches.iter().map(|p| (p.as_str(), false)).collect();
+    // processPackage checks the glob expansion of each immediate parent
+    // independently of whether the declared patch exists on disk.
+    let mut patch_dirs: HashMap<_, _> = patches
+        .iter()
+        .filter_map(|key| key.rsplit_once('/'))
+        .map(|(dir, _)| (root.join(dir), false))
+        .collect();
     // Keep warning lookups case-sensitive (Array.includes), but match
     // strict patch exclusions with the same nocase policy as ignore-walk.
     let folded: HashSet<_> = patches.iter().map(|p| p.to_lowercase()).collect();
@@ -341,6 +348,7 @@ fn walk(
             }
         }
     }
+    let selected = |path: &Path| rules.iter().any(|(g, allow)| *allow && g.is_match(path));
     let mut ignores = HashMap::<PathBuf, (Gitignore, bool)>::new();
     let mut result = Vec::new();
     let entries = WalkDir::new(root)
@@ -358,6 +366,12 @@ fn walk(
         let entry = entry?;
         let path = entry.path();
         if entry.file_type().is_dir() {
+            if !patch_dirs.is_empty()
+                && let Some(named) = patch_dirs.get_mut(path)
+            {
+                let dir = path.strip_prefix(root).map_err(io::Error::other)?;
+                *named = selected(dir);
+            }
             if (entry.depth() > 0 || whitelist.is_none() && matches!(kind, Kind::Root | Kind::Link))
                 && let Some(rules) = ignore_for(path)?
             {
@@ -383,6 +397,11 @@ fn walk(
             .to_str()
             .ok_or_else(|| io::Error::other("invalid UTF-8 path"))?
             .replace(std::path::MAIN_SEPARATOR, "/");
+        if let Some(named) = explicit.get_mut(key.as_str()) {
+            // Even a default ignore like *.orig participates in globSync.
+            *named = selected(relative);
+            continue;
+        }
         if excluded(&key, kind) {
             continue;
         }
@@ -393,15 +412,6 @@ fn walk(
             if matches(&key, matcher) {
                 included = *allow;
             }
-        }
-        if let Some(named) = explicit.get_mut(key.as_str()) {
-            // processPackage checks positive glob expansions for the file
-            // or its immediate directory, even after a later negation.
-            let parent = key.rsplit_once('/').map(|(dir, _)| dir);
-            *named = rules.iter().any(|(matcher, allow)| {
-                *allow && (matcher.is_match(&key) || parent.is_some_and(|p| matcher.is_match(p)))
-            });
-            continue;
         }
         if !folded.is_empty() && folded.contains(&key.to_lowercase()) {
             continue;
@@ -445,7 +455,10 @@ fn walk(
     // Emit one warning per declaration in manifest order, independent
     // of filesystem enumeration and duplicate path aliases.
     for key in &patches {
-        if explicit[key.as_str()] {
+        let parent_named = key
+            .rsplit_once('/')
+            .is_some_and(|(dir, _)| patch_dirs[&root.join(dir)]);
+        if explicit[key.as_str()] || parent_named {
             warnings.push((
                 "patched-dependencies",
                 format!(

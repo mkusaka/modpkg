@@ -50,10 +50,20 @@ fn detail(root: &Path, conflict: ArchiveConflict) -> String {
     let (message, path) = match conflict {
         FileBlocksDirectory(path) => ("EEXIST: file already exists, mkdir", path),
         DirectoryBlocksFile(path) => ("ENOTEMPTY: directory not empty, rmdir", path),
+        ArchiveConflict::ExcessiveDepth => return "path excessively deep".into(),
     };
     let mut line = format!("{message} '{}'", root.join(path).display());
     line.retain(|c| !c.is_control());
     crate::utils::error_message::redact(&line).into_owned()
+}
+
+// npm/cli 7acc3775, node-tar unpack.js CHECKPATH and pacote #tarxOptions.
+#[test]
+fn excessive_depth_warning_omits_the_path() {
+    assert_eq!(
+        detail(Path::new("project"), ArchiveConflict::ExcessiveDepth),
+        "path excessively deep"
+    );
 }
 
 #[test]

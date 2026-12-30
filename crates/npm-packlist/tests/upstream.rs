@@ -436,6 +436,54 @@ fn patch_warnings_follow_positive_rules_in_declaration_order() {
     }
 }
 
+// npm/npm-packlist v11.3.0 test/patched-dependencies.js, "a dedicated patch dir
+// is dropped even when listed in files". processPackage checks parentGlob.
+#[test]
+fn a_selected_patch_directory_warns_even_if_the_patch_is_missing() {
+    let cases = [
+        ("src", 1),
+        ("src*", 1),
+        ("src/lost.patch", 0),
+        ("missing", 0),
+    ];
+    for (pattern, expected) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({
+            "files":[pattern],
+            "patchedDependencies":{"a@1":"src/lost.patch","b@1":"missing/lost.patch"}
+        });
+        materialize(
+            tmp.path(),
+            &serde_json::json!({"package.json":pkg.to_string(),"src":{}}),
+        );
+        let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+        assert_eq!(report.files, ["package.json"]);
+        assert_eq!(report.warnings.len(), expected, "{pattern}");
+        if let Some((kind, message)) = report.warnings.first() {
+            assert_eq!(*kind, "patched-dependencies");
+            assert!(message.starts_with("excluding \"src/lost.patch\""));
+        }
+    }
+}
+
+// npm-packlist v11.3.0 processPackage expands files before default ignores.
+#[test]
+fn an_explicit_patch_warns_even_when_ignored_by_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "files":["fix.orig"],
+        "patchedDependencies":{"a@1":"fix.orig"}
+    });
+    materialize(
+        tmp.path(),
+        &serde_json::json!({"package.json":pkg.to_string(),"fix.orig":""}),
+    );
+    let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+    assert_eq!(report.files, ["package.json"]);
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(report.warnings[0].0, "patched-dependencies");
+}
+
 // npm-packlist v11.3.0 processPackage injects patch paths as strict
 // ignore-walk rules. The exclusion is case-insensitive, unlike warnings.
 #[test]

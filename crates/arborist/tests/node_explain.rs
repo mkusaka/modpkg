@@ -228,7 +228,11 @@ fn explain_uses_package_names_for_filesystem_tops_and_orphans() {
     let cases = [
         ("node_modules/alias", "real", "alias"),
         ("node_modules/alias/pkg", "other", "other"),
-        ("node_modules/missing/node_modules/child", "actual", "actual"),
+        (
+            "node_modules/missing/node_modules/child",
+            "actual",
+            "actual",
+        ),
     ];
     for (path, name, _) in cases {
         let package = json!({"name":name,"version":"1.0.0"});

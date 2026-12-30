@@ -163,7 +163,10 @@ fn local_packuments_distinguish_absent_and_null_fields() {
         assert_eq!(pack["dist-tags"], tags);
         let version = &pack["versions"][key];
         assert_eq!(version.get("version"), pkg.get("version"));
-        assert_eq!(version["dist"]["integrity"], source.manifest()["_integrity"]);
+        assert_eq!(
+            version["dist"]["integrity"],
+            source.manifest()["_integrity"]
+        );
         assert!(manifest(root, "demo.tgz").is_err());
     }
 }

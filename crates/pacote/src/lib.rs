@@ -202,7 +202,7 @@ fn ensure_dirs(
     Ok(())
 }
 
-/// A recoverable collision after stripping and ignore renaming.
+/// A recoverable entry warning after stripping and ignore renaming.
 /// All paths are relative to the package root.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ArchiveConflict {
@@ -210,6 +210,8 @@ pub enum ArchiveConflict {
     FileBlocksDirectory(PathBuf),
     /// The named nonempty directory prevented writing a file (rmdir).
     DirectoryBlocksFile(PathBuf),
+    /// node-tar reports excessive depth without printing the member name.
+    ExcessiveDepth,
 }
 
 #[derive(Debug)]
@@ -419,7 +421,10 @@ enum ArchiveMode {
     KeepGitIgnore,
     #[cfg(unix)]
     Manifest(bool, HashSet<String>),
-    Cache { bytes_left: u64, max_files: usize },
+    Cache {
+        bytes_left: u64,
+        max_files: usize,
+    },
     Compare(bool),
     Checkout,
     HostedCheckout,
@@ -879,6 +884,9 @@ fn visit_entries(
             && raw_path.iter().filter(|&&b| b == b'/').count() > MAX_DEPTH
         {
             skipped_special = true;
+            if !matches!(mode, ArchiveMode::Compare(_)) {
+                conflicts.push(ArchiveConflict::ExcessiveDepth);
+            }
             drain_filtered(entry, size)?;
             continue;
         }

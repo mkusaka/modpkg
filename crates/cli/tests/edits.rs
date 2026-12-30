@@ -133,7 +133,10 @@ fn local_uninstall_loads_config_before_reporting_a_missing_name() {
     let err = String::from_utf8_lossy(&out.stderr);
     let message = "Must provide a package name to remove";
     let (warnings, _) = err.split_once(message).unwrap();
-    assert!(warnings.contains("invalid config lockfile-version"), "{err}");
+    assert!(
+        warnings.contains("invalid config lockfile-version"),
+        "{err}"
+    );
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report, json!({"error":{"summary":message,"detail":""}}));
     assert_eq!(read(root, "package.json"), json!({"name":"app"}));
@@ -945,13 +948,18 @@ fn update_warns_before_policy_and_global_request_errors() {
     for (flags, error) in [
         (vec!["--allow-scripts=a"], "EALLOWSCRIPTS"),
         (vec!["-g", "a@1"], "EUPDATEARGS"),
-        (vec!["-g", "--package-lock-only", "a@1"], "ESHRINKWRAPGLOBAL"),
+        (
+            vec!["-g", "--package-lock-only", "a@1"],
+            "ESHRINKWRAPGLOBAL",
+        ),
     ] {
         let mut args = vec!["up", "--depth=2", "--prefix", root.to_str().unwrap()];
         args.extend(flags);
         let out = run(root, &args, false);
         let stderr = String::from_utf8(out.stderr).unwrap();
-        let (before, _) = stderr.split_once(error).unwrap_or_else(|| panic!("{stderr}"));
+        let (before, _) = stderr
+            .split_once(error)
+            .unwrap_or_else(|| panic!("{stderr}"));
         assert_eq!(before.matches("See RFC0019.").count(), 1, "{stderr}");
         args.push("--loglevel=error");
         let out = run(root, &args, false);
@@ -1000,7 +1008,11 @@ fn edit_argument_json_and_update_depth_warning() {
         let out = run(root, &args, false);
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(stderr.contains("See RFC0019."), warning, "{stderr}");
-        assert_eq!(stderr.contains("invalid config depth="), invalid, "{stderr}");
+        assert_eq!(
+            stderr.contains("invalid config depth="),
+            invalid,
+            "{stderr}"
+        );
         assert!(stderr.contains("EUPDATEARGS"), "{stderr}");
     }
     // npm/cli 7acc3775 update.js checks the truthiness of a Number.
@@ -1547,5 +1559,135 @@ fn install_expands_boolean_bundles_before_adding_new_dependencies() {
         let lock = read(root, "package-lock.json");
         assert_eq!(pkg["bundleDependencies"], json!([]));
         assert!(lock["packages"][""].get("bundleDependencies").is_none());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js updatedTrees.
+// A default update saves the normalized bundle list only in the lock.
+#[test]
+fn update_saves_normalized_bundles_only_for_eligible_owners() {
+    for (spec, save, rewritten) in [
+        ("^1.1.0", false, false),
+        ("^1.1.0", true, true),
+        ("1.1.0", true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let mut app = json!({"name":"app","dependencies":{"actual":spec}});
+        app["bundleDependencies"] = true.into();
+        manifest(root, app.clone());
+        let mut args = vec!["update", "actual", "--package-lock-only"];
+        if save {
+            args.push("--save");
+        }
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        let names = json!(["actual"]);
+        assert_eq!(lock["packages"][""]["bundleDependencies"], names);
+        if rewritten {
+            app["bundleDependencies"] = names;
+        }
+        assert_eq!(pkg, app);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js updatedTrees:
+// a bare install has no explicit edits, even when the lock normalizes bundles.
+#[test]
+fn bare_install_normalizes_bundles_only_in_the_lock() {
+    for (key, value, expected) in [
+        ("bundleDependencies", json!(true), json!(["actual"])),
+        ("bundleDependencies", json!(false), json!(null)),
+        ("bundledDependencies", json!(["actual"]), json!(["actual"])),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let mut app = json!({"name":"app","dependencies":{"actual":"^1.1.0"}});
+        app[key] = value;
+        manifest(root, app);
+        let file = root.join("package.json");
+        let before = fs::read(&file).unwrap();
+        run(root, &["install", "--package-lock-only"], true);
+        assert_eq!(fs::read(&file).unwrap(), before);
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["packages"][""]["bundleDependencies"], expected);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js and
+// @npmcli/package-json/lib/update-dependencies.js preserve prod/peer mirrors
+// from the original manifest after add-rm-pkg-deps removes the prod edge.
+#[test]
+fn install_preserves_original_prod_peer_mirrors_only_on_disk() {
+    let cases = [("--save-dev", "*", true), ("--save-peer", "^1.1.0", false)];
+    for (flag, mirrored, optional) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let app = json!({
+            "name":"app",
+            "dependencies":{"actual":"^1.0.0"},
+            "peerDependencies":{"actual":"*"},
+            "peerDependenciesMeta":{"actual":{"optional":true}}
+        });
+        manifest(root, app);
+        let args = ["install", "actual", flag, "--package-lock-only"];
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        let owner = &lock["packages"][""];
+        assert_eq!(pkg["dependencies"]["actual"], mirrored);
+        assert_eq!(pkg["peerDependencies"]["actual"], mirrored);
+        assert_eq!(pkg["peerDependenciesMeta"]["actual"]["optional"], true);
+        assert!(owner.get("dependencies").is_none());
+        assert_eq!(owner["peerDependencies"]["actual"], mirrored);
+        assert_eq!(owner["peerDependenciesMeta"]["actual"]["optional"], optional);
+    }
+}
+
+// reify.js updates dependency fields without passing unrelated fields to
+// PackageJson.update's scripts and workspaces validators.
+#[test]
+fn install_preserves_unrelated_manifest_fields_without_revalidating_them() {
+    for mut app in [
+        json!({"name":"app","scripts":{"ignored":true}}),
+        json!({"name":"app","workspaces":{"packages":["packages/*"]}}),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        manifest(root, app.clone());
+        let args = ["install", "actual", "--ignore-scripts", "--package-lock-only"];
+        run(root, &args, true);
+        app["dependencies"] = json!({"actual":"^1.1.0"});
+        assert_eq!(read(root, "package.json"), app);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js adds explicit
+// removal requests to updatedTrees even when the dependency is absent.
+#[test]
+fn removing_an_absent_name_still_normalizes_the_owner_unless_unsaved() {
+    for flag in [None, Some("--no-save"), Some("--dry-run")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let mut app = json!({"name":"app","dependencies":{"actual":"*"}});
+        app["devDependencies"] = json!({});
+        manifest(root, app.clone());
+        let mut args = vec!["uninstall", "missing", "--package-lock-only"];
+        args.extend(flag);
+        run(root, &args, true);
+        if flag.is_none() {
+            app.as_object_mut().unwrap().shift_remove("devDependencies");
+            let lock = read(root, "package-lock.json");
+            assert_eq!(lock["packages"][""]["devDependencies"], json!({}));
+        } else {
+            assert!(!root.join("package-lock.json").exists());
+        }
+        assert_eq!(read(root, "package.json"), app);
     }
 }

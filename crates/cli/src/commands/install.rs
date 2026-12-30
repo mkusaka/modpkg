@@ -437,9 +437,50 @@ fn save_updates(
     // The public lock records the ideal declarations. package-json then
     // restores a mirrored prod entry from its peer for the manifest only.
     modpkg_package_json::update_dependencies(&mut pkg.content, &original, &node.package);
+    // Only owners included in updatedTrees receive the normalized bundle
+    // list on disk. This applies even when their saved ranges did not change.
+    let key = "bundleDependencies";
+    if let Some(bundle) = node.package.get(key) {
+        pkg.content[key] = bundle.clone();
+    }
     tree.inventory.add(node);
     tree.refresh_workspace_ranges(location);
-    Ok(update_sections_changed(&original, &pkg.content))
+    let changed = original.get(key) != pkg.content.get(key);
+    Ok(changed || update_sections_changed(&original, &pkg.content))
+}
+
+// reify.js updates just the dependency fields against the original manifest.
+// package-json uses that original to restore prod/peer mirrors on disk.
+fn update_manifest(
+    pkg: &mut modpkg_package_json::PackageJson,
+    mut root: Value,
+) -> Result<(), String> {
+    let mut changes = serde_json::json!({});
+    for section in DEPENDENCY_SECTIONS {
+        changes[section] = root
+            .get_mut(section)
+            .map(Value::take)
+            .unwrap_or_else(|| serde_json::json!({}));
+    }
+    let key = "bundleDependencies";
+    if let Some(bundle) = root.get_mut(key) {
+        changes[key] = bundle.take();
+    } else if let Some(fields) = pkg.content.as_object_mut() {
+        fields.shift_remove(key);
+    }
+    pkg.update(&changes)
+}
+
+// npm normalizes bundle declarations while reading the tree, before
+// applying requests. A true flag expands to the original dependencies.
+fn normalize_bundles(root: &mut Value) -> Result<(), String> {
+    if root.get("bundleDependencies").is_some() || root.get("bundledDependencies").is_some() {
+        let mut pkg = modpkg_package_json::PackageJson::default();
+        std::mem::swap(&mut pkg.content, root);
+        pkg.normalize_steps(&["bundledDependencies", "bundleDependencies"], None)?;
+        *root = pkg.content;
+    }
+    Ok(())
 }
 
 const DEPENDENCY_SECTIONS: [&str; 4] = [
@@ -723,6 +764,9 @@ pub(super) fn install_with_config(
     } else {
         None
     };
+    if run_root {
+        normalize_bundles(&mut project_manifest)?;
+    }
     let lock_version = super::ci::lockfile_version(&cfg)?;
     let members = if project_manifest.get("workspaces").is_some() {
         modpkg_map_workspaces::map_workspaces(&project_manifest, &project, &[])
@@ -894,16 +938,7 @@ pub(super) fn install_with_config(
             continue;
         };
         let mut root = pkg.content.clone();
-        // Normalize the tree before applying explicit edits. A true bundle
-        // flag expands to the original dependencies, not newly added names.
-        if !specs.is_empty()
-            && cmd != "update"
-            && (root.get("bundleDependencies").is_some()
-                || root.get("bundledDependencies").is_some())
-        {
-            pkg.normalize_steps(&["bundledDependencies", "bundleDependencies"], None)?;
-            std::mem::swap(&mut pkg.content, &mut root);
-        }
+        normalize_bundles(&mut root)?;
         let mut optional_copies = Vec::new();
         if cmd == "update" && specs.is_empty() {
             for section in DEPENDENCY_SECTIONS {
@@ -1182,31 +1217,21 @@ pub(super) fn install_with_config(
                 .with_workspace_manifest(&dir, tree_manifest)
                 .map_err(|e| e.to_string())?;
         }
-        // Reify updates the canonical field without deleting the legacy
-        // spelling from the original file.
-        if let Some(legacy) = pkg.content.get("bundledDependencies") {
-            root["bundledDependencies"] = legacy.clone();
-        }
-        // The lock receives the edited peer policy. The manifest writer
-        // updates dependency sections without rewriting peer metadata.
-        if let Some(meta) = pkg.content.get("peerDependenciesMeta") {
-            root["peerDependenciesMeta"] = meta.clone();
-        }
-        if save_update {
-            update_targets.push((location, pkg));
-        } else if fresh && cmd == "uninstall" && location.is_empty() {
-            // Arborist saves the explicit removal target with create:true
-            // even when there was no dependency entry to remove.
-            pkg.replace(root)?;
-            edits.push((dir.join("package.json"), pkg.render()?));
-        } else if root != pkg.content || cmd == "install" && !specs.is_empty() {
-            let unchanged = root == pkg.content;
-            pkg.replace(root)?;
-            let file = dir.join("package.json");
-            let text = pkg.render()?;
-            if !unchanged || fs::read_to_string(&file).is_ok_and(|old| old.trim() != text.trim()) {
-                edits.push((file, text));
+        if run_root || cmd == "update" {
+            if save_update {
+                update_targets.push((location, pkg));
             }
+            continue;
+        }
+        // Every explicit removal marks its owner for saving, including
+        // absent names. PackageJson.update can still prune empty sections.
+        let create = fresh && cmd == "uninstall" && location.is_empty();
+        let needs_write = create || root != pkg.content;
+        update_manifest(&mut pkg, root)?;
+        let file = dir.join("package.json");
+        let text = pkg.render()?;
+        if needs_write || fs::read_to_string(&file).is_ok_and(|old| old.trim() != text.trim()) {
+            edits.push((file, text));
         }
     }
     // As in build-ideal-tree.js, a project-wide update starts from the
@@ -1384,20 +1409,12 @@ pub(super) fn install_with_config(
         && root.package.get("patchedDependencies") != old_patches.as_ref()
     {
         let mut pkg = modpkg_package_json::PackageJson::load(&project)?;
-        // Only copy the selector change back, preserving an unnamed manifest.
-        let mut edited = bundle_root.clone();
-        if let Some(meta) = pkg.content.get("peerDependenciesMeta") {
-            edited["peerDependenciesMeta"] = meta.clone();
-        }
+        update_manifest(&mut pkg, bundle_root.clone())?;
         if let Some(patched) = root.package.get("patchedDependencies") {
-            edited["patchedDependencies"] = patched.clone();
-        } else {
-            edited
-                .as_object_mut()
-                .ok_or("Invalid project manifest")?
-                .shift_remove("patchedDependencies");
+            pkg.content["patchedDependencies"] = patched.clone();
+        } else if let Some(fields) = pkg.content.as_object_mut() {
+            fields.shift_remove("patchedDependencies");
         }
-        pkg.replace(edited)?;
         let path = project.join("package.json");
         edits.retain(|(file, _)| file != &path);
         edits.push((path, pkg.render()?));

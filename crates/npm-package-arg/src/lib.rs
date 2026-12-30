@@ -343,7 +343,7 @@ fn relative_path(base: &Path, path: &Path, fold_case: bool) -> PathBuf {
 // the home shorthand. In a URL, ".." can cancel an empty segment. Path
 // components would collapse repeated separators before seeing the parent.
 #[cfg(unix)]
-fn home_url_path(source: &str) -> PathBuf {
+fn url_path(source: &str) -> PathBuf {
     let mut parts = Vec::new();
     for part in source.split('/') {
         match part {
@@ -358,6 +358,21 @@ fn home_url_path(source: &str) -> PathBuf {
         parts.push("");
     }
     parts.join("/").into()
+}
+
+fn resolved_file(base: &Path, path: &Path) -> PathBuf {
+    let joined = base.join(path);
+    // npm resolves a second URL against where. Repeated separators
+    // survive until dot removal in that URL too. Keep the absolute root
+    // even when the path contains more parents than its base has parts.
+    #[cfg(unix)]
+    if let Some(raw) = joined.to_str().and_then(|s| s.strip_prefix('/'))
+        && raw.contains("//")
+        && raw.contains("/..")
+    {
+        return normalize(&Path::new("/").join(url_path(raw)));
+    }
+    normalize(&joined)
 }
 
 // Preserve the home shorthand in the saved spec. Like URL resolution,
@@ -482,7 +497,7 @@ fn from_file_with(
         normalized = if source.starts_with("////") {
             normalize(path)
         } else {
-            home_url_path(trimmed)
+            url_path(trimmed)
         };
         let ordinary = if path.starts_with("~") {
             Path::new(original)
@@ -504,7 +519,7 @@ fn from_file_with(
         let save = home_save(home_path, source);
         (normalize(&home.join(tail)), save)
     } else {
-        let resolved = normalize(&base.join(path));
+        let resolved = resolved_file(&base, path);
         let save = if path.has_root() {
             resolved.clone()
         } else {
@@ -565,6 +580,26 @@ mod tests {
             ("file:////./pkg", "/pkg", "file:/pkg"),
             ("file:////~/pkg", "/~/pkg", "file:/~/pkg"),
             ("file://///../pkg", "/pkg", "file:/pkg"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 test/basic.js relative file: variants,
+    // with an empty URL segment immediately before a parent component.
+    #[cfg(unix)]
+    #[test]
+    fn ordinary_urls_remove_empty_segments_before_resolving_parent_directories() {
+        let base = Path::new("/test/a/b");
+        for (raw, fetch, save) in [
+            ("file:foo//../bar", "/test/a/b/foo/bar", "file:foo/bar"),
+            ("./foo//./../bar", "/test/a/b/foo/bar", "file:foo/bar"),
+            ("file:foo//../../bar", "/test/a/b/bar", "file:bar"),
+            ("file:/dir///../../bar", "/dir/bar", "file:/dir/bar"),
+            ("file:../../x//../bar", "/test/x/bar", "file:../../x/bar"),
+            ("file:~/../../foo//../bar", "/test/a/foo/bar", "file:../foo/bar"),
         ] {
             let spec = npa(raw, base).unwrap();
             assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
