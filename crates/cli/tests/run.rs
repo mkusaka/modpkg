@@ -3375,3 +3375,118 @@ console.log(JSON.stringify([e.npm_config_init_type, e.npm_config_init_license,
         r#"["false",null,"false","false","false"]"#,
     );
 }
+
+// npm/cli 7acc3775 test/lib/commands/run.js "default env, start, and
+// restart scripts" and lib/utils/error-message.js shellout handling.
+#[test]
+fn restart_reports_nested_start_failures_before_the_parent_shellout_exit() {
+    use serde_json::{Deserializer, Value, json};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("package.json");
+    fs::write(&file, r#"{"name":"app","version":"1.0.0"}"#).unwrap();
+    let check = |args: &[&str], code| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("npm_config_json")
+            .env_remove("NPM_CONFIG_JSON")
+            .args(["restart", "--silent"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        Deserializer::from_slice(&out.stdout)
+            .into_iter::<Value>()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let shell = |code: i32| json!({"error":{"code":code,"summary":"","detail":""}});
+    let inner = check(&["--", "--json"], 1);
+    assert_eq!(inner.len(), 1);
+    let summary = inner[0]["error"]["summary"].as_str().unwrap();
+    assert!(summary.starts_with("Missing script: \"start\""));
+    assert_eq!(inner[0]["error"]["detail"], "");
+    assert_eq!(check(&["--json"], 1), [inner[0].clone(), shell(1)]);
+    assert_eq!(check(&["--json", "--", "--no-json"], 1), [shell(1)]);
+    let pkg = json!({"name":"app","scripts":{"start":"node fail.cjs"}});
+    fs::write(&file, pkg.to_string()).unwrap();
+    fs::write(root.join("fail.cjs"), "process.exit(7)").unwrap();
+    assert_eq!(check(&["--", "--json"], 7), [shell(7)]);
+    assert_eq!(check(&["--json"], 7), [shell(7), shell(7)]);
+    assert_eq!(check(&["--json", "--", "--no-json"], 7), [shell(7)]);
+}
+
+#[test]
+fn restart_nested_silent_suppresses_missing_start_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(tmp.path())
+        .args(["restart", "--no-color", "--loglevel=notice"])
+        .args(["--", "--silent"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("mod start --silent"), "{err}");
+    assert!(!err.contains("Missing script"), "{err}");
+}
+
+#[test]
+fn workspace_restart_reports_each_failed_lifecycle_at_its_own_log_level() {
+    // npm/cli@7acc3775 test/lib/commands/run.js, "default env, start, and
+    // restart scripts", with lib/commands/run.js execWorkspaces error handling.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"owner","workspaces":["a"]}"#,
+    )
+    .unwrap();
+    let child = root.join("a");
+    fs::create_dir(&child).unwrap();
+    let file = child.join("package.json");
+    fs::write(&file, r#"{"name":"aa","version":"1.0.0"}"#).unwrap();
+    let run = |args: &[&str], code| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["restart", "-w", "aa", "--no-color", "--loglevel=error"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let outer = "Lifecycle script `restart` failed with error:";
+    let inner = "Lifecycle script `start` failed with error:";
+    let script = "mod stop --if-present && mod start";
+    let err = run(&[], 1);
+    let (start, restart) = err.split_once(outer).unwrap();
+    assert!(start.contains(inner), "{err}");
+    assert!(start.contains("Missing script: \"start\""), "{err}");
+    assert!(start.contains("run --workspace=aa@1.0.0"), "{err}");
+    assert!(restart.contains(script), "{err}");
+    fs::write(
+        &file,
+        r#"{"name":"aa","version":"1.0.0","scripts":{"start":"node fail.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(child.join("fail.cjs"), "process.exit(5)").unwrap();
+    let err = run(&[], 5);
+    let (start, restart) = err.split_once(outer).unwrap();
+    assert!(start.contains(inner), "{err}");
+    assert!(start.contains("node fail.cjs"), "{err}");
+    assert!(restart.contains(script), "{err}");
+    assert_eq!(err.matches("workspace aa@1.0.0").count(), 2);
+    let err = run(&["--", "--silent"], 5);
+    assert!(!err.contains(inner), "{err}");
+    assert!(err.contains(outer), "{err}");
+    assert!(err.contains(&format!("{script} --silent")), "{err}");
+    assert!(run(&["--silent", "--json"], 5).is_empty());
+}

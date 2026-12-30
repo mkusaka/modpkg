@@ -302,3 +302,48 @@ fn normalized_root_overrides_require_a_nonempty_object() {
     let mut root = Node::new("", pkg).unwrap();
     assert_eq!(root.load_root_overrides().unwrap_err().code, "EOVERRIDE");
 }
+
+// npm/cli 7acc3775 edge.js #calculateReferentialOverrideSpec, checked
+// with npm 11.21.3 Node and Edge.spec. Canonical indices work on both
+// the project and fallback package. Leading zeroes are not indices.
+#[test]
+fn numeric_override_references_use_the_same_keys_as_dependency_edges() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for field in [
+        "devDependencies",
+        "optionalDependencies",
+        "dependencies",
+        "peerDependencies",
+    ] {
+        let requests = if field == "dependencies" {
+            "optionalDependencies"
+        } else {
+            "dependencies"
+        };
+        for owner in ["", "node_modules/parent"] {
+            for reference in ["$0", "$00"] {
+                let mut packages = json!({
+                    "":{"name":"root",(requests):{"parent":"1"},"overrides":{"child":reference}},
+                    "node_modules/parent":{"version":"1.0.0",(requests):{"child":"1"}},
+                    "node_modules/child":{"version":"2.0.0"},
+                    "node_modules/0":{"version":"2.0.0"}
+                });
+                packages[owner][field] = json!(["2"]);
+                let data = json!({"lockfileVersion":3,"packages":packages});
+                let lock = Shrinkwrap::from_json(data).unwrap();
+                let result = Arborist::load_from_shrinkwrap(lock, None);
+                if reference == "$00" {
+                    assert_eq!(result.unwrap_err().code, "EOVERRIDE");
+                    continue;
+                }
+                let tree = result.unwrap();
+                let parent = tree.inventory.get("node_modules/parent").unwrap();
+                let edge = &parent.edges_out["child"];
+                assert_eq!(edge.raw_spec, "1");
+                assert_eq!(edge.spec, "2");
+                assert!(tree.edge_valid(edge));
+            }
+        }
+    }
+}

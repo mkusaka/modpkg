@@ -683,3 +683,29 @@ fn non_string_prompt_defaults_are_distinct_from_yes_mode() {
     assert_eq!(prompted["license"], "MIT");
     assert_eq!(prompted["type"], "module");
 }
+
+// npm/cli 7acc3775 promzard #makePrompt applies options.default || d
+// before read/dist/commonjs/read.js checks the default's type.
+#[test]
+fn prompt_options_validate_only_truthy_defaults_before_reading() {
+    let f = Fixture::new("demo");
+    let cfg = f.config(&[], &[]);
+    for (default, expected) in [(json!(123), "123"), (json!(0), ""), (json!(false), "")] {
+        f.existing(json!({"type":{"default":default}}));
+        let prompted = f.interactive(&[], &[]);
+        assert_eq!(prompted["type"], expected);
+    }
+    for key in ["license", "type"] {
+        for value in [json!(true), json!(["MIT"]), json!({})] {
+            let option = json!({"default":value});
+            f.existing(json!({(key):option}));
+            let err = prepare(&f.root, &cfg, true, |label, _| {
+                assert_ne!(label, key);
+                Ok(String::new())
+            })
+            .unwrap_err();
+            assert_eq!(err, "default value must be string or number");
+            assert_eq!(f.yes(&[])[key], option);
+        }
+    }
+}

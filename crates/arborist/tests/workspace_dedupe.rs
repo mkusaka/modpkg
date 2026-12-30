@@ -586,3 +586,35 @@ fn project_install_requests_recover_required_workspace_peers() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/node.js "detect that two nodes are the same
+// thing", after loadVirtual on npm 11.21.3. Matching resolved sources
+// take priority over conflicting versions, but never conflicting hashes.
+#[test]
+fn dedupe_compares_normalized_virtual_resolutions() {
+    let nested = "node_modules/host/node_modules/x";
+    let git = "git+ssh://git@github.com/owner/project.git#main";
+    let file = "file:vendor/foo.tgz";
+    for (a, b, same) in [
+        (file, "file:./vendor/foo.tgz", true),
+        ("./vendor/foo.tgz", file, true),
+        (file, "file:vendor/bar.tgz", false),
+        ("github:owner/project#main", git, true),
+        ("github:owner/project#next", git, false),
+    ] {
+        let mut packages = json!({
+            "":{"name":"r","dependencies":{"x":"1","host":"1"}},
+            "node_modules/x":{"version":"1.0.0","resolved":a},
+            "node_modules/host":{"version":"1.0.0","dependencies":{"x":"2"}},
+            (nested):{"version":"2.0.0","resolved":b}
+        });
+        let mut tree = graph(packages.clone());
+        assert_eq!(tree.can_dedupe(nested, false, false), same, "{a} / {b}");
+        assert_eq!(tree.dedupe().unwrap(), 0);
+        assert!(tree.inventory.get(nested).is_some());
+
+        packages["node_modules/x"]["integrity"] = json!("sha512-YQ==");
+        packages[nested]["integrity"] = json!("sha512-Yg==");
+        assert!(!graph(packages).can_dedupe(nested, false, false));
+    }
+}

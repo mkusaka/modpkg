@@ -22,9 +22,9 @@ fn normalized(s: &str) -> String {
 // globSync walks repeated separators and standalone dots as the same
 // directory. Do not collapse parent components or rewrite bin paths.
 fn files_pattern(entry: &str) -> String {
-    let pattern = normalized(entry.trim_start_matches('!'));
+    let pattern = entry.trim_start_matches("./").trim_matches('/');
     if !pattern.contains("//") && !pattern.contains("/./") && !pattern.ends_with("/.") {
-        return pattern;
+        return pattern.to_owned();
     }
     let mut result = String::with_capacity(pattern.len());
     for part in pattern.split('/') {
@@ -37,6 +37,45 @@ fn files_pattern(entry: &str) -> String {
         result.push_str(part);
     }
     result
+}
+
+fn files_matcher(entry: &str) -> Option<GlobMatcher> {
+    // globSync uses backslashes as escapes on every platform. A backslash
+    // before a separator stays in that segment, which cannot name a
+    // portable package member.
+    if entry.contains("\\/") {
+        return None;
+    }
+    let mut pattern = files_pattern(entry);
+    if pattern.is_empty() {
+        return None;
+    }
+    // A literal brace without alternatives is not a one-item
+    // selection. Keep existing character classes and ranges intact.
+    if pattern.contains(['{', '}'])
+        && !pattern.contains([',', '[', ']'])
+        && !pattern.contains("..")
+    {
+        pattern = pattern.replace('{', "[{]").replace('}', "[}]");
+    }
+    if let Some(range) = brace_range(&pattern) {
+        pattern = range;
+    }
+    if let Some(extglob) = file_pattern_groups(&pattern) {
+        pattern = extglob;
+    }
+    // npm-packlist v11 ignores malformed globs. globSync expands
+    // both branches of index{,.min}.js for entries of either sign.
+    let nocase = cfg!(any(windows, target_os = "macos"));
+    let magic = pattern.contains(['*', '?', '[']);
+    GlobBuilder::new(&pattern)
+        .case_insensitive(nocase && magic)
+        .backslash_escape(true)
+        .literal_separator(true)
+        .empty_alternates(true)
+        .build()
+        .ok()
+        .map(|glob| glob.compile_matcher())
 }
 
 // globSync recognizes alternation and optional groups inside files
@@ -129,7 +168,8 @@ fn brace_range(pattern: &str) -> Option<String> {
     // of generated alternatives without constructing their Cartesian list.
     let mut rest = pattern;
     let mut result = String::with_capacity(pattern.len());
-    let sequences = pattern.contains("..");
+    let last_comma = pattern.rfind(',');
+    let mut literal_tail = false;
     let mut remaining = 128usize;
     let mut changed = false;
     while let Some((prefix, body)) = rest.split_once('{') {
@@ -142,9 +182,11 @@ fn brace_range(pattern: &str) -> Option<String> {
             result.push('{');
             result.push_str(range);
             result.push('}');
-        } else if !sequences {
-            // A neighboring comma group or character class does not
-            // turn singleton braces into a one-item alternation.
+        } else if literal_tail || !range.contains("..") {
+            // brace-expansion stops at a singleton unless a later
+            // comma group restarts expansion. A preceding sequence
+            // stays expanded, even when the rest is literal.
+            literal_tail = last_comma.is_none_or(|i| i < pattern.len() - suffix.len());
             result.push_str("[{]");
             result.push_str(range);
             result.push_str("[}]");
@@ -171,11 +213,11 @@ fn sequence(range: &str) -> Option<String> {
     let mut parts = range.split("..");
     let start = parts.next()?;
     let end = parts.next()?;
-    let step = match parts.next() {
-        None => 1,
-        Some(s) if s.len() <= 15 && !s.contains('+') => s.parse::<i64>().ok()?.abs(),
-        _ => return None,
-    };
+    let stride = parts.next().unwrap_or("1");
+    if stride.len() > 15 || stride.contains('+') {
+        return None;
+    }
+    let step = stride.parse::<i64>().ok()?.abs();
     if step == 0 || parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
         return None;
     }
@@ -198,7 +240,9 @@ fn sequence(range: &str) -> Option<String> {
             let digits = s.strip_prefix('-').unwrap_or(s);
             digits.len() > 1 && digits.starts_with('0')
         };
-        let width = if padded(start) || padded(end) {
+        // brace-expansion checks all three fields for zero padding,
+        // but uses only the endpoints to determine the output width.
+        let width = if padded(start) || padded(end) || padded(stride) {
             start.len().max(end.len())
         } else {
             0
@@ -301,7 +345,7 @@ enum Kind {
     NoManifest,
 }
 
-fn excluded(lower: &str, kind: Kind, required_doc: bool) -> bool {
+fn excluded(lower: &str, kind: Kind, required: bool) -> bool {
     let mut parts = lower.split('/');
     let root = parts.next().unwrap_or_default();
     if root == "node_modules" {
@@ -323,24 +367,25 @@ fn excluded(lower: &str, kind: Kind, required_doc: bool) -> bool {
     {
         return true;
     }
-    // Strict root documents override default ignores such as *.orig.
-    let defaults = !required_doc && matches!(kind, Kind::Root | Kind::Link);
+    // Root entry points can override *.orig and directory defaults.
+    // Child walkers still exclude a nested target such as x/a.orig.
+    let defaults = matches!(kind, Kind::Root | Kind::Link);
     // Each child PackWalker injects the default rules at its own root.
     // In particular, /build/config.gypi depends on the immediate parent.
     let mut parent = "";
-    for name in std::iter::once(root).chain(parts) {
+    for (depth, name) in std::iter::once(root).chain(parts).enumerate() {
         if matches!(name, ".npmrc" | ".git" | ".svn" | ".hg" | "cvs") || name.contains('*') {
             return true;
         }
         if !defaults {
             continue;
         }
+        let under_dir = parent == "archived-packages" || parent == "build" && name == "config.gypi";
         if matches!(name, "npm-debug.log" | ".ds_store" | ".lock-wscript")
-            || parent == "archived-packages"
-            || parent == "build" && name == "config.gypi"
+            || under_dir && !(required && depth == 1)
             || name.starts_with(".wafpickle-")
             || name.starts_with("._")
-            || name.ends_with(".orig")
+            || name.ends_with(".orig") && !(required && root == lower)
             || name != ".swp" && name.starts_with('.') && name.ends_with(".swp")
         {
             return true;
@@ -771,37 +816,18 @@ fn walk(
                 }
                 _ => return Err(io::Error::other("entry.startsWith is not a function")),
             };
-            let mut pattern = files_pattern(value);
-            // A literal brace without alternatives is not a one-item
-            // selection. Keep existing character classes and ranges intact.
-            if pattern.contains(['{', '}'])
-                && !pattern.contains([',', '[', ']'])
-                && !pattern.contains("..")
+            let allow = !value.starts_with('!');
+            let raw = value.trim_start_matches('!');
+            if let Some(glob) = files_matcher(raw) {
+                rules.push((glob, allow));
+            }
+            // Keep honoring existing exclusions written with native
+            // Windows separators as well as the escaped glob.
+            if !allow
+                && raw.contains('\\')
+                && let Some(glob) = files_matcher(&raw.replace('\\', "/"))
             {
-                pattern = pattern.replace('{', "[{]").replace('}', "[}]");
-            }
-            if let Some(range) = brace_range(&pattern) {
-                pattern = range;
-            }
-            if let Some(extglob) = file_pattern_groups(&pattern) {
-                pattern = extglob;
-            }
-            if !pattern.is_empty() {
-                // npm-packlist v11 treats malformed globs as matching nothing.
-                // globSync expands both branches of e.g. index{,.min}.js,
-                // including when the entry re-excludes files.
-                // glob inherits nocase from PathScurryWin32/Darwin.
-                // Match wildcard entries of either sign with that policy.
-                let nocase = cfg!(any(windows, target_os = "macos"));
-                let magic = pattern.contains(['*', '?', '[']);
-                if let Ok(glob) = GlobBuilder::new(&pattern)
-                    .case_insensitive(nocase && magic)
-                    .literal_separator(true)
-                    .empty_alternates(true)
-                    .build()
-                {
-                    rules.push((glob.compile_matcher(), !value.starts_with('!')));
-                }
+                rules.push((glob, false));
             }
         }
     }
@@ -886,8 +912,20 @@ fn walk(
         } else {
             key.as_ref()
         };
-        let required_doc = mandatory(&key);
-        if excluded(lower, kind, required_doc) {
+        let canonical;
+        let lookup = if (!folded.is_empty() || !required.is_empty()) && !key.is_ascii() {
+            canonical = strict_key(&key);
+            canonical.as_str()
+        } else {
+            lower
+        };
+        // main, browser and bin use the same nocase strict rules as
+        // root documents. Keep all hard exclusions and declared patches.
+        let forced = mandatory(&key)
+            || required
+                .binary_search_by(|name| name.as_str().cmp(lookup))
+                .is_ok();
+        if excluded(lower, kind, forced) {
             continue;
         }
         let mut included = whitelist.is_none();
@@ -899,13 +937,6 @@ fn walk(
                 break;
             }
         }
-        let canonical;
-        let lookup = if (!folded.is_empty() || !required.is_empty()) && !key.is_ascii() {
-            canonical = strict_key(&key);
-            canonical.as_str()
-        } else {
-            lower
-        };
         if !folded.is_empty()
             && (folded.contains(lookup) || !key.is_ascii() && folded.contains(&key.to_lowercase()))
         {
@@ -940,14 +971,7 @@ fn walk(
         if ignore_file && !ignore_file_allowed {
             continue;
         }
-        // main, browser and bin are strict ignore-walk rules with nocase.
-        // Never change the spelling of the actual filesystem entry.
-        if included
-            || required_doc
-            || required
-                .binary_search_by(|name| name.as_str().cmp(lookup))
-                .is_ok()
-        {
+        if included || forced {
             result.push(key.into_owned());
         }
     }

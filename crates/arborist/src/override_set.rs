@@ -307,7 +307,11 @@ fn reference<'a>(name: &str, pkg: &'a Value) -> Option<&'a str> {
         "peerDependencies",
     ]
     .iter()
-    .find_map(|field| pkg[*field][name].as_str().filter(|v| !v.is_empty()))
+    .find_map(|field| {
+        crate::node::dependency_metadata(&pkg[*field], name)?
+            .as_str()
+            .filter(|v| !v.is_empty())
+    })
 }
 
 impl Context {

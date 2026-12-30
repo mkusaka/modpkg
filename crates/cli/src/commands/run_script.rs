@@ -3,6 +3,7 @@ mod dev_engines;
 mod diagnostic;
 pub(super) mod did_you_mean;
 pub(super) mod engines;
+use crate::utils::error_message::terminal_json;
 use modpkg_run_script::{RunOptions, run_foreground_pkg, script_banner};
 use serde_json::Value;
 use std::{
@@ -17,6 +18,7 @@ struct Flags<'a> {
     ignore: bool,
     if_present: bool,
     silent: bool,
+    json: bool,
     shell: Option<PathBuf>,
     env: std::collections::BTreeMap<String, String>,
 }
@@ -476,6 +478,7 @@ pub(super) fn run_selected(
         if_present: cfg.get("if-present") == Some("true"),
         ignore: cfg.get("ignore-scripts") == Some("true"),
         silent: cfg.get("loglevel") == Some("silent"),
+        json,
         shell: cfg.script_shell().map(PathBuf::from),
         env,
     };
@@ -520,7 +523,7 @@ pub(super) fn run_selected(
                     aggregate.push((name, scripts));
                     continue;
                 }
-                println!("{}", listing_json(&format!("{scripts:#}")));
+                println!("{}", terminal_json(&format!("{scripts:#}")));
                 return Ok(exit);
             }
             pkg["scripts"] = Value::Object(
@@ -608,52 +611,11 @@ pub(super) fn run_selected(
             }
             return Ok(code);
         }
-        let (code, detail) = match outcome {
-            Ok(None) => continue,
-            Ok(Some(failure)) => (failure.code, Ok(failure.command)),
-            Err(e) => (1, Err(e)),
+        let color = log_color(&cfg);
+        let code = workspace_failure(&root, &pkg, &pos[0], outcome, flags.silent, color)?;
+        let Some(code) = code else {
+            continue;
         };
-        let missing = detail
-            .as_ref()
-            .err()
-            .and_then(|message| crate::utils::error_message::missing_file(message));
-        let code = if missing.is_some() {
-            crate::utils::exit_handler::missing_errno()
-        } else {
-            code
-        };
-        if !flags.silent {
-            let id = package_id(&pkg)?;
-            let color = log_color(&cfg);
-            let log = |key: &str, message: &str| workspace_error(color, key, message);
-            log(
-                "",
-                &format!("Lifecycle script `{}` failed with error:", pos[0]),
-            );
-            if let Some((syscall, path, _)) = missing {
-                log("code", "ENOENT");
-                log("syscall", syscall);
-                log("path", path);
-                log("errno", &code.to_string());
-            } else if detail.is_ok() {
-                log("code", &code.to_string());
-                log("path", &root.to_string_lossy());
-            }
-            log("workspace", &id);
-            log("location", &root.to_string_lossy());
-            match (&detail, missing) {
-                (Ok(command), _) => {
-                    log("", "command failed");
-                    log("command", command);
-                }
-                (Err(message), Some((_, _, summary))) => {
-                    log("enoent", summary);
-                    log("enoent", &crate::utils::error_message::describe(message).1);
-                    log("enoent", "");
-                }
-                (Err(message), None) => log("", message),
-            }
-        }
         // npm uses an output separator outside its log-level filter.
         if !last {
             eprintln!();
@@ -680,21 +642,9 @@ pub(super) fn run_selected(
             Some(array) => array,
             None => modpkg_cli::display::keyed_json(aggregate),
         };
-        println!("{}", listing_json(&format!("{output:#}")));
+        println!("{}", terminal_json(&format!("{output:#}")));
     }
     Ok(exit)
-}
-
-// display.js formats the serialized JSON, so C0 escapes survive while DEL
-// and C1 still get caret notation. Keep U+009C's caret backslash JSON-safe.
-fn listing_json(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.contains('\u{9c}') {
-        let escaped = text.replace('\u{9c}', "^\\\\");
-        return crate::utils::error_message::terminal(&escaped)
-            .into_owned()
-            .into();
-    }
-    crate::utils::error_message::terminal(text)
 }
 
 // display.js merges a single object into an array if it owns index zero.
@@ -703,7 +653,7 @@ fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> 
     use modpkg_cli::display::array_index;
     use std::io::{BufWriter, Write};
     if !scripts.contains_key("0") {
-        println!("{}", listing_json(&format!("{:#}", Value::Object(scripts))));
+        println!("{}", terminal_json(&format!("{:#}", Value::Object(scripts))));
         return Ok(());
     }
     let invalid = || "Invalid array length".to_owned();
@@ -749,9 +699,9 @@ fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> 
                 // Numeric workspace names can make a nested script map an
                 // array item alongside an unnamed root's index keys.
                 let nested = format!("{value:#}").replace('\n', "\n  ");
-                write!(out, "\n  {}", listing_json(&nested))?;
+                write!(out, "\n  {}", terminal_json(&nested))?;
             } else {
-                write!(out, "\n  {}", listing_json(&value.to_string()))?;
+                write!(out, "\n  {}", terminal_json(&value.to_string()))?;
             }
         }
         if length != 0 {
@@ -761,6 +711,59 @@ fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> 
         out.flush()
     };
     render().map_err(|e| e.to_string())
+}
+
+fn workspace_failure(
+    root: &Path,
+    pkg: &Value,
+    event: &str,
+    outcome: Result<Option<ScriptFailure>, String>,
+    silent: bool,
+    color: bool,
+) -> Result<Option<i32>, String> {
+    let (code, detail) = match outcome {
+        Ok(None) => return Ok(None),
+        Ok(Some(failure)) => (failure.code, Ok(failure.command)),
+        Err(e) => (1, Err(e)),
+    };
+    let missing = detail
+        .as_ref()
+        .err()
+        .and_then(|message| crate::utils::error_message::missing_file(message));
+    let code = if missing.is_some() {
+        crate::utils::exit_handler::missing_errno()
+    } else {
+        code
+    };
+    if !silent {
+        let id = package_id(pkg)?;
+        let log = |key: &str, message: &str| workspace_error(color, key, message);
+        log("", &format!("Lifecycle script `{event}` failed with error:"));
+        if let Some((syscall, path, _)) = missing {
+            log("code", "ENOENT");
+            log("syscall", syscall);
+            log("path", path);
+            log("errno", &code.to_string());
+        } else if detail.is_ok() {
+            log("code", &code.to_string());
+            log("path", &root.to_string_lossy());
+        }
+        log("workspace", &id);
+        log("location", &root.to_string_lossy());
+        match (&detail, missing) {
+            (Ok(command), _) => {
+                log("", "command failed");
+                log("command", command);
+            }
+            (Err(message), Some((_, _, summary))) => {
+                log("enoent", summary);
+                log("enoent", &crate::utils::error_message::describe(message).1);
+                log("enoent", "");
+            }
+            (Err(message), None) => log("", message),
+        }
+    }
+    Ok(Some(code))
 }
 
 fn workspace_error(color: bool, key: &str, message: &str) {
@@ -1056,6 +1059,9 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
         let negated = flag.starts_with("--no-") || matches!(flag, "--no" | "-n");
         let enabled = value != negated;
         if let Some(name) = export {
+            if name == "npm_config_json" {
+                flags.json = enabled;
+            }
             exported.insert(name, enabled);
         } else if key == Some("ignore-scripts") {
             ignore = enabled;
@@ -1211,12 +1217,8 @@ fn run_at(
         if restart && opts.event == "restart" {
             // Display only. Dispatch the children directly and never evaluate
             // this description or its arguments as shell text.
-            let [title, line] = modpkg_run_script::command_banner(
-                pkg,
-                event,
-                "mod stop --if-present && mod start",
-                args,
-            );
+            let script = "mod stop --if-present && mod start";
+            let [title, line] = modpkg_run_script::command_banner(pkg, event, script, args);
             notice(&title);
             notice(&line);
             let prefix = flags
@@ -1260,7 +1262,7 @@ fn run_at(
                 }
                 manifest.normalize()?;
                 let mut child_notice = notices(level, None, color);
-                let failure = run_at(
+                let outcome = run_at(
                     root,
                     &manifest.content,
                     command,
@@ -1271,9 +1273,49 @@ fn run_at(
                             child_notice(line);
                         }
                     },
-                )?;
-                if failure.is_some() {
-                    return Ok(failure);
+                );
+                // Both the child in its implicit workspace and the enclosing
+                // restart report failures, each with its own log level.
+                if !nested.local && prefix != root {
+                    let code = workspace_failure(
+                        root,
+                        &manifest.content,
+                        command,
+                        outcome,
+                        nested.silent,
+                        color,
+                    )?;
+                    let Some(code) = code else {
+                        continue;
+                    };
+                    let shell = flags
+                        .shell
+                        .clone()
+                        .unwrap_or_else(modpkg_run_script::default_shell);
+                    let command = diagnostic::render(&shell.to_string_lossy(), script, args);
+                    return Ok(Some(ScriptFailure { code, command }));
+                }
+                // A local implicit restart runs two nested CLIs. Each
+                // reports its own failure before the outer shellout exit.
+                if nested.local
+                    && let Err(message) = &outcome
+                    && message.starts_with("Missing script: ")
+                {
+                    crate::utils::exit_handler::report_nested_script_error(
+                        message,
+                        nested.json,
+                        nested.silent,
+                    );
+                    return Ok(Some(ScriptFailure {
+                        code: 1,
+                        command: format!("mod {command}"),
+                    }));
+                }
+                if let Some(failure) = outcome? {
+                    if nested.local && nested.json {
+                        crate::utils::exit_handler::report_shellout_exit(failure.code);
+                    }
+                    return Ok(Some(failure));
                 }
             }
             continue;

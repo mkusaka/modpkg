@@ -241,7 +241,8 @@ fn brace_range(pattern: &str) -> Option<String> {
     // of generated alternatives without constructing their Cartesian list.
     let mut rest = pattern;
     let mut result = String::with_capacity(pattern.len());
-    let sequences = pattern.contains("..");
+    let last_comma = pattern.rfind(',');
+    let mut literal_tail = false;
     let mut remaining = 128usize;
     let mut changed = false;
     while let Some((prefix, body)) = rest.split_once('{') {
@@ -254,9 +255,11 @@ fn brace_range(pattern: &str) -> Option<String> {
             result.push('{');
             result.push_str(range);
             result.push('}');
-        } else if !sequences {
-            // A neighboring comma group or character class does not
-            // turn singleton braces into a one-item alternation.
+        } else if literal_tail || !range.contains("..") {
+            // brace-expansion stops at a singleton unless a later
+            // comma group restarts expansion. A preceding sequence
+            // stays expanded, even when the rest is literal.
+            literal_tail = last_comma.is_none_or(|i| i < pattern.len() - suffix.len());
             result.push_str("[{]");
             result.push_str(range);
             result.push_str("[}]");
@@ -283,11 +286,11 @@ fn sequence(range: &str) -> Option<String> {
     let mut parts = range.split("..");
     let start = parts.next()?;
     let end = parts.next()?;
-    let step = match parts.next() {
-        None => 1,
-        Some(s) if s.len() <= 15 && !s.contains('+') => s.parse::<i64>().ok()?.abs(),
-        _ => return None,
-    };
+    let stride = parts.next().unwrap_or("1");
+    if stride.len() > 15 || stride.contains('+') {
+        return None;
+    }
+    let step = stride.parse::<i64>().ok()?.abs();
     if step == 0 || parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
         return None;
     }
@@ -310,7 +313,9 @@ fn sequence(range: &str) -> Option<String> {
             let digits = s.strip_prefix('-').unwrap_or(s);
             digits.len() > 1 && digits.starts_with('0')
         };
-        let width = if padded(start) || padded(end) {
+        // brace-expansion checks all three fields for zero padding,
+        // but uses only the endpoints to determine the output width.
+        let width = if padded(start) || padded(end) || padded(stride) {
             start.len().max(end.len())
         } else {
             0
@@ -1256,6 +1261,8 @@ mod tests {
         let mut lock = workspace_fixture(root, &names);
         for (patterns, expected) in [
             (json!(["p{08..12..2}"]), vec!["p08", "p10", "p12"]),
+            (json!(["p{8..12..02}"]), vec!["p08", "p10", "p12"]),
+            (json!(["p{12..8..-02}"]), vec!["p08", "p10", "p12"]),
             (json!(["p{11..8..2}"]), vec!["p11", "p9"]),
             (json!(["p{8..11}", "!p{9..10}"]), vec!["p11", "p8"]),
             (json!(["p{08..12..99}"]), vec!["p08"]),
@@ -1347,6 +1354,36 @@ mod tests {
             let cached = map_virtual(&lock, root).unwrap();
             for result in [disk, cached] {
                 assert_eq!(result.into_keys().collect::<Vec<_>>(), ["pkg{a}1", "pkg{a}2"]);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 brace-expansion/dist/commonjs/index.js expand_:
+    // a non-expanding group leaves later sequences literal.
+    #[test]
+    fn singleton_brace_position_controls_later_workspace_ranges() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = [
+            "pkg{a}{1..2}",
+            "pkg{a}1",
+            "pkg{a}2",
+            "pkg1{a}",
+            "pkg2{a}",
+            "pkg1{tag}{3..4}",
+            "pkg2{tag}{3..4}",
+        ];
+        let mut lock = workspace_fixture(root, &names);
+        for (pattern, expected) in [
+            ("pkg{a}{1..2}", &names[..1]),
+            ("pkg{1..2}{a}", &names[3..5]),
+            ("pkg{1..2}{tag}{3..4}", &names[5..]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
             }
         }
     }

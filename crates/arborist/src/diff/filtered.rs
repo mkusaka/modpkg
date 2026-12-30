@@ -157,11 +157,12 @@ pub(super) fn changed(
     let old = actual.link(&a.location).map_or(a, |link| link.target());
     let new = ideal.link(&b.location).map_or(b, |link| link.target());
     let old_patch = super::patch_integrity(actual.diff_metadata(a));
-    let new_patch = super::patch_integrity(ideal.diff_metadata(b));
+    let desired = ideal.diff_metadata(b);
+    let new_patch = super::patch_integrity(desired);
     if old.version() != new.version()
         || a.target != b.target
         || old_patch != new_patch
-        || b.package["patchRemoved"] == true
+        || desired["patchRemoved"] == true
         || (b.target.is_none() && !super::same_diff_source(a, b, dir))
     {
         return Ok(true);

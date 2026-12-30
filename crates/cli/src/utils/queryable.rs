@@ -116,6 +116,26 @@ pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
 }
 
 pub fn query_fields(data: &Value, fields: &[String]) -> Result<Value, String> {
+    project(data, fields, None)
+}
+
+// Queryable.getter returns early when expanding an array, without
+// unwrapping singleton values. The keys of absent properties still count
+// in view's field selection before JSON serialization omits their values.
+pub type Expanded = std::collections::BTreeMap<String, bool>;
+
+pub fn view(data: &Value, fields: &[String], expanded: &mut Expanded) -> Result<Value, String> {
+    if fields.is_empty() || matches!(fields, [field] if field.is_empty()) {
+        return query(data, fields);
+    }
+    project(data, fields, Some(expanded))
+}
+
+fn project(
+    data: &Value,
+    fields: &[String],
+    mut expanded: Option<&mut Expanded>,
+) -> Result<Value, String> {
     validate(data)?;
     if fields.is_empty() {
         return Ok(data.clone());
@@ -129,6 +149,9 @@ pub fn query_fields(data: &Value, fields: &[String]) -> Result<Value, String> {
             let k = part.ok_or(
                 "EINVALIDSYNTAX: Empty brackets are not valid syntax for retrieving values.",
             )?;
+            if expanded.is_some() && cur.is_null() {
+                return Err("Cannot convert undefined or null to object".into());
+            }
             let next = if let Some(items) = cur.as_array() {
                 // Number(k) classifies the query, but JS property lookup
                 // still uses k verbatim. "01" is not the index "1".
@@ -136,12 +159,30 @@ pub fn query_fields(data: &Value, fields: &[String]) -> Result<Value, String> {
                     property_index(k).and_then(|index| items.get(index))
                 } else {
                     for (idx, item) in items.iter().enumerate() {
-                        if let Some(v) = item
+                        let value = item
                             .get(k)
                             .cloned()
-                            .or_else(|| item.as_str().and_then(|s| string_property(s, k)))
-                        {
-                            result.insert(format!("{label}[{idx}].{k}"), v);
+                            .or_else(|| item.as_str().and_then(|s| string_property(s, k)));
+                        if value.is_none() && expanded.is_none() {
+                            continue;
+                        }
+                        let name = format!("{label}[{idx}].{k}");
+                        if let Some(keys) = expanded.as_deref_mut() {
+                            if item.is_null() {
+                                return Err(format!(
+                                    "Cannot read properties of null (reading '{k}')"
+                                ));
+                            }
+                            // Array length is an own property even though
+                            // JSON serialization only emits its elements.
+                            let value = match (k, item) {
+                                ("length", Value::Array(a)) => Some(a.len().into()),
+                                _ => value,
+                            };
+                            keys.insert(name.clone(), value.is_some());
+                            result.insert(name, value.unwrap_or(Value::Null));
+                        } else if let Some(value) = value {
+                            result.insert(name, value);
                         }
                     }
                     continue 'query;
@@ -155,6 +196,9 @@ pub fn query_fields(data: &Value, fields: &[String]) -> Result<Value, String> {
             let Some(next) = next else { continue 'query };
             cur = next;
             label.push_str(k);
+        }
+        if let Some(keys) = expanded.as_deref_mut() {
+            keys.remove(field);
         }
         result.insert(field.clone(), cur.clone());
     }

@@ -47,6 +47,7 @@ impl Arborist {
             .ok_or_else(|| Error::new("ENOENT", "Missing root"))?;
         let mut scan = self.load_actual()?;
         let mut inventory = Inventory::with_root_path(destination);
+        inventory.scanned_packages = true;
         inventory.add(owner.clone());
         let mut dropped = std::collections::HashSet::new();
         for (loc, node) in scan.inventory.iter() {

@@ -182,6 +182,14 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         let mut key = String::new();
+        // Typed numeric selectors never match object properties, even
+        // when the property name is the same decimal string.
+        if matches!(self.path.first(), Some(Selector::Index(_))) {
+            while map.next_key_seed(ObjectKey(&mut key))?.is_some() {
+                map.next_value::<IgnoredAny>()?;
+            }
+            return Ok(());
+        }
         while map.next_key_seed(ObjectKey(&mut key))?.is_some() {
             // Skip unrelated object fields without moving the reusable
             // key buffer onto the callback path. Empty keys in selector
@@ -214,7 +222,15 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
         // skips most of a large array. Nested arrays have their own key.
         let target = match self.path.first() {
             Some(Selector::Index(i)) => Some(*i),
-            Some(Selector::Key(key)) => key.parse::<usize>().ok(),
+            Some(Selector::Key(key)) if !key.is_empty() => {
+                // Non-numeric names cannot match an array. Consume the
+                // values without formatting a callback path per element.
+                let Ok(index) = key.parse::<usize>() else {
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                    return Ok(());
+                };
+                Some(index)
+            }
             _ => None,
         };
         let mut name = String::new();
@@ -451,6 +467,21 @@ fn fixed_array_indices_keep_exact_spelling_and_numeric_callback_paths() {
     select_reader(input.as_slice(), &path, |_, _| panic!("unexpected key")).unwrap();
 }
 
+// npm/npm-registry-fetch v20.0.1 lib/json-stream.js check() distinguishes
+// named properties from array indexes. Both still consume skipped input.
+#[test]
+fn incompatible_containers_skip_values_and_validate_their_tails() {
+    for (selector, valid, malformed) in [
+        (Selector::Key("name"), r#"[{"name":"nested"},2]"#, "[1,]"),
+        (Selector::Index(0), r#"{"0":"value"}"#, r#"{"0":1,}"#),
+    ] {
+        let path = [selector];
+        select_reader(valid.as_bytes(), &path, |_, _| panic!("unexpected match")).unwrap();
+        let result = select_reader(malformed.as_bytes(), &path, |_, _| panic!("unexpected"));
+        assert!(result.is_err());
+    }
+}
+
 // npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onValue gives
 // mapJSON a completed JS object, but emits child selections as parsed.
 #[test]
@@ -664,9 +695,17 @@ fn invalid_literal_byte(head: &[u8]) -> Option<usize> {
         b't' => b"true",
         b'f' => b"false",
         b'n' => b"null",
-        // Other recognized START tokens, including jsonparse's numeric
-        // byte range 0x30..0x40, get their own parser-state diagnostics.
-        b'"' | b',' | b'-' | b'0'..=b'?' | b'[' | b']' | b'{' | b'}' => return None,
+        b'"' | b',' | b':' | b'[' | b']' | b'{' | b'}' => return None,
+        // jsonparse enters NUMBER3 even for '<' in HTML responses. It
+        // reports the delimiter after the invalid number, not the opener.
+        // Only diagnose tokens already buffered. Never read more of a
+        // failed response just to improve the error message.
+        b'-' | b'0'..=b'9' | b';'..=b'?' => {
+            let numeric = |b: u8| b.is_ascii_digit() || b".eE+-".contains(&b);
+            let end = 1 + head[1..].iter().position(|&b| !numeric(b))?;
+            let digits = std::str::from_utf8(&head[..end]).ok()?;
+            return digits.parse::<f64>().is_err().then_some(end);
+        }
         _ => return Some(0),
     };
     head.iter().zip(token).position(|(a, b)| a != b)

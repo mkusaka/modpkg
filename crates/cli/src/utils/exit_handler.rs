@@ -59,6 +59,15 @@ fn owner_failure(message: &str) -> Option<(i32, &str, Option<&str>)> {
     .then_some((code, command, path))
 }
 
+pub(crate) fn report_nested_script_error(message: &str, json: bool, silent: bool) {
+    ExitHandler {
+        json,
+        silent,
+        ..Default::default()
+    }
+    .report(message);
+}
+
 pub(crate) fn report_shellout_exit(code: i32) {
     let report = json!({"error":{"code":code,"summary":"","detail":""}});
     println!("{report:#}");

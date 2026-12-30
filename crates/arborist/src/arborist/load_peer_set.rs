@@ -99,7 +99,13 @@ impl PeerSet {
             peer.check_remote(false)?;
             // Skipping a missing optional peer must not suppress a later
             // required request for the same name.
-            if Range::parse(&peer.spec).is_ok() && !seen.contains(&peer.name) {
+            // A newly introduced alias can itself require private peers.
+            // Only a provider visible from this source can satisfy it.
+            // A private pin elsewhere in the lock cannot replace that check.
+            let alias = peer.spec.starts_with("npm:")
+                && !peer.optional()
+                && alias_range_name(peer).is_some();
+            if (alias || Range::parse(&peer.spec).is_ok()) && !seen.contains(&peer.name) {
                 let existing = tree
                     .resolve(source, &peer.name)
                     .and_then(|loc| tree.inventory.get(&loc));
@@ -1017,25 +1023,31 @@ impl PeerSet {
     }
 }
 
-// Peers constrain the install slot. Ordinary consumers must agree on
-// which registry package supplies that slot, including scoped aliases.
+// A plain peer range constrains the slot. Explicit aliases on either
+// peers or ordinary requests must agree on the registry identity.
 fn promotion_range(edge: &Edge, identity: &str) -> bool {
-    use modpkg_npm_package_arg::{resolve, Kind};
-
-    if edge.peer() || !edge.spec.starts_with("npm:") {
+    if !edge.spec.starts_with("npm:") {
         return (edge.peer() || edge.name == identity) && Range::parse(&edge.spec).is_ok();
     }
+    alias_range_name(edge).as_deref() == Some(identity)
+}
+
+fn alias_range_name(edge: &Edge) -> Option<String> {
+    use modpkg_npm_package_arg::{resolve, Kind};
+
     if edge.spec != edge.raw_spec {
-        return false;
+        return None;
     }
-    let Ok(spec) = resolve(Some(&edge.name), &edge.spec, std::path::Path::new(".")) else {
-        return false;
-    };
-    spec.kind == Kind::Alias
-        && spec.sub_spec.as_deref().is_some_and(|sub| {
-            let range = matches!(sub.kind, Kind::Version | Kind::Range);
-            range && sub.name.as_deref() == Some(identity)
-        })
+    let spec = resolve(Some(&edge.name), &edge.spec, std::path::Path::new(".")).ok()?;
+    if spec.kind != Kind::Alias {
+        return None;
+    }
+    let sub = spec.sub_spec?;
+    if matches!(sub.kind, Kind::Version | Kind::Range) {
+        sub.name
+    } else {
+        None
+    }
 }
 
 // A direct optional peer cannot anchor a promotion by itself.
@@ -1321,12 +1333,13 @@ impl Tree {
                 }
                 true
             };
+            let identity = candidate.package_name();
             let leaf = |node: &Node, edge: &Edge| {
                 node.edges_out.is_empty()
                     && node.edges_in.len() == 1
-                    && node.package_name() == name
+                    && node.package_name() == identity
                     && crate::node::package_parent(&edge.from) == Some("")
-                    && promotion_range(edge, name)
+                    && promotion_range(edge, identity)
                     && agrees(node)
             };
             if !leaf(candidate, first) {
@@ -1352,7 +1365,9 @@ impl Tree {
                 direct(from)?
             };
             let peer = source.edges_out.get(key)?;
-            if peer.kind != crate::EdgeType::PeerOptional || !promotion_range(peer, name) {
+            if peer.kind != crate::EdgeType::PeerOptional
+                || !promotion_range(peer, candidate.package_name())
+            {
                 return None;
             }
             if self.edge_valid(peer) {
@@ -1368,8 +1383,8 @@ impl Tree {
         let blocked = incompatible
             && !root.has_overrides()
             && candidate.edges_out.is_empty()
-            && candidate.package_name() == name
-            && current.package_name() == name
+            && (candidate.package_name() == name && current.package_name() == name
+                || promotion_range(first, candidate.package_name()))
             && self.satisfied_by(peer, candidate);
         Some((peer.clone(), blocked))
     }
@@ -1400,7 +1415,6 @@ impl Tree {
         if peer.to.as_deref() != Some(slot.as_str())
             || !direct_peer && !top(&peer.from)
             || root.has_overrides()
-            || Range::parse(&peer.spec).is_err()
         {
             return None;
         }
@@ -1412,16 +1426,33 @@ impl Tree {
                 && node.override_context.is_none()
         };
         let old = self.inventory.get(&slot)?;
-        let identity = old.package_name();
+        // #findHoistableNode picks the satisfying provider. A stale
+        // leaf wanted only by optional peers does not own the registry
+        // identity. root_peer_conflict verified that the private owners
+        // agree on their registry package before this anchored search.
+        let pin = self
+            .inventory
+            .query("name", Some(&peer.name))
+            .find(|node| node.location != slot)?;
+        let stale = anchored && old.edges_out.is_empty() && !self.edge_valid(peer);
+        let identity = if stale {
+            pin.package_name()
+        } else {
+            old.package_name()
+        };
+        if !promotion_range(peer, identity) {
+            return None;
+        }
         let alias = identity != peer.name;
-        // A stale alias reached only by one unsatisfied optional peer
-        // has no valid registry request left. It can be discarded, never
-        // relocated. The winner still needs its own exact alias request.
+        // A stale alias reached only by optional peers can be discarded,
+        // never relocated. For an anchored search root_peer_conflict
+        // checked every incoming edge. The winner still needs its own
+        // exact alias request and must satisfy every retained peer.
+        let isolated_leaf =
+            old.edges_out.is_empty() && old.edges_in.len() == 1 && old.edges_in[0].0 == peer.from;
         let discard_alias = alias
             && peer.kind == PeerOptional
-            && old.edges_out.is_empty()
-            && old.edges_in.len() == 1
-            && old.edges_in[0].0 == peer.from
+            && (anchored || isolated_leaf)
             && !self.edge_valid(peer);
         if alias && direct_peer && !discard_alias {
             return None;
@@ -1429,7 +1460,7 @@ impl Tree {
         let provider = |node: &Node| {
             plain(node)
                 && node.name == peer.name
-                && node.package_name() == identity
+                && (node.package_name() == identity || stale && std::ptr::eq(node, old))
                 && !node.requested_optional_peer
                 && (!alias
                     || discard_alias && std::ptr::eq(node, old)
@@ -1439,8 +1470,6 @@ impl Tree {
         if !provider(old) || !plain(consumer) {
             return None;
         }
-        // A single indexed provider leaves no candidate to promote.
-        self.inventory.query("name", Some(&peer.name)).nth(1)?;
         let mut owners = Vec::new();
         let mut peers = vec![peer];
         for (from, name) in &old.edges_in {
@@ -1586,10 +1615,13 @@ impl Tree {
                 || node.in_node_modules() != Some(from)
                 || !provider(node)
                 || !stable_children(node)
-                // A previous dependency must still have an incoming edge
-                // after replacement, either from the winner or the project.
+                // stable_children already verified the old graph. During
+                // pre-prune promotion, let the flag walk determine which
+                // ordinary branches are still reachable, including cycles.
+                // Later placements must retain every existing binding.
                 || old.edges_out.values().any(|prior| {
-                    root_provider(prior).is_none()
+                    !(anchored && matches!(prior.kind, Prod | Optional))
+                        && root_provider(prior).is_none()
                         && node
                             .edges_out
                             .get(&prior.name)
@@ -2879,4 +2911,65 @@ fn stale_direct_optional_peer_can_promote_a_shared_nested_provider() {
             }
         }
     }
+}
+
+// Keep the alias identity guard when applying #findHoistableNode to
+// old locks. A matching version alone cannot establish the new source.
+#[cfg(test)]
+#[test]
+fn a_stale_alias_does_not_authorize_a_different_peer_request() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let slot = "node_modules/util";
+    let nested = "node_modules/b/node_modules/util";
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":{
+                "name":"root","dependencies":{"b":"1"},
+                "peerDependencies":{"util":"npm:@org/expected@2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"npm:@org/other@2"}},
+            (slot):{"name":"removed-old","version":"1.0.0"},
+            (nested):{"name":"@org/other","version":"2.0.0"}
+        }
+    }))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let peer = tree.root().unwrap().edges_out["util"].clone();
+    let conflict = tree.root_peer_conflict(slot, &[], &Default::default());
+    assert!(conflict.is_none());
+    assert!(tree.promote_peer_pin(&peer, true).is_none());
+    assert_eq!(tree.inventory.get(slot).unwrap().package_name(), "removed-old");
+    assert_eq!(tree.inventory.get(nested).unwrap().package_name(), "@org/other");
+}
+
+// #findHoistableNode's pre-prune shortcut can ignore a stale alias
+// only when every independent private owner names the same package.
+#[cfg(test)]
+#[test]
+fn competing_alias_identities_still_require_ordinary_resolution() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let slot = "node_modules/util";
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":{
+                "name":"root","dependencies":{"b":"1","c":"1"},
+                "peerDependencies":{"util":"2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            (slot):{"name":"removed-old","version":"1.0.0"},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"npm:one@2"}},
+            "node_modules/c":{"version":"1.0.0","dependencies":{"util":"npm:two@2"}},
+            "node_modules/b/node_modules/util":{"name":"one","version":"2.0.0"},
+            "node_modules/c/node_modules/util":{"name":"two","version":"2.0.0"}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let conflict = tree.root_peer_conflict(slot, &[], &Default::default());
+    assert!(conflict.is_none());
 }

@@ -197,6 +197,29 @@ fn malformed_literals_keep_offsets_and_json_quoting_out_of_display() {
     }
 }
 
+// npm/npm-registry-fetch v20.0.1 test/stream.js "fetch.json.stream
+// encounters not json string data", extending jsonparse's NUMBER3 errors.
+#[test]
+fn html_responses_quote_the_number_delimiter_only_in_the_parser_message() {
+    for (raw, pos, ch) in [
+        ("<!DOCTYPE html>", 1, '!'),
+        (" <html>", 2, 'h'),
+        ("1e?", 2, '?'),
+        ("-]", 1, ']'),
+    ] {
+        let chunks = [Chunk::Buffer(raw.as_bytes())];
+        let err = select_chunks(chunks, &[Selector::Any], |_, _| panic!()).unwrap_err();
+        let cause = err
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<JsonStreamError>()
+            .unwrap();
+        let expected = format!(r#"Unexpected "{ch}" at position {pos} in state STOP"#);
+        assert_eq!(cause.message(), expected);
+        assert!(!cause.to_string().contains("Unexpected"));
+    }
+}
+
 // npm/cli 7acc3775 jsonparse.js charError uses the index within write(),
 // independent of how many bytes earlier chunks supplied.
 #[test]

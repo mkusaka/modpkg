@@ -49,7 +49,7 @@ fn expanded_year(s: &str) -> Option<i64> {
 // Only translate explicit time zones, keeping host-local dates out of
 // registry cutoffs. A T-separated ISO clock cannot use these zone names.
 fn spaced_clock(date: &str, time: &str) -> Option<i64> {
-    let time = time.trim_start_matches(' ');
+    let time = time.trim_ascii_start();
     let end = time.find(|c: char| !c.is_ascii_digit() && !matches!(c, ':' | '.'))?;
     let (clock, suffix) = time.split_at(end);
     // A named zone alone means midnight. A bare numeric offset still
@@ -62,8 +62,9 @@ fn spaced_clock(date: &str, time: &str) -> Option<i64> {
     } else {
         clock
     };
-    let mut zone = suffix.trim_start_matches(' ');
-    if (end == 0 || suffix.starts_with(' '))
+    let mut zone = suffix.trim_ascii_start();
+    let separated = end == 0 || zone.len() < suffix.len();
+    if separated
         && let Some((name, offset)) = zone.split_at_checked(3)
         && (name.eq_ignore_ascii_case("GMT") || name.eq_ignore_ascii_case("UTC"))
     {
@@ -72,10 +73,45 @@ fn spaced_clock(date: &str, time: &str) -> Option<i64> {
             return None;
         }
     }
-    if !zone.starts_with(['+', '-', 'Z', 'z']) {
+    // Date.parse treats the US legacy zone names as fixed offsets, even
+    // outside their daylight-saving season. Apply them only to spaced
+    // clocks and date-only inputs, never to ISO T timestamps.
+    if separated && matches!(zone.len(), 2 | 3) {
+        for (name, hours) in [
+            ("UT", 0),
+            ("EDT", 4),
+            ("EST", 5),
+            ("CDT", 5),
+            ("CST", 6),
+            ("MDT", 6),
+            ("MST", 7),
+            ("PDT", 7),
+            ("PST", 8),
+        ] {
+            if zone.eq_ignore_ascii_case(name) {
+                return timestamp(&format!("{date}T{clock}Z"))?.checked_add(hours * 3_600_000);
+            }
+        }
+    }
+    if zone.eq_ignore_ascii_case("Z") {
+        return timestamp(&format!("{date}T{clock}Z"));
+    }
+    // As in the registry time parser, legacy offsets may omit a leading
+    // zero or the minute component. The ISO parser still requires both.
+    let (sign, digits) = zone.split_at_checked(1)?;
+    if !matches!(sign, "+" | "-") || !digits.is_ascii() {
         return None;
     }
-    timestamp(&format!("{date}T{clock}{zone}"))
+    let (hours, minutes) = match digits.split_once(':') {
+        Some(pair) => pair,
+        None if digits.len() <= 2 => (digits, "00"),
+        None => digits.split_at(digits.len() - 2),
+    };
+    let field = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if !field(hours) || !field(minutes) {
+        return None;
+    }
+    timestamp(&format!("{date}T{clock}{sign}{hours:0>2}:{minutes:0>2}"))
 }
 
 // Date.toString writes a numeric GMT offset followed by an optional
@@ -84,8 +120,15 @@ fn spaced_clock(date: &str, time: &str) -> Option<i64> {
 fn date_string(s: &str) -> Option<i64> {
     let (weekday, rest) = s.split_once(' ')?;
     let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    if !days.iter().any(|day| weekday.eq_ignore_ascii_case(day)) {
+    let name = weekday.strip_suffix(',').unwrap_or(weekday);
+    if !days.iter().any(|day| name.eq_ignore_ascii_case(day)) {
         return None;
+    }
+    // RFC-style Date.toUTCString values also ignore the day label in
+    // JavaScript. Chrono would otherwise reject a stale weekday.
+    if weekday.ends_with(',') {
+        let date = DateTime::parse_from_rfc2822(rest).ok()?;
+        return (date.timestamp_subsec_nanos() < 1_000_000_000).then(|| date.timestamp_millis());
     }
     let (day, tail) = rest.split_at_checked(11)?;
     if day.get(7..)?.starts_with("00") {
@@ -105,7 +148,7 @@ fn date_string(s: &str) -> Option<i64> {
 }
 
 pub fn timestamp(s: &str) -> Option<i64> {
-    if s.as_bytes().get(3) == Some(&b' ')
+    if matches!(s.as_bytes().get(3), Some(b' ' | b','))
         && let Some(ms) = date_string(s)
     {
         return Some(ms);
@@ -115,15 +158,19 @@ pub fn timestamp(s: &str) -> Option<i64> {
     }
     // V8 accepts legacy YYYY/MM/DD with a space or an explicit Z.
     // Keep T for ISO dates only, as in packument time selection.
-    if s.as_bytes().get(4) == Some(&b'/')
-        && s.as_bytes().get(7) == Some(&b'/')
-        && matches!(s.as_bytes().get(10), Some(b' ' | b'Z' | b'z'))
-        && !s.starts_with("00")
+    let trimmed = s.trim_ascii();
+    if trimmed.as_bytes().get(4) == Some(&b'/')
+        && trimmed.as_bytes().get(7) == Some(&b'/')
+        && trimmed
+            .as_bytes()
+            .get(10)
+            .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))
+        && !trimmed.starts_with("00")
     {
-        return timestamp(&s.replacen('/', "-", 2));
+        return timestamp(&trimmed.replacen('/', "-", 2));
     }
     if let Some((date, time)) = s.split_at_checked(10)
-        && time.starts_with(' ')
+        && time.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
         && iso_calendar(date)
         && !date.starts_with("00")
     {
@@ -245,10 +292,22 @@ fn before_accepts_spaced_clocks_with_explicit_zones() {
         ("2024-05-01 01:02+0900", "2024-04-30T16:02Z"),
         ("2024-05-01 01:02:03.456 -0330", "2024-05-01T04:32:03.456Z"),
         ("2024-05-01 01:02 utc", "2024-05-01T01:02Z"),
+        ("2024-05-01 01:02 UT", "2024-05-01T01:02Z"),
+        ("2024-01-01 01:00 EDT", "2024-01-01T05:00Z"),
+        ("2024-01-01 01:00 cdt", "2024-01-01T06:00Z"),
+        ("2024-05-01 23:00 PST", "2024-05-02T07:00Z"),
+        ("2024/05/01 MST", "2024-05-01T07:00Z"),
         ("2024-05-01 01:02 GMT+0300", "2024-04-30T22:02Z"),
+        ("2024-05-01 01:02\nGMT+3", "2024-04-30T22:02Z"),
+        ("2024-05-01 01:02+930", "2024-04-30T15:32Z"),
+        ("2024/05/01 01:02 -3:4", "2024-05-01T04:06Z"),
+        ("2024-05-01 UTC-8", "2024-05-01T08:00Z"),
+        ("2024/05/01\t01:02Z", "2024-05-01T01:02Z"),
         ("2024-02-30 24:00+01:00", "2024-03-01T23:00Z"),
         ("2024/05/01 01:02+0900", "2024-04-30T16:02Z"),
         ("2024/05/01Z", "2024-05-01"),
+        (" 2024/05/01Z ", "2024-05-01"),
+        (" 2024/05/01 01:02 UTC ", "2024-05-01T01:02Z"),
         ("2024/02/30 UTC", "2024-03-01"),
         ("2024-05-01 GMT+0300", "2024-04-30T21:00Z"),
         ("2024-05-01 UTC-03:30", "2024-05-01T03:30Z"),
@@ -257,6 +316,12 @@ fn before_accepts_spaced_clocks_with_explicit_zones() {
     }
     for raw in [
         "2024-05-01 01:02GMT",
+        "2024-05-01T01:02+3",
+        "2024-05-01 01:02 -3:60",
+        "2024-05-01 01:02 +12345",
+        "2024-05-01 01:02PST",
+        "2024-05-01T01:02 PST",
+        "2024-05-01 01:02 CET",
         "2024-05-01 01:02 UTCZ",
         "2024-05-01 24:00:01Z",
         "2024-02-30T24:00 +01:00",
@@ -277,6 +342,9 @@ fn before_reads_the_numeric_offset_from_date_strings() {
         "Mon Jan 01 2024 10:02:03 GMT+0900 (Japan Standard Time)",
         "Sun Dec 31 2023 17:02:03 GMT-0800 (Pacific Standard Time)",
         "Tue Jan 01 2024 01:02:03 GMT+0000 (Coordinated Universal Time)",
+        "Tue, 01 Jan 2024 01:02:03 GMT",
+        "Wed, 01 Jan 2024 10:02:03 +0900",
+        "Mon, 31 Dec 2023 17:02:03 -0800",
         "Sun Jan 01 2024 10:02:03 GMT+0900",
     ] {
         assert_eq!(timestamp(raw), Some(ms), "{raw}");
@@ -307,7 +375,8 @@ fn before_expanded_years_clip_after_applying_the_zone() {
     }
 }
 
-pub(super) fn js_space(c: char) -> bool {
+/// ECMAScript whitespace for npm config and nopt string trimming.
+pub fn js_space(c: char) -> bool {
     c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
 }
 

@@ -758,6 +758,13 @@ fn interactive_abort_and_confirmation() {
         .unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "{out:?}");
+        // npm/cli 7acc3775 node_modules/init-package-json/lib/init-package-json.js
+        // calls read directly for confirmation, after the promzard prompts.
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("entry point: (index.js) "), "{text}");
+        let ending = if answer == "no" { "Aborted.\n" } else { "" };
+        let prompt = format!("Is this OK? (yes) {ending}");
+        assert!(text.ends_with(&prompt), "{text}");
     };
     run("no");
     assert!(!root.join("package.json").exists());

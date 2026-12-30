@@ -1,4 +1,5 @@
 //! Registry selection and field projection from npm/cli lib/commands/view.js.
+use crate::utils::error_message::{terminal, terminal_json};
 use crate::utils::queryable;
 use modpkg_node_semver::{Options, Range, SemVer};
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
@@ -17,36 +18,49 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-fn cleanup(v: &mut Value) {
+fn cleanup(v: &mut Value) -> Result<(), String> {
+    use modpkg_package_json::field_label;
+
     if let Some(a) = v.as_array_mut() {
         for item in a {
-            cleanup(item);
+            cleanup(item)?;
         }
     } else if let Some(m) = v.as_object()
         && m.len() <= 3
-        && let Some(name) = v["name"].as_str().filter(|s| !s.is_empty())
+        && truthy(&v["name"])
     {
-        let email = v["email"].as_str().filter(|s| !s.is_empty());
-        let url = v["url"].as_str().filter(|s| !s.is_empty());
-        if m.len() == 1 + usize::from(email.is_some()) + usize::from(url.is_some())
-            || truthy(&v["trustedPublisher"])
-        {
-            *v = format!(
-                "{name}{}{}",
-                email.map(|e| format!(" <{e}>")).unwrap_or_default(),
-                url.map(|u| format!(" ({u})")).unwrap_or_default()
-            )
-            .into();
+        // view.js tests truthiness before interpolating each person
+        // field. In particular an empty array contributes an empty label.
+        let email = truthy(&v["email"]);
+        let url = truthy(&v["url"]);
+        let fields = 1 + usize::from(email) + usize::from(url);
+        if m.len() == fields || truthy(&v["trustedPublisher"]) {
+            let mut text = field_label(&v["name"])?.into_owned();
+            if email {
+                text.push_str(" <");
+                text.push_str(&field_label(&v["email"])?);
+                text.push('>');
+            }
+            if url {
+                text.push_str(" (");
+                text.push_str(&field_label(&v["url"])?);
+                text.push(')');
+            }
+            *v = text.into();
         }
     }
+    Ok(())
 }
+
+type Row = (String, Value, queryable::Expanded);
+
 fn select(
     cfg: &modpkg_config::Config,
     mut pack: Value,
     spec: &str,
     fields: &[String],
     pretty: bool,
-) -> Result<Vec<(String, Value)>, String> {
+) -> Result<Vec<Row>, String> {
     let u = &pack["time"]["unpublished"];
     if truthy(u) {
         return Err(format!(
@@ -55,15 +69,24 @@ fn select(
             u["time"].as_str().unwrap_or("undefined")
         ));
     }
-    let want = pack["dist-tags"][spec].as_str().unwrap_or(spec).to_string();
-    let range = Range::parse_with(
-        &want,
-        Options {
-            loose: true,
-            include_prerelease: false,
-        },
-    )
-    .ok();
+    let tag = &pack["dist-tags"][spec];
+    // #getData passes a truthy tag to semver.satisfies verbatim. Only
+    // the error message coerces a non-string tag to its display text.
+    let invalid_tag = truthy(tag) && !tag.is_string();
+    let (want, range) = if invalid_tag {
+        (modpkg_package_json::field_label(tag)?.into_owned(), None)
+    } else {
+        let want = tag.as_str().filter(|s| !s.is_empty()).unwrap_or(spec);
+        let range = Range::parse_with(
+            want,
+            Options {
+                loose: true,
+                include_prerelease: false,
+            },
+        )
+        .ok();
+        (want.to_owned(), range)
+    };
     let all = pack["versions"].take();
     let mut sorted = all
         .as_object()
@@ -97,6 +120,7 @@ fn select(
     }
     let mut rows = vec![];
     let mut grouped = Map::new();
+    let mut projections = std::collections::HashMap::<String, queryable::Expanded>::new();
     let mut matched = false;
     for (key, m) in all.as_object().into_iter().flatten() {
         if !range
@@ -112,59 +136,89 @@ fn select(
                 data.insert(k.clone(), v.clone());
             }
         }
-        let mut result = queryable::query(&Value::Object(data), fields)?;
+        let mut expanded = queryable::Expanded::new();
+        let mut result = queryable::view(&Value::Object(data), fields, &mut expanded)?;
         if let Some(obj) = result.as_object_mut() {
             if obj.is_empty() {
                 continue;
             }
             if !pretty {
                 for item in obj.values_mut() {
-                    cleanup(item);
+                    cleanup(item)?;
                 }
                 super::pkg::normalize_projection(&mut result);
             }
         }
         // showFields keys each result by the manifest version, even
         // when its spelling differs from the packument lookup key.
-        let version = m["version"].as_str().unwrap_or(key);
+        let version = match m.get("version") {
+            None => "undefined".into(),
+            Some(Value::Null) => "null".into(),
+            Some(value) => modpkg_package_json::field_label(value)?,
+        };
         if pretty {
-            rows.push((version.to_owned(), result));
+            rows.push((version.into_owned(), result, expanded));
             continue;
         }
         // cleanData merges projections by manifest version. When multiple
         // registry keys share a version, later fields replace earlier ones.
+        if let Some(keys) = projections.get_mut(version.as_ref())
+            && let Some(next) = result.as_object()
+        {
+            for name in next.keys() {
+                keys.remove(name);
+            }
+        }
+        if !expanded.is_empty() {
+            projections
+                .entry(version.to_string())
+                .or_default()
+                .extend(expanded);
+        }
         if !fields.is_empty()
-            && let Some(Value::Object(previous)) = grouped.get_mut(version)
+            && let Some(Value::Object(previous)) = grouped.get_mut(version.as_ref())
             && let Value::Object(next) = &mut result
         {
             previous.extend(std::mem::take(next));
         } else {
-            grouped.insert(version.to_owned(), result);
+            grouped.insert(version.into_owned(), result);
         }
     }
-    if !matched && want != "latest" {
+    if !matched && (invalid_tag || want != "latest") {
         return Err(format!(
             "E404: {}@{want}: No match found for version {want}",
             pack["_id"].as_str().unwrap_or("undefined")
         ));
     }
-    rows.extend(grouped);
+    // cleanData collects by JavaScript property key, including index keys.
+    super::pkg::order_properties(&mut grouped);
+    for (version, result) in grouped {
+        let expanded = projections.remove(&version).unwrap_or_default();
+        rows.push((version, result, expanded));
+    }
     Ok(rows)
 }
 
-fn json_result(rows: Vec<(String, Value)>) -> Value {
+fn json_result(rows: Vec<Row>) -> Value {
     let first = rows
         .first()
-        .and_then(|(_, r)| r.as_object())
+        .and_then(|(_, r, _)| r.as_object())
         .filter(|m| m.len() == 1)
         .and_then(|m| m.keys().next())
         .cloned();
     let mut result = rows
         .into_iter()
-        .map(|(_, mut row)| {
+        .map(|(_, mut row, expanded)| {
             if let Some(k) = &first {
                 row[k].take()
             } else {
+                if let Some(obj) = row.as_object_mut() {
+                    for (key, present) in expanded {
+                        if !present {
+                            obj.shift_remove(&key);
+                        }
+                    }
+                }
                 row
             }
         })
@@ -271,7 +325,8 @@ pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     if let Some(result) = render(&cfg, &pkg, &fields, json, fetch_packument, |s| {
         println!("{s}")
     })? {
-        println!("{}", modpkg_cli::display::pretty_json(&result).unwrap());
+        let text = modpkg_cli::display::pretty_json(&result).unwrap();
+        println!("{}", terminal_json(&text));
     }
     Ok(())
 }
@@ -357,7 +412,8 @@ fn workspace(
             } else {
                 modpkg_cli::display::keyed_json(values.into_iter().collect())
             };
-            emit(false, modpkg_cli::display::pretty_json(&output).unwrap());
+            let text = modpkg_cli::display::pretty_json(&output).unwrap();
+            emit(false, terminal_json(&text).into_owned());
         }
     }
     Ok(failed)
@@ -470,7 +526,7 @@ fn render(
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     // npm keeps the field labels enabled once any version has multiple fields.
     let mut include_fields = false;
-    for (v, row) in &rows {
+    for (v, row, expanded) in &rows {
         if fields.is_empty() {
             let title = row["name"].as_str().unwrap_or(&name);
             display::summary(cfg, title, v, row, &metadata, &mut emit);
@@ -489,19 +545,25 @@ fn render(
                 } else {
                     String::new()
                 };
-                let value = match queryable::get(row, k) {
+                let field_value = match expanded.get(k) {
+                    Some(true) => row.get(k),
+                    Some(false) => None,
+                    None => queryable::get(row, k),
+                };
+                let value = match field_value {
                     // Queryable unwraps an empty array to JS undefined only
                     // for text output. Missing fields have no key in row.
                     None => display::paint(color, 90, "undefined"),
                     Some(Value::String(s)) if version.is_empty() && !include_fields => {
-                        let text = printable(s);
-                        let text = text.trim_matches(|c: char| {
+                        // #packageOutput trims before format.js handles
+                        // controls, including C1 characters such as U+0085.
+                        let text = s.trim_matches(|c: char| {
                             (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
                         });
                         if text.is_empty() {
                             continue;
                         }
-                        text.to_owned()
+                        terminal(text).into_owned()
                     }
                     Some(val) => super::pkg::inspect_field(val, color),
                 };

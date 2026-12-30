@@ -72,13 +72,17 @@ fn publication_time(date: &str) -> Option<i64> {
     }
     // V8 also accepts slash-separated legacy dates with an explicit
     // zone. Keep the ISO-only T separator and two-digit years out.
+    let trimmed = date.trim_ascii();
     let slash_date;
-    let date = if date.as_bytes().get(4) == Some(&b'/')
-        && date.as_bytes().get(7) == Some(&b'/')
-        && matches!(date.as_bytes().get(10), Some(b' ' | b'Z' | b'z'))
-        && !date.starts_with("00")
+    let date = if trimmed.as_bytes().get(4) == Some(&b'/')
+        && trimmed.as_bytes().get(7) == Some(&b'/')
+        && trimmed
+            .as_bytes()
+            .get(10)
+            .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))
+        && !trimmed.starts_with("00")
     {
-        slash_date = date.replacen('/', "-", 2);
+        slash_date = trimmed.replacen('/', "-", 2);
         slash_date.as_str()
     } else {
         date
@@ -157,8 +161,15 @@ fn js_date_string(date: &str) -> Option<i64> {
     };
     let (weekday, rest) = date.split_once(' ')?;
     let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    if !days.iter().any(|s| s.eq_ignore_ascii_case(weekday)) {
+    let name = weekday.strip_suffix(',').unwrap_or(weekday);
+    if !days.iter().any(|day| name.eq_ignore_ascii_case(day)) {
         return None;
+    }
+    // RFC-style Date.toUTCString values also ignore the day label in
+    // JavaScript. Chrono would otherwise reject a stale weekday.
+    if weekday.ends_with(',') {
+        let date = DateTime::parse_from_rfc2822(rest).ok()?;
+        return (date.timestamp_subsec_nanos() < 1_000_000_000).then(|| date.timestamp_millis());
     }
     let (day, rest) = rest.split_at_checked(11)?;
     if day.get(7..)?.starts_with("00") {
@@ -188,6 +199,9 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "Mon Jan 01 2024 10:02:03 GMT+0900 (Japan Standard Time)",
         "Sun Dec 31 2023 17:02:03 GMT-0800 (Pacific Standard Time)",
         "Tue Jan 01 2024 01:02:03 GMT+0000 (Coordinated Universal Time)",
+        "Tue, 01 Jan 2024 01:02:03 GMT",
+        "Wed, 01 Jan 2024 10:02:03 +0900",
+        "Mon, 31 Dec 2023 17:02:03 -0800",
     ] {
         pack["time"]["2.0.0"] = date.into();
         for (before, expected) in [(ms - 1, "1.0.0"), (ms, "2.0.0")] {
@@ -358,6 +372,10 @@ fn legacy_clocks_accept_attached_zones_and_truncate_before_midnight_rollover() {
 fn legacy_slash_dates_keep_the_explicit_zone() {
     for (legacy, iso) in [
         ("2026/02/28 13:04 UTC", "2026-02-28T13:04:00Z"),
+        (" 2026/02/28 13:04 UTC ", "2026-02-28T13:04:00Z"),
+        ("2026/02/28\t13:04:05 +0530", "2026-02-28T07:34:05Z"),
+        ("2026/02/28\n1:04 PM EST", "2026-02-28T18:04:00Z"),
+        (" 2026/02/28Z ", "2026-02-28T00:00:00Z"),
         ("2026/02/28 13:04:05 +0530", "2026-02-28T07:34:05Z"),
         ("2026/02/28 1:04 PM EST", "2026-02-28T18:04:00Z"),
         ("2026/02/28 GMT", "2026-02-28T00:00:00Z"),
@@ -603,16 +621,20 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
         versions: version_keys(&pack["versions"]),
         avoid: o.avoid.clone(),
     };
-    let spec = resolve(
-        name,
-        if wanted.is_empty() {
-            &o.default_tag
-        } else {
-            wanted
-        },
-        Path::new("."),
-    )
-    .map_err(|e| error(e.code, e.message))?;
+    let resolve_selector = |selector: &str| {
+        resolve(name, selector, Path::new(".")).map_err(|e| error(e.code, e.message))
+    };
+    let unsupported = || {
+        error(
+            "EINVALIDSPEC",
+            "Only tag, version, and range are supported".into(),
+        )
+    };
+    let spec = resolve_selector(if wanted.is_empty() {
+        &o.default_tag
+    } else {
+        wanted
+    })?;
     // npm's isBefore skips the cutoff for missing or empty release dates.
     // A nonempty invalid date still fails Date.parse(date) <= Infinity
     // when there is no cutoff. A configured cutoff includes its exact ms.
@@ -675,7 +697,13 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             if before(v) {
                 exact = Some(v.to_owned());
             } else {
-                request = format!("<={v}").into();
+                // The recursive selector goes through npm-package-arg
+                // before any history filtering or SemVer comparisons.
+                let fallback = format!("<={v}");
+                if resolve_selector(&fallback)?.kind != Kind::Range {
+                    return Err(unsupported());
+                }
+                request = fallback.into();
             }
         }
         Kind::Version if !wanted.is_empty() => {
@@ -689,12 +717,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
         }
         Kind::Tag | Kind::Version => request = "*".into(),
         Kind::Range => {}
-        _ => {
-            return Err(error(
-                "EINVALIDSPEC",
-                "Only tag, version, and range are supported".into(),
-            ));
-        }
+        _ => return Err(unsupported()),
     }
     let selected = if let Some(v) = exact {
         [versions, staged, restricted]
@@ -751,10 +774,14 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             {
                 return Err(target_error());
             }
-            return Err(error(
-                "ENOVERSIONS",
-                format!("No versions available for {label}"),
-            ));
+            let mut err = error("ENOVERSIONS", format!("No versions available for {label}"));
+            // A post-cutoff tag re-enters pickManifest with its upper bound.
+            // ENOVERSIONS escapes that inner call, whereas ETARGET belongs
+            // to the outer wrapper and still reports the original selector.
+            if let std::borrow::Cow::Owned(fallback) = &request {
+                err.wanted.clone_from(fallback);
+            }
+            return Err(err);
         }
         let range = range.as_ref().ok_or_else(target_error)?;
         // npm's stable descending sort takes the first best entry. Select

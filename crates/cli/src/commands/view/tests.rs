@@ -221,3 +221,148 @@ fn fields_merge_by_manifest_version_but_whole_objects_are_replaced() {
     let pretty = select(&cfg, pack, "1", &[], true).unwrap();
     assert_eq!(pretty.len(), 2);
 }
+
+// npm/cli 7acc3775 test/lib/commands/view.js "several fields with several
+// versions", extended with showFields' computed manifest version keys.
+#[test]
+fn missing_versions_share_an_undefined_key_and_numeric_versions_sort_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cli = [("color".into(), "false".into())].into();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &cli).unwrap();
+    let pack = serde_json::json!({
+        "_id":"mint","name":"mint",
+        "versions":{
+            "1.0.0":{"description":"one"},
+            "2.0.0":{"version":null,"description":"two"},
+            "3.0.0":{"version":7,"description":"three"},
+            "4.0.0":{"version":2,"description":"four"},
+            "5.0.0":{"description":"five"}
+        }
+    });
+    let mut lines = Vec::new();
+    let fields = ["description".to_owned()];
+    let fetch = |_: &modpkg_config::Config, _: &PackageSpec| Ok(pack);
+    let emit = |line| lines.push(line);
+    let result = render(&cfg, "mint@>=1", &fields, false, fetch, emit);
+    assert!(result.unwrap().is_none());
+    assert_eq!(
+        lines,
+        [
+            "mint@2 'four'",
+            "mint@7 'three'",
+            "mint@undefined 'five'",
+            "mint@null 'two'",
+        ]
+    );
+}
+
+// npm/cli 7acc3775 #getData resolves only truthy dist-tags. An empty
+// latest tag is not the empty semver range, which matches every version.
+#[test]
+fn empty_dist_tag_does_not_select_every_release() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &Default::default()).unwrap();
+    let pack = serde_json::json!({
+        "_id":"mint","dist-tags":{"latest":"","beta":""},
+        "versions":{"1.0.0":{"name":"mint","version":"1.0.0"}}
+    });
+    let fields = ["name".to_owned()];
+    let rows = select(&cfg, pack.clone(), "latest", &fields, false).unwrap();
+    assert!(rows.is_empty());
+    let error = select(&cfg, pack, "beta", &fields, false).unwrap_err();
+    assert_eq!(error, "E404: mint@beta: No match found for version beta");
+}
+
+// npm/cli 7acc3775 lib/commands/view.js #getData passes dist-tags
+// directly to semver.satisfies before interpolating a failed lookup.
+#[test]
+fn non_string_tags_do_not_become_valid_ranges_or_the_latest_fallback() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &Default::default()).unwrap();
+    let fields = ["name".to_owned()];
+    let mut pack = json!({
+        "_id":"mint","dist-tags":{},
+        "versions":{"1.0.0":{"name":"mint","version":"1.0.0"}}
+    });
+    for (tag, label) in [
+        (json!(1), "1"),
+        (json!(true), "true"),
+        (json!(["1.0.0"]), "1.0.0"),
+        (json!(["latest"]), "latest"),
+        (json!({}), "[object Object]"),
+    ] {
+        pack["dist-tags"]["latest"] = tag;
+        let err = select(&cfg, pack.clone(), "latest", &fields, false).unwrap_err();
+        let expected = format!("E404: mint@{label}: No match found for version {label}");
+        assert_eq!(err, expected);
+    }
+    for tag in [json!(false), json!(0), Value::Null] {
+        pack["dist-tags"]["1"] = tag;
+        let rows = select(&cfg, pack.clone(), "1", &fields, false).unwrap();
+        assert_eq!(rows.len(), 1);
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/queryable.js getter and view.js #packageOutput:
+// an expanded property counts even when undefined, and bypasses array unwrap.
+#[test]
+fn view_array_expansion_keeps_undefined_labels_and_nested_arrays() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let cli = [("color".into(), "false".into())].into();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &cli).unwrap();
+    let fields = ["things.name".to_owned()];
+    let check = |items: Value, json| {
+        let pack = json!({
+            "_id":"mint","dist-tags":{"latest":"1.0.0"},
+            "versions":{"1.0.0":{"name":"mint","version":"1.0.0","things":items}}
+        });
+        let mut lines = Vec::new();
+        let fetch = |_: &modpkg_config::Config, _: &PackageSpec| Ok(pack);
+        let emit = |line| lines.push(line);
+        let result = render(&cfg, "mint", &fields, json, fetch, emit)?;
+        Ok::<_, String>((lines, result))
+    };
+    let mixed = json!([{"name":"a"},{}]);
+    assert_eq!(
+        check(mixed.clone(), false).unwrap().0,
+        ["things[0].name = 'a'", "things[1].name = undefined"]
+    );
+    assert_eq!(
+        check(mixed, true).unwrap().1,
+        Some(json!([{"things[0].name":"a"}]))
+    );
+    let nested = json!([{"name":["a"]},{"name":[]}]);
+    assert_eq!(
+        check(nested, false).unwrap().0,
+        ["things[0].name = [ 'a' ]", "things[1].name = []"]
+    );
+    assert_eq!(check(json!([{}]), false).unwrap().0, ["undefined"]);
+    assert_eq!(check(json!([{}]), true).unwrap().1, Some(json!([null])));
+    for json in [true, false] {
+        let err = check(json!([null]), json).unwrap_err();
+        assert_eq!(err, "Cannot read properties of null (reading 'name')");
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/queryable.js getter uses direct property
+// reads when expanding an array and Object.hasOwn on indexed paths.
+#[test]
+fn view_distinguishes_array_length_and_indexed_null_properties() {
+    use serde_json::json;
+    let data = json!({"things":[[1,2],[],"😀",{"length":3},null]});
+    let mut keys = queryable::Expanded::new();
+    let fields = ["things[4].name".to_owned()];
+    let error = queryable::view(&data, &fields, &mut keys).unwrap_err();
+    assert_eq!(error, "Cannot convert undefined or null to object");
+    let fields = ["things.length".to_owned()];
+    let data = json!({"things":[[1,2],[],"😀",{"length":3}]});
+    let result = queryable::view(&data, &fields, &mut keys).unwrap();
+    let expected = json!({
+        "things[0].length":2,"things[1].length":0,
+        "things[2].length":2,"things[3].length":3
+    });
+    assert_eq!(result, expected);
+    assert!(keys.values().all(|present| *present));
+}

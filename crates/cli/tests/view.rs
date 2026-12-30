@@ -1139,3 +1139,64 @@ fn developer_engines_precede_local_paths_and_registry_requests() {
         assert!(out.stdout.is_empty(), "{args:?} {out:?}");
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/view.js "package with
+// _npmUser.trustedPublisher shows cleaned up property with --json" and
+// lib/commands/view.js cleanup/unparsePerson on array-valued fields.
+#[test]
+fn view_interpolates_truthy_person_fields_and_keeps_other_objects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let people = json!([
+        {"name":7,"email":true,"url":["a","b"]},
+        {"name":["One",null,"Two"],"email":{"tag":"x"}},
+        {"name":"C","email":false},
+        {"name":"D","email":[],"trustedPublisher":true},
+        {"name":false},
+        {"name":"E","extra":"value"}
+    ]);
+    let pack = json!({
+        "name":"mint","dist-tags":{"latest":"1.0.0"},
+        "versions":{"1.0.0":{"name":"mint","version":"1.0.0","maintainers":people}}
+    });
+    let worker = local_registry(root, "GET /prefix/mint ", pack);
+    let out = invoke(root, &["view", "mint", "maintainers", "--json"]);
+    worker.join().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let actual: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let expected = json!([
+        "7 <true> (a,b)",
+        "One,,Two <[object Object]>",
+        {"name":"C","email":false},
+        "D <>",
+        {"name":false},
+        {"name":"E","extra":"value"}
+    ]);
+    assert_eq!(actual, expected);
+}
+
+// npm/cli 7acc3775 test/lib/commands/view.js "package with --json and
+// single string arg", through display.js and format.js STRIP_C01.
+#[test]
+fn view_escapes_control_characters_after_projecting_a_string_field() {
+    let description = " \tbefore\x03x\x1b[2J\x7f\u{91}after\u{85} ";
+    for json in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pack = json!({
+            "name":"mint","dist-tags":{"latest":"1.0.0"},
+            "versions":{"1.0.0":{"name":"mint","version":"1.0.0","description":description}}
+        });
+        let worker = local_registry(root, "GET /prefix/mint ", pack);
+        let flag = if json { "--json" } else { "--no-color" };
+        let out = invoke(root, &["view", "mint", "description", flag]);
+        worker.join().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        if json {
+            let actual: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(actual, json!([" \tbefore\x03x\x1b[2J^?^Qafter^E "]));
+        } else {
+            assert_eq!(out.stdout, b"before^Cx^[[2J^?^Qafter^E\n");
+        }
+    }
+}

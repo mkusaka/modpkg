@@ -296,6 +296,7 @@ pub fn prepare_with_feedback(
             {
                 continue;
             }
+            let option;
             let current = if key == "scripts" {
                 // The fallback runs on a blank answer; only a detected
                 // framework supplies a visible prompt default.
@@ -303,7 +304,15 @@ pub fn prepare_with_feedback(
             } else if matches!(key, "license" | "type") {
                 // promzard treats an object argument as prompt options,
                 // not a string representation of the original field.
-                data[key].as_str().or_else(|| data[key]["default"].as_str())
+                let default = &data[key]["default"];
+                if missing_default(default) {
+                    data[key].as_str()
+                } else if default.is_string() || default.is_number() {
+                    option = modpkg_package_json::field_label(default)?;
+                    Some(option.as_ref())
+                } else {
+                    return Err("default value must be string or number".into());
+                }
             } else {
                 data[key].as_str()
             }

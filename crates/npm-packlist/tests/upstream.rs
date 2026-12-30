@@ -247,6 +247,25 @@ fn large_steps_include_the_start_and_skip_intermediate_files() {
     assert_eq!(files, expected);
 }
 
+// npm/cli 7acc3775 brace-expansion expandSequence: a padded step
+// activates zero filling without contributing to the width.
+#[test]
+fn padded_steps_keep_endpoint_width_in_files_and_ignore_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["package.json", "v8.js", "v08.js", "v10.js", "v12.js"] {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    for rule in ["v{8..12..02}.js", "v{12..8..-02}.js"] {
+        let pkg = serde_json::json!({"files":[rule]});
+        let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths, ["v08.js", "v10.js", "v12.js", "package.json"]);
+        fs::write(root.join(".npmignore"), rule).unwrap();
+        let paths = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+        assert_eq!(paths, ["v8.js", "package.json"]);
+    }
+}
+
 // npm/cli 7acc3775 npm-packlist processPackage and ignore-walk expand
 // adjacent ranges and ranges next to ordinary comma alternatives.
 #[test]
@@ -423,6 +442,28 @@ fn singleton_braces_are_literal_beside_file_alternatives() {
     }
 }
 
+// npm/cli 7acc3775 brace-expansion expand_ leaves the tail literal
+// after a singleton with no later comma, including in ignore-walk.
+#[test]
+fn singleton_brace_position_controls_later_file_ranges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let first = "pkg{a}{1..2}.js";
+    let last = "pkg{1..2}{a}.js";
+    for name in ["package.json", first, "pkg1{a}.js", "pkg2{a}.js"] {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    let list = |pkg| modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    let plain = [first, "package.json"];
+    let expanded = ["pkg1{a}.js", "pkg2{a}.js", "package.json"];
+    assert_eq!(list(serde_json::json!({"files":[first]})), plain);
+    assert_eq!(list(serde_json::json!({"files":[last]})), expanded);
+    fs::write(root.join(".npmignore"), first).unwrap();
+    assert_eq!(list(serde_json::json!({})), expanded);
+    fs::write(root.join(".npmignore"), last).unwrap();
+    assert_eq!(list(serde_json::json!({})), plain);
+}
+
 // npm/npm-packlist v11.3.0 processPackage uses globSync. The glob
 // defaults in npm/cli 7acc3775 use nocase for Windows and macOS.
 #[test]
@@ -468,6 +509,35 @@ fn file_patterns_normalize_internal_separators_before_negation() {
         let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
         assert_eq!(paths, ["lib/sub/a.js", "package.json"]);
     }
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js processPackage calls globSync
+// with windowsPathsNoEscape unset, even when packaging on Windows.
+#[test]
+fn files_escapes_do_not_expand_into_a_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}",
+            "src":{"file.js":"", "other.js":""},
+            "srcfile.js":""
+        }),
+    );
+    for pattern in [r"src\*.js", r"src\/file.js"] {
+        let pkg = serde_json::json!({"files":[pattern]});
+        let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths, ["package.json"]);
+    }
+    let pkg = serde_json::json!({"files":[r"src\file.js"]});
+    let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(paths, ["srcfile.js", "package.json"]);
+
+    // Also retain the native-separator exclusion for existing packages.
+    let pkg = serde_json::json!({"files":["src", "srcfile.js", r"!src\file.js"]});
+    let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(paths, ["src/other.js", "package.json"]);
 }
 
 // npm/npm-packlist v11.3.0 lib/index.js processPackage uses globSync
@@ -710,6 +780,37 @@ fn required_entry_points_use_case_insensitive_matching() {
         "package.json",
     ];
     assert_eq!(files, expected);
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js processPackage applies main,
+// browser and bin after root defaults. Child walkers reapply defaults.
+#[test]
+fn explicit_entry_points_only_override_root_defaults() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({
+        "name":"demo", "files":[], "main":"main.orig", "browser":"build/config.gypi",
+        "bin":{"tool":"archived-packages/tool.js", "child":"nested/child.orig",
+            "nested":"nested/build/config.gypi"}
+    });
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":pkg.to_string(), "package-lock.json":"{}",
+            "main.orig":"", "other.orig":"", "build":{"config.gypi":""},
+            "archived-packages":{"tool.js":"", "other.js":""},
+            "nested":{"child.orig":"", "build":{"config.gypi":""}}
+        }),
+    );
+    let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    paths.sort_unstable();
+    let expected = [
+        "archived-packages/tool.js",
+        "build/config.gypi",
+        "main.orig",
+        "package.json",
+    ];
+    assert_eq!(paths, expected);
 }
 
 // npm/npm-packlist v11.3.0 processPackage passes main, browser and

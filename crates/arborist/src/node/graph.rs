@@ -73,7 +73,12 @@ impl Node {
                 return std::ptr::eq(self, other)
                     || self.name == other.name && self.matches_package(other);
             }
-            return self.matches_installed(other, other_tree);
+            return self.matches_installed(other, other_tree)
+                || std::ptr::eq(tree, other_tree)
+                    && self.target.is_none()
+                    && other.target.is_none()
+                    && self.name == other.name
+                    && self.same_lock_resolution(other);
         };
         if self.name != other.name {
             return false;
@@ -92,6 +97,41 @@ impl Node {
         }
         // A linked folder can be a physical top without being a project root.
         a.matches_package(b)
+    }
+
+    // loadVirtual assigns consistentResolve(sw.resolved) before matches.
+    // Compare only within a common root. Keep distinct integrity pins
+    // authoritative, and never rebase parent paths against the caller's cwd.
+    fn same_lock_resolution(&self, other: &Self) -> bool {
+        use modpkg_npm_package_arg::{npa, Kind};
+        use std::path::Component;
+        if [self, other]
+            .iter()
+            .all(|n| n.package_integrity().is_some_and(|s| !s.is_empty()))
+        {
+            return false;
+        }
+        let normalize = |node: &Self| {
+            let source = node.package.get("resolved")?;
+            let base = Path::new(".");
+            let spec = npa(source.as_str()?, base).ok()?;
+            match spec.kind {
+                Kind::Git => {
+                    crate::consistent_resolve::consistent_resolve(Some(source), base, None, false)
+                }
+                Kind::File | Kind::Directory => {
+                    let raw = spec.raw_spec.strip_prefix("file:").unwrap_or(&spec.raw_spec);
+                    let local = !raw.starts_with('~')
+                        && !raw.contains('%')
+                        && Path::new(raw)
+                            .components()
+                            .all(|p| matches!(p, Component::Normal(_) | Component::CurDir));
+                    spec.fetch_spec.filter(|_| local)
+                }
+                _ => None,
+            }
+        };
+        normalize(self).is_some_and(|a| normalize(other).is_some_and(|b| a == b))
     }
 
     pub(crate) fn identity_resolution(&self) -> Option<Cow<'_, str>> {

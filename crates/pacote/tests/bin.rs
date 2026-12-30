@@ -382,6 +382,36 @@ fn valued_options_follow_pacote_truthiness() {
     assert_eq!(output, Some(json!("\"just a string\"")));
 }
 
+// npm/pacote v22.0.1 test/bin.js "main" and bin/index.js pretty():
+// a piped object and an explicit --json both use JSON.stringify(..., 0, 2).
+#[test]
+fn generated_json_preserves_number_spelling_and_index_order() {
+    let source = json!({
+        "z":1.0, "10":1e21, "2":-0.0, "items":[{"x":1e-7, "1":9007199254740993_u64}]
+    });
+    let expected = r#"{
+  "2": 0,
+  "10": 1e+21,
+  "z": 1,
+  "items": [
+    {
+      "1": 9007199254740992,
+      "x": 1e-7
+    }
+  ]
+}"#;
+    for (args, tty) in [
+        (options(&["manifest", "foo"]), false),
+        (options(&["manifest", "foo", "--json"]), true),
+    ] {
+        let output = run(&args, tty, |_, _| Ok(Some(source.clone()))).unwrap();
+        assert_eq!(output.as_ref().and_then(Value::as_str), Some(expected));
+    }
+    let args = options(&["manifest", "foo", "--no-json"]);
+    let raw = run(&args, false, |_, _| Ok(Some(source.clone()))).unwrap();
+    assert_eq!(raw, Some(source));
+}
+
 #[test]
 fn falsy_fetch_results_do_not_decorate_stdout() {
     let args = ["tarball".into(), "foo".into(), "--json".into()];

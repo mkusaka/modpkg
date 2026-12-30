@@ -344,6 +344,19 @@ impl Partial {
         }
     }
 }
+// replaceCaret, replaceTilde and upper hyphen bounds insert a separator
+// before loose prereleases. Keep the original digits for the length check.
+fn prerelease_bound(op: &str, raw: &str, o: Options) -> Result<String, Error> {
+    let raw = raw.trim_start_matches(['v', '=', ' ']);
+    let mut fields = raw.splitn(3, '.');
+    let major = fields.next().ok_or(InvalidRange)?;
+    let minor = fields.next().ok_or(InvalidRange)?;
+    let tail = fields.next().ok_or(InvalidRange)?;
+    let (patch, pre) = super::semver::split_patch(tail, o.loose)?;
+    let pre = pre.ok_or(InvalidRange)?;
+    Ok(format!("{op}{major}.{minor}.{patch}-{pre}"))
+}
+
 fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
     // hyphenReplace retains full endpoints verbatim, but reconstructs partial
     // bounds and upper prereleases from the captured numeric components.
@@ -366,7 +379,7 @@ fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
         } else if hi.version.prerelease.is_empty() {
             out.push(format!("<={b}"));
         } else {
-            out.push(format!("<={}", hi.version));
+            out.push(prerelease_bound("<=", b, o)?);
         }
     }
     Ok(out)
@@ -466,6 +479,8 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
         .min(p.precision);
         let lo = if p.precision < 3 {
             p.lower(s, o)
+        } else if o.loose && !v.prerelease.is_empty() {
+            prerelease_bound(">=", s, o)?
         } else {
             format!(">={s}")
         };
@@ -928,6 +943,23 @@ mod tests {
         }
         for invalid in ["1.x.9007199254740992", "^1.x.07", "^1.x.", "~x.xyz"] {
             assert!(Range::parse(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn expanded_loose_prereleases_count_inserted_separator_before_normalization() {
+        // npm/node-semver@10745038 classes/range.js, extending test/fixtures/range-parse.js.
+        let options = Options {
+            loose: true,
+            ..Options::default()
+        };
+        let full = format!("01.2.3{}bb", "a.".repeat(124));
+        assert_eq!(full.len(), crate::MAX_LENGTH);
+        assert!(Range::parse_with(&full, options).is_ok());
+        for prefix in ["~", "^", "1 - "] {
+            let spec = format!("{prefix}{full}");
+            assert!(Range::parse_with(&spec, options).is_err());
+            assert!(Range::parse_with(&spec[..spec.len() - 1], options).is_ok());
         }
     }
 

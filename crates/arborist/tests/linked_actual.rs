@@ -1250,3 +1250,37 @@ fn diff_compares_patch_identity_from_the_validated_hidden_lock() {
         assert_eq!(!diff.changed.is_empty(), hash.is_some());
     }
 }
+
+// npm/cli 7acc3775 lib/node.js initializes Node.patched from options,
+// not pkg.patched. lib/diff.js compares that state even on a fresh scan.
+#[test]
+fn manifest_patch_fields_do_not_create_installed_patch_state() {
+    use modpkg_arborist::{FilteredDiff, Shrinkwrap};
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let slot = "node_modules/dep";
+    let project = json!({"name":"r","dependencies":{"dep":"1"}});
+    let dep = json!({"name":"dep","version":"1.0.0"});
+    let mut declared = dep.clone();
+    declared["patched"] = json!({"path":"fix.patch","integrity":"sha512-a"});
+    package(root, "", project.clone());
+    let mut manifest = declared.clone();
+    manifest["patchRemoved"] = true.into();
+    package(root, slot, manifest);
+    let arb = Arborist::new(root);
+    let actual = arb.load_actual().unwrap();
+    let node = actual.inventory.get(slot).unwrap();
+    assert_eq!(node.package["patched"], declared["patched"]);
+    let same = FilteredDiff::calculate(&actual, &actual, &[], root).unwrap();
+    assert!(same.changed.is_empty());
+    for (meta, change) in [(declared, true), (dep, false)] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{"":project,(slot):meta}
+        }))
+        .unwrap();
+        let ideal = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], root).unwrap();
+        assert_eq!(!diff.changed.is_empty(), change);
+    }
+}

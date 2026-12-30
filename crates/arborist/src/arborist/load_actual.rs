@@ -586,7 +586,6 @@ impl Arborist {
             // recalculates flags even for a project with no outgoing edges.
             // Preserve the snapshot for provenance, not cached reachability.
             tree.supplied_virtual_root = true;
-            tree.inventory.installed_from_hidden = true;
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
             decorate_actual(&root, &mut tree, force_actual, reference);
@@ -949,6 +948,7 @@ impl Arborist {
             }
             inventory.add(container);
         }
+        inventory.scanned_packages = true;
         inventory.actual_root_in_store = root
             .ancestors()
             .any(|parent| parent.ends_with("node_modules/.store"));
@@ -983,12 +983,12 @@ impl Tree {
     // hidden lock is valid. #loadNode reads patched from that snapshot,
     // not the package manifest. Do not expose it as an install request.
     pub(crate) fn diff_metadata<'a>(&'a self, node: &'a Node) -> &'a Value {
-        if !self.inventory.installed_from_hidden {
+        if !self.inventory.scanned_packages {
             return &node.package;
         }
         self.loaded_lock_snapshot()
             .and_then(|lock| lock.packages.get(&node.location))
-            .unwrap_or(&node.package)
+            .unwrap_or(&Value::Null)
     }
 
     /// Inspection commands treat workspace directories as root links before

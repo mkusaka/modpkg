@@ -25,14 +25,24 @@ pub fn outside_input<'a>(
     o: Options,
 ) -> Result<bool, Error> {
     let version = v.into().construct(o)?;
-    let range = Range::from_input(r, o)?;
+    let input = r.into();
+    let range = Range::from_input(input, o)?;
     let inclusive = match direction {
         ">" => ">=",
         "<" => "<=",
         _ => return Err(Error::InvalidDirection),
     };
-    if range.test(&version) {
+    // outside calls satisfies on the constructed Range. A range made
+    // directly from a Comparator is rebuilt from its normalized spelling.
+    if crate::satisfies_input(version.as_ref(), range.as_ref(), o) {
         return Ok(false);
+    }
+    // gtfn compares the first bound with itself before checking direction.
+    // Only a direct Comparator can retain a different loose flag here.
+    if let RangeInput::Comparator(c) = input
+        && let Some(bound) = &c.semver
+    {
+        let _ = SemVer::from_version(bound, o)?;
     }
     let compare = |a: &SemVer, b: &SemVer| {
         if direction == ">" {
@@ -80,6 +90,27 @@ pub fn outside_input<'a>(
         }
     }
     Ok(true)
+}
+
+// npm/node-semver 10745038 test/ranges/outside.js "ltr tests" and
+// "gtr tests", extended to Comparator operands in ranges/outside.js.
+#[test]
+fn direct_comparators_recheck_satisfaction_and_validate_the_first_edge() {
+    let strict = Options::default();
+    let loose = Options {
+        loose: true,
+        ..strict
+    };
+    let edge = Comparator::parse_with(">=01.02.03-09007199254740991", loose).unwrap();
+    for direction in ["<", ">"] {
+        let result = outside_input("2.0.0", &edge, direction, strict);
+        assert_eq!(result, Err(Error::InvalidVersion));
+        assert_eq!(outside_input("2.0.0", &edge, direction, loose), Ok(false));
+    }
+    let raw = format!(">=1.2.3{}bbb", "a.".repeat(124));
+    let edge = Comparator::parse_with(&raw, loose).unwrap();
+    assert_eq!(outside_input("2.0.0", &edge, "<", loose), Ok(true));
+    assert_eq!(outside_input("2.0.0", &edge, ">", loose), Ok(false));
 }
 
 // npm/node-semver 10745038 ranges/outside.js, wildcard and strict edge checks.

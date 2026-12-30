@@ -83,9 +83,14 @@ impl Serialize for PackageSpec {
             // A decoded '#' in the owner or project is not a ref delimiter.
             modpkg_hosted_git_info::from_url(&self.raw_spec).is_some_and(|h| h.committish.is_none())
         } else {
-            saved
-                .split_once('#')
-                .is_none_or(|(_, fragment)| fragment.is_empty())
+            // fromURL reads the parsed hash, while saveSpec keeps the
+            // original string. URL parsing strips trailing C0 and space.
+            let url = if self.hosted.is_none() {
+                saved.trim_end_matches(|c: char| c <= ' ')
+            } else {
+                saved
+            };
+            url.split_once('#').is_none_or(|(_, part)| part.is_empty())
         };
         if self.git_committish.is_some() || no_ref {
             map.serialize_entry("gitCommittish", &self.git_committish)?;
@@ -723,6 +728,27 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/npm-package-arg e63b9418 test/basic.js git+ssh without a
+    // committish, extended to a hash cleared by fromURL before setGitAttrs.
+    #[test]
+    fn url_fragments_trimmed_to_empty_serialize_a_null_committish() {
+        let base = Path::new(".");
+        for suffix in ["", "#", "# ", "# \n\t", "#\u{1}"] {
+            let raw = format!("git+ssh://git@notgithub.com/user/foo{suffix}");
+            let spec = npa(&raw, base).unwrap();
+            let json = serde_json::to_value(spec).unwrap();
+            assert_eq!(json["saveSpec"], raw);
+            assert_eq!(json["fetchSpec"], "ssh://git@notgithub.com/user/foo");
+            assert_eq!(json.get("gitCommittish"), Some(&serde_json::Value::Null));
+        }
+        let encoded = npa("git+https://example.test/a.git#%20", base).unwrap();
+        assert_eq!(encoded.git_committish.as_deref(), Some("%20"));
+        let path = npa("git+https://example.test/a.git#path:dist ", base).unwrap();
+        let json = serde_json::to_value(path).unwrap();
+        assert_eq!(json["gitSubdir"], "/dist");
+        assert!(json.get("gitCommittish").is_none());
+    }
 
     // npm/npm-package-arg e63b9418 lib/npa.js fromAlias validates
     // the target before rejecting an otherwise valid nested alias.

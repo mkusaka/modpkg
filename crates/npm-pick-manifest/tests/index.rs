@@ -61,6 +61,46 @@ fn array_version_indexes_count_only_when_visible_at_the_cutoff() {
     assert_eq!(failed(&restricted, &opts).code, "ETARGET");
 }
 
+// npm/npm-pick-manifest 32e5062c lib/index.js recurses for a tag
+// published after the cutoff and throws ENOVERSIONS inside that call.
+#[test]
+fn tag_cutoff_errors_distinguish_empty_history_from_no_match() {
+    let opts = Options {
+        before: timestamp("2024-01-01"),
+        ..Default::default()
+    };
+    let mut p = versions(&["2.0.0"]);
+    p["dist-tags"] = json!({"latest":"2.0.0"});
+    p["time"] = json!({"2.0.0":"2025-01-01"});
+    for (selector, expected) in [("latest", "<=2.0.0"), ("*", "*"), ("", "")] {
+        let err = pick_manifest(&p, selector, &opts).unwrap_err();
+        assert_eq!(err.code, "ENOVERSIONS");
+        assert_eq!(err.wanted, expected);
+    }
+    p["versions"]["3.0.0"] = json!({"version":"3.0.0"});
+    let err = pick_manifest(&p, "latest", &opts).unwrap_err();
+    assert_eq!(err.code, "ETARGET");
+    assert_eq!(err.wanted, "latest");
+}
+
+// npm/npm-pick-manifest 32e5062c lib/index.js resolves the generated
+// <= selector even when the dist-tag metadata is malformed.
+#[test]
+fn tag_cutoff_revalidates_the_generated_range() {
+    let mut p = versions(&["1.0.0"]);
+    p["name"] = json!("demo");
+    p["dist-tags"] = json!({"latest":"next", "preview":"2.x"});
+    p["time"] = json!({"next":"2025-01-01", "2.x":"2025-01-01"});
+    let opts = Options {
+        before: timestamp("2024-01-01"),
+        ..Default::default()
+    };
+    let err = pick_manifest(&p, "latest", &opts).unwrap_err();
+    assert_eq!(err.code, "EINVALIDTAGNAME");
+    assert!(err.message.contains("demo@<=next"));
+    assert_eq!(version(&p, "preview", &opts), "1.0.0");
+}
+
 // Extend npm-pick-manifest 32e5062c test/index.js:279-290.
 #[test]
 fn exact_versions_trim_before_the_semver_length_limit() {

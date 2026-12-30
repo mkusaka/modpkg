@@ -192,7 +192,7 @@ pub fn run(
     };
     if pretty {
         Ok(Some(
-            serde_json::to_string_pretty(&value)
+            modpkg_package_json::render_js_value(&value, "  ")
                 .map_err(|e| e.to_string())?
                 .into(),
         ))

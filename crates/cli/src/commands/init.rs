@@ -8,7 +8,10 @@ use std::{
 };
 
 fn ask(label: &str, current: &str) -> Result<String, String> {
-    print!("{label}: ");
+    // promzard adds a colon to field names; init's final question is
+    // passed straight to read, which supplies just the trailing space.
+    let suffix = if label.ends_with('?') { "" } else { ":" };
+    print!("{label}{suffix} ");
     if !current.is_empty() {
         print!("({}) ", current.replace(char::is_control, ""))
     }

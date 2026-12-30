@@ -83,19 +83,22 @@ fn check(input: Input<'_>, report_warnings: bool) -> Validation {
     {
         errors.push("name cannot contain leading or trailing spaces".into());
     }
-    // Ordinary lowercase ASCII package names need no temporary String.
-    // Keep full Unicode casing for warnings about legacy package names.
-    let folded;
-    let lower = if name.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
-        name
-    } else {
-        folded = name.to_lowercase();
-        folded.as_str()
-    };
-    if matches!(lower, "node_modules" | "favicon.ico") {
-        errors.push(format!("{lower} is not a valid package name"));
+    // Neither reserved spelling has a non-ASCII lowercase equivalent.
+    // Registry selectors only need these two comparisons, not a lowercase
+    // copy of every package name and non-package input such as a URL.
+    for reserved in ["node_modules", "favicon.ico"] {
+        if name.eq_ignore_ascii_case(reserved) {
+            errors.push(format!("{reserved} is not a valid package name"));
+        }
     }
     if report_warnings {
+        let folded;
+        let lower = if name.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+            name
+        } else {
+            folded = name.to_lowercase();
+            folded.as_str()
+        };
         if is_builtin_module(lower) {
             warnings.push(format!("{name} is a core module name"));
         }
@@ -149,6 +152,22 @@ fn legacy_checks_skip_warnings_but_preserve_all_errors_in_order() {
         let errors = validate_legacy(name).unwrap_err();
         assert_eq!(errors, validate(name).errors);
     }
+}
+
+// npm/cli 7acc3775 validate-npm-package-name/lib/index.js checks the
+// exclusion list independently of warnings for capital letters.
+#[test]
+fn legacy_reserved_names_keep_the_lowercase_diagnostic() {
+    for reserved in ["node_modules", "favicon.ico"] {
+        let name = reserved.to_ascii_uppercase();
+        let expected = format!("{reserved} is not a valid package name");
+        let full = validate(&name);
+        assert_eq!(full.errors, [expected]);
+        assert_eq!(full.warnings, ["name can no longer contain capital letters"]);
+        assert_eq!(validate_legacy(&name).unwrap_err(), full.errors);
+    }
+    let errors = validate_legacy("favİcon.ico").unwrap_err();
+    assert_eq!(errors, ["name can only contain URL-friendly characters"]);
 }
 
 // npm/cli 7acc3775 validate-npm-package-name/lib/index.js tests

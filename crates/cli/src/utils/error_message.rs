@@ -212,6 +212,16 @@ fn not_found(text: &str) -> (&str, String) {
     (summary, detail)
 }
 
+// display.js formats the serialized JSON, so C0 escapes survive while DEL
+// and C1 still get caret notation. Keep U+009C's caret backslash JSON-safe.
+pub fn terminal_json(text: &str) -> Cow<'_, str> {
+    if text.contains('\u{9c}') {
+        let escaped = text.replace('\u{9c}', "^\\\\");
+        return terminal(&escaped).into_owned().into();
+    }
+    terminal(text)
+}
+
 /// Render controls in caret notation for terminal output only. npm preserves
 /// spacing and short SGR color sequences. JSON keeps its own escaping.
 pub fn terminal(input: &str) -> Cow<'_, str> {

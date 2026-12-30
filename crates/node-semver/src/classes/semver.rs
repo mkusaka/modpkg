@@ -63,6 +63,26 @@ fn identifiers(s: &str, pre: bool, loose: bool) -> Result<Vec<String>, Error> {
         })
         .collect()
 }
+pub(super) fn split_patch(tail: &str, loose: bool) -> Result<(&str, Option<&str>), Error> {
+    let mut width = tail.bytes().take_while(u8::is_ascii_digit).count();
+    // LOOSEPLAIN allows a prerelease without a separator. A dot after
+    // multiple digits makes the final digit its first identifier.
+    if loose && width > 1 && tail[width..].starts_with('.') {
+        width -= 1;
+    }
+    let (patch, pre) = tail.split_at(width);
+    if pre.is_empty() {
+        return Ok((patch, None));
+    }
+    let value = pre
+        .strip_prefix('-')
+        // In loose mode a hyphen alone can be an identifier.
+        .filter(|rest| !loose || !rest.is_empty() && !rest.starts_with('.'))
+        .or(loose.then_some(pre))
+        .ok_or(InvalidVersion)?;
+    Ok((patch, Some(value)))
+}
+
 impl SemVer {
     /// npm's constructor preserves identity only for equal parser options.
     pub fn from_version(
@@ -98,26 +118,11 @@ impl SemVer {
         let major = number(parts.next().ok_or(InvalidVersion)?, o.loose)?;
         let minor = number(parts.next().ok_or(InvalidVersion)?, o.loose)?;
         let tail = parts.next().ok_or(InvalidVersion)?;
-        let mut width = tail.bytes().take_while(u8::is_ascii_digit).count();
-        // LOOSEPLAIN allows a prerelease without a separator. A dot after
-        // multiple digits makes the final digit its first identifier.
-        if o.loose && width > 1 && tail[width..].starts_with('.') {
-            width -= 1;
-        }
-        let (patch, pre) = tail.split_at(width);
+        let (patch, pre) = split_patch(tail, o.loose)?;
         let patch = number(patch, o.loose)?;
-        let prerelease = if pre.is_empty() {
-            vec![]
-        } else {
-            identifiers(
-                pre.strip_prefix('-')
-                    // In loose mode a hyphen alone can be an identifier.
-                    .filter(|rest| !o.loose || !rest.is_empty() && !rest.starts_with('.'))
-                    .or(o.loose.then_some(pre))
-                    .ok_or(InvalidVersion)?,
-                true,
-                o.loose,
-            )?
+        let prerelease = match pre {
+            Some(value) => identifiers(value, true, o.loose)?,
+            None => vec![],
         };
         Ok(Self {
             options: o,

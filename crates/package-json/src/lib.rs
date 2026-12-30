@@ -77,6 +77,12 @@ pub fn render_js_json<T: Serialize + ?Sized>(
     render_numbers(value, indent, false)
 }
 
+/// Render a generated JSON value with JavaScript property ordering and
+/// Number spelling at every depth. The input's insertion order is retained.
+pub fn render_js_value(value: &Value, indent: &str) -> serde_json::Result<String> {
+    render_js_json(&JsonOrder(value), indent)
+}
+
 fn render_numbers<T: Serialize + ?Sized>(
     value: &T,
     indent: &str,
@@ -351,7 +357,7 @@ impl PackageJson {
     /// but serialize numbers as JSON.stringify would.
     pub fn render_for_pack(&self) -> Result<String, String> {
         let (indent, newline) = format(self.original.as_deref().unwrap_or_default());
-        let text = render_js_json(&JsonOrder(&self.content), indent).map_err(|e| e.to_string())?;
+        let text = render_js_value(&self.content, indent).map_err(|e| e.to_string())?;
         Ok(finish_document(text, newline))
     }
 
