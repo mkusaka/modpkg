@@ -34,8 +34,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    permissions:
+      contents: read
     uses: ./.github/workflows/build-comparison-cli.yml
   compare:
+    permissions:
+      contents: read
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45

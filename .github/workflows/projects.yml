@@ -33,8 +33,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    permissions:
+      contents: read
     uses: ./.github/workflows/build-comparison-cli.yml
   project:
+    permissions:
+      contents: read
     needs: build
     strategy:
       fail-fast: false

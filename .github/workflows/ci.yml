@@ -13,6 +13,9 @@ concurrency:
 jobs:
   # Report formatting immediately even when the build matrix is queued.
   format:
+    permissions:
+      contents: read
+    timeout-minutes: 360
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,6 +25,8 @@ jobs:
   # The differential tool invokes rustc directly in a temporary directory.
   # It can run even when an older commit occupies the OS matrix.
   semver:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -39,6 +44,9 @@ jobs:
           git -C "$reference" checkout -q --detach FETCH_HEAD
           node tools/semver-diff.cjs "$reference"
   test:
+    permissions:
+      contents: read
+    timeout-minutes: 360
     outputs:
       linux: ${{ steps.ports.outputs.linux }}
       darwin: ${{ steps.ports.outputs.darwin }}
@@ -64,7 +72,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.24.0'
-      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: nextest@0.9.154
       - name: Validate measurement tools
@@ -279,6 +287,9 @@ jobs:
         run: bash tools/smoke-npm.sh "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
 
   mapped-tests:
+    permissions:
+      contents: read
+    timeout-minutes: 360
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -291,6 +302,8 @@ jobs:
         run: python3 tools/port-results.py --verify-matrix
 
   benchmark:
+    permissions:
+      contents: read
     if: github.event_name == 'workflow_dispatch'
     needs: [format, test]
     strategy:

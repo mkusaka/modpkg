@@ -100,6 +100,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   authenticated-keys:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -117,6 +119,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --locked -p modpkg-cli --features sigstore-tuf --bin mod -- -D warnings
   compare:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
