@@ -267,3 +267,10 @@ pub fn terminal(input: &str) -> Cow<'_, str> {
     }
     Cow::Owned(out)
 }
+
+#[test]
+fn terminal_json_preserves_escaped_newlines_and_quotes_the_c1_terminator() {
+    let encoded = serde_json::to_string("a\n\u{9c}b").unwrap();
+    let decoded: String = serde_json::from_str(&terminal_json(&encoded)).unwrap();
+    assert_eq!(decoded, "a\n^\\b");
+}

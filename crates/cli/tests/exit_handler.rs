@@ -767,3 +767,24 @@ fn missing_manifest_after_virtual_validation_keeps_enoent_and_log_status() {
         assert!(!root.join("node_modules").exists());
     }
 }
+
+#[test]
+fn silent_nested_failure_keeps_the_outer_report_in_charge() {
+    const CHILD: &str = "MOD_NESTED_REPORT_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        handler::report_nested_script_error("ENESTED: failed script", false, true);
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "silent_nested_failure_keeps_the_outer_report_in_charge",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("ENESTED"));
+}

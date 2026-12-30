@@ -190,3 +190,12 @@ fn missing_paths_stop_before_append_and_unpaired_brackets_are_literal() {
     setter(&mut data, key, None, false).unwrap();
     assert_eq!(data["scripts"], json!({}));
 }
+
+#[test]
+fn view_distinguishes_an_absent_field_from_an_empty_array() {
+    let data = json!({"items":[]});
+    let missing = queryable::view(&data, &["missing".into()]).unwrap();
+    assert!(missing.is_none());
+    let (result, _) = queryable::view(&data, &["items".into()]).unwrap().unwrap();
+    assert_eq!(result, data);
+}
