@@ -414,6 +414,20 @@ fn dry_run_resolves_the_registry_before_reporting_a_missing_global_manifest() {
             .output()
             .unwrap()
     };
+    // npm resolves the global root before the registry request. A dry
+    // run never creates a missing prefix, including on Windows where the
+    // global root is the prefix itself rather than its lib subdirectory.
+    let missing = run(&["--offline", "uncached"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    let err = String::from_utf8_lossy(&missing.stderr);
+    assert!(err.contains("ENOENT") && err.contains("lstat"), "{err}");
+    absent(&prefix);
+    let base = if cfg!(windows) {
+        prefix.clone()
+    } else {
+        prefix.join("lib")
+    };
+    fs::create_dir_all(base).unwrap();
     let out = run(&["tool"]);
     assert!(!out.status.success(), "{out:?}");
     let err = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
