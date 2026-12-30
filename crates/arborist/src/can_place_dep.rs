@@ -233,13 +233,12 @@ impl CanPlaceDep {
     ) -> Placement {
         if target.location != source {
             if let Some(current) = tree.resolve(&target.location, name) {
-                let prefix = format!("{}/node_modules/", target.location);
                 for (from, name) in &tree.inventory.nodes[&current].edges_in {
                     let other = &tree.inventory.nodes[from].edges_out[name];
-                    if from.starts_with(&prefix)
-                        && tree.edge_valid(other)
-                        && !tree.satisfied_by(other, dep)
-                    {
+                    // Node.isDescendantOf follows resolveParent through
+                    // both package children and filesystem children.
+                    let descendant = tree.ancestry(from).any(|n| n.location == target.location);
+                    if descendant && tree.edge_valid(other) && !tree.satisfied_by(other, dep) {
                         return Placement::Conflict;
                     }
                 }

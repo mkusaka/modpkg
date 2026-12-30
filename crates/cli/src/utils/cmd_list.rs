@@ -396,7 +396,12 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             child.extend(tail.skip(1));
             break;
         }
-        if let Some(level) = log_shorthand(arg) {
+        let level = match arg.as_str() {
+            "-s" | "--silent" => Some("silent"),
+            "-q" | "--quiet" => Some("warn"),
+            _ => log_shorthand(arg),
+        };
+        if let Some(level) = level {
             args.push(format!("--loglevel={level}"));
             let _ = tail.next();
             continue;
@@ -426,6 +431,14 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             args.push(format!("--{key}={enabled}"));
             let _ = tail.nth(width - 1);
             continue;
+        }
+        // A trailing choice has no operand. Keep a separator when lifting
+        // it ahead of the binary so the binary cannot become its value.
+        if exec_missing_choice(arg, &tail.as_slice()[1..]) {
+            args.push(arg.clone());
+            args.push("--".into());
+            child.extend(tail.skip(2));
+            break;
         }
         let width = exec_option_width(tail.as_slice()).unwrap_or(1);
         if matches!(arg.as_str(), "--workspace" | "-w")
@@ -463,8 +476,10 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
         ) || arg.starts_with("--workspace=")
             || arg.starts_with("-w=")
             || matches!(arg.as_str(), "--global" | "-g" | "--location=global");
+        let key = arg.split('=').next().unwrap();
         if scope
-            || exec_config_value(arg.split('=').next().unwrap())
+            || dependency_choice(key)
+            || exec_config_value(key)
             || (matches!(arg.as_str(), "--call" | "-c" | "--loglevel")
                 && width == 2
                 && !tail.as_slice()[1].starts_with('-'))
@@ -1897,14 +1912,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     args[end].push('0');
                 }
             }
-            if local_config
-                || run
-                || (command == "exec"
-                    && matches!(
-                        args[end].split('=').next(),
-                        Some("--userconfig" | "--globalconfig")
-                    ))
+            let exec_path = command == "exec"
+                && matches!(
+                    args[end].split('=').next(),
+                    Some("--userconfig" | "--globalconfig" | "--cache")
+                );
+            if exec_path
+                && !args[end].contains('=')
+                && args.get(end + 1).is_some_and(|next| next.starts_with('-'))
             {
+                return Err(format!("EUSAGE: Missing value for {}", args[end]));
+            }
+            if local_config || run || exec_path {
                 bind_local_option(args, end, run)?;
             }
             // A package spec named "set" or "delete" must not become

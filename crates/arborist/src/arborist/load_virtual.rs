@@ -207,26 +207,77 @@ impl Tree {
         let Some(root) = self.root() else {
             return Ok(true);
         };
-        let package = lock.packages.get("").cloned().unwrap_or_else(|| json!({}));
-        let mut expected = Node::new("", package)?;
-        if !expected.package["workspaces"].is_null() {
+        let Some(pkg) = lock.packages.get("") else {
+            return Ok(!root.edges_out.is_empty());
+        };
+        if !pkg.is_object() {
+            return Err(Error::new("EINVALIDPACKAGEDATA", ""));
+        }
+
+        // checkRootEdges compares declarations without rebuilding a second
+        // dependency graph. Keep shadowed declarations except for the
+        // production copy of an optional dependency.
+        use crate::node::optional_peer;
+        use crate::EdgeType::*;
+        let peers = &pkg["peerDependenciesMeta"];
+        let mut count = 0;
+        let mut changed = false;
+        for (field, kind) in [
+            ("devDependencies", Dev),
+            ("optionalDependencies", Optional),
+            ("peerDependencies", Peer),
+            ("dependencies", Prod),
+        ] {
+            let Some(entries) = pkg[field].as_object() else {
+                continue;
+            };
+            for (name, raw) in entries {
+                if !raw.is_string()
+                    || pkg["acceptDependencies"]
+                        .get(name)
+                        .is_some_and(|v| !v.is_string())
+                {
+                    // Reuse the original validation order for malformed locks.
+                    Node::new("", pkg.clone())?;
+                    return Ok(true);
+                }
+                if kind == Prod && pkg["optionalDependencies"].get(name).is_some() {
+                    continue;
+                }
+                let expected = if kind == Peer && optional_peer(&peers[name]) {
+                    PeerOptional
+                } else {
+                    kind
+                };
+                count += 1;
+                changed |= root.edges_out.get(name).is_none_or(|live| {
+                    live.kind != expected || Some(live.spec.as_str()) != raw.as_str()
+                });
+            }
+        }
+        if !pkg["workspaces"].is_null() {
             let base = std::path::Path::new("");
             let members = modpkg_map_workspaces::map_virtual_entries(
-                &expected.package,
+                pkg,
                 lock.packages
                     .iter()
                     .map(|(path, value)| (path.as_str(), value)),
                 base,
             )
             .map_err(|e| Error::new(e.code, e.message))?;
+            // Retain workspace-specific normalization, including "." and
+            // duplicate names, without cloning unrelated manifest fields.
+            let projection = json!({"name":pkg["name"],"workspaces":pkg["workspaces"]});
+            let mut expected = Node::new("", projection)?;
             expected.load_workspaces(members, base)?;
-        }
-        Ok(root.edges_out.len() != expected.edges_out.len()
-            || expected.edges_out.iter().any(|(name, edge)| {
+            count += expected.edges_out.len();
+            changed |= expected.edges_out.iter().any(|(name, edge)| {
                 root.edges_out
                     .get(name)
-                    .is_none_or(|live| live.kind != edge.kind || live.spec != edge.spec)
-            }))
+                    .is_none_or(|live| !live.workspace() || live.spec != edge.spec)
+            });
+        }
+        Ok(changed || root.edges_out.len() != count)
     }
 
     /// Preserve the lock's flags if its declarations still match. An edited
@@ -239,14 +290,24 @@ impl Tree {
             return Ok(self.calc_dep_flags(crate::Flags::default()));
         }
         let mut flags = indexmap::IndexMap::new();
-        for (loc, _) in self.inventory.iter() {
-            let meta = lock.packages.get(loc).unwrap_or(&Value::Null);
+        for (loc, node) in self.inventory.iter() {
+            // loadVirtual resets the project root and copies all five
+            // flags from the target when constructing each link.
+            let target = node.target.as_deref().unwrap_or(loc);
+            if target.is_empty() {
+                flags.insert(loc, crate::Flags::default());
+                continue;
+            }
+            let meta = lock.packages.get(target).unwrap_or(&Value::Null);
+            let flag = |key: &str| crate::node::truthy(&meta[key]);
+            let dev = flag("dev");
+            let optional = flag("optional");
             let data = crate::Flags {
-                dev: meta["dev"] == true,
-                optional: meta["optional"] == true,
-                peer: meta["peer"] == true,
-                extraneous: meta["extraneous"] == true,
-                dev_optional: meta["devOptional"] == true,
+                dev,
+                optional,
+                peer: flag("peer"),
+                extraneous: flag("extraneous"),
+                dev_optional: dev || optional || flag("devOptional"),
             };
             flags.insert(loc, data);
         }

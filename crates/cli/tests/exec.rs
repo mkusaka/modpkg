@@ -105,6 +105,12 @@ fn exec_consumes_interleaved_options_only_before_the_separator() {
         vec!["tool", "arg", "--loglevel", "silent", "--", "--offline"],
         vec!["-d", "tool", "arg", "--", "--offline"],
         vec!["tool", "arg", "--verbose", "--", "--offline"],
+        // npm/cli 7acc3775 workspaces/config/lib/definitions/index.js
+        // maps quiet and silent to log levels before libnpmexec receives argv.
+        vec!["tool", "arg", "--quiet", "--", "--offline"],
+        vec!["tool", "-q", "arg", "--", "--offline"],
+        vec!["tool", "arg", "--silent", "--", "--offline"],
+        vec!["tool", "-s", "arg", "--", "--offline"],
     ] {
         let out = run(tmp.path(), &args);
         assert_eq!(out.status.code(), Some(7), "{out:?}");
@@ -115,14 +121,55 @@ fn exec_consumes_interleaved_options_only_before_the_separator() {
     }
 }
 
+// npm/cli 7acc3775 lib/commands/exec.js and config definitions "omit":
+// the parsed dependency choices belong to npm until the child separator.
+#[test]
+fn exec_lifts_dependency_choices_without_swallowing_the_binary() {
+    let tmp = fixture();
+    for options in [
+        &["--omit=dev", "--include", "dev"][..],
+        &["--only", "prod", "--also=dev"],
+        &["--install-strategy", "hoisted", "--audit-level=high"],
+    ] {
+        let mut args = vec!["--silent", "tool", "one"];
+        args.extend_from_slice(options);
+        args.extend(["two", "--", "--omit=dev", "--include", "dev"]);
+        let out = run(tmp.path(), &args);
+        assert_eq!(out.status.code(), Some(7), "{args:?} {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, "app npx\none\ntwo\n--omit=dev\n--include\ndev\n");
+    }
+    for flag in ["--omit", "--include", "--audit-level", "--install-strategy"] {
+        let out = run(tmp.path(), &["-q", "tool", flag, "--", "child"]);
+        assert_eq!(out.status.code(), Some(7), "{flag} {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, "app npx\nchild\n");
+        let err = String::from_utf8(out.stderr).unwrap();
+        let expected = format!("{}=true set in command line options", &flag[2..]);
+        assert!(err.contains(&expected), "{err}");
+    }
+}
+
 #[test]
 fn exec_preserves_log_shorthands_after_the_separator() {
     let tmp = fixture();
-    let out = run(tmp.path(), &["tool", "--", "-d", "--verbose"]);
+    let out = run(
+        tmp.path(),
+        &[
+            "tool",
+            "--",
+            "-d",
+            "--verbose",
+            "-s",
+            "-q",
+            "--quiet",
+            "--silent",
+        ],
+    );
     assert_eq!(out.status.code(), Some(7), "{out:?}");
     assert_eq!(
         String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
-        "app npx\n-d\n--verbose\n"
+        "app npx\n-d\n--verbose\n-s\n-q\n--quiet\n--silent\n"
     );
 }
 
@@ -586,7 +633,10 @@ fn exec_resolves_explicit_config_files_before_prefix_and_keeps_child_flags() {
         assert!(out.status.success(), "{args:?} {out:?}");
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
     }
-    for flag in ["--userconfig", "--globalconfig"] {
+    for flag in ["--userconfig", "--globalconfig", "--cache"] {
+        let missing = run(root, &[flag, "--offline", "--", "tool"]);
+        assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+        assert!(missing.stdout.is_empty());
         let out = run(root, &[flag, "--", "tool"]);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert!(out.stdout.is_empty());
@@ -594,6 +644,38 @@ fn exec_resolves_explicit_config_files_before_prefix_and_keeps_child_flags() {
         assert_eq!(out.status.code(), Some(7), "{out:?}");
         let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
         assert_eq!(text, format!("app npx\n{flag}\nchild\n"));
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/exec.js "--prefix" with the
+// path-valued cache option resolved from the caller, before localPrefix.
+#[test]
+fn exec_cache_stays_relative_to_the_invoking_directory() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let cwd = root.join("caller");
+    let cache = cwd.join("my cache");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(
+        cwd.join("probe.cjs"),
+        "process.stdout.write(process.env.npm_config_cache || '')",
+    )
+    .unwrap();
+    for args in [
+        &["--cache", "my cache", "exec"][..],
+        &["exec", "--cache=my cache"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&cwd)
+            .args(args)
+            .args(["--prefix", "..", "--offline", "--call", "node probe.cjs"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let path = String::from_utf8(out.stdout).unwrap();
+        let actual = Path::new(&path).canonicalize().unwrap();
+        assert_eq!(actual, cache.canonicalize().unwrap());
+        assert!(!root.join("my cache").exists());
     }
 }
 

@@ -202,3 +202,32 @@ fn malformed_hidden_provenance_falls_back_to_the_current_public_lock() {
     assert_eq!(pkg["integrity"], "sha512-hidden");
     assert!(pkg.get("resolved").is_none());
 }
+
+// npm/cli 7acc3775 lib/shrinkwrap.js add() and lib/arborist/load-actual.js:
+// omitted lock entries must not be materialized or change installed metadata.
+#[test]
+fn sparse_install_decorates_only_matching_nodes() {
+    let (tmp, arb) = fixture();
+    let mut public: serde_json::Value = serde_json::from_slice(&lock("sha512-public")).unwrap();
+    for i in 0..128 {
+        public["packages"][format!("node_modules/omitted-{i}")] =
+            json!({"version":"1.0.0","dev":true});
+    }
+    let bytes = serde_json::to_vec(&public).unwrap();
+    let path = tmp.path().join("package-lock.json");
+    fs::write(&path, &bytes).unwrap();
+    let (_, reference) = arb.load_install_snapshot(&bytes).unwrap();
+    for changed in [false, true] {
+        if changed {
+            public["packages"]["node_modules/a"]["version"] = json!("2.0.0");
+            fs::write(&path, serde_json::to_vec(&public).unwrap()).unwrap();
+        }
+        let tree = arb.load_actual_with_reference(Some(&reference)).unwrap();
+        assert_eq!(tree.inventory.iter().len(), 2);
+        let node = tree.inventory.get("node_modules/a").unwrap();
+        let plain = arb.load_actual().unwrap();
+        assert_eq!(plain.inventory.get("node_modules/a"), Some(node));
+        let expected = (!changed).then_some("sha512-public");
+        assert_eq!(node.package["integrity"].as_str(), expected);
+    }
+}

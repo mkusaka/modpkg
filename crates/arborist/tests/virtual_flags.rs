@@ -43,3 +43,117 @@ fn edited_manifest() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/arborist/load-virtual.js "load a tree with optional
+// and dev dependencies", extended to #loadLink and shared link targets.
+#[test]
+fn virtual_links_copy_target_flags_and_reset_the_root() {
+    use modpkg_arborist::Flags;
+    use serde_json::json;
+    for (key, value) in [
+        ("dev", json!(true)),
+        ("optional", json!(true)),
+        ("peer", json!("false")),
+        ("extraneous", json!(1)),
+        ("devOptional", json!(true)),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"root","dev":true,
+                    "dependencies":{"x":"file:packages/x","y":"file:packages/x"}},
+                "node_modules/x":{"link":true,"resolved":"packages/x","extraneous":true},
+                "node_modules/y":{"link":true,"resolved":"packages/x"},
+                "packages/x":{"name":"x","version":"1.0.0",(key):value}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        assert!(!tree.flags_suspect(true).unwrap());
+        let flags = tree.virtual_flags().unwrap();
+        assert_eq!(flags[""], Flags::default());
+        let expected = Flags {
+            dev: key == "dev",
+            optional: key == "optional",
+            peer: key == "peer",
+            extraneous: key == "extraneous",
+            dev_optional: matches!(key, "dev" | "optional" | "devOptional"),
+        };
+        for path in ["node_modules/x", "node_modules/y", "packages/x"] {
+            assert_eq!(flags[path], expected, "{key} at {path}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/arborist/load-virtual.js edit-package-json and
+// #checkRootEdges. Duplicate declarations survive in the lock even though
+// the manifest node has just one live edge per name.
+#[test]
+fn overlapping_lock_declarations_recompute_stale_flags() {
+    use serde_json::json;
+    let prod = "dependencies";
+    let dev = "devDependencies";
+    let peer = "peerDependencies";
+    let opt = "optionalDependencies";
+    for (first, second, suspect, is_dev, optional) in [
+        (dev, prod, true, true, false),
+        (dev, peer, true, true, false),
+        (peer, prod, true, false, false),
+        (opt, prod, false, false, false),
+        (dev, opt, true, true, false),
+        (opt, peer, true, false, true),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"root",(first):{"x":"1"},(second):{"x":"1"}},
+                "node_modules/x":{"version":"1.0.0","extraneous":true}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        assert_eq!(tree.flags_suspect(true).unwrap(), suspect);
+        assert!(!tree.flags_suspect(false).unwrap());
+        let flags = tree.virtual_flags().unwrap()["node_modules/x"];
+        assert_eq!(flags.extraneous, !suspect);
+        assert_eq!(flags.dev, is_dev);
+        assert_eq!(flags.optional, optional);
+    }
+}
+
+// npm/cli 7acc3775 test/arborist/load-virtual.js edit-package-json:
+// compare root types, specs and workspace declarations independently.
+#[test]
+fn borrowed_root_comparison_includes_peers_and_workspace_edges() {
+    use serde_json::json;
+    let original = json!({
+        "name":"root","workspaces":["packages/*"],
+        "dependencies":{"a":"1","b":"1"},"optionalDependencies":{"b":"2"},
+        "devDependencies":{"c":"3"},"peerDependencies":{"d":"4","e":"5"},
+        "peerDependenciesMeta":{"e":{"optional":true}}
+    });
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":original,
+            "node_modules/lib":{"link":true,"resolved":"packages/lib"},
+            "packages/lib":{"name":"lib","version":"1.0.0"}
+        }
+    }))
+    .unwrap();
+    for (field, replacement, suspect) in [
+        ("dependencies", json!({"a":"1","b":"9"}), false),
+        ("dependencies", json!({"b":"1"}), true),
+        ("optionalDependencies", json!({"b":"1"}), true),
+        ("devDependencies", json!({"c":"3","x":"1"}), true),
+        ("peerDependenciesMeta", json!({"e":{"optional":1}}), false),
+        ("peerDependenciesMeta", json!({}), true),
+        ("workspaces", json!([]), true),
+    ] {
+        let mut pkg = original.clone();
+        pkg[field] = replacement;
+        let loaded = Arborist::load_from_shrinkwrap(lock.clone(), Some(pkg));
+        let tree = loaded.unwrap();
+        assert_eq!(tree.flags_suspect(true).unwrap(), suspect, "{field}");
+    }
+}

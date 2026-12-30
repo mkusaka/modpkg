@@ -315,3 +315,51 @@ fn constructor_requires_dep_target_and_edge() {
     use modpkg_arborist::{Edge, Tree};
     let _: fn(&CanPlaceDep, &Tree, &Node, &Edge, &Node) -> Placement = CanPlaceDep::check;
 }
+
+// npm/cli 7acc3775 test/can-place-dep.js "invalid shadowing" and "totally
+// valid shadowing". Include a filesystem child as well as a package child.
+#[test]
+fn shadowing_uses_the_consumers_resolution_ancestry() {
+    use Placement::*;
+    let graph = |packages| {
+        let value = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(value).unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    };
+    let group = graph(json!({
+        "":{"name":"group","dependencies":{"c":"2"}},
+        "node_modules/c":{"version":"2.0.0"}
+    }));
+    let dep = group.inventory.get("node_modules/c").unwrap();
+    let policy = CanPlaceDep::default();
+    for (location, descendant) in [
+        ("node_modules/x/node_modules/b", true),
+        ("node_modules/x/vendor/b", true),
+        ("node_modules/x-sibling/b", false),
+    ] {
+        for range in ["1", "1||2"] {
+            let tree = graph(json!({
+                "":{"name":"root","dependencies":{"x":"1","c":"1"}},
+                "node_modules/x":{"version":"1.0.0","dependencies":{"a":"1"}},
+                "node_modules/x/node_modules/a":{"version":"1.0.0","dependencies":{"c":"2"}},
+                "node_modules/c":{"version":"1.0.0"},
+                (location):{"name":"b","version":"1.0.0","dependencies":{"c":range}}
+            }));
+            let target = tree.inventory.get("node_modules/x").unwrap();
+            let request = tree.inventory.get("node_modules/x/node_modules/a").unwrap();
+            let edge = &request.edges_out["c"];
+            let sibling = tree.inventory.get(location).unwrap();
+            assert!(tree.edge_valid(&sibling.edges_out["c"]));
+            let expected = if descendant && range == "1" {
+                Conflict
+            } else {
+                Ok
+            };
+            assert_eq!(policy.check(&tree, target, edge, dep), expected);
+            let report = policy
+                .check_group(&tree, target, edge, &group, |_| false)
+                .unwrap();
+            assert_eq!(report.placement, expected);
+        }
+    }
+}

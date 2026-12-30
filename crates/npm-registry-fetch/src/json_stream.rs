@@ -56,29 +56,30 @@ struct Selection<'a, 'b> {
     path: &'a [Selector<'a>],
     keys: &'a mut Vec<String>,
     emit: &'a mut Callback<'b>,
+    emit_key: bool,
 }
 
 impl Selection<'_, '_> {
     fn child(&self, index: Option<usize>) -> Option<(usize, bool)> {
         let name = self.keys.last()?;
-        let start = self
-            .path
-            .iter()
-            .take_while(|s| matches!(s, Selector::Recursive))
-            .count();
-        let selector = self.path.get(start)?;
+        let recursive = matches!(self.path.first(), Some(Selector::Recursive));
+        let selector = self.path.get(usize::from(recursive))?;
         let matched = match selector {
             Selector::Key(key) => key == name,
             Selector::Index(n) => Some(*n) == index,
             Selector::Any | Selector::EmitKey => true,
             Selector::Test(test) => test(name),
             Selector::Undefined => return None,
-            Selector::Recursive => unreachable!(),
+            // In a dotted string path the second recursive marker is an object
+            // and matches one child when tested by the first marker.
+            Selector::Recursive => true,
         };
-        if matched {
-            Some((start + 1, matches!(selector, Selector::EmitKey)))
-        } else if start > 0 {
-            Some((0, false))
+        if recursive {
+            // The recursive branch consumes the next selector without
+            // changing the key flag established by the last direct match.
+            Some((if matched { 2 } else { 0 }, self.emit_key))
+        } else if matched {
+            Some((1, matches!(selector, Selector::EmitKey)))
         } else {
             None
         }
@@ -103,7 +104,7 @@ impl<'de> DeserializeSeed<'de> for Item<'_, '_> {
                         .index
                         .map(Value::from)
                         .unwrap_or_else(|| Value::from(s.keys.last().unwrap().clone()));
-                    value = json!({"key":key,"value":value});
+                    value = json!({"value":value,"key":key});
                 }
                 (s.emit)(s.keys, value);
             }
@@ -111,6 +112,7 @@ impl<'de> DeserializeSeed<'de> for Item<'_, '_> {
         } else {
             d.deserialize_any(Selection {
                 path: &s.path[skip..],
+                emit_key,
                 ..s
             })
         }
@@ -130,6 +132,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                     path: self.path,
                     keys: self.keys,
                     emit: self.emit,
+                    emit_key: self.emit_key,
                 },
             })?;
             self.keys.pop();
@@ -145,6 +148,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                     path: self.path,
                     keys: self.keys,
                     emit: self.emit,
+                    emit_key: self.emit_key,
                 },
             })?;
             self.keys.pop();
@@ -293,12 +297,22 @@ pub fn select_reader(
     };
     let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(&mut input));
     let parse = if path.is_empty() {
-        Value::deserialize(&mut de).map(|v| emit(&[], v))
+        Value::deserialize(&mut de).map(|v| {
+            // JSONStream's onToken only publishes a truthy document root.
+            // A selected child, in contrast, can be false, zero or empty.
+            match &v {
+                Value::Null | Value::Bool(false) => {}
+                Value::Number(n) if n.as_f64() == Some(0.0) => {}
+                Value::String(s) if s.is_empty() => {}
+                _ => emit(&[], v),
+            }
+        })
     } else {
         (&mut de).deserialize_any(Selection {
             path,
             keys: &mut Vec::new(),
             emit: &mut emit,
+            emit_key: false,
         })
     };
     let result = parse.and_then(|_| de.end());

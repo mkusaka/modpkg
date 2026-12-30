@@ -315,3 +315,36 @@ fn verbose_file_events_follow_verified_cache_reads() {
         assert_eq!(lines, expected);
     }
 }
+
+// npm/pacote v22.0.1 test/bin.js "parseArg", "run" and "main".
+// Values after '=' are strings, including "false" and "0".
+#[test]
+fn valued_options_follow_pacote_truthiness() {
+    for flag in ["--help=false", "--h=0"] {
+        let result = modpkg_pacote::bin::main(&[flag.into()], "/home", true, response);
+        assert_eq!(result.stdout, Some(json!(USAGE)));
+        assert!(result.stderr.is_empty());
+    }
+    assert_eq!(
+        mock(&["resolve", "foo", "--long=false", "--no-json"]).unwrap(),
+        Some(json!({
+            "resolved": "manifest resolved",
+            "integrity": "manifest integrity",
+            "from": "manifest from",
+        }))
+    );
+    let conf = options(&["resolve", "string", "--json=0"]);
+    let output = run(&conf, true, |cmd, spec| response(&conf, cmd, spec)).unwrap();
+    assert_eq!(output, Some(json!("\"just a string\"")));
+}
+
+#[test]
+fn falsy_fetch_results_do_not_decorate_stdout() {
+    let args = ["tarball".into(), "foo".into(), "--json".into()];
+    for value in [Value::Null, json!(false), json!(0), json!("")] {
+        let result = modpkg_pacote::bin::main(&args, "/home", false, |_, _, _| Ok(Some(value)));
+        assert_eq!(result.stdout, None);
+        assert!(result.stderr.is_empty());
+        assert_eq!(result.exit_code, None);
+    }
+}

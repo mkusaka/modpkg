@@ -126,6 +126,19 @@ pub struct MainOutput {
     pub exit_code: Option<u8>,
 }
 
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+fn wants_help(conf: &Value) -> bool {
+    truthy(&conf["help"]) || truthy(&conf["h"])
+}
+
 pub fn main(
     args: &[String],
     home: &str,
@@ -134,8 +147,7 @@ pub fn main(
 ) -> MainOutput {
     let conf = parse(args, home);
     let mut output = MainOutput::default();
-    if conf["help"] != true
-        && conf["h"] != true
+    if !wants_help(&conf)
         && let Err(error) = command(&conf)
         && error.starts_with("bad command: ")
     {
@@ -153,18 +165,18 @@ pub fn main(
 }
 
 /// Return a raw string, a preformatted JSON string, or a structured value
-/// for the caller to inspect. None means binary output was already written.
+/// for the caller to inspect. None means no further output is needed.
 pub fn run(
     conf: &Value,
     tty: bool,
     fetch: impl FnOnce(Command<'_>, &str) -> Result<Option<Value>, String>,
 ) -> Result<Option<Value>, String> {
-    if conf["help"] == true || conf["h"] == true {
+    if wants_help(conf) {
         return Ok(Some(USAGE.into()));
     }
     let request = command(conf)?;
     let spec = conf["_"][1].as_str().ok_or("missing package spec")?;
-    let value = if request == Command::Resolve && conf["long"] == true {
+    let value = if request == Command::Resolve && truthy(&conf["long"]) {
         let manifest = fetch(Command::Manifest, spec)?.ok_or("missing manifest")?;
         let mut info = json!({});
         for key in ["resolved", "integrity", "from"] {
@@ -178,10 +190,15 @@ pub fn run(
     } else {
         return Ok(None);
     };
-    if conf["json"]
-        .as_bool()
-        .unwrap_or(!tty && (value.is_object() || value.is_array()))
-    {
+    // main only logs a truthy result, even with an explicit --json.
+    if !truthy(&value) {
+        return Ok(None);
+    }
+    let pretty = match conf.get("json") {
+        Some(flag) => truthy(flag),
+        None => !tty && (value.is_object() || value.is_array()),
+    };
+    if pretty {
         Ok(Some(
             serde_json::to_string_pretty(&value)
                 .map_err(|e| e.to_string())?
@@ -303,7 +320,7 @@ pub fn fetch(
                 &root.join(cache),
                 &FileOptions {
                     integrity,
-                    full_read_json: conf["fullReadJson"] == true,
+                    full_read_json: truthy(&conf["fullReadJson"]),
                     ..Default::default()
                 },
                 |source, event| {

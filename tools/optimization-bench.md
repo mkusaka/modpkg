@@ -2182,6 +2182,12 @@ key in the hidden lock with an absent sibling. Entry count, byte length
 and modification time match the valid control. The public URL must win
 even though the metadata looks fresh. Each listing must use the expected
 URL, preserve both files and match the full graph.
+Two URL controls keep every location, byte length and modification time
+unchanged relative to their baseline. The fresh hidden lock must return
+its edited URL. With a stale hidden lock, editing the public URL must
+instead change the reported public source. These cases test invalidation,
+not reuse of parsed data across processes.
+
 The timer includes process startup and JSON output but excludes fixture
 updates and verification. When tracing is available, separate runs
 report successful opens of the hidden lock. A valid lock should need
@@ -2539,11 +2545,16 @@ bytes each. The matching-reference scan requested 4,363,473.
 cargo build --locked --release -p modpkg-arborist --example lock-profile
 for version in 2 3; do
   /usr/bin/time -f 'peak_kib=%M' target/release/examples/lock-profile "$version"
+  /usr/bin/time -f 'peak_kib=%M' target/release/examples/lock-profile "$version" 16
 done
 ```
 
 Each release process uses the default allocator, a local 1,001-record
-lockfile and 1,000 installed package manifests. There is no hidden lock.
+lockfile and either 1,000 or 16 installed package manifests. There is no
+hidden lock. The sparse run checks that missing packages stay absent and
+that every installed package receives the expected metadata. In this case
+Arborist probes the lock for the 17 inventory entries, including the root,
+instead of probing the inventory for all 1,001 lock records.
 The parse timer covers JSON decoding from memory after stripping the
 BOM. The harness checks CRLF, ordering and a byte-identical round trip.
 The load timers cover Arborist's actual-tree scan and public lock handling.
