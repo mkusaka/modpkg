@@ -442,3 +442,34 @@ fn inspected_links_use_the_requesting_archive_directory() {
         }
     }
 }
+
+// npm 11.21.3 load-virtual.js #checkRootEdges. A numeric declaration
+// removed from the live manifest invalidates a cached non-extraneous node.
+#[test]
+fn virtual_flags_compare_array_entries_to_live_numeric_names() {
+    use serde_json::json;
+
+    for field in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
+        for changed in [false, true] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{"":{(field):["1"]},"node_modules/0":{"version":"1.0.0"}}
+            }))
+            .unwrap();
+            let live = if changed {
+                json!({})
+            } else {
+                json!({(field):{"0":"1"}})
+            };
+            let tree = Arborist::load_from_shrinkwrap(lock, Some(live)).unwrap();
+            assert_eq!(tree.flags_suspect(true).unwrap(), changed, "{field}");
+            let flags = tree.virtual_flags().unwrap();
+            assert_eq!(flags["node_modules/0"].extraneous, changed, "{field}");
+        }
+    }
+}

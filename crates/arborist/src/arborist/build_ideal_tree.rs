@@ -373,7 +373,7 @@ impl Arborist {
                 tree.resolve_edges();
             }
         }
-        let mut peers = super::load_peer_set::PeerSet::default();
+        let mut peers = super::load_peer_set::PeerSet::for_strategy(self.install_strategy);
         let mut requests = crate::place_dep::Requests::default();
         let mut pending = super::deps_queue::DepsQueue::default();
         pending.push(String::new());
@@ -949,15 +949,41 @@ impl Tree {
         !owner.is_top() && owner.bundles(&edge.name) && !self.is_workspace(owner)
     }
 
+    pub(super) fn independent_project_pin(&self, name: &str, node: &Node) -> bool {
+        use crate::EdgeType::{Dev, Optional, Peer, Prod};
+
+        let root = &self.inventory.nodes[""];
+        root.edges_out.get(name).is_some_and(|pin| {
+            matches!(pin.kind, Prod | Dev | Optional | Peer)
+                && pin.to.as_deref() == Some(node.location.as_str())
+                && pin.registry_request()
+                && node.in_node_modules() == Some("")
+                && node.target.is_none()
+                && node.package_name() == name
+                && !root.has_overrides()
+                && self.edge_valid(pin)
+        })
+    }
+
     // PlaceDep stops at the first eligible location for a load
     // failure. A nested optional consumer's missing peer is its
     // sibling, not a root provider visible to unrelated branches.
     fn failed_peer_parent(&self, edge: &Edge) -> Option<&str> {
         let owner = self.inventory.get(&edge.from)?;
-        if owner.target.is_some() || self.inventory.nodes[""].edges_out.contains_key(&edge.name) {
+        if owner.target.is_some() {
             return None;
         }
         let parent = owner.in_node_modules()?;
+        if self.inventory.nodes[""].edges_out.contains_key(&edge.name)
+            && (parent.is_empty()
+                || !edge
+                    .to
+                    .as_deref()
+                    .and_then(|to| self.inventory.get(to))
+                    .is_some_and(|node| self.independent_project_pin(&edge.name, node)))
+        {
+            return None;
+        }
         if parent.is_empty() {
             return Some("");
         }
@@ -967,19 +993,53 @@ impl Tree {
         // A deeper nested install has the same first target. Check
         // every physical ancestor so an intervening request, bundle
         // or link cannot turn a shared provider into a private failure.
+        let private_request = |host: &Node, child: &Node| {
+            host.target.is_none()
+                && host.placement_edge(&edge.name).is_none()
+                && !host.bundles(&edge.name)
+                && host.edges_out.get(&child.name).is_some_and(|request| {
+                    matches!(request.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+                        && request.to.as_deref() == Some(child.location.as_str())
+                        && self.edge_valid(request)
+                })
+        };
         let mut child = owner;
         let mut at = parent;
         while !at.is_empty() {
             let host = self.inventory.get(at)?;
-            let request = host.edges_out.get(&child.name)?;
-            if host.target.is_some()
-                || !matches!(request.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
-                || request.to.as_deref() != Some(child.location.as_str())
-                || !self.edge_valid(request)
-                || host.placement_edge(&edge.name).is_some()
-                || host.bundles(&edge.name)
-            {
-                return None;
+            if !private_request(host, child) {
+                // A shallow group can have several sibling requesters
+                // or a cycle between them. Require a path back to the
+                // group and reject edges that leave its private scope.
+                if at != parent
+                    || host.in_node_modules() != Some("")
+                    || host.placement_edge(&child.name).is_some()
+                {
+                    return None;
+                }
+                let mut seen = indexmap::IndexSet::from([child.location.as_str()]);
+                let mut cursor = 0;
+                let mut rooted = false;
+                while cursor < seen.len() {
+                    let dep = self.inventory.get(seen[cursor])?;
+                    cursor += 1;
+                    for (from, name) in &dep.edges_in {
+                        let requester = self.inventory.get(from)?;
+                        if name != &dep.name || !private_request(requester, dep) {
+                            return None;
+                        }
+                        if from == parent {
+                            rooted = true;
+                        } else if requester.in_node_modules() == Some(parent) {
+                            seen.insert(requester.location.as_str());
+                        } else {
+                            return None;
+                        }
+                    }
+                }
+                if !rooted {
+                    return None;
+                }
             }
             child = host;
             at = host.in_node_modules()?;
@@ -990,6 +1050,11 @@ impl Tree {
     pub(super) fn optional_failure_candidate(&self, edge: &Edge) -> bool {
         match edge.kind {
             crate::EdgeType::Optional => return true,
+            crate::EdgeType::PeerOptional => {
+                return self.original.is_none()
+                    && edge.to.is_some()
+                    && self.failed_peer_parent(edge).is_some();
+            }
             crate::EdgeType::Prod => {}
             crate::EdgeType::Peer if self.failed_peer_parent(edge).is_some() => {}
             _ => return false,
@@ -1004,9 +1069,10 @@ impl Tree {
         // Required children of an optional branch use the same error
         // boundary. mark_optional_failures checks reachability again
         // once the complete graph (including shared owners) is known.
-        if !matches!(edge.kind, crate::EdgeType::Optional | crate::EdgeType::Prod)
+        let peer = edge.peer();
+        if !(matches!(edge.kind, crate::EdgeType::Optional | crate::EdgeType::Prod)
+            || peer && self.failed_peer_parent(current).is_some())
             || edge.spec != edge.raw_spec
-            || crate::node::package_parent(&edge.from) != Some("")
             || modpkg_node_semver::Range::parse(&edge.spec).is_err()
             || self.edge_valid(current)
         {
@@ -1028,7 +1094,33 @@ impl Tree {
         {
             return false;
         }
+        // A direct non-advisory pin stays visible outside the failing
+        // branch. A nested host can shadow it only when every ancestor
+        // is an ordinary package and the pin is independently valid.
+        let pinned = self.independent_project_pin(&edge.name, node);
+        if peer && !pinned {
+            return false;
+        }
+        let mut at = edge.from.as_str();
+        loop {
+            let Some(parent) = crate::node::package_parent(at) else {
+                return false;
+            };
+            if parent.is_empty() {
+                break;
+            }
+            let Some(host) = self.inventory.get(parent) else {
+                return false;
+            };
+            if !pinned || host.target.is_some() || host.bundles(&edge.name) {
+                return false;
+            }
+            at = parent;
+        }
         node.edges_in.iter().all(|(from, key)| {
+            if from.is_empty() {
+                return pinned && key == &edge.name;
+            }
             if from == &edge.from {
                 return true;
             }
@@ -1055,8 +1147,8 @@ impl Tree {
             if current != &edge && !self.shadowed_optional_failure(&edge, current) {
                 continue;
             }
-            let parent = if edge.kind == crate::EdgeType::Peer {
-                let Some(parent) = self.failed_peer_parent(&edge) else {
+            let parent = if edge.peer() {
+                let Some(parent) = self.failed_peer_parent(current) else {
                     continue;
                 };
                 parent
@@ -1070,7 +1162,9 @@ impl Tree {
             let mut node = Node::new(&loc, serde_json::json!({}))?;
             node.errors.push(err);
             self.inventory.add(node);
-            failed.push(loc);
+            let advisory = (edge.kind == crate::EdgeType::PeerOptional)
+                .then_some((edge.from, edge.name));
+            failed.push((loc, advisory));
         }
         if failed.is_empty() {
             return Ok(());
@@ -1078,12 +1172,18 @@ impl Tree {
         self.resolve_edges();
         let flags = self.calc_dep_flags(Flags::default());
         let mut inert = indexmap::IndexSet::new();
-        for loc in failed {
+        let mut warnings = Vec::new();
+        for (loc, advisory) in failed {
             if !flags[loc.as_str()].optional {
                 return Err(self.inventory.nodes[&loc].errors[0].clone());
             }
+            if let Some((from, name)) = advisory {
+                let request = &self.inventory.nodes[&from].edges_out[&name];
+                warnings.push(request.clone());
+            }
             inert.extend(self.optional_set(&loc, &inert).unwrap());
         }
+        self.peer_replacements.extend(warnings);
         for loc in inert {
             self.inventory.nodes[&loc].failed_optional = true;
         }

@@ -35,6 +35,32 @@ fn failed_selection_lists_index_keys_before_version_strings() {
     assert_eq!(err.versions, ["0", "1"]);
 }
 
+// npm/npm-pick-manifest 32e5062c lib/index.js checks allEntries
+// after isBefore and before semver.satisfies rejects array indexes.
+#[test]
+fn array_version_indexes_count_only_when_visible_at_the_cutoff() {
+    let mut opts = Options {
+        before: timestamp("2024-01-01"),
+        ..Default::default()
+    };
+    let mut p = json!({"name":"demo","versions":[{},{}]});
+    let failed = |p: &Value, opts: &Options| pick_manifest(p, "*", opts).unwrap_err();
+    assert_eq!(failed(&p, &opts).code, "ETARGET");
+    p["time"] = json!({"0":"2030-01-01","1":"2030-01-01"});
+    let err = failed(&p, &opts);
+    assert_eq!(err.code, "ENOVERSIONS");
+    assert_eq!(err.versions, ["0", "1"]);
+    p["time"]["1"] = json!("2024-01-01");
+    assert_eq!(failed(&p, &opts).code, "ETARGET");
+
+    let staged = json!({"stagedVersions":{"versions":[{}]}});
+    assert_eq!(failed(&staged, &opts).code, "ENOVERSIONS");
+    opts.include_staged = true;
+    assert_eq!(failed(&staged, &opts).code, "ETARGET");
+    let restricted = json!({"policyRestrictions":{"versions":[{}]}});
+    assert_eq!(failed(&restricted, &opts).code, "ETARGET");
+}
+
 // Extend npm-pick-manifest 32e5062c test/index.js:279-290.
 #[test]
 fn exact_versions_trim_before_the_semver_length_limit() {

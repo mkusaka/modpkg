@@ -314,14 +314,6 @@ impl Tree {
                                 .next()
                                 .is_none();
                     }
-                    // A direct production request fixes the shared peer
-                    // at the same location before and after the move.
-                    let root = &self.inventory.nodes[""];
-                    if !root.edges_out.get(&edge.name).is_some_and(|pin| {
-                        pin.kind == Prod && pin.to == edge.to && self.edge_valid(pin)
-                    }) {
-                        return false;
-                    }
                 } else if !matches!(edge.kind, Prod | Optional) {
                     return false;
                 }
@@ -336,8 +328,40 @@ impl Tree {
                     && !to.inert()
                     && to.package["inBundle"] != true
                     && self.edge_valid(edge)
+                    && (!edge.peer() || self.fixed_peer_provider(to))
                     && self.registry_package_names(to) == [edge.name.as_str()]
             })
+    }
+
+    // npm dedupe can move a plugin while its peer stays at root.
+    // A direct root dependency can also anchor the provider through
+    // its own valid request. An advisory alone cannot keep it alive.
+    fn fixed_peer_provider(&self, provider: &crate::Node) -> bool {
+        use crate::EdgeType::{Dev, Optional, Peer, Prod};
+
+        let root = &self.inventory.nodes[""];
+        let fixes = |pin: &crate::Edge| {
+            matches!(pin.kind, Prod | Dev | Optional | Peer)
+                && pin.to.as_deref() == Some(provider.location.as_str())
+                && self.edge_valid(pin)
+        };
+        if let Some(pin) = root.placement_edge(&provider.name) {
+            return pin.name == provider.name && fixes(pin);
+        }
+        provider.edges_in.iter().any(|(from, key)| {
+            let owner = &self.inventory.nodes[from];
+            owner.in_node_modules() == Some("")
+                && owner.target.is_none()
+                && !owner.inert()
+                && owner.override_context.is_none()
+                && !owner.bundles(key)
+                && root.edges_out.get(&owner.name).is_some_and(|direct| {
+                    direct.kind == Prod
+                        && direct.to.as_deref() == Some(from.as_str())
+                        && self.edge_valid(direct)
+                })
+                && fixes(&owner.edges_out[key])
+        })
     }
 
     fn hoist_registry_packages(&mut self, shared: bool) -> Result<(usize, usize, usize), Error> {

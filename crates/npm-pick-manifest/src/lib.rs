@@ -103,8 +103,7 @@ fn publication_time(date: &str) -> Option<i64> {
         && !day.starts_with("00")
         && iso_day_fields(day)
         && rest.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
-        && let Some((clock, zone)) = rest.rsplit_once(|c: char| c.is_ascii_whitespace())
-        && let Some(zone) = legacy_zone(zone, !clock.trim_ascii().is_empty())
+        && let Some((clock, zone)) = legacy_clock_zone(rest)
     {
         zoned = if clock.trim_ascii().is_empty() {
             format!("{day}T00:00{zone}")
@@ -135,6 +134,20 @@ fn publication_time(date: &str) -> Option<i64> {
     }
     let suffix = if prefix == 4 { "-01-01" } else { "-01" };
     publication_timestamp(&format!("{day}{suffix}{time}"))
+}
+
+// A space-separated date can have an offset directly on the clock.
+// Leave T-separated ISO strings to the stricter two-digit field parser.
+fn legacy_clock_zone(rest: &str) -> Option<(&str, std::borrow::Cow<'_, str>)> {
+    let (clock, token) = rest.rsplit_once(|c: char| c.is_ascii_whitespace())?;
+    if let Some(zone) = legacy_zone(token, !clock.trim_ascii().is_empty()) {
+        return Some((clock, zone));
+    }
+    let (time, suffix) = token.split_at(token.find(['Z', 'z', '+', '-'])?);
+    if !time.contains(':') || !time.ends_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((rest.strip_suffix(suffix)?, legacy_zone(suffix, true)?))
 }
 
 fn clock_field(s: &str) -> bool {
@@ -171,9 +184,19 @@ fn legacy_time(day: &str, clock: &str, zone: &str) -> Option<String> {
     }
     if let Some(rest) = seconds.strip_prefix(':') {
         let (second, fraction) = rest.split_at(rest.find('.').unwrap_or(rest.len()));
-        if !second.bytes().all(|b| b.is_ascii_digit()) || fraction == "." {
+        if !second.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
+        // V8 truncates legacy clocks to milliseconds before checking
+        // 24:00. The ISO parser checks all supplied fractional digits.
+        let fraction = if let Some(digits) = fraction.strip_prefix('.') {
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            &fraction[..fraction.len().min(4)]
+        } else {
+            fraction
+        };
         let seconds = if rest.is_empty() {
             0
         } else {
@@ -235,6 +258,32 @@ fn legacy_zone(zone: &str, has_clock: bool) -> Option<std::borrow::Cow<'_, str>>
         return Some(offset.into());
     }
     Some(format!("{sign}{hours:0>2}:{minutes:0>2}").into())
+}
+
+// npm/npm-pick-manifest 32e5062c lib/index.js isBefore uses Date.parse.
+#[test]
+fn legacy_clocks_accept_attached_zones_and_truncate_before_midnight_rollover() {
+    for (clock, iso) in [
+        ("1:2Z", "2024-01-01T01:02:00Z"),
+        ("1:2:3z", "2024-01-01T01:02:03Z"),
+        ("1:02+3", "2023-12-31T22:02:00Z"),
+        ("1:02+0330", "2023-12-31T21:32:00Z"),
+        ("1:02+03:30", "2023-12-31T21:32:00Z"),
+        ("1:02:03.004-5", "2024-01-01T06:02:03.004Z"),
+        ("24:00:00.0009 GMT", "2024-01-02T00:00:00Z"),
+        ("24:00:00.0001Z", "2024-01-02T00:00:00Z"),
+    ] {
+        let date = format!("2024-01-01 {clock}");
+        assert_eq!(publication_time(&date), timestamp(iso), "{clock}");
+    }
+    for invalid in [
+        "2024-01-01T1:2Z",
+        "2024-01-01T24:00:00.0009Z",
+        "2024-01-01 24:00:00.001 UTC",
+        "2024-01-01 24:00:00.000x GMT",
+    ] {
+        assert_eq!(publication_time(invalid), None, "{invalid}");
+    }
 }
 
 // npm/npm-pick-manifest 32e5062c lib/index.js isBefore compares
@@ -575,6 +624,20 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             .filter(|(v, _)| before(v))
             .peekable();
         if entries.peek().is_none() {
+            // Object.entries also visits array indexes. These cannot be
+            // SemVer versions, but a visible one makes this a failed match
+            // rather than an empty release history.
+            let visible_index = |value: &Value| {
+                value
+                    .as_array()
+                    .is_some_and(|list| (0..list.len()).any(|i| before(&i.to_string())))
+            };
+            if visible_index(&pack["versions"])
+                || visible_index(&pack["policyRestrictions"]["versions"])
+                || o.include_staged && visible_index(&pack["stagedVersions"]["versions"])
+            {
+                return Err(target_error());
+            }
             return Err(error(
                 "ENOVERSIONS",
                 format!("No versions available for {label}"),

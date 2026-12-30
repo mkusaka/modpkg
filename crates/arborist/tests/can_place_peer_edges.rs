@@ -75,38 +75,54 @@ fn shadowing_existing_consumers() {
     }
 }
 
+// npm 11.21.3 buildIdealTree and npm/cli 7acc3775 Node._loadDeps.
+// Numeric peer names can index an acceptDependencies array. Placement
+// and transitive lookahead must honor the same range as Edge.valid.
 #[test]
 fn accepted_peer_does_not_force_a_second_provider() {
-    let root = json!({"dependencies":{"host":"2","parent":"1"}});
-    for indirect in [false, true] {
-        let graph = Arborist::build_ideal_tree(root.clone(), |edge| {
-            let manifest = match edge.name.as_str() {
-                "host" => {
-                    assert_eq!(edge.spec, "2", "accepted provider should not be refetched");
-                    json!({"name":"host","version":"2.0.0"})
-                }
-                "parent" => json!({
-                    "name":"parent","version":"1.0.0","dependencies":{"plugin":"1"}
-                }),
-                "plugin" if indirect => json!({
-                    "name":"plugin","version":"1.0.0","peerDependencies":{"bridge":"1"}
-                }),
-                "plugin" | "bridge" => json!({
-                    "name":edge.name,"version":"1.0.0",
-                    "peerDependencies":{"host":"1"},"acceptDependencies":{"host":"2"}
-                }),
-                _ => panic!("unexpected request {edge:?}"),
-            };
-            Ok(manifest)
-        })
-        .unwrap();
-        let owner = if indirect { "bridge" } else { "plugin" };
-        let loc = format!("node_modules/{owner}");
-        let edge = &graph.inventory.get(&loc).unwrap().edges_out["host"];
-        assert_eq!(edge.to.as_deref(), Some("node_modules/host"));
-        assert!(graph.edge_valid(edge));
-        assert_eq!(graph.inventory.iter().len(), if indirect { 5 } else { 4 });
+    for (name, accept) in [
+        ("host", json!({"host":"2"})),
+        ("0", json!(["2"])),
+        ("0", json!([""])),
+    ] {
+        for indirect in [false, true] {
+            accepted_peer_layout(name, &accept, indirect);
+        }
     }
+}
+
+fn accepted_peer_layout(name: &str, accept: &Value, indirect: bool) {
+    let root = json!({"dependencies":{(name):"2","parent":"1"}});
+    let graph = Arborist::build_ideal_tree(root, |edge| {
+        let manifest = match edge.name.as_str() {
+            provider if provider == name => {
+                // The Rust resolver can reuse the already accepted pin.
+                assert_eq!(edge.spec, "2", "accepted provider should not be refetched");
+                json!({"name":name,"version":"2.0.0"})
+            }
+            "parent" => json!({
+                "name":"parent","version":"1.0.0","dependencies":{"plugin":"1"}
+            }),
+            "plugin" if indirect => json!({
+                "name":"plugin","version":"1.0.0","peerDependencies":{"bridge":"1"}
+            }),
+            "plugin" | "bridge" => json!({
+                "name":edge.name,"version":"1.0.0",
+                "peerDependencies":{(name):"1"},"acceptDependencies":accept
+            }),
+            _ => panic!("unexpected request {edge:?}"),
+        };
+        Ok(manifest)
+    })
+    .unwrap();
+    let owner = if indirect { "bridge" } else { "plugin" };
+    let loc = format!("node_modules/{owner}");
+    let edge = &graph.inventory.get(&loc).unwrap().edges_out[name];
+    let slot = format!("node_modules/{name}");
+    assert_eq!(edge.to.as_deref(), Some(slot.as_str()));
+    assert_eq!(graph.inventory.get(&slot).unwrap().version(), "2.0.0");
+    assert!(graph.edge_valid(edge));
+    assert_eq!(graph.inventory.iter().len(), if indirect { 5 } else { 4 });
 }
 
 #[test]

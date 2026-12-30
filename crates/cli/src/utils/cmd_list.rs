@@ -754,6 +754,10 @@ fn init_operand(arg: &str) -> bool {
     )
 }
 
+pub(crate) fn version_operand(arg: &str) -> bool {
+    matches!(arg, "--message" | "-m" | "--preid" | "--tag-version-prefix")
+}
+
 pub(crate) fn release_operand(arg: &str) -> bool {
     matches!(
         arg,
@@ -780,14 +784,13 @@ fn diff_operand(arg: &str) -> bool {
 
 fn takes_value(arg: &str) -> bool {
     exec_takes_value(arg)
+        || version_operand(arg)
         || init_operand(arg)
         || install_operand(arg)
         || diff_operand(arg)
         || matches!(
             arg,
-            "--message"
-                | "-m"
-                | "--audit-level"
+            "--audit-level"
                 | "--node-gyp"
                 | "--userconfig"
                 | "--globalconfig"
@@ -1490,6 +1493,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut leading_install = None;
     let mut leading_source = None;
     let mut leading_exec = None;
+    let mut leading_version = None;
     let mut leading_read = None;
     let mut leading_script_config = None;
     let mut leading_audit_level = None;
@@ -1632,12 +1636,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     i += 1;
                 }
             }
-            "--message" | "-m" => {
-                leading_read.get_or_insert(i);
+            flag if version_operand(flag) => {
+                leading_version.get_or_insert(i);
                 i += 2;
             }
             s if s.starts_with("-m=") => {
-                leading_read.get_or_insert(i);
+                leading_version.get_or_insert(i);
                 i += 1;
             }
             s if s.starts_with("-c=") => {
@@ -1885,6 +1889,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
+    if let Some(index) = leading_version
+        && !read
+        && !install
+        && !run
+        && family != Some("version")
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_read
         && !read
     {
@@ -1903,6 +1915,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     }
     if let Some(index) = leading_exec
         && !read
+        && !run
+        && !install
         && family != Some("exec")
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
@@ -2113,9 +2127,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             {
                 bind_local_option(args, end, run)?;
             }
-            // Keep exec configuration out of both the dependency request
-            // list and the arguments passed to lifecycle scripts.
-            if (install || run) && matches!(args[end].as_str(), "--package" | "--call" | "-c") {
+            // Keep exec and version configuration out of dependency
+            // requests and the arguments passed to lifecycle scripts.
+            let exec_value = matches!(args[end].as_str(), "--package" | "--call" | "-c");
+            if (install || run) && (exec_value || version_operand(&args[end])) {
                 let value = if args.get(end + 1).is_some_and(|arg| !arg.starts_with('-')) {
                     args.remove(end + 1)
                 } else if args[end] == "--package" {

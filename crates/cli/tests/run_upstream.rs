@@ -788,3 +788,51 @@ fn script_json_escapes_the_caret_backslash() {
     let value: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(value["build"], "echo^\\");
 }
+
+// npm/cli 7acc3775 lib/commands/run.js #list and #run. The default empty
+// scripts object applies to an absent field, but not to explicit null.
+#[test]
+fn null_scripts_fail_before_silent_listing_or_if_present() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"demo","scripts":null}));
+    let summary = "Cannot convert undefined or null to object";
+    for args in [&["run"][..], &["test", "--if-present"], &["run", "check"]] {
+        assert!(failure(root, args).contains(summary), "{args:?}");
+    }
+    for event in ["env", "restart"] {
+        let expected = format!("Cannot read properties of null (reading '{event}')");
+        assert!(failure(root, &["run", event]).contains(&expected));
+    }
+    let out = command(root).args(["run", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["summary"], summary);
+    let silent = command(root).args(["run", "--silent"]).output().unwrap();
+    assert_eq!(silent.status.code(), Some(1));
+    assert!(silent.stdout.is_empty());
+    assert!(silent.stderr.is_empty());
+    manifest(root, json!({"name":"demo"}));
+    assert!(output(root, &["test", "--if-present"]).is_empty());
+}
+
+// Extend test/lib/commands/run.js "failed workspace run with succeeded
+// runs". A null scripts object fails inside #run and the next member runs.
+#[test]
+fn null_scripts_do_not_abort_later_workspace_events() {
+    let tmp = workspaces();
+    let root = tmp.path();
+    manifest(
+        &root.join("packages/a"),
+        json!({"name":"a","version":"1.0.0","scripts":null}),
+    );
+    let out = command(root)
+        .args(["run", "glorp", "--workspaces", "--if-present"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(errors.contains("workspace a@1.0.0"), "{errors}");
+    assert!(errors.contains("Cannot convert undefined or null to object"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("b doing the glerp glop"));
+}

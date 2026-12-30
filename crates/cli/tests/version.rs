@@ -178,6 +178,20 @@ fn only_tag_when_explicit_and_clean() {
     );
     assert_eq!(git(&["status", "--porcelain"]), "A  unrelated");
     assert_eq!(git(&["cat-file", "-t", "rel-1.1.1"]), "tag");
+
+    // npm/cli config definitions for message (-m), tag-version-prefix and
+    // preid are resolved even before the version subcommand.
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["-m=next %s", "--preid", "beta"])
+        .args(["--tag-version-prefix", "r-"])
+        .args(["version", "preminor", "--git-tag-version", "--force"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "next 1.2.0-beta.0");
+    assert_eq!(git(&["cat-file", "-t", "r-1.2.0-beta.0"]), "tag");
+    assert_eq!(git(&["status", "--porcelain"]), "A  unrelated");
 }
 
 #[test]

@@ -141,6 +141,7 @@ pub(super) fn config_from_flags(
         let key = match key {
             "-p" => "--parseable",
             "-c" => "--call",
+            "-m" => "--message",
             "-l" => "--long",
             "-y" => "--yes",
             "-n" | "--no" => "--no-yes",
@@ -157,8 +158,8 @@ pub(super) fn config_from_flags(
             list.push_str(value.unwrap_or("true"));
             continue;
         }
-        if key == "--call" {
-            cli.insert("call".into(), value.unwrap_or_default().into());
+        if key == "--call" || crate::utils::cmd_list::version_operand(key) {
+            cli.insert(key[2..].into(), value.unwrap_or_default().into());
             continue;
         }
         if key == "--depth" {

@@ -36,29 +36,28 @@ fn missing_default(value: &Value) -> bool {
 
 // The prompt and the final manifest both use the short author string.
 // normalizeData parses it back into a person object between those steps.
-fn stringify_author(pkg: &mut Value) {
-    let Some(person) = pkg["author"].as_object() else {
-        return;
+fn stringify_author(pkg: &mut Value) -> Result<(), String> {
+    use modpkg_package_json::field_label;
+    let person = &pkg["author"];
+    if person.is_string() || missing_default(person) {
+        return Ok(());
+    }
+    let field = |key: &str| person.get(key).filter(|value| !missing_default(value));
+    // default-input.js interpolates name unconditionally. Alias selection
+    // for email and URL happens before coercion, so even [] wins over mail.
+    let mut author = match person.get("name") {
+        None => "undefined".to_owned(),
+        Some(Value::Null) => "null".to_owned(),
+        Some(name) => field_label(name)?.into_owned(),
     };
-    let field = |key: &str| {
-        person
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-    };
-    // JavaScript's template literal stringifies an absent name as undefined.
-    let mut author = person
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("undefined")
-        .to_owned();
     if let Some(email) = field("email").or_else(|| field("mail")) {
-        author.push_str(&format!(" <{email}>"));
+        author.push_str(&format!(" <{}>", field_label(email)?));
     }
     if let Some(url) = field("url").or_else(|| field("web")) {
-        author.push_str(&format!(" ({url})"));
+        author.push_str(&format!(" ({})", field_label(url)?));
     }
     pkg["author"] = author.into();
+    Ok(())
 }
 
 // ECMAScript \s includes BOM and excludes NEXT LINE.
@@ -100,11 +99,17 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     }
     let mut name = suggestion.to_lowercase();
     if let Some(scope) = cfg.get("scope").filter(|s| !s.is_empty()) {
-        name = format!(
-            "@{}/{}",
-            scope.trim_start_matches('@'),
-            name.rsplit('/').next().unwrap_or_default()
-        );
+        // getName replaces an existing package scope only when npa
+        // recognizes one. A path-like input must not lose its parent.
+        let spec = modpkg_npm_package_arg::npa(&name, dir).ok();
+        let leaf = spec
+            .as_ref()
+            .filter(|s| s.scope.is_some())
+            .and_then(|s| s.name.as_deref())
+            .and_then(|s| s.split_once('/'))
+            .map_or(name.as_str(), |(_, leaf)| leaf);
+        let scope = scope.strip_prefix('@').unwrap_or(scope);
+        name = format!("@{scope}/{leaf}");
     }
     pkg["name"] = name.into();
     if pkg.get("version").is_none() {
@@ -169,12 +174,12 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     if missing_default(&pkg["repository"]) {
         // default-input.js emits an empty answer here. normalizeData can
         // fill this slot from repositories before empty fields are removed.
-        pkg["repository"] = repository::origin(dir).unwrap_or_default().into();
+        pkg["repository"] = repository::origin(dir)?.unwrap_or_default().into();
     }
     if missing_default(&pkg["keywords"]) {
         pkg["keywords"] = json!([])
     }
-    stringify_author(pkg);
+    stringify_author(pkg)?;
     if missing_default(&pkg["author"])
         && let Some(author) = setting(cfg, "author.name")
     {
@@ -189,15 +194,15 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
                     Some(Source::Environment | Source::User | Source::Global | Source::Project)
                 ) && cfg.get(k) == Some(url)
             });
-            let slash = if normalized
-                && url.split_once("://").is_some_and(|(scheme, host)| {
-                    matches!(scheme, "http" | "https") && !host.contains(['/', '?', '#'])
-                }) {
-                "/"
+            // Config files and environment entries go through nopt.clean.
+            // A caller's pre-bound options can include a literal URL.
+            if normalized {
+                if let Ok(parsed) = url::Url::parse(url) {
+                    value.push_str(&format!(" ({parsed})"));
+                }
             } else {
-                ""
-            };
-            value.push_str(&format!(" ({url}{slash})"))
+                value.push_str(&format!(" ({url})"));
+            }
         }
         pkg["author"] = value.into();
     }
@@ -242,6 +247,7 @@ pub fn prepare_with_feedback(
     let mut pkg = load(dir)?;
     let old = interactive.then(|| pkg.content.clone());
     let data = &mut pkg.content;
+    let named = !missing_default(&data["name"]);
     default_input(dir, cfg, data)?;
     if let Some(old) = old {
         for (key, label) in [
@@ -317,6 +323,10 @@ pub fn prepare_with_feedback(
         {
             return Err("Invalid package name".into());
         }
+    } else if named || cfg.get("scope").is_some_and(|s| !s.is_empty()) {
+        // normalizeData checks an existing or explicitly scoped name after
+        // getName transforms it, even when --yes bypasses the prompt.
+        pkg.normalize_steps(&["fixNameField"], None)?;
     }
     finalize(dir, pkg)
 }
@@ -380,7 +390,7 @@ fn finalize(dir: &Path, mut pkg: PackageJson) -> Result<PackageJson, String> {
     pkg.normalize_steps(&["bundleDependencies", "scriptpath", "bin"], None)?;
     pkg.infer_init_metadata(dir)?;
     let data = &mut pkg.content;
-    stringify_author(data);
+    stringify_author(data)?;
     // normalizeData writes the canonical version after the prompt.
     let version = data["version"]
         .as_str()

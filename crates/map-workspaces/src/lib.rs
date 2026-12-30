@@ -150,8 +150,8 @@ fn extglob_segment(mut segment: &str, result: &mut String) -> Option<()> {
         return None;
     }
     let simple = |s: &str| {
-        s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.*?".contains(&b))
+        s.chars()
+            .all(|c| c.is_alphanumeric() || "-_.*?@".contains(c))
     };
     while let Some((before, rest)) = segment.split_once('(') {
         let optional = before.ends_with('?');
@@ -407,11 +407,18 @@ impl Pattern {
                 if !name.starts_with('.') {
                     continue;
                 }
-                // A recursive suffix can explicitly descend into a named
-                // hidden subtree. A simple globstar walk skips dot entries.
-                if !parts.any(|p| p.matches(name))
-                    || (!virtual_key && !parts.clone().any(Segment::globstar))
-                {
+                // A simple globstar walk skips dot entries. Once a
+                // separate segment has matched the parent, glob can
+                // enter an explicitly named dot directory normally.
+                let mut direct = true;
+                let found = parts.any(|part| {
+                    if part.matches(name) {
+                        return true;
+                    }
+                    direct = part.globstar();
+                    false
+                });
+                if !found || (!virtual_key && direct && !parts.clone().any(Segment::globstar)) {
                     return false;
                 }
             } else if !parts.next().is_some_and(|p| p.matches(name)) {
@@ -1064,6 +1071,45 @@ mod tests {
     }
 
     // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob
+    // for disk discovery and minimatch for virtual workspace keys.
+    #[test]
+    fn recursive_workspace_patterns_enter_explicit_hidden_children_of_matched_parents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = json!({"packages":{"":{}}});
+        for (parent, name) in [("a", "one"), ("b", "two"), ("n/a", "three")] {
+            let key = format!("packages/{parent}/.hidden/{name}");
+            let dir = root.join(&key);
+            fs::create_dir_all(&dir).unwrap();
+            let pkg = json!({"name":name});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+            lock["packages"][key] = pkg;
+        }
+        let all = ["one", "two", "three"];
+        for pattern in [
+            "packages/**/a/.hidden/*",
+            "packages/**/@(a|b)/.hidden/*",
+            "packages/**/*/.hidden/*",
+            "packages/**/.hidden/*",
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            let expected = if pattern == "packages/**/a/.hidden/*" {
+                vec!["one", "three"]
+            } else {
+                all.to_vec()
+            };
+            assert_eq!(cached.into_keys().collect::<Vec<_>>(), expected, "{pattern}");
+            if pattern == "packages/**/.hidden/*" {
+                assert!(disk.is_empty());
+            } else {
+                assert_eq!(disk.into_keys().collect::<Vec<_>>(), expected, "{pattern}");
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob
     // and minimatch with inclusive brace sequences in either direction.
     #[test]
     fn workspace_brace_ranges_include_endpoints_and_apply_exclusions() {
@@ -1340,6 +1386,43 @@ mod tests {
                 json!(["*", "!@(pkg|site)-@(web|api)?(-dev)"]),
                 vec!["lib-api-dev", "other-api", "site-app"],
             ),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob
+    // and minimatch for scoped directories and Unicode literal prefixes.
+    #[test]
+    fn workspace_extglobs_preserve_scope_and_unicode_prefixes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = json!({"packages":{"":{}}});
+        for (scope, name) in [
+            ("@core", "a"),
+            ("@tools", "b"),
+            ("@demo", "c"),
+            ("core", "d"),
+            ("自治-core", "e"),
+            ("自治-tools", "f"),
+        ] {
+            let key = format!("packages/{scope}/{name}");
+            let dir = root.join(&key);
+            fs::create_dir_all(&dir).unwrap();
+            let pkg = json!({"name":name});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+            lock["packages"][key] = pkg;
+        }
+        let scoped = "packages/@@(core|tools)/*";
+        for (patterns, expected) in [
+            (json!([scoped]), vec!["a", "b"]),
+            (json!([scoped, "!packages/@tools/*"]), vec!["a"]),
+            (json!(["packages/自治-@(core|tools)/*"]), vec!["e", "f"]),
         ] {
             lock["packages"][""]["workspaces"] = patterns;
             let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();

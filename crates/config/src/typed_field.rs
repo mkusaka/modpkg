@@ -20,6 +20,22 @@ pub struct Parser<'a> {
 }
 
 pub fn timestamp(s: &str) -> Option<i64> {
+    // Date.parse fills omitted ISO date components even before a clock.
+    // Only expand the date portion, keeping the ordinary zone validation.
+    let expanded;
+    let s = if let Some(index @ (4 | 7)) = s.find(['T', 't'])
+        && s[..index].bytes().enumerate().all(|(i, b)| match i {
+            4 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+    {
+        let (date, clock) = s.split_at(index);
+        let suffix = if index == 4 { "-01-01" } else { "-01" };
+        expanded = format!("{date}{suffix}{clock}");
+        expanded.as_str()
+    } else {
+        s
+    };
     let normalized;
     let s = if matches!(s.as_bytes().get(10), Some(b'T' | b't'))
         && let Some((minute, rest)) = s.split_at_checked(16)
@@ -31,6 +47,18 @@ pub fn timestamp(s: &str) -> Option<i64> {
         let compact = zone.len() == 5 && zone.starts_with(['+', '-']) && zone.is_ascii();
         if !compact && !matches!(zone, "Z" | "z") && zone.as_bytes().get(3) != Some(&b':') {
             return None;
+        }
+        // ISO 24:00 is the following midnight. Even sub-millisecond
+        // digits must be zero before applying the numeric offset.
+        if let Some(day) = minute.strip_suffix("24:00") {
+            if !matches!(seconds, "" | ":00")
+                && !seconds
+                    .strip_prefix(":00.")
+                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b == b'0'))
+            {
+                return None;
+            }
+            return timestamp(&format!("{day}00:00{zone}"))?.checked_add(86_400_000);
         }
         if seconds.is_empty() || compact {
             let seconds = if seconds.is_empty() { ":00" } else { seconds };
@@ -66,6 +94,33 @@ pub(super) fn js_space(c: char) -> bool {
     c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
 }
 
+// Number accepts power-of-two radix literals beyond the native integer
+// width. Retain 60 high bits plus a sticky low bit before converting to
+// binary64 so a nonzero tail breaks halfway ties in the right direction.
+fn radix_number(digits: &str, radix: u32) -> Option<Number> {
+    if let Ok(value) = u64::from_str_radix(digits, radix) {
+        return if value <= modpkg_node_semver::MAX_SAFE_INTEGER {
+            Some(value.into())
+        } else {
+            Number::from_f64(value as f64)
+        };
+    }
+    let digits = digits.trim_start_matches('0');
+    let width = radix.ilog2() as usize;
+    let keep = 60 / width;
+    if digits.len() <= keep || digits.len() > 1024_usize.div_ceil(width) {
+        return None;
+    }
+    if !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    let (head, tail) = digits.split_at(keep);
+    let sticky = u64::from(tail.bytes().any(|b| b != b'0'));
+    let high = u64::from_str_radix(head, radix).ok()? | sticky;
+    let shift = (tail.len() * width) as i32;
+    Number::from_f64(high as f64 * 2_f64.powi(shift))
+}
+
 /// Convert a finite npm numeric field, including hexadecimal and radix prefixes.
 pub fn number(raw: &str) -> Option<Number> {
     let raw = raw.trim_matches(js_space);
@@ -85,11 +140,15 @@ pub fn number(raw: &str) -> Option<Number> {
             if raw[2..].starts_with('+') {
                 return None;
             }
-            return u64::from_str_radix(&raw[2..], radix).ok().map(Number::from);
+            return radix_number(&raw[2..], radix);
         }
     }
     if let Ok(n) = raw.parse::<i64>() {
-        return Some(n.into());
+        return if n.unsigned_abs() <= modpkg_node_semver::MAX_SAFE_INTEGER {
+            Some(n.into())
+        } else {
+            Number::from_f64(n as f64)
+        };
     }
     raw.parse::<f64>().ok().and_then(Number::from_f64)
 }
@@ -104,6 +163,29 @@ fn numeric_fields_trim_ecmascript_spaces_and_reject_signed_radix_digits() {
     for raw in ["\u{85}16", "0x+10", "0B+10000", "0o+20", "-0x10"] {
         assert_eq!(number(raw), None, "{raw}");
     }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/parse-field.js applies
+// unary plus after isNaN. Check Number rounding and finite field limits.
+#[test]
+fn large_numeric_fields_round_once_across_decimal_and_radix_forms() {
+    let base = 2_f64.powi(64);
+    for (raw, expected) in [
+        ("9007199254740993", 2_f64.powi(53)),
+        ("-9007199254740993", -2_f64.powi(53)),
+        ("0x20000000000001", 2_f64.powi(53)),
+        ("0o2000000000000000000000", base),
+        ("0x10000000000000800", base),
+        ("0x10000000000000801", base + 4096.0),
+        ("0x10000000000001800", base + 8192.0),
+    ] {
+        assert_eq!(number(raw), Number::from_f64(expected), "{raw}");
+    }
+    let binary = |n| format!("0b1{}", "0".repeat(n));
+    assert_eq!(number(&binary(1023)), Number::from_f64(2_f64.powi(1023)));
+    assert_eq!(number(&binary(1024)), None);
+    assert_eq!(number(&format!("{}2", binary(80))), None);
+    assert_eq!(number("0x0+10"), None);
 }
 
 impl Parser<'_> {

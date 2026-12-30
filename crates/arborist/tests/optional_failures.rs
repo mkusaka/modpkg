@@ -493,22 +493,91 @@ fn failed_nested_peer_is_not_exposed_at_the_project_root() {
 
 // npm/cli 7acc3775 PlaceDep.getStartNode and #pruneFailedOptional.
 // Verified with npm 11.21.3 buildIdealTree and a stubbed ETARGET for x.
-// A required peer load failure stays beside its consumer at any nested
-// depth. Only the chain up to the first optional boundary becomes inert.
+// Shallow hoists the plugin beside its host. Nested keeps the plugin
+// below it. In both layouts the failed peer stays beside the plugin.
 #[test]
 fn deeply_nested_peer_failures_stop_at_the_optional_boundary() {
-    use modpkg_arborist::InstallStrategy::Nested;
+    use modpkg_arborist::InstallStrategy::{Nested, Shallow};
 
-    for (outer, inner, inert_host) in [
-        ("dependencies", "optionalDependencies", false),
-        ("optionalDependencies", "dependencies", true),
-    ] {
+    for strategy in [Nested, Shallow] {
+        for (outer, inner, inert_host) in [
+            ("dependencies", "optionalDependencies", Some(false)),
+            ("optionalDependencies", "dependencies", Some(true)),
+            ("dependencies", "dependencies", None),
+        ] {
+            let root = json!({"dependencies":{"group":"1"}});
+            let result = Arborist::new(".")
+                .with_install_strategy(strategy)
+                .build_ideal_tree_at(root, None, &[], |edge| match edge.name.as_str() {
+                    "group" => Ok(json!({"name":"group","version":"1.0.0",(outer):{"host":"1"}})),
+                    "host" => Ok(json!({"name":"host","version":"1.0.0",(inner):{"plugin":"1"}})),
+                    "plugin" => Ok(json!({
+                        "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}
+                    })),
+                    "x" => Err(Error::new("ETARGET", "missing x")),
+                    _ => panic!("unexpected request for {}", edge.name),
+                });
+            let Some(inert) = inert_host else {
+                assert_eq!(result.unwrap_err().code, "ETARGET");
+                continue;
+            };
+            let tree = result.unwrap();
+            let inventory = &tree.inventory;
+            let host = inventory.get("node_modules/group/node_modules/host").unwrap();
+            assert_eq!(host.inert(), inert);
+            let base = if strategy == Nested {
+                "node_modules/group/node_modules/host/node_modules"
+            } else {
+                "node_modules/group/node_modules"
+            };
+            let slot = format!("{base}/x");
+            let consumer = format!("{base}/plugin");
+            let plugin = inventory.get(&consumer).unwrap();
+            assert!(!inventory.get("node_modules/group").unwrap().inert());
+            assert!(inventory.get("node_modules/x").is_none());
+            assert_eq!(plugin.edges_out["x"].to.as_deref(), Some(slot.as_str()));
+            assert!(plugin.inert());
+            let peer = inventory.get(&slot).unwrap();
+            assert!(peer.inert());
+            assert_eq!(peer.errors[0].code, "ETARGET");
+            let lock = tree.lockfile_v3().unwrap();
+            assert!(lock["packages"].get(&slot).is_none());
+            assert_eq!(lock["packages"][&consumer]["version"], "1.0.0");
+        }
+    }
+}
+
+// npm 11.21.3 buildIdealTree with shallow placement and a stubbed
+// ETARGET for x. The optional boundary includes both sibling requesters
+// whether they share the failed plugin directly or through a cycle.
+#[test]
+fn shallow_shared_and_cyclic_requesters_keep_the_failure_private() {
+    use modpkg_arborist::InstallStrategy::Shallow;
+
+    for cycle in [false, true] {
+        let group = if cycle {
+            json!({"host":"1"})
+        } else {
+            json!({"host":"1","friend":"1"})
+        };
+        let host = if cycle { "friend" } else { "plugin" };
+        let mut friend = json!({"plugin":"1"});
+        if cycle {
+            friend["host"] = json!("1");
+        }
         let root = json!({"dependencies":{"group":"1"}});
         let tree = Arborist::new(".")
-            .with_install_strategy(Nested)
+            .with_install_strategy(Shallow)
             .build_ideal_tree_at(root, None, &[], |edge| match edge.name.as_str() {
-                "group" => Ok(json!({"name":"group","version":"1.0.0",(outer):{"host":"1"}})),
-                "host" => Ok(json!({"name":"host","version":"1.0.0",(inner):{"plugin":"1"}})),
+                "group" => Ok(json!({
+                    "name":"group","version":"1.0.0","optionalDependencies":group
+                })),
+                "host" => Ok(json!({
+                    "name":"host","version":"1.0.0","dependencies":{(host):"1"}
+                })),
+                "friend" => Ok(json!({
+                    "name":"friend","version":"1.0.0","dependencies":friend
+                })),
                 "plugin" => Ok(json!({
                     "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}
                 })),
@@ -516,20 +585,168 @@ fn deeply_nested_peer_failures_stop_at_the_optional_boundary() {
                 _ => panic!("unexpected request for {}", edge.name),
             })
             .unwrap();
-        let host = "node_modules/group/node_modules/host";
-        let slot = format!("{host}/node_modules/x");
-        let plugin = format!("{host}/node_modules/plugin");
-        let inventory = &tree.inventory;
-        assert!(inventory.get("node_modules/x").is_none());
-        assert!(inventory.get("node_modules/group/node_modules/x").is_none());
-        assert!(!inventory.get("node_modules/group").unwrap().inert());
-        assert_eq!(inventory.get(host).unwrap().inert(), inert_host);
-        assert!(inventory.get(&plugin).unwrap().inert());
-        let peer = inventory.get(&slot).unwrap();
-        assert!(peer.inert());
-        assert_eq!(peer.errors[0].code, "ETARGET");
         let lock = tree.lockfile_v3().unwrap();
-        assert!(lock["packages"].get(&slot).is_none());
-        assert_eq!(lock["packages"][&plugin]["version"], "1.0.0");
+        assert!(!tree.inventory.get("node_modules/group").unwrap().inert());
+        assert!(tree.inventory.get("node_modules/x").is_none());
+        for name in ["host", "friend", "plugin", "x"] {
+            let loc = format!("node_modules/group/node_modules/{name}");
+            assert!(tree.inventory.get(&loc).unwrap().inert(), "{loc}");
+            assert_eq!(lock["packages"].get(&loc).is_some(), name != "x");
+        }
+    }
+}
+
+// npm 11.21.3 buildIdealTree with x@2 pinned at the project root and
+// an ETARGET for x@1. Only the private branch can be made inert.
+#[test]
+fn an_independent_project_pin_survives_a_failed_private_request() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    for strategy in [Hoisted, Nested, Shallow] {
+        for (outer, inner, inert_host) in [
+            ("dependencies", "optionalDependencies", Some(false)),
+            ("optionalDependencies", "dependencies", Some(true)),
+            ("dependencies", "dependencies", None),
+        ] {
+            let root = json!({"dependencies":{"group":"1","x":"2"}});
+            let result = Arborist::new(".")
+                .with_install_strategy(strategy)
+                .build_ideal_tree_at(root, None, &[], |edge| match edge.name.as_str() {
+                    "group" => Ok(json!({"name":"group","version":"1.0.0",(outer):{"host":"1"}})),
+                    "host" => Ok(json!({"name":"host","version":"1.0.0",(inner):{"x":"1"}})),
+                    "x" if edge.spec == "2" => Ok(json!({"name":"x","version":"2.0.0"})),
+                    "x" => Err(Error::new("ETARGET", "missing x")),
+                    _ => panic!("unexpected request for {}", edge.name),
+                });
+            let Some(inert) = inert_host else {
+                assert_eq!(result.unwrap_err().code, "ETARGET");
+                continue;
+            };
+            let tree = result.unwrap();
+            let host = if strategy == Hoisted {
+                "node_modules/host"
+            } else {
+                "node_modules/group/node_modules/host"
+            };
+            let slot = format!("{host}/node_modules/x");
+            let failed = tree.inventory.get(&slot).unwrap();
+            assert!(failed.inert());
+            assert_eq!(failed.errors[0].code, "ETARGET");
+            assert_eq!(tree.inventory.get(host).unwrap().inert(), inert);
+            assert!(!tree.inventory.get("node_modules/x").unwrap().inert());
+            let lock = tree.lockfile_v3().unwrap();
+            assert_eq!(lock["packages"]["node_modules/x"]["version"], "2.0.0");
+            assert!(lock["packages"].get(&slot).is_none());
+        }
+    }
+}
+
+// npm 11.21.3 buildIdealTree with a stubbed ETARGET for x@1. The
+// shallow and nested layouts keep that failure beside the optional
+// plugin. The default hoisted lookahead still propagates the error.
+#[test]
+fn a_failed_private_peer_does_not_replace_the_root_pin() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    for strategy in [Hoisted, Nested, Shallow] {
+        for (field, pin, flag) in [
+            ("dependencies", "dependencies", None),
+            ("optionalDependencies", "dependencies", None),
+            ("optionalDependencies", "devDependencies", Some("dev")),
+            ("optionalDependencies", "optionalDependencies", Some("optional")),
+            ("optionalDependencies", "peerDependencies", Some("peer")),
+        ] {
+            if strategy == Hoisted && flag.is_some() {
+                continue;
+            }
+            let mut root = json!({"dependencies":{"group":"1"}});
+            root[pin]["x"] = json!("2");
+            let result = Arborist::new(".")
+                .with_install_strategy(strategy)
+                .build_ideal_tree_at(root, None, &[], |edge| match edge.name.as_str() {
+                    "group" => Ok(json!({
+                        "name":"group","version":"1.0.0",(field):{"plugin":"1"}
+                    })),
+                    "plugin" => Ok(json!({
+                        "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}
+                    })),
+                    "x" if edge.spec == "2" => Ok(json!({"name":"x","version":"2.0.0"})),
+                    "x" => Err(Error::new("ETARGET", "missing x")),
+                    _ => panic!("unexpected request for {}", edge.name),
+                });
+            if strategy == Hoisted || field == "dependencies" {
+                assert_eq!(result.unwrap_err().code, "ETARGET");
+                continue;
+            }
+            let tree = result.unwrap();
+            let slot = "node_modules/group/node_modules/x";
+            let failed = tree.inventory.get(slot).unwrap();
+            assert!(failed.inert());
+            assert_eq!(failed.errors[0].code, "ETARGET");
+            let plugin = tree
+                .inventory
+                .get("node_modules/group/node_modules/plugin")
+                .unwrap();
+            assert!(plugin.inert());
+            assert_eq!(plugin.edges_out["x"].to.as_deref(), Some(slot));
+            let lock = tree.lockfile_v3().unwrap();
+            assert_eq!(lock["packages"]["node_modules/x"]["version"], "2.0.0");
+            assert!(lock["packages"].get(slot).is_none());
+            for key in ["dev", "optional", "peer"] {
+                let entry = &lock["packages"]["node_modules/x"];
+                assert_eq!(entry[key] == true, flag == Some(key), "{pin}: {key}");
+            }
+        }
+    }
+}
+
+// npm 11.21.3 buildIdealTree on an empty directory. Depth-limited
+// placement keeps a failed optional peer inert, marks the conflict
+// and leaves the required plugin active even under strictPeerDeps.
+#[test]
+fn failed_private_advisory_keeps_its_required_consumer() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    for strategy in [Hoisted, Nested, Shallow] {
+        for strict in [false, true] {
+            let root = json!({"dependencies":{"group":"1","x":"2"}});
+            let result = Arborist::new(".")
+                .with_install_strategy(strategy)
+                .with_strict_peer_deps(strict)
+                .build_ideal_tree_at(root, None, &[], |edge| match edge.name.as_str() {
+                    "group" => Ok(json!({
+                        "name":"group","version":"1.0.0","dependencies":{"plugin":"1"}
+                    })),
+                    "plugin" => Ok(json!({
+                        "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"},
+                        "peerDependenciesMeta":{"x":{"optional":true}}
+                    })),
+                    "x" if edge.spec == "2" => Ok(json!({"name":"x","version":"2.0.0"})),
+                    "x" => Err(Error::new("ETARGET", "missing x")),
+                    _ => panic!("unexpected request for {}", edge.name),
+                });
+            if strategy == Hoisted {
+                assert_eq!(result.unwrap_err().code, "ETARGET");
+                continue;
+            }
+            let tree = result.unwrap();
+            let slot = "node_modules/group/node_modules/x";
+            let failed = tree.inventory.get(slot).unwrap();
+            assert!(failed.inert());
+            assert_eq!(failed.errors[0].code, "ETARGET");
+            let plugin = tree
+                .inventory
+                .get("node_modules/group/node_modules/plugin")
+                .unwrap();
+            assert!(!plugin.inert());
+            let peer = &plugin.edges_out["x"];
+            assert_eq!(peer.to.as_deref(), Some(slot));
+            assert!(tree.peer_overrides().any(|edge| edge == peer));
+            let flags = tree.calc_dep_flags(Default::default())[slot];
+            assert!(flags.extraneous && flags.peer && flags.optional);
+            let lock = tree.lockfile_v3().unwrap();
+            assert!(lock["packages"].get(slot).is_none());
+            assert_eq!(lock["packages"]["node_modules/x"]["version"], "2.0.0");
+        }
     }
 }

@@ -1369,9 +1369,11 @@ version = "0.1.0"
 dependencies = [
  "modpkg-config",
  "modpkg-node-semver",
+ "modpkg-npm-package-arg",
  "modpkg-package-json",
  "modpkg-validate-npm-package-name",
  "serde_json",
+ "url",
 ]
 
 [[package]]

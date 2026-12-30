@@ -2986,7 +2986,8 @@ fn exec_config_operands_do_not_select_a_script_or_reach_its_hooks() {
 require('fs').writeFileSync(file, JSON.stringify(process.argv.slice(2)))"#;
     fs::write(root.join("args.cjs"), script).unwrap();
     for command in ["run", "test"] {
-        let mut args = vec![command, "--package", "first", "--call", "ignored"];
+        let mut args = vec!["-c=first", command, "--package", "first"];
+        args.extend(["--call", "ignored"]);
         if command == "run" {
             args.push("test");
         }
@@ -3010,4 +3011,96 @@ require('fs').writeFileSync(file, JSON.stringify(process.argv.slice(2)))"#;
         }
     }
     assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli config definitions.js preid and tag-version-prefix, combined
+// with test/lib/commands/install.js and test/lib/commands/run.js hooks.
+#[test]
+fn version_options_are_configuration_for_owner_lifecycle_scripts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({"name":"app","version":"1.0.0","scripts":{
+        "preinstall":"node probe.cjs","show":"node probe.cjs","preversion":"node probe.cjs"
+    }});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let script = r#"const e = process.env
+const row = [e.npm_config_preid, e.npm_config_tag_version_prefix, ...process.argv.slice(2)]
+require('fs').writeFileSync('observed', JSON.stringify(row))"#;
+    fs::write(root.join("probe.cjs"), script).unwrap();
+    for action in ["install", "ci", "run", "version"] {
+        let mut args = vec!["--preid", "rc", action, "--tag-version-prefix", "release-"];
+        args.extend(["-m", "note"]);
+        match action {
+            "install" => args.extend(["--offline", "--package-lock-only"]),
+            "ci" => args.extend(["--offline", "--dry-run"]),
+            "run" => args.push("show"),
+            _ => args.extend(["--no-git-tag-version", "preminor"]),
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let path = root.join("observed");
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"["rc","release-"]"#);
+        fs::remove_file(path).unwrap();
+    }
+}
+
+// npm/cli test/lib/commands/run.js "default env, start, and restart scripts".
+// The implicit npm start parses configuration up to its own delimiter.
+#[test]
+fn implicit_restart_binds_release_and_exec_operands_only_for_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({"scripts":{
+        "stop":"node args.cjs","start":"node args.cjs","postrestart":"node args.cjs"
+    }});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let script = r#"const e = process.env
+const row = [e.npm_lifecycle_event, e.npm_config_preid, e.npm_config_tag_version_prefix]
+console.log(JSON.stringify([...row, ...process.argv.slice(2)]))"#;
+    fs::write(root.join("args.cjs"), script).unwrap();
+    let check = |args: &[&str], start: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for key in ["npm_config_preid", "npm_config_tag_version_prefix"] {
+            cmd.env_remove(key).env_remove(key.to_ascii_uppercase());
+        }
+        let out = cmd
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["restart", "--silent", "--"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let lines = text.lines().collect::<Vec<_>>();
+        let stop = r#"["stop",null,null]"#;
+        let post = r#"["postrestart",null,null]"#;
+        assert_eq!(lines, [stop, start, post]);
+    };
+    check(
+        &[
+            "--preid",
+            "beta",
+            "--tag-version-prefix=next-",
+            "--package",
+            "tool",
+            "--call",
+            "ignored",
+            "--",
+            "--preid",
+            "after",
+        ],
+        r#"["start","beta","next-","--preid","after"]"#,
+    );
+    check(
+        &["--preid=rc", "--preid=", "--tag-version-prefix=v"],
+        r#"["start",null,null]"#,
+    );
 }

@@ -130,14 +130,14 @@ fn sort_build_ties<T: Copy>(
     items.copy_from_slice(&scratch[..len]);
 }
 
-fn sorted<'a, T: Copy + Into<VersionInput<'a>>>(
-    list: &[T],
+fn order_in_place<'a, T: Copy + Into<VersionInput<'a>>>(
+    list: &mut [T],
     reverse: bool,
     options: Options,
-) -> Result<Vec<T>, Error> {
+) -> Result<&mut [T], Error> {
     // Array.sort never calls the comparator for a singleton.
     if list.len() < 2 {
-        return Ok(list.to_vec());
+        return Ok(list);
     }
     let mut pairs = list
         .iter()
@@ -151,7 +151,12 @@ fn sorted<'a, T: Copy + Into<VersionInput<'a>>>(
         }
     };
     sort_versions(&mut pairs, |p| &p.0, compare);
-    Ok(pairs.into_iter().map(|(_, s)| s).collect())
+    // Parsing and sorting finish before touching the original entries.
+    // In-place callers need no second vector of the reordered inputs.
+    for (slot, (_, value)) in list.iter_mut().zip(pairs) {
+        *slot = value;
+    }
+    Ok(list)
 }
 
 // simplifyRange sorts by precedence alone, whereas sort and rsort also
@@ -195,31 +200,31 @@ pub fn sort_in_place<'a, T: Copy + Into<VersionInput<'a>>>(
     list: &mut [T],
     options: Options,
 ) -> Result<&mut [T], Error> {
-    let ordered = sorted(list, false, options)?;
-    list.copy_from_slice(&ordered);
-    Ok(list)
+    order_in_place(list, false, options)
 }
 
 pub fn rsort_in_place<'a, T: Copy + Into<VersionInput<'a>>>(
     list: &mut [T],
     options: Options,
 ) -> Result<&mut [T], Error> {
-    let ordered = sorted(list, true, options)?;
-    list.copy_from_slice(&ordered);
-    Ok(list)
+    order_in_place(list, true, options)
 }
 
 pub fn sort<'a>(list: &[&'a str]) -> Result<Vec<&'a str>, Error> {
     sort_with(list, Options::default())
 }
 pub fn sort_with<'a>(list: &[&'a str], options: Options) -> Result<Vec<&'a str>, Error> {
-    sorted(list, false, options)
+    let mut result = list.to_vec();
+    order_in_place(&mut result, false, options)?;
+    Ok(result)
 }
 pub fn rsort<'a>(list: &[&'a str]) -> Result<Vec<&'a str>, Error> {
     rsort_with(list, Options::default())
 }
 pub fn rsort_with<'a>(list: &[&'a str], options: Options) -> Result<Vec<&'a str>, Error> {
-    sorted(list, true, options)
+    let mut result = list.to_vec();
+    order_in_place(&mut result, true, options)?;
+    Ok(result)
 }
 pub fn eq(a: &str, b: &str) -> Result<bool, Error> {
     eq_with(a, b, Options::default())
@@ -339,6 +344,29 @@ fn in_place_sort_reorders_original_entries() {
     let mut invalid = ["bad", "1.2.3"];
     assert!(sort_in_place(&mut invalid, options).is_err());
     assert_eq!(invalid, ["bad", "1.2.3"]);
+}
+
+// npm/node-semver 10745038 functions/sort.js and rsort.js return
+// their input, keeping both parsed references on a numeric build tie.
+#[test]
+fn mixed_build_ties_keep_their_order_in_both_directions() {
+    let a = SemVer::parse("1.2.3+1").unwrap();
+    let b = SemVer::parse("1.2.3+01").unwrap();
+    let mut values = [
+        VersionInput::Parsed(&a),
+        VersionInput::Text("1.2.3+2"),
+        VersionInput::Parsed(&b),
+        VersionInput::Text("1.2.3+10"),
+    ];
+    let opts = Options::default();
+    let sorted = sort_in_place(&mut values, opts).unwrap();
+    assert!(matches!(sorted[0], VersionInput::Parsed(v) if std::ptr::eq(v, &a)));
+    assert!(matches!(sorted[1], VersionInput::Parsed(v) if std::ptr::eq(v, &b)));
+    let reversed = rsort_in_place(&mut values, opts).unwrap();
+    assert!(matches!(reversed[0], VersionInput::Text("1.2.3+10")));
+    assert!(matches!(reversed[1], VersionInput::Text("1.2.3+2")));
+    assert!(matches!(reversed[2], VersionInput::Parsed(v) if std::ptr::eq(v, &a)));
+    assert!(matches!(reversed[3], VersionInput::Parsed(v) if std::ptr::eq(v, &b)));
 }
 
 // npm/node-semver 10745038 test/functions/{sort,rsort}.js, "sorting".

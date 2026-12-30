@@ -174,16 +174,24 @@ impl TryFrom<&Value> for RunOptions {
             _ => {}
         }
         if let Some(stdio) = options.get("stdio") {
+            // A numeric descriptor inherits only when it refers to its
+            // own standard stream. Never turn redirections into inherit.
             result.inherit = stdio == "inherit"
-                || stdio
-                    .as_array()
-                    .is_some_and(|a| a.len() == 3 && a.iter().all(|v| v == "inherit"));
-            // Node defaults missing and null descriptors 0..=2 to pipes.
+                || stdio.as_array().is_some_and(|items| {
+                    items.len() == 3
+                        && items.iter().enumerate().all(|(fd, value)| {
+                            value == "inherit" || value.as_f64() == Some(fd as f64)
+                        })
+                });
+            // Node maps missing, null and negative descriptors to pipes.
             // Mixed modes and additional descriptors need richer spawn options.
             let piped = stdio == "pipe"
-                || stdio
-                    .as_array()
-                    .is_some_and(|a| a.len() <= 3 && a.iter().all(|v| v.is_null() || v == "pipe"));
+                || stdio.as_array().is_some_and(|items| {
+                    items.len() <= 3
+                        && items.iter().all(|v| {
+                            v.is_null() || v == "pipe" || v.as_f64().is_some_and(|fd| fd < 0.0)
+                        })
+                });
             if !result.inherit && !piped {
                 return Err(STDIO);
             }

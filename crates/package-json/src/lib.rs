@@ -14,6 +14,7 @@ mod normalize;
 mod prepare;
 mod sort;
 mod update_dependencies;
+pub use normalize::field_label;
 pub use update_dependencies::update_dependencies;
 
 #[derive(Debug, Default)]

@@ -40,11 +40,10 @@ impl PeerConstraint {
     pub fn for_node(node: &Node) -> impl Iterator<Item = Self> + '_ {
         let peers = node.edges_out.values().filter(|e| e.peer());
         peers.map(move |edge| {
-            let accept = node.package["acceptDependencies"][&edge.name].as_str();
             Self {
                 edge: edge.clone(),
                 blocked_at_root: false,
-                accept: accept.map(str::to_owned),
+                accept: edge.accept(node).map(str::to_owned),
             }
         })
     }
@@ -73,8 +72,7 @@ impl Node {
     }
 
     pub(crate) fn accepts_peer(&self, edge: &Edge, provider: &Node) -> bool {
-        let accept = self.package["acceptDependencies"][&edge.name].as_str();
-        peer_satisfied(edge, provider, accept)
+        peer_satisfied(edge, provider, edge.accept(self))
     }
 }
 

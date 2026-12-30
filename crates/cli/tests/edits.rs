@@ -3225,10 +3225,15 @@ fn global_install_scripts_receive_invocation_settings() {
 // nopt consumes --package and --call before Uninstall.exec sees rm.
 #[test]
 fn exec_options_never_supply_extra_uninstall_targets() {
-    for flag in ["--package", "--call", "-c"] {
+    for args in [
+        &["uninstall", "--package", "a", "b"][..],
+        &["uninstall", "--call", "a", "b"],
+        &["uninstall", "-c", "a", "b"],
+        &["-c=a", "rm", "b"],
+    ] {
         let tmp = removal(true);
         let root = tmp.path();
-        run(root, &["uninstall", flag, "a", "b"], true);
+        run(root, args, true);
         assert!(root.join("node_modules/a/package.json").exists());
         assert!(!root.join("node_modules/b").exists());
         assert_eq!(read(root, "package.json")["dependencies"], json!({"a":"*"}));

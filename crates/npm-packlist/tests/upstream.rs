@@ -44,6 +44,53 @@ fn ignore_files_allow_extglob_alternation_and_later_negation() {
     }
 }
 
+// npm/cli 7acc3775 ignore-walk passes optional extglobs to minimatch
+// with matchBase. Both forms of a later negation can restore a file.
+#[test]
+fn optional_ignore_groups_keep_order_and_nested_basename_matching() {
+    for filename in [".npmignore", ".gitignore"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        materialize(
+            root,
+            &serde_json::json!({
+                "package.json":"{}", "a.js":"", "a.mjs":"", "a.jsx":"",
+                "a.ts":"", "a.tsx":"", "keep.js":"", "keep.mjs":"",
+                "sub":{"keep.js":"", "test.mjs":"", "x.ts":""}
+            }),
+        );
+        let pkg = serde_json::json!({});
+        let list = |rules: &str| {
+            fs::write(root.join(filename), rules).unwrap();
+            let mut files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+            files.sort_unstable();
+            files
+        };
+        let files = list("*.?(m)js\n!keep.?(m)js\n");
+        let expected = [
+            "a.jsx",
+            "a.ts",
+            "a.tsx",
+            "keep.js",
+            "keep.mjs",
+            "package.json",
+            "sub/keep.js",
+            "sub/x.ts",
+        ];
+        assert_eq!(files, expected);
+        let files = list("*.@(js|ts)?(x)\n!keep.js\n");
+        let expected = [
+            "a.mjs",
+            "keep.js",
+            "keep.mjs",
+            "package.json",
+            "sub/keep.js",
+            "sub/test.mjs",
+        ];
+        assert_eq!(files, expected);
+    }
+}
+
 // npm/cli 7acc3775 npm-packlist processPackage globSync and
 // ignore-walk minimatch both accept ranges spanning multiple digits.
 #[test]
@@ -245,6 +292,22 @@ fn files_extglobs_expand_optional_suffixes_and_alternatives_before_exclusion() {
             vec!["a.js", "b.js", "package.json", "b.mjs"],
         ),
         (
+            serde_json::json!(["@(*.js)"]),
+            vec!["a.js", "b.js", "package.json"],
+        ),
+        (
+            serde_json::json!(["@(?).js"]),
+            vec!["a.js", "b.js", "package.json"],
+        ),
+        (
+            serde_json::json!(["*.js", "!@(b.*)"]),
+            vec!["a.js", "package.json"],
+        ),
+        (
+            serde_json::json!(["@(a.?)s"]),
+            vec!["a.js", "package.json", "a.ts"],
+        ),
+        (
             serde_json::json!(["@(*.js|*.ts)"]),
             vec!["a.js", "b.js", "package.json", "a.ts"],
         ),
@@ -425,6 +488,27 @@ fn required_entry_points_use_case_insensitive_matching() {
         "package.json",
     ];
     assert_eq!(files, expected);
+}
+
+// npm/npm-packlist v11.3.0 processPackage passes main, browser and
+// bin paths through ignore-walk's case-insensitive minimatch rules.
+#[test]
+fn strict_entry_points_use_single_character_case_matching() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "files":[], "main":"Β.js", "browser":"Σ.js",
+        "bin":{"a":"Σ.ts", "b":"s.js", "c":"ß.txt"}
+    });
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":pkg.to_string(),
+            "β.js":"", "ς.js":"", "σ.TS":"", "ſ.js":"", "ẞ.txt":"", "δ.js":""
+        }),
+    );
+    let mut files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    files.sort_unstable();
+    assert_eq!(files, ["package.json", "β.js", "ς.js", "σ.TS"]);
 }
 
 // npm/npm-packlist v11.3.0 test/package-json-bin-multiple.js, extended
@@ -1006,14 +1090,14 @@ fn an_explicit_patch_warns_even_when_ignored_by_default() {
 fn strict_patch_exclusions_ignore_case() {
     let tmp = tempfile::tempdir().unwrap();
     let pkg = serde_json::json!({
-        "files":["patches/one.PATCH","patches/two.patch"],
-        "patchedDependencies":{"a@1":"patches/One.patch"}
+        "files":["patches/one.PATCH","patches/two.patch","patches/ς.patch"],
+        "patchedDependencies":{"a@1":"patches/One.patch","b@1":"patches/Σ.patch"}
     });
     materialize(
         tmp.path(),
         &serde_json::json!({
             "package.json":pkg.to_string(),
-            "patches":{"one.PATCH":"", "two.patch":""}
+            "patches":{"one.PATCH":"", "two.patch":"", "ς.patch":""}
         }),
     );
     let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();

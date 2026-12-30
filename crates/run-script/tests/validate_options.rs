@@ -91,6 +91,25 @@ fn omitted_and_null_descriptors_default_to_pipes() {
     }
 }
 
+// npm/run-script v11.0.0 lib/make-spawn-args.js forwards arrays to
+// child_process.spawn. Only uniform pipe or inherit can be represented.
+#[test]
+fn numeric_stdio_descriptors_preserve_the_standard_streams() {
+    for (stdio, inherit) in [
+        (json!([0, 1, 2]), true),
+        (json!(["inherit", 1, "inherit"]), true),
+        (json!([-1, -2, -1]), false),
+        (json!([null, -1, "pipe"]), false),
+    ] {
+        let input = json!({"event":"test","path":".","stdio":stdio});
+        assert_eq!(RunOptions::try_from(&input).unwrap().inherit, inherit);
+    }
+    for stdio in [json!([0, 2, 1]), json!([0, 1]), json!([0, -1, 2])] {
+        let input = json!({"event":"test","path":".","stdio":stdio});
+        assert!(RunOptions::try_from(&input).is_err());
+    }
+}
+
 #[test]
 fn validated_native_fields() {
     let input = json!({

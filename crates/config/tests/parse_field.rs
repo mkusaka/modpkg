@@ -62,6 +62,9 @@ fn typed_fields() {
     // new Date for before, including minute precision and basic offsets.
     for raw in [
         "2026-03-01T00:00Z",
+        "2026-03T00:00Z",
+        "2026-02-28T24:00Z",
+        "2026-02-28T24:00:00.0000+0000",
         "2026-03-01T05:30+05:30",
         "2026-02-28T19:00-0500",
     ] {
@@ -72,7 +75,23 @@ fn typed_fields() {
         parser.parse("before", json!("2026-03-01T00:00:00.456+0000")),
         Field::Date(Some(1_772_323_200_456))
     );
-    for raw in ["2016-12-31T23:59:60Z", "2026-03-01T05:30+05"] {
+    for (raw, expected) in [
+        ("2024T12:19:30+0530", 1_704_091_770_000),
+        ("2024-02T24:00Z", 1_706_832_000_000),
+        ("2024-02-29T24:00+0900", 1_709_218_800_000),
+        ("2024-02-29T24:00:00.0-04:00", 1_709_265_600_000),
+    ] {
+        let parsed = parser.parse("before", json!(raw));
+        assert_eq!(parsed, Field::Date(Some(expected)), "{raw}");
+    }
+    for raw in [
+        "2016-12-31T23:59:60Z",
+        "2026-03-01T05:30+05",
+        "2024-02-29T24:00:00.0001Z",
+        "2024-02-29T24:00:00.Z",
+        "2024-02-29T24:01Z",
+        "2024-02-29T24:00:60Z",
+    ] {
         assert_eq!(parser.parse("before", json!(raw)), Field::Date(None));
     }
     let windows = Parser {

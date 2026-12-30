@@ -55,6 +55,20 @@ fn unique(values: &mut Vec<&str>) {
     let mut seen = std::collections::BTreeSet::new();
     values.retain(|&v| seen.insert(v));
 }
+
+// min-release-age-exclude trims each comma-separated pattern before
+// discarding empty entries and keeping the first occurrence.
+fn release_age_exclusions<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut entries: Vec<_> = values
+        .into_iter()
+        .flat_map(|s| s.split(','))
+        .map(|s| s.trim_matches(crate::typed_field::js_space))
+        .filter(|s| !s.is_empty())
+        .collect();
+    unique(&mut entries);
+    entries
+}
+
 // npm buildOmitList: --only=prod takes precedence over --no-production,
 // then an explicit inclusion overrides all requests to omit dev dependencies.
 fn dev_omission(
@@ -279,13 +293,11 @@ impl crate::Config {
     /// Compile the highest priority repeated flag or npmrc list into unique
     /// patterns. Preserve first appearance, including scoped names and globs.
     pub fn min_release_age_exclude(&self) -> Vec<&str> {
-        let mut patterns = split_entries(
+        release_age_exclusions(
             self.get_all("min-release-age-exclude")
                 .iter()
                 .map(String::as_str),
-        );
-        unique(&mut patterns);
-        patterns
+        )
     }
 
     /// Resolve the CA bundle explicitly for a consumer that accepts custom
@@ -414,8 +426,7 @@ fn flatten_with(
                 ("before", cutoff)
             }
             "min-release-age-exclude" => {
-                let mut entries = comma_list(val);
-                unique(&mut entries);
+                let entries = release_age_exclusions(list(val));
                 ("minReleaseAgeExclude", json!(entries))
             }
             "also" | "dev" | "include" | "omit" | "only" | "optional" | "production" => {
@@ -581,6 +592,23 @@ fn flatten_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
+    // min-release-age-exclude uses String.trim on each pattern.
+    #[test]
+    fn release_age_exclusions_trim_before_deduplication_in_both_views() {
+        use crate::{Config, Layer, Source};
+        let values = vec![
+            "@demo/pkg,\u{feff}alpha\u{feff}, \u{85}beta\u{85},".into(),
+            "\u{feff},alpha, @demo/* ".into(),
+        ];
+        let mut cfg = Config::default();
+        let layer = Layer::from([("min-release-age-exclude".into(), values)]);
+        cfg.insert_layer(Source::User, layer).unwrap();
+        let expected = ["@demo/pkg", "alpha", "\u{85}beta\u{85}", "@demo/*"];
+        assert_eq!(cfg.min_release_age_exclude(), expected);
+        assert_eq!(cfg.flat_at(0)["minReleaseAgeExclude"], json!(expected));
+    }
+
     // npm/cli 7acc3775 config/lib/definitions/definitions.js searchopts
     // delegates to Node v24.0.0 lib/querystring.js parse (maxKeys 1000).
     #[test]

@@ -927,3 +927,85 @@ fn linked_store_keys_use_normalized_virtual_resolutions() {
         project(json!({}))
     );
 }
+
+// npm 11.21.3 isolated-reifier.js makeIdealGraph enumerates declared
+// workspace names through Object.assign, including numeric array keys.
+#[test]
+fn numeric_workspace_links_follow_declared_keys_and_omit_flags() {
+    for field in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
+        let tree = load(json!({
+            "":{"name":"root","workspaces":["ws/*"],(field):["1"]},
+            "node_modules/0":{"link":true,"resolved":"ws/zero"},
+            "ws/zero":{"name":"0","version":"1.0.0"},
+            "node_modules/00":{"link":true,"resolved":"ws/other"},
+            "ws/other":{"name":"00","version":"1.0.0"}
+        }));
+        for omitted in [false, true] {
+            let omit = Flags {
+                dev: omitted,
+                optional: omitted,
+                peer: omitted,
+                ..Default::default()
+            };
+            let plan = tree.isolated_tree(omit, &Default::default()).unwrap();
+            let linked = !omitted || field == "dependencies";
+            assert_eq!(
+                plan.links.get("node_modules/0").map(String::as_str),
+                linked.then_some("ws/zero"),
+                "{field}, omitted={omitted}"
+            );
+            assert!(!plan.links.contains_key("node_modules/00"));
+        }
+    }
+}
+
+// npm 11.21.3 createIsolatedTree, #assignCommonProperties. An alias
+// pointing at a workspace does not declare its canonical name at root.
+// A normal workspace consumer can still use its own link to that name.
+#[test]
+fn a_root_file_alias_does_not_restore_an_omitted_workspace() {
+    for field in [
+        None,
+        Some("dependencies"),
+        Some("devDependencies"),
+        Some("optionalDependencies"),
+        Some("peerDependencies"),
+    ] {
+        let mut root = json!({
+            "workspaces":["members/*"],"dependencies":{"alias":"file:members/kit"}
+        });
+        if let Some(field) = field {
+            root[field]["kit"] = json!("*");
+        }
+        let tree = load(json!({
+            "":root,
+            "node_modules/app":{"link":true,"resolved":"members/app"},
+            "members/app":{"name":"app","version":"1.0.0","dependencies":{"kit":"*"}},
+            "node_modules/kit":{"link":true,"resolved":"members/kit"},
+            "node_modules/alias":{"link":true,"resolved":"members/kit"},
+            "members/kit":{"name":"kit","version":"1.0.0"}
+        }));
+        for omitted in [false, true] {
+            let omit = Flags {
+                dev: omitted,
+                optional: omitted,
+                peer: omitted,
+                ..Default::default()
+            };
+            let plan = tree.isolated_tree(omit, &Default::default()).unwrap();
+            let declared = field.is_some_and(|kind| !omitted || kind == "dependencies");
+            assert_eq!(
+                plan.links.get("node_modules/kit").map(String::as_str),
+                declared.then_some("members/kit"),
+                "{field:?}, omitted={omitted}"
+            );
+            assert!(!plan.links.contains_key("node_modules/alias"));
+            assert_eq!(plan.links["members/app/node_modules/kit"], "members/kit");
+        }
+    }
+}

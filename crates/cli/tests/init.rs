@@ -2454,3 +2454,105 @@ fn init_preserves_a_truthy_non_string_name_on_input_error() {
         }
     }
 }
+
+// npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js
+// getName uses npa's scope and package name, then normalizeData validates it.
+#[test]
+fn scoped_init_replaces_only_a_parsed_scope_without_discarding_path_segments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("package.json");
+    for name in ["@old/demo@beta", "@old/demo@1", "@old/demo", "demo"] {
+        let pkg = serde_json::json!({"name":name,"version":"1.0.0"});
+        fs::write(&file, pkg.to_string()).unwrap();
+        init(root, &["--yes", "--scope=team"], true);
+        assert_eq!(read(root)["name"], "@team/demo");
+    }
+    for name in ["foo/bar", "@old/foo/bar"] {
+        let pkg = serde_json::json!({"name":name,"version":"1.0.0"}).to_string();
+        fs::write(&file, &pkg).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["init", "--yes", "--scope=team"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let error = String::from_utf8_lossy(&out.stderr);
+        let expected = format!("Invalid name: \"@team/{name}\"");
+        assert!(error.contains(&expected), "{error}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), pkg);
+    }
+}
+
+// npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js:
+// authorName is interpolated even when null. Email and URL choose aliases
+// by JS truthiness before stringifyPerson normalizes the resulting string.
+#[test]
+fn init_preserves_author_template_coercion_and_reports_invalid_fields() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("package.json");
+    let aliases = json!({"name":null,"mail":"a@b","web":"u"});
+    let arrays = json!({"name":["one","two"],"email":[],"mail":"n","web":"u"});
+    for (author, expected) in [
+        (json!({"name":3,"email":4,"url":true}), "3 <4> (true)"),
+        (aliases, "null <a@b> (u)"),
+        (arrays, "one,two (u)"),
+        (json!(true), "undefined"),
+        (json!(["one", "two"]), "undefined"),
+    ] {
+        let pkg = json!({"name":"demo","author":author});
+        fs::write(&file, pkg.to_string()).unwrap();
+        init(root, &["-y"], true);
+        assert_eq!(read(root)["author"], expected);
+    }
+
+    let before = r#"{"name":"demo","author":{"name":{"toString":"bad"}}}"#;
+    fs::write(&file, before).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["init", "-y"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("Cannot convert object to primitive value"));
+    assert_eq!(fs::read_to_string(file).unwrap(), before);
+}
+
+// npm/cli 7acc3775 node_modules/nopt/lib/type-defs.js validateUrl and
+// workspaces/config/lib/index.js nopt.clean use WHATWG URL serialization.
+#[test]
+fn init_author_urls_use_the_normalized_href_from_each_config_source() {
+    let raw = "HTTPS://EXAMPLE.ORG:443/a/../b?q=hello world";
+    for source in ["cli", "dotted", "env", "project"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("demo");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(&root)
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args(["init", "--yes", "--init-author-name=Owner"]);
+        match source {
+            "cli" => {
+                cmd.args(["--init-author-url", raw]);
+            }
+            "dotted" => {
+                cmd.arg(format!("--init.author.url={raw}"));
+            }
+            "env" => {
+                cmd.env("npm_config_init_author_url", raw);
+            }
+            _ => {
+                fs::write(root.join(".npmrc"), format!("init-author-url={raw}\n")).unwrap();
+            }
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{source}: {out:?}");
+        let expected = "Owner (https://example.org/b?q=hello%20world)";
+        assert_eq!(read(&root)["author"], expected, "{source}");
+    }
+}

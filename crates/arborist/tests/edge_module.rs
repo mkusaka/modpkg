@@ -313,3 +313,29 @@ fn numeric_dependency_names_can_index_peer_and_accept_metadata() {
     let error = Node::new("node_modules/plugin", malformed).unwrap_err();
     assert_eq!(error.code, "EINVALIDSPEC");
 }
+
+// npm 11.21.3 Node._loadDeps and #loadDepType enumerate array keys.
+// optionalDedupe removes index 0 before validating the production spec.
+#[test]
+fn array_declarations_preserve_numeric_names_and_edge_precedence() {
+    let package = json!({
+        "dependencies":[false,"2"],
+        "optionalDependencies":["3"],
+        "devDependencies":{"2":"4"},
+        "peerDependencies":["1","1","1","1"],
+        "peerDependenciesMeta":[{},{},{},{"optional":true}]
+    });
+    let node = Node::new("", package.clone()).unwrap();
+    let edges = &node.edges_out;
+    let order = edges.keys().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(order, ["3", "1", "0", "2"]);
+    assert_eq!(edges["0"].spec, "3");
+    assert!(edges["0"].optional());
+    assert_eq!(edges["1"].spec, "2");
+    assert!(!edges["1"].peer());
+    assert_eq!(edges["2"].spec, "4");
+    assert!(edges["3"].peer() && edges["3"].optional());
+    let mut malformed = package;
+    malformed["dependencies"][1] = json!(false);
+    assert_eq!(Node::new("", malformed).unwrap_err().code, "EINVALIDSPEC");
+}

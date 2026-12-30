@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 #[derive(Default)]
 pub(super) struct PeerSet {
+    depth_limited: bool,
     manifests: HashMap<(String, String), Value>,
     displaced: HashMap<String, String>,
     after_provider: HashMap<String, BTreeMap<String, String>>,
@@ -16,6 +17,16 @@ pub(super) struct PeerSet {
 }
 
 impl PeerSet {
+    pub(super) fn for_strategy(strategy: crate::InstallStrategy) -> Self {
+        Self {
+            depth_limited: matches!(
+                strategy,
+                crate::InstallStrategy::Nested | crate::InstallStrategy::Shallow
+            ),
+            ..Self::default()
+        }
+    }
+
     // #loadPeerSet resolves a peer's own constraints recursively. Carry
     // priority down the outer branch until all its providers are placed.
     pub(super) fn advance_outer(
@@ -124,23 +135,40 @@ impl PeerSet {
                     // #loadPeerSet can see a missing provider before the
                     // optional consumer even has a location. Defer to its
                     // own queue for the final failure boundary.
-                    let defer_failure = || {
-                        existing.is_none()
-                            && !peer.optional()
-                            && !owner.edges_out.contains_key(&peer.name)
-                            && !root.edges_out.contains_key(&peer.name)
-                            // The failing request may belong to a peer
-                            // of a peer. The main queue rechecks the real
-                            // consumer after the provider has been placed.
-                            && owner
-                                .edges_out
-                                .get(&entry.name)
-                                .is_some_and(|edge| tree.optional_failure_candidate(edge))
+                    let defer_failure = |err: &Error| {
+                        // A depth-limited install can fail privately even
+                        // with a conflicting direct pin at the root.
+                        let private = match existing {
+                            None => !root.edges_out.contains_key(&peer.name),
+                            Some(node) => {
+                                self.depth_limited
+                                    && entry.edges_out.get(&peer.name) == Some(peer)
+                                    && tree.independent_project_pin(&peer.name, node)
+                            }
+                        };
+                        if !private || owner.edges_out.contains_key(&peer.name) {
+                            return false;
+                        }
+                        // A failed advisory can leave an inert sibling
+                        // even when the plugin itself is required.
+                        if peer.optional() {
+                            return existing.is_some()
+                                && tree.original.is_none()
+                                && matches!(err.code, "ETARGET" | "E404");
+                        }
+                        // The failing request may belong to a peer of a
+                        // peer. Recheck its real consumer after placement.
+                        owner
+                            .edges_out
+                            .get(&entry.name)
+                            .is_some_and(|edge| tree.optional_failure_candidate(edge))
                     };
                     let manifest = match self.manifests.entry(key) {
                         std::collections::hash_map::Entry::Vacant(v) => match fetch(peer) {
                             Ok(pkg) => v.insert(pkg),
-                            Err(err) if err.optional_resolution_failure() && defer_failure() => {
+                            Err(err)
+                                if err.optional_resolution_failure() && defer_failure(&err) =>
+                            {
                                 peers.push(request);
                                 continue;
                             }

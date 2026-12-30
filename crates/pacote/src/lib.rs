@@ -774,7 +774,8 @@ fn visit_entries(
                 drain_filtered(entry, size)?;
                 continue;
             }
-            let mut bytes = Vec::with_capacity(size as usize);
+            // Leave room for the EOF probe without growing a full buffer.
+            let mut bytes = Vec::with_capacity(size as usize + 1);
             let read = io::Read::read_to_end(&mut entry, &mut bytes)?;
             if read as u64 != size {
                 return Err(truncated_member(size, read as u64));
@@ -782,8 +783,14 @@ fn visit_entries(
             if kind.as_byte() == b'X' {
                 old_pax_records(&bytes, &mut pending)?;
             } else {
-                let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-                pending.path = Some(String::from_utf8_lossy(&bytes[..end]).into_owned());
+                if let Some(end) = bytes.iter().position(|b| *b == 0) {
+                    bytes.truncate(end);
+                }
+                // Transfer the metadata buffer directly for valid UTF-8.
+                // Only malformed names need a replacement string.
+                let path = String::from_utf8(bytes)
+                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+                pending.path = Some(path);
             }
             continue;
         }

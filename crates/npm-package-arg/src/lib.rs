@@ -142,16 +142,7 @@ impl PackageSpec {
     /// Attach or replace the package name without changing the original
     /// request. As in Result.setName, validate before mutating any field.
     pub fn set_name(&mut self, name: &str) -> Result<&mut Self, Error> {
-        if let Err(errors) = validate_legacy(name) {
-            return Err(error(
-                "EINVALIDPACKAGENAME",
-                format!(
-                    "Invalid package name \"{name}\" of package \"{}\": {}.",
-                    self.raw,
-                    errors.join("; ")
-                ),
-            ));
-        }
+        validate_name(name, &self.raw)?;
         self.assign_name(name);
         Ok(self)
     }
@@ -262,37 +253,79 @@ pub fn npa_with_warnings(
     parse(arg, base, false, &mut warn)
 }
 
+fn validate_name(name: &str, raw: &str) -> Result<(), Error> {
+    if let Err(errors) = validate_legacy(name) {
+        return Err(error(
+            "EINVALIDPACKAGENAME",
+            format!(
+                "Invalid package name \"{name}\" of package \"{raw}\": {}.",
+                errors.join("; ")
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn parse(
-    arg: &str,
+    mut arg: &str,
     base: &Path,
     in_alias: bool,
     warn: &mut dyn FnMut(&str),
 ) -> Result<PackageSpec, Error> {
-    let split = arg
-        .match_indices('@')
-        .find(|(index, _)| *index > 0)
-        .map(|(index, _)| arg.split_at(index));
-    let name_part = split.map_or(arg, |(name, _)| name);
-    let ssh;
-    let (name, spec) = if protocol(arg).is_some() {
-        (None, arg)
-    } else if scp(arg) {
-        ssh = format!("git+ssh://{arg}");
-        (None, ssh.as_str())
-    } else if !name_part.starts_with('@') && (slash(name_part) || file_type(name_part)) {
-        (None, arg)
-    } else if let Some((name, tail)) = split {
-        (Some(name), if tail.len() == 1 { "*" } else { &tail[1..] })
-    } else if validate_legacy(arg).is_ok() {
-        // Bare names have already passed the same validation as set_name.
-        // The implicit wildcard does not depend on the package identity.
-        let mut result = resolve_inner(None, "*", base, arg.to_owned(), in_alias, warn)?;
-        result.assign_name(arg);
-        return Ok(result);
-    } else {
-        (None, arg)
+    // fromAlias parses the inner request before reporting a nested alias.
+    // Walk nested prefixes iteratively so the innermost validation error
+    // wins without allocating intermediate results or recursing per alias.
+    let mut nested = false;
+    let result = loop {
+        let (name, spec) = if protocol(arg).is_some() {
+            (None, arg)
+        } else if scp(arg) {
+            let ssh = format!("git+ssh://{arg}");
+            break resolve_inner(None, &ssh, base, arg.to_owned(), warn)?;
+        } else {
+            let split = arg
+                .match_indices('@')
+                .find(|(index, _)| *index > 0)
+                .map(|(index, _)| arg.split_at(index));
+            let name_part = split.map_or(arg, |(name, _)| name);
+            if !name_part.starts_with('@') && (slash(name_part) || file_type(name_part)) {
+                (None, arg)
+            } else if let Some((name, tail)) = split {
+                (Some(name), if tail.len() == 1 { "*" } else { &tail[1..] })
+            } else if validate_legacy(arg).is_ok() {
+                // Bare names already passed the same validation as set_name.
+                let mut result = resolve_inner(None, "*", base, arg.to_owned(), warn)?;
+                result.assign_name(arg);
+                break result;
+            } else {
+                (None, arg)
+            }
+        };
+        if in_alias && spec.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("npm:")) {
+            if let Some(name) = name {
+                validate_name(name, arg)?;
+            }
+            nested = true;
+            arg = &spec[4..];
+            continue;
+        }
+        break resolve_inner(name, spec, base, arg.to_owned(), warn)?;
     };
-    resolve_inner(name, spec, base, arg.to_owned(), in_alias, warn)
+    if in_alias {
+        if result.registry != Some(true) {
+            return Err(error(
+                "EINVALIDALIAS",
+                "aliases only work for registry deps",
+            ));
+        }
+        if result.name.is_none() {
+            return Err(error("EINVALIDALIAS", "aliases must have a name"));
+        }
+        if nested {
+            return Err(error("EINVALIDALIAS", "nested aliases not supported"));
+        }
+    }
+    Ok(result)
 }
 
 pub fn resolve(name: Option<&str>, spec: &str, base: &Path) -> Result<PackageSpec, Error> {
@@ -309,7 +342,7 @@ pub fn resolve_with_warnings(
     // before both constructing raw and calling setName.
     let name = name.filter(|n| !n.is_empty());
     let raw = name.map_or_else(|| spec.to_owned(), |n| format!("{n}@{spec}"));
-    resolve_inner(name, spec, base, raw, false, &mut warn)
+    resolve_inner(name, spec, base, raw, &mut warn)
 }
 
 fn resolve_inner(
@@ -317,7 +350,6 @@ fn resolve_inner(
     spec: &str,
     base: &Path,
     raw: String,
-    in_alias: bool,
     warn: &mut dyn FnMut(&str),
 ) -> Result<PackageSpec, Error> {
     let mut res = PackageSpec {
@@ -357,19 +389,7 @@ fn resolve_inner(
     {
         from_file(&mut res, base)?;
     } else if scheme == "npm" {
-        if in_alias {
-            return Err(error("EINVALIDALIAS", "nested aliases not supported"));
-        }
         let sub = parse(&spec[4..], base, true, warn)?;
-        if sub.registry != Some(true) {
-            return Err(error(
-                "EINVALIDALIAS",
-                "aliases only work for registry deps",
-            ));
-        }
-        if sub.name.is_none() {
-            return Err(error("EINVALIDALIAS", "aliases must have a name"));
-        }
         res.kind = Kind::Alias;
         res.registry = Some(true);
         res.sub_spec = Some(Box::new(sub));
@@ -704,6 +724,26 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 mod tests {
     use super::*;
 
+    // npm/npm-package-arg e63b9418 lib/npa.js fromAlias validates
+    // the target before rejecting an otherwise valid nested alias.
+    #[test]
+    fn nested_aliases_preserve_inner_validation_errors() {
+        let base = Path::new(".");
+        for (raw, reason) in [
+            ("a@npm:b@npm:c", "nested aliases not supported"),
+            ("a@npm:b@npm:", "aliases must have a name"),
+            ("a@npm:b@npm:.", "aliases only work for registry deps"),
+        ] {
+            let err = npa(raw, base).unwrap_err();
+            assert_eq!(err.code, "EINVALIDALIAS");
+            assert_eq!(err.message, reason);
+        }
+        let tag = npa("c@bad tag", base).unwrap_err();
+        assert_eq!(npa("a@npm:b@npm:c@bad tag", base).unwrap_err(), tag);
+        let deep = format!("{}c@bad tag", "npm:".repeat(2048));
+        assert_eq!(npa(&deep, base).unwrap_err(), tag);
+    }
+
     // npm/npm-package-arg e63b9418 lib/npa.js assigns the same fields
     // for a bare package and an explicit wildcard, except for raw.
     #[test]
@@ -742,7 +782,7 @@ mod tests {
         let raw = String::from("@scope/demo@  ^1 ");
         let buffer = raw.as_ptr();
         let name = Some("@scope/demo");
-        let spec = resolve_inner(name, "  ^1 ", base, raw, false, &mut |_| {}).unwrap();
+        let spec = resolve_inner(name, "  ^1 ", base, raw, &mut |_| {}).unwrap();
         assert_eq!(spec.raw.as_ptr(), buffer);
         assert_eq!(spec, resolve(name, "  ^1 ", base).unwrap());
         assert_eq!(spec.raw, "@scope/demo@  ^1 ");

@@ -342,6 +342,31 @@ fn invalid_link_headers_do_not_consume_a_pending_member_name() {
     }
 }
 
+// npm/cli 7acc3775 node-tar parse.js EMITMETA applies OldGnuLongPath
+// to one file, decoding UTF-8 and ignoring padding after the first NUL.
+#[test]
+fn old_gnu_names_keep_unicode_and_ignore_bytes_after_the_nul() {
+    let long = EntryType::new(b'N');
+    let file = EntryType::Regular;
+    let name = "package/長い.js\0discard".as_bytes();
+    let bytes = archive(&[
+        ("long", long, 0o644, name),
+        ("package/physical", file, 0o644, b"first"),
+        ("long", long, 0o644, b"package/x\x80.js\0unused"),
+        ("package/physical", file, 0o644, b"second"),
+        ("long", long, 0o644, b"package/sub/.gitignore"),
+        ("package/physical", file, 0o644, b"rules"),
+        ("package/physical", file, 0o644, b"last"),
+    ]);
+    let root = tempfile::tempdir().unwrap();
+    extract(&bytes, root.path()).unwrap();
+    let read = |name: &str| fs::read_to_string(root.path().join(name)).unwrap();
+    assert_eq!(read("長い.js"), "first");
+    assert_eq!(read("x\u{fffd}.js"), "second");
+    assert_eq!(read("sub/.npmignore"), "rules");
+    assert_eq!(read("physical"), "last");
+}
+
 // npm/cli 7acc3775 node-tar header.js decString and pacote/lib/fetcher.js
 // filter. Two invalid byte sequences can resolve to the same decoded name.
 #[test]

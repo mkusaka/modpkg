@@ -1,5 +1,5 @@
 //! RFC 0042 placement plan from npm/cli lib/arborist/isolated-reifier.js.
-use crate::node::optional_peer;
+use crate::node::{dependency_entries, dependency_metadata, optional_peer};
 use crate::{Error, Flags, ReifyOptions, Tree};
 use indexmap::{IndexMap, IndexSet};
 
@@ -135,7 +135,7 @@ impl Node {
             ("peerDependencies", omit.peer),
         ]
         .iter()
-        .any(|(field, skip)| !*skip && self.package[*field].get(name).is_some())
+        .any(|(field, skip)| !*skip && dependency_metadata(&self.package[*field], name).is_some())
     }
 }
 
@@ -607,9 +607,21 @@ impl Tree {
                     }
                     continue;
                 }
+                // #assignCommonProperties filters nonoptional root
+                // dependencies by the workspace target's package name.
+                // A file alias must not restore an undeclared workspace
+                // or one omitted through its own declaration.
                 if loc.is_empty()
-                    && edge.workspace()
-                    && !root.declares_isolated_dependency(&edge.name, omit)
+                    && !edge.optional()
+                    && self.inventory.get(to).is_some_and(|link| {
+                        let target = link
+                            .target
+                            .as_deref()
+                            .and_then(|loc| self.inventory.get(loc))
+                            .unwrap_or(link);
+                        (edge.workspace() || target.is_top() && self.is_workspace(target))
+                            && !root.declares_isolated_dependency(target.package_name(), omit)
+                    })
                 {
                     // npm still counts this automatic edge in the legacy peer
                     // fallback. It must not restore a suppressed root link.
@@ -637,22 +649,13 @@ impl Tree {
                 // integer keys first. The first path to a shared dependency
                 // is part of the store key, even after the records are sorted.
                 let meta = field == "peerDependenciesMeta";
-                let mut replay = |name: &str, entry: &serde_json::Value| -> Result<(), Error> {
+                for (key, entry) in dependency_entries(&node.package[field]) {
+                    let name = key.as_ref();
                     if meta && !optional_peer(entry) || !meta && names.contains(name) {
-                        return Ok(());
+                        continue;
                     }
                     if let Some(to) = self.resolve(loc, name).filter(|to| to != loc) {
                         add(&to, meta, meta.then_some(name))?;
-                    }
-                    Ok(())
-                };
-                if let Some(entries) = node.package[field].as_object() {
-                    for (name, entry) in crate::node::declaration_entries(entries) {
-                        replay(name, entry)?;
-                    }
-                } else if let Some(entries) = node.package[field].as_array() {
-                    for (i, entry) in entries.iter().enumerate() {
-                        replay(&i.to_string(), entry)?;
                     }
                 }
             }

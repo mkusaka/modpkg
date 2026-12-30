@@ -1,4 +1,6 @@
-use crate::{Error, Options, Range, RangeInput, SemVer};
+use crate::{Error, Options, Range, RangeInput, SemVer, VersionInput};
+use std::borrow::Cow;
+
 pub fn simplify<'a>(versions: &[&str], range: impl Into<RangeInput<'a>>) -> Result<String, Error> {
     simplify_with(versions, range, Options::default())
 }
@@ -18,6 +20,16 @@ pub fn simplify_in_place<'a>(
     range: impl Into<RangeInput<'a>>,
     options: Options,
 ) -> Result<String, Error> {
+    simplify_input_in_place(versions, range, options)
+}
+
+/// Like simplify_in_place, retaining the identity of parsed SemVer objects
+/// when sorting and deciding whether a closed interval is a singleton.
+pub fn simplify_input_in_place<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
+    versions: &mut [T],
+    range: impl Into<RangeInput<'r>>,
+    options: Options,
+) -> Result<String, Error> {
     let sorted = ordered(versions, options)?;
     for (slot, &(_, raw)) in versions.iter_mut().zip(&sorted) {
         *slot = raw;
@@ -25,24 +37,31 @@ pub fn simplify_in_place<'a>(
     Ok(simplified(&sorted, range.into(), options))
 }
 
-fn ordered<'a>(versions: &[&'a str], o: Options) -> Result<Vec<(SemVer, &'a str)>, Error> {
+fn ordered<'a, T: Copy + Into<VersionInput<'a>>>(
+    versions: &[T],
+    o: Options,
+) -> Result<Vec<(Cow<'a, SemVer>, T)>, Error> {
     // JavaScript's sort never calls compare for a single element. An invalid
     // singleton is then rejected by satisfies, leaving no matching versions.
     if let [s] = versions {
-        return Ok(match SemVer::parse_with(s, o) {
-            Ok(v) => vec![(v, *s)],
-            Err(_) => Vec::new(),
+        return Ok(match crate::parse_with(*s, o) {
+            Some(v) => vec![(v, *s)],
+            None => Vec::new(),
         });
     }
     let mut sorted = versions
         .iter()
-        .map(|s| SemVer::parse_with(s, o).map(|v| (v, *s)))
+        .map(|&s| s.into().construct(o).map(|v| (v, s)))
         .collect::<Result<Vec<_>, _>>()?;
     crate::functions::sort_versions(&mut sorted, |p| &p.0, SemVer::compare_npm);
     Ok(sorted)
 }
 
-fn simplified(sorted: &[(SemVer, &str)], input: RangeInput<'_>, o: Options) -> String {
+fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
+    sorted: &[(Cow<'a, SemVer>, T)],
+    input: RangeInput<'_>,
+    o: Options,
+) -> String {
     // satisfies returns false on invalid ranges.
     let Ok(r) = Range::from_input(input, o) else {
         return String::new();
@@ -60,18 +79,29 @@ fn simplified(sorted: &[(SemVer, &str)], input: RangeInput<'_>, o: Options) -> S
             if !result.is_empty() {
                 result.push_str(" || ");
             }
-            let start = sorted[j].1;
-            let end = sorted[i - 1].1;
-            if start == end {
-                result.push_str(start);
+            let start = sorted[j].1.into();
+            let end = sorted[i - 1].1.into();
+            let same = match (start, end) {
+                (VersionInput::Text(a), VersionInput::Text(b)) => a == b,
+                (VersionInput::Parsed(a), VersionInput::Parsed(b)) => std::ptr::eq(a, b),
+                _ => false,
+            };
+            if same {
+                result.push_str(&start.strict_text());
             } else {
                 if j == 0 {
                     result.push_str("<=");
                 } else {
-                    result.push_str(start);
+                    result.push_str(&start.strict_text());
                     result.push_str(" - ");
                 }
-                result.push_str(end);
+                result.push_str(&end.strict_text());
+            }
+            // The result can only grow. Each UTF-16 unit uses at most
+            // three UTF-8 bytes, so this bound also covers Unicode spaces
+            // in raw inputs without repeatedly scanning the output.
+            if result.len() >= range.len().saturating_mul(3) {
+                return range.to_owned();
             }
         }
     }
@@ -83,7 +113,7 @@ fn simplified(sorted: &[(SemVer, &str)], input: RangeInput<'_>, o: Options) -> S
                 result.push_str(" || ");
             }
             result.push_str(">=");
-            result.push_str(sorted[j].1);
+            result.push_str(&sorted[j].1.into().strict_text());
         }
     }
     if result.encode_utf16().count() < range.encode_utf16().count() {
@@ -91,6 +121,45 @@ fn simplified(sorted: &[(SemVer, &str)], input: RangeInput<'_>, o: Options) -> S
     } else {
         range.to_string()
     }
+}
+
+// npm/node-semver 10745038 test/ranges/simplify.js, extended to
+// ranges/simplify.js min === max on references with equal precedence.
+#[test]
+fn parsed_simplification_keeps_identity_and_stable_build_ties() {
+    let a = SemVer::parse("1.2.3+one").unwrap();
+    let b = SemVer::parse("1.2.3+two").unwrap();
+    let end = SemVer::parse("2.0.0").unwrap();
+    let spec = ">=1.2.3 <1.3.0 || 3.0.0";
+    let opts = Options::default();
+    for (second, expected) in [(&a, "1.2.3"), (&b, "<=1.2.3")] {
+        let mut versions = [&end, &a, second];
+        let result = simplify_input_in_place(&mut versions, spec, opts).unwrap();
+        assert_eq!(result, expected);
+        assert!(std::ptr::eq(versions[0], &a));
+        assert!(std::ptr::eq(versions[1], second));
+    }
+    let mut mixed = [
+        VersionInput::Text("0.1.0"),
+        VersionInput::Parsed(&a),
+        VersionInput::Text("1.2.3"),
+        VersionInput::Parsed(&end),
+    ];
+    let result = simplify_input_in_place(&mut mixed, spec, opts).unwrap();
+    assert_eq!(result, "1.2.3 - 1.2.3");
+}
+
+// npm/node-semver 10745038 ranges/simplify.js returns the original
+// expression on long results, after sorting even the unmatched versions.
+#[test]
+fn alternating_prereleases_keep_short_expressions_and_sort_the_entire_input() {
+    let mut versions = [
+        "1.0.3", "1.0.0", "1.0.1-rc", "1.0.1", "1.0.2-rc", "1.0.2", "1.0.0-rc",
+    ];
+    let result = simplify_in_place(&mut versions, "1", Options::default()).unwrap();
+    assert_eq!(result, "1");
+    assert_eq!(versions[0], "1.0.0-rc");
+    assert_eq!(versions[6], "1.0.3");
 }
 
 // npm/node-semver@10745038 ranges/simplify.js sorts with compare,

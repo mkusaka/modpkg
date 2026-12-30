@@ -492,6 +492,15 @@ pub fn init(
     // A new subdirectory inherits the nearest project's npmrc. The template
     // still writes to cwd, and explicit config paths are relative to cwd.
     let invalid = typed.apply(&mut values);
+    // nopt validateUrl stores URL.parse(value).href. Preserve the literal
+    // empty string, which is another valid init-author-url choice.
+    for key in ["init-author-url", "init.author.url"] {
+        if let Some(raw) = values.get_mut(key)
+            && let Ok(parsed) = url::Url::parse(raw)
+        {
+            *raw = parsed.into();
+        }
+    }
     let explicit_prefix = values.contains_key("prefix");
     let cfg = if initializer.is_empty() || !workspaces.is_empty() || explicit_prefix {
         Config::discover_with_cli(&cwd, &values)

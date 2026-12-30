@@ -278,3 +278,50 @@ fn duplicate_plugins_keep_a_shared_or_absent_optional_peer() {
         }
     }
 }
+
+// npm 11.21.3 Arborist.dedupe({dryRun:true, packageLockOnly:true}).
+// Pin the shared provider at root or through a direct owner. Hoisting
+// duplicate consumers must preserve its combined reachability flags.
+#[test]
+fn duplicate_plugins_preserve_shared_provider_flags() {
+    use modpkg_arborist::{Flags, Shrinkwrap};
+
+    for (owner, field) in [
+        ("", "devDependencies"),
+        ("", "optionalDependencies"),
+        ("", "peerDependencies"),
+        ("node_modules/a", "dependencies"),
+        ("node_modules/a", "optionalDependencies"),
+        ("node_modules/a", "peerDependencies"),
+    ] {
+        for optional in [false, true] {
+            let plugin = json!({
+                "version":"1.0.0","peerDependencies":{"host":"1"},
+                "peerDependenciesMeta":{"host":{"optional":optional}}
+            });
+            let mut packages = json!({
+                "":{"dependencies":{"a":"1","b":"1"}},
+                "node_modules/a":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+                "node_modules/a/node_modules/plugin":plugin,
+                "node_modules/b/node_modules/plugin":plugin,
+                "node_modules/host":{"version":"1.0.0"}
+            });
+            packages[owner][field]["host"] = json!("1");
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+            let provider = "node_modules/host";
+            let expected = Flags {
+                dev_optional: optional && field == "devDependencies",
+                optional: optional && field == "optionalDependencies",
+                peer: field == "peerDependencies",
+                ..Default::default()
+            };
+            assert_eq!(tree.calc_dep_flags(Flags::default())[provider], expected);
+            assert_eq!(tree.hoist_with_changes().unwrap(), (1, 2, 0));
+            let winner = tree.inventory.get("node_modules/plugin").unwrap();
+            assert_eq!(winner.edges_out["host"].to.as_deref(), Some(provider));
+            assert_eq!(tree.calc_dep_flags(Flags::default())[provider], expected);
+        }
+    }
+}

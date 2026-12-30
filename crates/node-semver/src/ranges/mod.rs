@@ -68,7 +68,7 @@ pub use min_version::{min_version, min_version_with};
 pub use outside::{gtr, gtr_with, ltr, ltr_with, outside, outside_input};
 mod simplify;
 mod subset;
-pub use simplify::{simplify, simplify_in_place, simplify_with};
+pub use simplify::{simplify, simplify_in_place, simplify_input_in_place, simplify_with};
 pub use subset::{subset, subset_with};
 
 pub fn max_satisfying_with<'a, 'r>(

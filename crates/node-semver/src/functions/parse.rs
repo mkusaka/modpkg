@@ -18,7 +18,7 @@ impl<'a> VersionInput<'a> {
         }
     }
 
-    pub(super) fn strict_text(self) -> Cow<'a, str> {
+    pub(crate) fn strict_text(self) -> Cow<'a, str> {
         match self {
             Self::Parsed(v) => Cow::Owned(v.to_string()),
             Self::Text(s) => Cow::Borrowed(s),

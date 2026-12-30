@@ -49,9 +49,14 @@ fn file_extglobs(mut pattern: &str) -> Option<String> {
             }
             result.push_str(&body.replace('|', ","));
             result.push('}');
-        } else if body.contains(['*', '?']) {
-            return None;
         } else {
+            // A single alternative keeps its wildcards within the segment.
+            // Dropping the wrapper must never create a recursive globstar.
+            if result.ends_with('*') && body.starts_with('*')
+                || body.ends_with('*') && suffix.starts_with('*')
+            {
+                return None;
+            }
             result.push_str(body);
         }
         pattern = suffix;
@@ -192,8 +197,29 @@ pub fn bins(pkg: &Value) -> Vec<String> {
     }
 }
 
+// ignore-walk uses minimatch nocase without the Unicode flag. Like
+// RegExp /i, use a single uppercase UTF-16 unit for non-ASCII literals,
+// ignoring expansions and non-ASCII characters that uppercase to ASCII.
+// Keep ASCII lowercase to share the default exclusions' lookup key.
+fn strict_key(path: &str) -> String {
+    path.chars()
+        .map(|c| {
+            if c.is_ascii() {
+                return c.to_ascii_lowercase();
+            }
+            let mut upper = c.to_uppercase();
+            let first = upper.next().unwrap();
+            if first.is_ascii() || first.len_utf16() != 1 || upper.next().is_some() {
+                c
+            } else {
+                first
+            }
+        })
+        .collect()
+}
+
 fn mandatory(key: &str) -> bool {
-    if key == "package.json" {
+    if key.eq_ignore_ascii_case("package.json") {
         return true;
     }
     // The strict readme{,.*[^~$]} pattern needs at least one character
@@ -319,11 +345,15 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
             escaped = format!("\\{line}");
             line = &escaped;
         }
-        // ignore-walk compiles each rule with Minimatch. GitignoreBuilder
-        // drops empty alternatives, so only translate non-optional groups.
-        // Keep escaped literals and leading comment/negation markers intact.
+        // GitignoreBuilder drops empty brace alternatives. Emit a
+        // single optional group as two adjacent rules of the same sign.
         let translated;
         if !line.contains('\\') {
+            if let Some([without, with]) = optional_ignore(line) {
+                add_ignore_rule(builder, &without)?;
+                add_ignore_rule(builder, &with)?;
+                continue;
+            }
             translated = brace_range(line).or_else(|| {
                 let pattern = line.strip_prefix('!').unwrap_or(line);
                 if pattern.contains("?(") || pattern.contains(['!', '#']) {
@@ -335,15 +365,42 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
                 line = rule;
             }
         }
-        builder.add_line(None, line).map_err(io::Error::other)?;
-        let (negate, pattern) = line.strip_prefix('!').map_or(("", line), |p| ("!", p));
-        let pattern = pattern.trim_end_matches('/');
-        if !pattern.is_empty() && !pattern.ends_with("/**") {
-            let prefix = if pattern.contains('/') { "" } else { "**/" };
-            builder
-                .add_line(None, &format!("{negate}{prefix}{pattern}/**"))
-                .map_err(io::Error::other)?;
-        }
+        add_ignore_rule(builder, line)?;
+    }
+    Ok(())
+}
+
+// Keep expansion bounded and never join two stars or path segments.
+// Other extglobs in either branch still use the ordinary translator.
+fn optional_ignore(line: &str) -> Option<[String; 2]> {
+    let (prefix, rest) = line.split_once("?(")?;
+    let (body, suffix) = rest.split_once(')')?;
+    if matches!(prefix, "" | "!")
+        || prefix.ends_with('/')
+        || suffix.contains("?(")
+        || prefix.ends_with('*') && suffix.starts_with('*')
+        || line.strip_prefix('!').unwrap_or(line).contains(['!', '#'])
+        || !body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'|')
+    {
+        return None;
+    }
+    let with = file_extglobs(&line.replacen("?(", "@(", 1))?;
+    let mut without = format!("{prefix}{suffix}");
+    if without.contains("@(") {
+        without = file_extglobs(&without)?;
+    }
+    Some([without, with])
+}
+
+fn add_ignore_rule(builder: &mut GitignoreBuilder, line: &str) -> io::Result<()> {
+    builder.add_line(None, line).map_err(io::Error::other)?;
+    let (negate, pattern) = line.strip_prefix('!').map_or(("", line), |p| ("!", p));
+    let pattern = pattern.trim_end_matches('/');
+    if !pattern.is_empty() && !pattern.ends_with("/**") {
+        let prefix = if pattern.contains('/') { "" } else { "**/" };
+        builder
+            .add_line(None, &format!("{negate}{prefix}{pattern}/**"))
+            .map_err(io::Error::other)?;
     }
     Ok(())
 }
@@ -530,7 +587,11 @@ fn walk(
     // Reuse the lowercase lookup key from default exclusions. A package
     // with many commands need not scan its bin list for each source file.
     for path in &mut required {
-        path.make_ascii_lowercase();
+        if path.is_ascii() {
+            path.make_ascii_lowercase();
+        } else {
+            *path = strict_key(path);
+        }
     }
     required.sort_unstable();
     required.dedup();
@@ -545,7 +606,12 @@ fn walk(
         .collect();
     // Keep warning lookups case-sensitive (Array.includes), but match
     // strict patch exclusions with the same nocase policy as ignore-walk.
-    let folded: HashSet<_> = patches.iter().map(|p| p.to_lowercase()).collect();
+    let mut folded: HashSet<_> = patches.iter().map(|p| p.to_lowercase()).collect();
+    for path in &patches {
+        if !path.is_ascii() {
+            folded.insert(strict_key(path));
+        }
+    }
     // processPackage uses for...of on a truthy files field. Treating a
     // malformed list as absent could pack every file in the directory.
     let characters;
@@ -701,15 +767,17 @@ fn walk(
                 break;
             }
         }
-        if !folded.is_empty() {
-            let matched = if key.is_ascii() {
-                folded.contains(lower)
-            } else {
-                folded.contains(&key.to_lowercase())
-            };
-            if matched {
-                continue;
-            }
+        let canonical;
+        let lookup = if (!folded.is_empty() || !required.is_empty()) && !key.is_ascii() {
+            canonical = strict_key(&key);
+            canonical.as_str()
+        } else {
+            lower
+        };
+        if !folded.is_empty()
+            && (folded.contains(lookup) || !key.is_ascii() && folded.contains(&key.to_lowercase()))
+        {
+            continue;
         }
         // npm-packlist injects these basenames as nocase default rules.
         // Keep the file lookup itself platform-specific in ignore_path.
@@ -745,7 +813,7 @@ fn walk(
         if included
             || required_doc
             || required
-                .binary_search_by(|name| name.as_str().cmp(lower))
+                .binary_search_by(|name| name.as_str().cmp(lookup))
                 .is_ok()
         {
             result.push(key.into_owned());
@@ -847,6 +915,8 @@ mod tests {
     fn root_documents_require_a_nonempty_suffix_after_a_dot() {
         // npm-packlist v11.3.0 processPackage strict document rules
         // ignore case, even for suffixes covered by the default ignores.
+        assert!(super::mandatory("PACKAGE.JSON"));
+        assert!(!super::mandatory("sub/PACKAGE.JSON"));
         for stem in ["README", "License", "LICENCE", "copying", "rEaDmE"] {
             let path = format!("{stem}.orig");
             let lower = path.to_ascii_lowercase();

@@ -24,9 +24,11 @@ fn config_files(args: &[String]) -> Result<std::collections::BTreeMap<String, St
                 paths.insert(flag[2..].to_owned(), value.to_owned());
             }
             _ if inline.is_some() => {}
-            "--message" | "-m" | "--allow-scripts" | "--preid" | "--script-shell"
-            | "--tag-version-prefix" => {
+            "--message" | "-m" | "--allow-scripts" | "--script-shell" => {
                 iter.next();
+            }
+            "--preid" | "--tag-version-prefix" => {
+                iter.next_if(|s| !s.starts_with('-'));
             }
             _ => {}
         }
@@ -102,6 +104,18 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         }
         if crate::utils::cmd_list::reset_install_choice(flag) {
             typed.record(&flag[5..], Some("null"));
+            continue;
+        }
+        if matches!(flag, "--preid" | "--tag-version-prefix") {
+            let value = inline
+                .or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str))
+                .unwrap_or_default();
+            cli_flags.insert(flag[2..].to_owned(), value.to_owned());
+            if flag == "--preid" {
+                value.clone_into(&mut options.preid);
+            } else {
+                value.clone_into(&mut options.tag_version_prefix);
+            }
             continue;
         }
         if flag == "--save-prefix" {
@@ -210,26 +224,22 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             s if s.starts_with("--allow-scripts=") => {
                 transient_policy = s.len() > "--allow-scripts=".len()
             }
-            "--preid" | "--script-shell" | "--tag-version-prefix" | "-m" | "--message" => {
+            "--script-shell" | "-m" | "--message" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| format!("EUSAGE: expected value for {arg}"))?
                     .clone();
-                match arg.as_str() {
-                    "--preid" => options.preid = value,
-                    "--script-shell" => options.script_shell = Some(value.into()),
-                    "--tag-version-prefix" => options.tag_version_prefix = value,
-                    _ => options.message = value,
+                if arg == "--script-shell" {
+                    options.script_shell = Some(value.into());
+                } else {
+                    options.message = value;
                 }
             }
             s if s.starts_with("--script-shell=") => {
                 options.script_shell = Some(s["--script-shell=".len()..].into())
             }
-            s if s.starts_with("--preid=") => options.preid = s["--preid=".len()..].into(),
-            s if s.starts_with("--tag-version-prefix=") => {
-                options.tag_version_prefix = s["--tag-version-prefix=".len()..].into()
-            }
             s if s.starts_with("--message=") => options.message = s["--message=".len()..].into(),
+            s if s.starts_with("-m=") => options.message = s["-m=".len()..].into(),
             s if s.starts_with('-') => {
                 return Err(format!("EUSAGE: unsupported version option {s}"));
             }

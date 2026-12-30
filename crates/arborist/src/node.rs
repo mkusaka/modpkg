@@ -83,6 +83,26 @@ pub(crate) fn declaration_entries(
     sorted.into_iter().chain(entries)
 }
 
+// Object.entries also enumerates array indices. Keep the ordinary map
+// path borrowed and materialize only the current array index.
+pub(crate) fn dependency_entries(
+    field: &Value,
+) -> impl Iterator<Item = (std::borrow::Cow<'_, str>, &Value)> {
+    use std::borrow::Cow;
+    let map = field
+        .as_object()
+        .into_iter()
+        .flat_map(declaration_entries)
+        .map(|(key, value)| (Cow::Borrowed(key.as_str()), value));
+    let indices = field
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, value)| (Cow::Owned(index.to_string()), value));
+    map.chain(indices)
+}
+
 // Most nodes have neither an explicit directory grant nor an incoming
 // workspace URL. Keep both independent capabilities out of the common
 // node layout. Neither is populated from serialized package metadata.
@@ -386,7 +406,7 @@ impl Node {
         // Filter in source order so optional peers follow every required
         // peer without allocating copies of either declaration group.
         let peer_meta = &self.package["peerDependenciesMeta"];
-        let optional = self.package["optionalDependencies"].as_object();
+        let optional = &self.package["optionalDependencies"];
         for (field, kind) in [
             ("peerDependencies", Peer),
             ("peerDependencies", PeerOptional),
@@ -415,13 +435,11 @@ impl Node {
             {
                 continue;
             }
-            let Some(deps) = self.package[field].as_object() else {
-                continue;
-            };
-            for (name, spec) in declaration_entries(deps) {
+            for (key, spec) in dependency_entries(&self.package[field]) {
+                let name = key.as_ref();
                 // PackageJson.syncNormalize deletes this exact key before
                 // _loadDeps validates specs or creates production edges.
-                if kind == Prod && optional.is_some_and(|deps| deps.contains_key(name)) {
+                if kind == Prod && dependency_metadata(optional, name).is_some() {
                     continue;
                 }
                 if matches!(kind, Peer | PeerOptional) {
@@ -442,7 +460,7 @@ impl Node {
                 }
                 let edge = Edge::from_declaration(self, kind, name, spec)?;
                 names.replace_variant(&mut self.edges_out, name);
-                let (index, previous) = self.edges_out.insert_full(name.clone(), edge);
+                let (index, previous) = self.edges_out.insert_full(key.into_owned(), edge);
                 if previous.is_some() {
                     let last = self.edges_out.len() - 1;
                     self.edges_out.move_index(index, last);

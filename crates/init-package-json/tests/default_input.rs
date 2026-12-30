@@ -584,3 +584,52 @@ fn native_project_defaults_respect_explicit_script_and_gypfile_settings() {
         assert!(explicit.get("gypfile").is_none());
     }
 }
+
+// npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js
+// exports.repository checks only the two lines after the first origin.
+#[test]
+fn repository_uses_the_pinned_origin_lookahead() {
+    let f = Fixture::new("test");
+    let url = "https://example.org/user/project.git";
+    let origin = r#"[remote "origin"]"#;
+    let config = ".git/config";
+    f.file(config, &format!("{origin}\r\n  fetch = *\r\n  url = {url}"));
+    assert_eq!(f.yes(&[])["repository"]["url"], url);
+    for prefix in [
+        format!("{origin}\n  fetch = *\n  # comment"),
+        format!("{origin}\n  a\n  b\n{origin}"),
+        format!("  {origin}"),
+        format!("{origin}\n[remote \"other\"]"),
+    ] {
+        f.file(config, &format!("{prefix}\n  url = {url}"));
+        assert!(f.yes(&[]).get("repository").is_none(), "{prefix}");
+    }
+    for truncated in [origin.to_owned(), format!("{origin}\n")] {
+        f.file(config, &truncated);
+        let cfg = f.config(&[], &[]);
+        let error = prepare(&f.root, &cfg, false, |_, _| unreachable!()).unwrap_err();
+        let expected = "Cannot read properties of undefined (reading 'match')";
+        assert_eq!(error, expected);
+        assert!(!f.root.join("package.json").exists());
+    }
+}
+
+// npm/cli 7acc3775 node_modules/init-package-json/lib/init-package-json.js
+// extras runs normalizeData after getName and before the first write.
+#[test]
+fn automatic_init_validates_existing_names_after_applying_the_template() {
+    let f = Fixture::new("demo");
+    let cfg = f.config(&[], &[]);
+    let path = f.root.join("package.json");
+    let invalid = ["foo/bar", "node_modules", "favicon.ico", "app@1", ".x"];
+    for name in invalid {
+        let pkg = json!({"name":name,"version":"1.0.0"});
+        f.existing(pkg.clone());
+        let error = prepare(&f.root, &cfg, false, |_, _| unreachable!()).unwrap_err();
+        assert_eq!(error, format!("Invalid name: \"{name}\""));
+        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved, pkg);
+    }
+    f.existing(json!({"name":"node-extra.js"}));
+    assert_eq!(f.yes(&[])["name"], "extra");
+}

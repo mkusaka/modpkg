@@ -349,9 +349,10 @@ impl Tree {
         // checkRootEdges compares declarations without rebuilding a second
         // dependency graph. Keep shadowed declarations except for the
         // production copy of an optional dependency.
-        use crate::node::{dependency_metadata, optional_peer};
+        use crate::node::{dependency_entries, dependency_metadata, optional_peer};
         use crate::EdgeType::*;
         let peers = &pkg["peerDependenciesMeta"];
+        let optional = &pkg["optionalDependencies"];
         let mut count = 0;
         let mut changed = false;
         for (field, kind) in [
@@ -360,11 +361,9 @@ impl Tree {
             ("peerDependencies", Peer),
             ("dependencies", Prod),
         ] {
-            let Some(entries) = pkg[field].as_object() else {
-                continue;
-            };
-            for (name, raw) in entries {
-                if kind == Prod && pkg["optionalDependencies"].get(name).is_some() {
+            for (key, raw) in dependency_entries(&pkg[field]) {
+                let name = key.as_ref();
+                if kind == Prod && dependency_metadata(optional, name).is_some() {
                     continue;
                 }
                 if !raw.is_string()
@@ -392,7 +391,7 @@ impl Tree {
                     changed = true;
                     continue;
                 };
-                count += usize::from(live.name == *name);
+                count += usize::from(live.name == name);
                 changed = live.kind != expected || Some(live.spec.as_str()) != raw.as_str();
             }
         }

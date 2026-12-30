@@ -346,7 +346,7 @@ pub fn run(
                     super::script_env::push_kind(&mut cli, flag, inline.unwrap_or("true"));
                     continue;
                 }
-                if flag == "call" {
+                if flag == "call" || crate::utils::cmd_list::version_operand(option) {
                     cli.insert(flag.into(), inline.unwrap_or_default().into());
                     continue;
                 }
@@ -519,6 +519,10 @@ pub(super) fn run_selected(
             );
         }
         if pos.is_empty() {
+            // RunScript.#list calls Object.entries before testing silent.
+            if pkg.get("scripts").is_some_and(Value::is_null) {
+                return Err(NULL_SCRIPTS.into());
+            }
             if flags.silent {
                 continue;
             }
@@ -850,6 +854,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
     let mut it = std::mem::take(args).into_iter().peekable();
     let mut ignore = false;
     let mut exported = std::collections::BTreeMap::new();
+    let mut release = std::collections::BTreeMap::new();
     while let Some(arg) = it.next() {
         if arg.len() >= 2 && arg.bytes().all(|b| b == b'-') {
             args.extend(it);
@@ -858,6 +863,23 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
         let (flag, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        // Only the implicit start is another CLI invocation. Consume its
+        // exec and version operands before the inner argument separator.
+        if crate::utils::cmd_list::version_operand(flag)
+            || matches!(flag, "--package" | "--call" | "-c")
+        {
+            let value = inline
+                .map(str::to_owned)
+                .or_else(|| it.next_if(|arg| !arg.starts_with('-')))
+                .unwrap_or_default();
+            let (key, default) = match flag {
+                "--preid" => ("npm_config_preid", ""),
+                "--tag-version-prefix" => ("npm_config_tag_version_prefix", "v"),
+                _ => continue,
+            };
+            release.insert(key, (default, value));
+            continue;
+        }
         if matches!(flag, "--omit" | "--include") {
             let value = inline
                 .map(str::to_owned)
@@ -987,6 +1009,11 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
         super::install::validate_save_types(flags.config, save_type)?;
     }
     restart_kinds(flags, &kinds);
+    for (key, (default, value)) in release {
+        if value != default || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
+            flags.env.insert(key.into(), value);
+        }
+    }
     for (key, enabled) in exported {
         // npm's default-on switches export false as an empty string.
         // Returning to true only needs an override for a lower config
@@ -1047,6 +1074,8 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
     Ok(enabled(std::io::stderr().is_terminal()))
 }
 
+const NULL_SCRIPTS: &str = "Cannot convert undefined or null to object";
+
 fn run_at(
     root: &Path,
     pkg: &Value,
@@ -1055,6 +1084,14 @@ fn run_at(
     flags: &Flags<'_>,
     notice: &mut dyn FnMut(&str),
 ) -> Result<Option<ScriptFailure>, String> {
+    // The destructuring default in run.js only replaces undefined. Both
+    // implicit events read a property before the hasOwnProperty check.
+    if pkg.get("scripts").is_some_and(Value::is_null) {
+        if matches!(event, "env" | "restart") {
+            return Err(format!("Cannot read properties of null (reading '{event}')"));
+        }
+        return Err(NULL_SCRIPTS.into());
+    }
     let mut main = RunOptions::new(root, event);
     let mut restart = false;
     if pkg["scripts"].get(event).is_none()
