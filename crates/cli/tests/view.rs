@@ -329,6 +329,17 @@ fn outdated() {
     check(&["--strict-peer-deps", "--no-bin-links"], true);
     check(&["--link"], true);
     check(&["--package", "other", "--no-progress"], true);
+    // npm/cli 7acc3775 "outdated specific dep" with nopt's inline
+    // non-boolean operands. Each name still filters the result set.
+    check(&["--long=other"], false);
+    check(&["--no-long=other"], false);
+    check(&["--parseable=other"], false);
+    check(&["--all=other"], false);
+    check(&["--all=false"], true);
+    let out = invoke(d, &["outdated", "--offline", "--json", "--long=example"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["example"]["type"], "dependencies");
     check(&["--", "other"], false);
     assert!(!d.join("package-lock.json").exists());
 }

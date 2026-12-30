@@ -137,14 +137,14 @@ fn save_section<'a>(root: &Value, name: &str, requested: Option<&'a str>) -> &'a
     requested.unwrap_or_else(|| modpkg_arborist::add_rm_pkg_deps::infer(root, name).section())
 }
 
-const SAVE_TYPES: [(&str, &str); 4] = [
+pub(super) const SAVE_TYPES: [(&str, &str); 4] = [
     ("save-dev", "devDependencies"),
     ("save-optional", "optionalDependencies"),
     ("save-peer", "peerDependencies"),
     ("save-prod", "dependencies"),
 ];
 
-fn save_type(flag: &str) -> Option<(&'static str, &'static str)> {
+pub(super) fn save_type(flag: &str) -> Option<(&'static str, &'static str)> {
     let key = match flag {
         "-D" => "save-dev",
         "-P" => "save-prod",

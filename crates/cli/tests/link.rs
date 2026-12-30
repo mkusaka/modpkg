@@ -300,3 +300,133 @@ fn link_resolves_final_destination() {
     let root: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(root["dependencies"]["a"], "file:../linked-pkg");
 }
+
+// npm/cli 7acc3775 test/lib/commands/link.js "should not save link to
+// package file" and lib/commands/link.js Link.linkInstall save selection.
+#[test]
+fn link_saves_only_on_explicit_opt_in_or_a_selected_save_type() {
+    type Case<'a> = (&'a str, &'a [&'a str], Option<&'a str>);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lib = root.join("lib");
+    fs::create_dir(&lib).unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let cases: &[Case<'_>] = &[
+        ("", &["--save-dev", "--no-save"], Some("devDependencies")),
+        ("", &["--no-save", "-D"], Some("devDependencies")),
+        ("", &["--save-dev", "false"], None),
+        ("save=true", &[], Some("dependencies")),
+        ("save=true", &["--no-save"], None),
+        ("save-peer=true", &[], Some("peerDependencies")),
+        ("save-dev=true", &["--save-dev=false"], None),
+    ];
+    for (i, &(rc, args, section)) in cases.iter().enumerate() {
+        let app = root.join(format!("app{i}"));
+        fs::create_dir(&app).unwrap();
+        let manifest = r#"{"name":"app","version":"1.0.0"}"#;
+        fs::write(app.join("package.json"), manifest).unwrap();
+        fs::write(app.join(".npmrc"), rc).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["link", "--offline", "--prefix"])
+            .arg(root.join(format!("prefix{i}")))
+            .args(args)
+            .args(["--", "../lib"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{rc} {args:?} {out:?}");
+        assert_eq!(
+            app.join("node_modules/lib").canonicalize().unwrap(),
+            lib.canonicalize().unwrap()
+        );
+        let raw = fs::read_to_string(app.join("package.json")).unwrap();
+        if let Some(section) = section {
+            let pkg: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(pkg[section]["lib"], "file:../lib", "{args:?} {pkg}");
+        } else {
+            assert_eq!(raw, manifest, "{rc} {args:?}");
+        }
+    }
+}
+
+#[test]
+fn link_rejects_conflicting_save_types_before_registration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["link", "--offline", "--prefix"])
+        .arg(&prefix)
+        .args(["-D", "--save-prod=false"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    let message = "--save-prod cannot be provided when using --save-dev";
+    assert!(err.contains(message), "{err}");
+    assert!(!prefix.exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 lib/npm.js checkDevEngines precedes both Link.linkPkg
+// and Link.linkInstall. A configured store is not the local prefix.
+#[test]
+fn link_checks_developer_engines_before_placing_or_saving_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let lib = root.join("lib");
+    let prefix = root.join("global");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&lib).unwrap();
+    fs::write(lib.join("package.json"), r#"{"name":"lib"}"#).unwrap();
+    let manifest = r#"{"name":"app","devEngines":{"cpu":{"name":"impossible"}}}"#;
+    fs::write(app.join("package.json"), manifest).unwrap();
+    let link = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [&[][..], &["--dry-run"], &["--save", "../lib"]] {
+        let out = link(args);
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("EBADDEVENGINES"), "{err}");
+        assert!(!prefix.exists());
+        assert!(!app.join("node_modules").exists());
+        let saved = fs::read_to_string(app.join("package.json")).unwrap();
+        assert_eq!(saved, manifest);
+    }
+    let out = link(&["--force", "--dry-run"]);
+    assert!(out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("warn EBADDEVENGINES"), "{err}");
+    assert!(!prefix.exists());
+
+    fs::create_dir(&prefix).unwrap();
+    fs::write(prefix.join("package.json"), manifest).unwrap();
+    fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let out = link(&["--prefix", prefix.to_str().unwrap()]);
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("EBADDEVENGINES"), "{err}");
+    assert!(!prefix.join("node_modules").exists());
+    assert!(!prefix.join("lib/node_modules").exists());
+}

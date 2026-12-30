@@ -104,8 +104,14 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
             # member stays a nonexecutable file even with both records.
             old_pax = (b"18 type=Directory\n12 mode=493\n"
                        b"35 path=package/old=pax/.gitignore\n10 size=9\n")
+            # npm/cli 7acc3775 node-tar pax.js counts bytes, splits at
+            # the first equals sign and lets the last valid record win.
+            repeated = ("28 path=package/unused-name\n29 path=package/日本=a.txt\n"
+                        "10 size=1\n12 size=4.0\n").encode()
             for name, kind, data in (("pax-meta", b"X", old_pax),
                                      ("pax-fallback", b"0", b"old rules"),
+                                     ("pax-repeated", b"X", repeated),
+                                     ("unused-header", b"0", b"last"),
                                      ("after-pax", b"0", b"ordinary"),
                                      ("meta", b"N", long_path),
                                      ("fallback", b"0", b"rules"),
@@ -476,6 +482,9 @@ def replay_valid(mod, npm, mask, valid, members, checked, optional):
                 assert old_file.read_bytes() == b"old rules"
                 if os.name != "nt":
                     assert old_file.stat().st_mode & 0o111 == 0
+                assert (base / "日本=a.txt").read_bytes() == b"last"
+                for unused in ("unused-header", "unused-name", "pax-repeated"):
+                    assert not os.path.lexists(base / unused)
                 assert (base / "after-pax").read_bytes() == b"ordinary"
                 assert not os.path.lexists(base / "pax-fallback")
                 assert (base / "legacy/probe").read_bytes() == b"legacy member"

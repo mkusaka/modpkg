@@ -401,7 +401,7 @@ fn valid_name(name: &str) -> bool {
         )
 }
 
-fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
+fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) -> Result<(), String> {
     if present(&data["repositories"]) {
         // normalize.js reads repositories[0] even when the collection
         // is empty. Undefined is omitted when the manifest is serialized.
@@ -411,15 +411,16 @@ fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
             Value::String(s) => s.chars().next().map(|c| Value::String(c.to_string())),
             _ => None,
         };
-        let previous = if data["repository"].is_object() {
-            "[object Object]"
-        } else {
-            "undefined"
-        };
-        change!(
-            changes,
-            r#""repository" was set to the first entry in "repositories" ({previous})"#
-        );
+        if let Some(log) = changes.as_deref_mut() {
+            let previous = match data.get("repository") {
+                None => "undefined".into(),
+                Some(Value::Null) => "null".into(),
+                Some(value) => field_label(value)?,
+            };
+            log.push(format!(
+                r#""repository" was set to the first entry in "repositories" ({previous})"#
+            ));
+        }
         if let Some(value) = first {
             data["repository"] = value;
         } else {
@@ -447,6 +448,7 @@ fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
             data["repository"]["url"] = rendered.into();
         }
     }
+    Ok(())
 }
 
 // ECMAScript String.trim and regexp \s include BOM but exclude NEXT LINE.
@@ -537,10 +539,8 @@ fn fix_name(
         Value::Number(n) if !strict && n.as_f64() == Some(0.0) => "",
         _ => return Err("name field must be a string.".into()),
     };
-    if !valid_name(name) || (strict && !allow_legacy_case && name != name.to_lowercase()) {
-        // normalize.js quotes the invalid name with JSON.stringify.
-        return Err(format!("Invalid name: {}", json!(name)));
-    }
+    let bad_case = strict && !allow_legacy_case && name != name.to_lowercase();
+    let invalid = !valid_name(name) || bad_case;
     if !strict && next["name"].as_str().is_none_or(str::is_empty) {
         change!(
             changes,
@@ -549,7 +549,12 @@ fn fix_name(
     } else if next["name"] != name {
         change!(changes, r#"Whitespace was trimmed from "name""#);
     }
+    // syncSteps records and applies whitespace trimming before reporting
+    // a validation error, quoting the resulting name with JSON.stringify.
     next["name"] = name.into();
+    if invalid {
+        return Err(format!("Invalid name: {}", next["name"]));
+    }
     Ok(())
 }
 
@@ -769,7 +774,7 @@ impl PackageJson {
             data.insert("funding".into(), json!({"url":url}));
         }
         if full || has("fixRepositoryField") {
-            repository(&mut self.content, changes.as_deref_mut());
+            repository(&mut self.content, changes.as_deref_mut())?;
         }
         if full || has("fixDependencies") {
             let fields = self.content.as_object_mut().unwrap();
@@ -805,7 +810,7 @@ impl PackageJson {
         let data = next.as_object_mut().unwrap();
         bundles(data, false, changes.as_deref_mut());
         scripts(data, true, changes.as_deref_mut());
-        repository(&mut next, changes.as_deref_mut());
+        repository(&mut next, changes.as_deref_mut())?;
         dependencies(next.as_object_mut().unwrap(), changes);
         self.content = next;
         Ok(())
@@ -840,6 +845,34 @@ fn repositories_replace_the_previous_field_even_when_empty() {
     }
 }
 
+// npm/package-json v8.0.0 test/fix.js "repositories array", extended to
+// the change log emitted by lib/normalize.js fixRepositoryField.
+#[test]
+fn repository_changes_use_the_previous_property_value() {
+    let label = r#""repository" was set to the first entry in "repositories""#;
+    for (old, expected) in [
+        (json!("old"), "old"),
+        (Value::Null, "null"),
+        (json!(false), "false"),
+        (json!(1.2), "1.2"),
+        (json!(["a", null, "c"]), "a,,c"),
+        (json!({}), "[object Object]"),
+    ] {
+        let mut data = json!({"repository":old,"repositories":["next"]});
+        let mut changes = Vec::new();
+        repository(&mut data, Some(&mut changes)).unwrap();
+        assert_eq!(changes[0], format!("{label} ({expected})"));
+        assert_eq!(data["repository"]["url"], "next");
+    }
+    let mut data = json!({"repository":{"toString":1},"repositories":["next"]});
+    let mut changes = Vec::new();
+    let error = repository(&mut data, Some(&mut changes)).unwrap_err();
+    assert_eq!(error, "Cannot convert object to primitive value");
+    assert!(changes.is_empty());
+    repository(&mut data, None).unwrap();
+    assert_eq!(data["repository"]["url"], "next");
+}
+
 // npm/package-json v8.0.0 test/fix.js "should reject invalid package name"
 // with characters whose JSON escapes differ from Rust Debug output.
 #[test]
@@ -854,6 +887,23 @@ fn invalid_package_names_are_quoted_as_json() {
             let mut pkg = PackageJson::from_content(json!({"name":name})).unwrap();
             let err = pkg.normalize_steps(&[step], None).unwrap_err();
             assert_eq!(err, format!("Invalid name: {quoted}"));
+        }
+    }
+}
+
+// npm/package-json v8.0.0 test/normalize.js "fixNameField unscoped
+// package name with whitespace", extended to invalid trimmed names.
+#[test]
+fn name_trimming_precedes_validation_errors() {
+    for step in ["fixName", "fixNameField", "normalizeData"] {
+        for name in ["a b", ".demo", "NODE_MODULES"] {
+            let data = json!({"name":format!(" {name} ")});
+            let mut pkg = PackageJson::from_content(data).unwrap();
+            let mut changes = Vec::new();
+            let error = pkg.normalize_steps(&[step], Some(&mut changes)).unwrap_err();
+            assert_eq!(error, format!(r#"Invalid name: "{name}""#));
+            assert_eq!(pkg.content["name"], name);
+            assert_eq!(changes, [r#"Whitespace was trimmed from "name""#]);
         }
     }
 }

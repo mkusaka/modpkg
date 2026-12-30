@@ -148,7 +148,6 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool
 
 pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let mut rest = vec![];
-    let (mut long, mut parseable, mut all) = (None, None, None);
     let package_args = super::workspaces::package_args(args)?;
     let mut dependencies = std::collections::BTreeMap::<String, String>::new();
     let mut options = super::ls::InspectionOptions::default();
@@ -163,17 +162,6 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             Some((key, value)) => (key, Some(value)),
             None => (arg.as_str(), None),
         };
-        let target = match key {
-            "--long" | "--no-long" | "-l" => Some(&mut long),
-            "--parseable" | "--no-parseable" | "-p" => Some(&mut parseable),
-            "--all" | "--no-all" | "-a" => Some(&mut all),
-            _ => None,
-        };
-        if let Some(target) = target {
-            let enabled = super::config::boolean_operand(inline, &mut iter)?;
-            *target = Some(enabled != key.starts_with("--no-"));
-            continue;
-        }
         if key == "--min-release-age-exclude" {
             let value = inline
                 .or_else(|| iter.next().map(String::as_str))
@@ -224,9 +212,9 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
         Some(selection) => selection,
         None => super::workspaces::select(args)?,
     };
-    let long = long.unwrap_or_else(|| cfg.get("long") == Some("true"));
-    let parseable = parseable.unwrap_or_else(|| cfg.get("parseable") == Some("true"));
-    let all = all.unwrap_or_else(|| cfg.get("all") == Some("true"));
+    let long = cfg.get("long") == Some("true");
+    let parseable = cfg.get("parseable") == Some("true");
+    let all = cfg.get("all") == Some("true");
     let scope = selection.inspection_scope(args, &cfg)?;
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());

@@ -276,6 +276,17 @@ fn infer_gypfile(data: &mut Value, files: &[String]) {
     }
 }
 
+fn author_line(line: &str) -> Option<Value> {
+    // After CRLF/LF splitting, /^\s*#.*$/ still cannot cross a lone
+    // carriage return or a Unicode line separator after the hash.
+    let text = line.trim_start_matches(crate::normalize::js_space);
+    if text.starts_with('#') && !text.contains(['\r', '\u{2028}', '\u{2029}']) {
+        return None;
+    }
+    let text = text.trim_end_matches(crate::normalize::js_space);
+    (!text.is_empty()).then(|| Value::from(text))
+}
+
 fn readme_file(files: &[String]) -> Option<&String> {
     let mut fallback = None;
     // glob's path-scurry prepends each directory entry. With our sorted
@@ -409,14 +420,8 @@ impl PackageJson {
             && !crate::normalize::present(&data["contributors"])
             && let Some(authors) = read_doc(&root, "AUTHORS")
         {
-            data["contributors"] = Value::Array(
-                authors
-                    .lines()
-                    .map(|line| line.trim_matches(crate::normalize::js_space))
-                    .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                    .map(Value::from)
-                    .collect(),
-            );
+            let names = authors.lines().filter_map(author_line).collect();
+            data["contributors"] = Value::Array(names);
         }
         if enabled("readme") && !crate::normalize::present(&data["readme"]) {
             if let Some(name) = readme_file(&files)

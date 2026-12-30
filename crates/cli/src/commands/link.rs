@@ -176,14 +176,28 @@ fn global_error() -> String {
 pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let mut flags = Vec::new();
     let selected = super::workspaces::select_implicit(args)?;
-    let mut save = false;
-    let mut section = None;
     let mut allow_all = false;
     let mut prefix = None;
     let mut specs = vec![];
-    let mut it = selected.args.iter();
+    let mut it = selected.args.iter().peekable();
     while let Some(arg) = it.next() {
         let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
+        if arg == "--" {
+            specs.extend(it.map(String::as_str));
+            break;
+        }
+        let save_flag = matches!(key, "-S" | "--save" | "--no-save");
+        if save_flag || super::install::save_type(key).is_some() {
+            let value = arg.split_once('=').map(|(_, v)| v).or_else(|| {
+                it.next_if(|v| matches!(v.as_str(), "true" | "false"))
+                    .map(String::as_str)
+            });
+            if !matches!(value, None | Some("true" | "false")) {
+                return Err(format!("EUSAGE: expected a boolean for {key}"));
+            }
+            flags.push(format!("{key}={}", value.unwrap_or("true")));
+            continue;
+        }
         let flag = key.strip_prefix("--no-").or_else(|| key.strip_prefix("--"));
         let takes_value = matches!(
             key,
@@ -205,26 +219,30 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 flags.push(arg.clone());
             }
             _ if takes_value || boolean => flags.push(arg.clone()),
+            "-f" => flags.push("--force".into()),
             "--no-audit" | "--no-fund" => flags.push(arg.clone()),
+            _ if flag == Some("force") => flags.push(arg.clone()),
             "--global" | "-g" | "--global=true" => return Err(global_error()),
             "--global=false" | "--location=user" | "--location=project" => flags.push(arg.clone()),
-            "--save" | "--save=true" | "-S" => save = true,
-            "--no-save" | "--save=false" => save = false,
-            "-D" | "--save-dev" | "-P" | "--save-prod" | "-O" | "--save-optional"
-            | "--save-peer" => {
-                save = true;
-                section = Some(match arg.as_str() {
-                    "-D" | "--save-dev" => "devDependencies",
-                    "-O" | "--save-optional" => "optionalDependencies",
-                    "--save-peer" => "peerDependencies",
-                    _ => "dependencies",
-                });
-            }
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported link option {s}")),
             s => specs.push(s),
         }
     }
     let cfg = super::ci::config(&flags)?;
+    // Link.linkInstall only saves on explicit opt-in. A selected save
+    // type also enables saving independently of the generic save flag.
+    let types = super::install::SAVE_TYPES;
+    let section = types
+        .into_iter()
+        .find(|(key, _)| cfg.source(key) == Some(Source::Cli))
+        .or_else(|| {
+            types
+                .into_iter()
+                .find(|(key, _)| cfg.get(key) == Some("true"))
+        })
+        .and_then(|(key, name)| (cfg.get(key) == Some("true")).then_some(name));
+    let save = section.is_some()
+        || (cfg.source("save") != Some(Source::Default) && cfg.get("save") == Some("true"));
     let bins = cfg.get("bin-links") != Some("false");
     let dry = cfg.get("dry-run") == Some("true");
     let strict = cfg.get("strict-allow-scripts") == Some("true");
@@ -234,6 +252,17 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     }
     if prefix.is_none() && cfg.source("prefix") == Some(Source::Project) {
         return Err("Project-defined global prefix is not supported".into());
+    }
+    crate::base_cmd::warn_force(&cfg);
+    // npm uses the local prefix for checkDevEngines. Only an explicit
+    // --prefix changes that owner; npm_config_prefix selects the store.
+    if let Some(path) = prefix {
+        let owner = Path::new(path);
+        if owner.is_absolute() && !owner.is_symlink() && !owner.join("package.json").is_symlink() {
+            super::run_script::engines::check_developer(owner, &cfg)?;
+        }
+    } else {
+        super::run_script::engines::check_project_developer(&cfg)?;
     }
     let prefix = PathBuf::from(
         prefix

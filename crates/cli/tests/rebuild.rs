@@ -296,3 +296,47 @@ fn invalid_rebuild_alias_specs_use_an_uncoded_error() {
         })
     );
 }
+
+// npm/cli 7acc3775 test/lib/commands/rebuild.js "filter must be a semver
+// version/range, or directory" and "filter by pkg name" after nopt's --.
+#[test]
+fn rebuild_validates_literal_filters_before_running_install_scripts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = serde_json::json!({
+        "name":"app","dependencies":{"a":"*","b":"*"},"allowScripts":{"a":true,"b":true}
+    });
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    for name in ["a", "b"] {
+        let dir = root.join("node_modules").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let pkg = serde_json::json!({
+            "name":name,"version":"1.0.0","scripts":{"install":"echo ran > marker"}
+        });
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let rebuild = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["rebuild", "--offline"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let a = root.join("node_modules/a/marker");
+    let b = root.join("node_modules/b/marker");
+    for args in [&["-"][..], &["--", "--long"], &["a", "--", "--long"]] {
+        let out = rebuild(args);
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let message = "only supports SemVer version/range specifiers";
+        assert!(err.contains(message), "{err}");
+        assert!(!a.exists() && !b.exists());
+    }
+    let out = rebuild(&["--", "a"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(a.is_file());
+    assert!(!b.exists());
+}

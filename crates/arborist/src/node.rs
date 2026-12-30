@@ -169,10 +169,25 @@ impl Node {
         let Some(fields) = package.as_object_mut() else {
             return Err(Error::new("EINVALIDPACKAGEDATA", location));
         };
+        // PackageJson.syncNormalize also exposes a string funding URL
+        // as an object to selectors before the first inventory insertion.
+        let funding = fields.get("funding").and_then(Value::as_str);
+        if let Some(url) = funding.filter(|s| !s.is_empty()) {
+            fields.insert("funding".into(), serde_json::json!({"url":url}));
+        }
         // PackageJson.syncNormalize strips invalid script commands when
         // constructing a node. Assigning a new package later does not run it.
         match fields.get_mut("scripts") {
             Some(Value::Object(scripts)) => scripts.retain(|_, command| command.is_string()),
+            Some(Value::Array(scripts)) => {
+                // Deleting numeric properties leaves holes in JS arrays.
+                // Preserve the remaining indexes as JSON.stringify does.
+                for command in scripts {
+                    if !command.is_string() {
+                        *command = Value::Null;
+                    }
+                }
+            }
             Some(Value::Bool(_) | Value::Number(_) | Value::String(_)) => {
                 fields.shift_remove("scripts");
             }
@@ -437,4 +452,63 @@ pub(crate) fn package_parent(location: &str) -> Option<&str> {
         None => !leaf.is_empty() && !leaf.starts_with('@'),
     };
     valid.then_some(base)
+}
+
+// npm/cli 7acc3775 lib/node.js constructor and lib/inventory.js add.
+// npm 11.21.3 loadVirtual normalizes nonempty strings but leaves arrays,
+// empty strings and existing objects alone.
+#[cfg(test)]
+#[test]
+fn funding_is_normalized_before_inventory_indexing() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for (input, expected) in [
+        (json!("url"), json!({"url":"url"})),
+        (json!({"url":"url"}), json!({"url":"url"})),
+        (json!(["url"]), json!(["url"])),
+        (json!(""), json!("")),
+        (Value::Null, Value::Null),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"a":"*"}},
+                "node_modules/a":{"version":"1.0.0","funding":input}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let dep = tree.inventory.get("node_modules/a").unwrap();
+        assert_eq!(dep.package["funding"], expected);
+        let indexed = tree.inventory.query("funding", Some("url")).next();
+        assert_eq!(indexed.is_some(), expected.is_object());
+        let original = tree.loaded_lock_snapshot().unwrap();
+        assert_eq!(original.packages["node_modules/a"]["funding"], input);
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js, PackageJson.syncNormalize scripts step.
+// npm 11.21.3 loadActual and loadVirtual expose sparse script arrays
+// without changing the indexes of valid strings.
+#[cfg(test)]
+#[test]
+fn scripts_normalization_preserves_array_positions() {
+    use serde_json::json;
+
+    for (input, expected) in [
+        (
+            json!(["one", false, 0, null, "", {}]),
+            json!(["one", null, null, null, "", null]),
+        ),
+        (json!([]), json!([])),
+        (json!({"test":"","build":3}), json!({"test":""})),
+        (Value::Null, Value::Null),
+    ] {
+        let node = Node::new("node_modules/a", json!({"scripts":input})).unwrap();
+        assert_eq!(node.package.get("scripts"), Some(&expected));
+    }
+    for invalid in [json!(true), json!(false), json!(0), json!("")] {
+        let node = Node::new("node_modules/a", json!({"scripts":invalid})).unwrap();
+        assert!(node.package.get("scripts").is_none());
+    }
 }

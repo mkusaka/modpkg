@@ -851,6 +851,37 @@ fn falsy_fields_allow_directory_and_head_inference() {
     }
 }
 
+// npm/package-json v8.0.0 test/prepare.js "authors", extended to the
+// difference between the AUTHORS line splitter and the JS comment matcher.
+#[test]
+fn author_comment_matching_respects_javascript_line_terminators() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let lines = [
+        "  # heading\r\nAlice",
+        "\u{2028}# heading",
+        " # heading\u{2028}Alice",
+        " # heading\u{2029}Bob",
+        "# heading\rCarol",
+        "# trailing\r",
+        " # heading\u{85}D",
+        "\u{feff}# heading",
+        "Dave",
+    ];
+    write(root, "AUTHORS", &lines.join("\n"));
+    write(root, "package.json", "{}");
+    let steps = ["authors"];
+    let pkg = PackageJson::prepare_with_steps(root, root, Some(&steps), |_, _| {}).unwrap();
+    let expected = [
+        "Alice",
+        "# heading\u{2028}Alice",
+        "# heading\u{2029}Bob",
+        "# heading\rCarol",
+        "Dave",
+    ];
+    assert_eq!(pkg.content["contributors"], json!(expected));
+}
+
 // npm/package-json v8.0.0 test/prepare.js "authors" and "readme".
 // Select these steps alone to inspect contributor lines before people parsing.
 #[test]

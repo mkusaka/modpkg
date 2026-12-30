@@ -75,14 +75,18 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     };
     let normalized = selection.as_ref().map_or(args, |s| s.args.as_slice());
     let mut flags = Vec::new();
-    let mut specs = Vec::new();
+    let mut requests = Vec::new();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut iter = normalized.iter();
     while let Some(arg) = iter.next() {
         if matches!(arg.as_str(), "-g" | "--global" | "--location=global") {
             continue;
         }
-        if arg.starts_with('-') {
+        if arg == "--" {
+            requests.extend(iter);
+            break;
+        }
+        if arg != "-" && arg.starts_with('-') {
             flags.push(arg.clone());
             if matches!(
                 arg.as_str(),
@@ -98,13 +102,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
             }
             continue;
         }
-        let spec = npa(arg, &cwd).map_err(|e| e.to_string())?;
-        if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Directory)
-            && spec.raw_spec != "*"
-        {
-            return Err("`mod rebuild` only supports SemVer version/range specifiers".into());
-        }
-        specs.push(spec);
+        requests.push(arg);
     }
     let (cfg, root) = if global {
         global_settings(&flags)?
@@ -113,6 +111,18 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     };
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;
+    // Rebuild.exec validates every positional filter before selecting
+    // nodes. A rejected filter must never become a full-tree rebuild.
+    let mut specs = Vec::with_capacity(requests.len());
+    for arg in requests {
+        let spec = npa(arg, &cwd).map_err(|e| e.to_string())?;
+        if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Directory)
+            && spec.raw_spec != "*"
+        {
+            return Err("`mod rebuild` only supports SemVer version/range specifiers".into());
+        }
+        specs.push(spec);
+    }
     let mut names = Vec::new();
     let mut include_root = false;
     let mut filtered = false;

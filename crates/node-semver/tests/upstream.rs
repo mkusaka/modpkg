@@ -78,7 +78,14 @@ fn satisfies_matrix() {
         for &(r, v, m) in pairs {
             let actual = Range::parse_with(r, options(m)).is_ok_and(|range| {
                 assert_eq!(range.test_str(v), expected, "{r} {v} {m}");
-                SemVer::parse_with(v, options(m)).is_ok_and(|version| range.test(&version))
+                let opts = options(m);
+                assert_eq!(satisfies_input(v, &range, opts), expected, "{r} {v} {m}");
+                SemVer::parse_with(v, opts).is_ok_and(|version| {
+                    let both = satisfies_input(&version, &range, opts);
+                    assert_eq!(both, expected, "{r} {v} {m}");
+                    assert_eq!(satisfies_input(&version, r, opts), both);
+                    range.test(&version)
+                })
             });
             assert_eq!(actual, expected, "{r} {v} {m}");
             assert_eq!(
@@ -151,22 +158,32 @@ fn selection() {
 }
 #[test]
 fn increments() {
+    // npm/node-semver@10745038 test/functions/inc.js and test/classes/semver.js
+    // use the same test/fixtures/increments.js for functional and mutating calls.
     for (s, r, expected, loose, id, base) in include!("fixtures/increments.in") {
-        assert_eq!(
-            inc_with(
-                s,
-                r,
-                Options {
-                    loose,
-                    ..Options::default()
-                },
-                id,
-                base
-            )
-            .as_deref(),
-            expected,
-            "{s} {r} {id}"
-        );
+        let opts = Options {
+            loose,
+            ..Options::default()
+        };
+        let actual = inc_with(s, r, opts, id, base);
+        assert_eq!(actual.as_deref(), expected, "{s} {r} {id}");
+        let Ok(mut version) = RawSemVer::parse_with(s, opts) else {
+            assert_eq!(expected, None, "{s}");
+            continue;
+        };
+        let copy = inc_input(&version, r, opts, id, base);
+        assert_eq!(copy.as_deref(), expected, "{s} {r} {id}");
+        assert_eq!(version.raw(), s);
+        let build = version.parsed().build.clone();
+        let result = version.inc(r, id, base);
+        if let Some(next) = expected {
+            result.unwrap();
+            assert_eq!(version.version(), next, "{s} {r} {id}");
+            assert_eq!(version.parsed().build, build);
+        } else {
+            assert!(result.is_err(), "{s} {r} {id}");
+            assert_eq!(version.raw(), s);
+        }
     }
 }
 #[test]
@@ -212,6 +229,18 @@ fn outside_ranges() {
                 Ok(expected),
                 "{v} {direction} {r}"
             );
+            // npm/node-semver@10745038 test/ranges/outside.js, all four
+            // positive and negative fixture sets with mixed input forms.
+            let opts = options(o);
+            let version = SemVer::parse_with(v, opts).unwrap();
+            let range = Range::parse_with(r, opts).unwrap();
+            for result in [
+                outside_input(&version, &range, direction, opts),
+                outside_input(&version, r, direction, opts),
+                outside_input(v, &range, direction, opts),
+            ] {
+                assert_eq!(result, Ok(expected), "{v} {direction} {r} {opts:?}");
+            }
             let check = if direction == ">" { gtr_with } else { ltr_with };
             assert_eq!(check(v, r, options(o)), Ok(expected), "{v} {direction} {r}");
         }
