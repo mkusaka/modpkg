@@ -109,12 +109,14 @@ impl<'a> TypedOptions<'a> {
     }
 
     pub(super) fn record(&mut self, key: &'a str, value: Option<&'a str>) {
-        // nopt maps false to null for nullable choices and release cutoffs.
+        // nopt maps false to null for nullable choices, cutoffs and depth.
         // Other numbers and lists still validate the literal input.
         let value = if value == Some("false")
-            && (matches!(key, "lockfile-version" | "before" | "min-release-age")
-                || modpkg_config::typed_field::npm_choices(key)
-                    .is_some_and(|choices| choices.contains(&"null")))
+            && (matches!(
+                key,
+                "lockfile-version" | "before" | "min-release-age" | "depth"
+            ) || modpkg_config::typed_field::npm_choices(key)
+                .is_some_and(|choices| choices.contains(&"null")))
         {
             Some("null")
         } else {

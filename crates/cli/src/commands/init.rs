@@ -336,6 +336,7 @@ pub fn init(
             | "--node-gyp"
             | "--registry"
             | "--before"
+            | "--depth"
             | "--min-release-age"
             | "--min-release-age-exclude"
             | "--os"
@@ -343,6 +344,9 @@ pub fn init(
             | "--libc"
             | "--cache"
             | "--allow-git"
+            | "--allow-directory"
+            | "--allow-file"
+            | "--allow-remote"
             | "--allow-scripts"
             | "--scope"
             | "--init.author.name"
@@ -373,7 +377,9 @@ pub fn init(
                 );
                 let value = value
                     .or_else(|| {
-                        if scalar
+                        if flag == "--depth" && iter.peek().is_none_or(|next| *next == "--") {
+                            Some("1")
+                        } else if scalar
                             && iter.peek().is_none_or(|next| {
                                 next.starts_with('-')
                                     && !next.starts_with("---")
@@ -388,7 +394,7 @@ pub fn init(
                     .ok_or("EUSAGE: missing init option value")?;
                 if flag == "--script-shell" && value == "false" {
                     values.insert("script-shell".into(), "null".into());
-                } else if flag == "--min-release-age-exclude" {
+                } else if matches!(flag, "--min-release-age-exclude" | "--allow-scripts") {
                     super::script_env::push_kind(&mut values, key, value.trim());
                 } else if matches!(flag, "-w" | "--workspace") {
                     workspaces.push(value)
@@ -401,6 +407,7 @@ pub fn init(
                             | "init-author-url"
                             | "init.author.url"
                             | "before"
+                            | "depth"
                             | "min-release-age"
                     ) {
                         typed.record(key, Some(value.trim()));
@@ -472,13 +479,8 @@ pub fn init(
     if update
         && cfg.get("strict-allow-scripts") == Some("true")
         && cfg.get("ignore-scripts") != Some("true")
-        && matches!(
-            cfg.source("allow-scripts"),
-            Some(modpkg_config::Source::Cli | modpkg_config::Source::Environment)
-        )
-        && cfg.get("allow-scripts").is_some_and(|s| !s.is_empty())
     {
-        return Err("EALLOWSCRIPTS: --allow-scripts is not allowed in project-scoped installs. Use package.json or .npmrc instead.".into());
+        crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     }
     let mut banner = (!initializer.is_empty()).then(|| super::exec::npx_notices(project, &cfg));
     let initialize = |dir: &Path| {
@@ -543,6 +545,7 @@ pub fn init(
             "install-links",
             "install-strategy",
             "before",
+            "depth",
             "min-release-age",
             "os",
             "cpu",
@@ -573,6 +576,9 @@ pub fn init(
             "registry",
             "cache",
             "allow-git",
+            "allow-directory",
+            "allow-file",
+            "allow-remote",
             "script-shell",
             "node-gyp",
         ] {

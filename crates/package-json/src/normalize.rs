@@ -340,7 +340,7 @@ fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
 }
 
 // ECMAScript String.trim and regexp \s include BOM but exclude NEXT LINE.
-fn js_space(c: char) -> bool {
+pub(super) fn js_space(c: char) -> bool {
     match c {
         '\u{feff}' => true,
         '\u{85}' => false,

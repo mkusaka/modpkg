@@ -40,6 +40,7 @@ fn exportable(key: &str) -> bool {
             | "call"
             | "color"
             | "cpu"
+            | "depth"
             | "dry-run"
             | "engine-strict"
             | "fetch-retries"

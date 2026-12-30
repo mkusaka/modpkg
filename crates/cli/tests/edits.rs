@@ -524,6 +524,41 @@ fn global_modules(prefix: &Path) -> std::path::PathBuf {
     }
 }
 
+// npm/cli 7acc3775 test/lib/commands/install.js "should not install invalid
+// global package name" and uninstall.js "no args global but no package.json".
+#[test]
+fn global_usage_errors_precede_global_lock_and_archive_checks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    fs::create_dir(&prefix).unwrap();
+    for (command, specs, syntax) in [
+        (
+            "install",
+            &["./missing.tgz", ""][..],
+            "mod install [<package-spec> ...]",
+        ),
+        ("uninstall", &[], "mod uninstall [<@scope>/]<pkg>..."),
+    ] {
+        for lock_only in [false, true] {
+            let mut args = vec![command, "-g", "--prefix", prefix.to_str().unwrap()];
+            args.extend(["--silent", "--json"]);
+            if lock_only {
+                args.push("--package-lock-only");
+            }
+            args.extend_from_slice(specs);
+            let out = run(root, &args, false);
+            let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let error = &json["error"];
+            assert_eq!(error["code"], "EUSAGE", "{json}");
+            let summary = error["summary"].as_str().unwrap();
+            assert!(summary.contains(syntax), "{summary}");
+            assert!(summary.contains("Options:"), "{summary}");
+            assert!(!global_modules(&prefix).exists());
+        }
+    }
+}
+
 #[test]
 fn self_install_and_empty_global() {
     let tmp = tempfile::tempdir().unwrap();
@@ -797,6 +832,27 @@ fn global_install_filters_the_prefix_before_inferring_the_current_project() {
     run(root, &["install", "-g", "--prefix", path, path], true);
     let target = global_modules(&prefix).join("project");
     assert_eq!(target.canonicalize().unwrap(), root.canonicalize().unwrap());
+}
+
+// npm/cli 7acc3775 lib/commands/install.js filters resolve(arg) against
+// npm.prefix before checking for empty global operands.
+#[cfg(unix)]
+#[test]
+fn empty_global_operand_is_filtered_only_at_the_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    manifest(&root, json!({"name":"project","version":"1.0.0"}));
+    let modules = global_modules(&root);
+    fs::create_dir_all(&modules).unwrap();
+    let args = ["install", "-g", "--prefix", root.to_str().unwrap()];
+    for spec in ["", "."] {
+        let mut flags = args.to_vec();
+        flags.extend(["--ignore-scripts", "--dry-run", "--json", spec]);
+        let out = run(&root, &flags, true);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], 1);
+        assert!(!modules.join("project").exists());
+    }
 }
 
 #[cfg(unix)]

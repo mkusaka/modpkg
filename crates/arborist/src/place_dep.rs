@@ -231,7 +231,10 @@ impl Tree {
                 best = Some((child_location(parent, &edge.name), action));
                 // Test peer targets before applying the depth limit. A peer
                 // provider must live alongside its consumer, never inside it.
-                if strategy == InstallStrategy::Nested
+                // A failed load belongs to the first attempted slot. Continuing
+                // would let the placeholder replace an unrelated ancestor.
+                if !dep.errors.is_empty()
+                    || strategy == InstallStrategy::Nested
                     || strategy == InstallStrategy::Shallow
                         && self.placement_parent(target).is_empty()
                 {

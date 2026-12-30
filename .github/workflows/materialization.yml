@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   push:
     # Opt in to release filesystem probes before merging incremental changes.
-    branches: [main, 'codex/incremental-*']
+    # A combined push measures Windows release I/O and Linux materialization
+    # on one commit without duplicating the Rust matrix on two branches.
+    branches: [main, 'codex/incremental-*', 'codex/windows-io-incremental-*']
     paths:
       # The CLI and its installation path span the workspace, including config,
       # graph resolution, cache verification, extraction and generated launchers.
@@ -47,7 +49,7 @@ permissions:
 # incremental staging push can cancel its own branch's previous run.
 concurrency:
   group: materialization-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/incremental-') }}
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/') }}
 jobs:
   filesystems:
     runs-on: ubuntu-latest

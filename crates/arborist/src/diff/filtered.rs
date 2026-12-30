@@ -133,6 +133,11 @@ fn visible_child(tree: &Tree, node: &Node, blocked: impl Fn(&Node) -> bool) -> b
         if tree.is_project_root(container) {
             return true;
         }
+        // allChildren flattens one physical directory. Its package
+        // container still has to survive the filter and ideal omissions.
+        if blocked(container) {
+            return false;
+        }
         current = container;
     }
     false
@@ -188,7 +193,7 @@ fn retained_bundle(
     ideal: &Tree,
     node: &Node,
     dir: &Path,
-    omitted: &impl Fn(&Node) -> bool,
+    blocked: &impl Fn(&Node) -> bool,
 ) -> Result<bool, Error> {
     if !has_bundle_ancestor(ideal, node) {
         return Ok(false);
@@ -203,14 +208,19 @@ fn retained_bundle(
         .package
         .get("bundleDependencies")
         .unwrap_or(&next.package["bundledDependencies"]);
-    let bundled = declarations == true
-        || declarations
-            .as_array()
-            .is_some_and(|items| !items.is_empty());
+    // npm checks the length after PackageJson.syncNormalize. A true
+    // declaration expands to dependency names, which may be empty.
+    let bundled = match declarations {
+        serde_json::Value::Bool(true) => next.package["dependencies"]
+            .as_object()
+            .is_some_and(|deps| !deps.is_empty()),
+        serde_json::Value::Array(items) => !items.is_empty(),
+        serde_json::Value::Object(map) => !map.is_empty(),
+        _ => false,
+    };
     Ok(!owner.location.is_empty()
-        && !next.inert()
-        && visible_child(ideal, next, |owner| owner.inert() || omitted(owner))
-        && !omitted(next)
+        && !blocked(next)
+        && visible_child(ideal, next, blocked)
         && bundled
         && !changed(actual, ideal, owner, next, dir)?)
 }
@@ -277,29 +287,17 @@ impl FilteredDiff {
         } else {
             Some(selected(actual, ideal, filters, |_| false)?)
         };
+        let excluded = |node: &Node| {
+            scope
+                .as_ref()
+                .is_some_and(|set| !set.contains(node.location.as_str()))
+        };
+        let blocked = |node: &Node| excluded(node) || node.inert() || omitted(node);
         let paths: BTreeSet<_> = actual
             .inventory
             .iter()
             .chain(ideal.inventory.iter())
-            .filter(|(loc, node)| {
-                node.in_node_modules().is_some()
-                    && scope.as_ref().is_none_or(|set| {
-                        // npm descends into a physical package only after
-                        // that package passes the filter. A selected nested
-                        // node cannot reopen an excluded branch. Filesystem
-                        // tops such as workspace folders have no diff action.
-                        set.contains(*loc)
-                            && loc.match_indices("/node_modules/").all(|(i, _)| {
-                                let parent = &loc[..i];
-                                set.contains(parent)
-                                    || actual
-                                        .inventory
-                                        .get(parent)
-                                        .or_else(|| ideal.inventory.get(parent))
-                                        .is_none_or(|node| node.in_node_modules().is_none())
-                            })
-                    })
-            })
+            .filter(|(_, node)| node.in_node_modules().is_some() && !excluded(node))
             .map(|(loc, _)| loc)
             .collect();
         let mut result = Self::default();
@@ -307,17 +305,17 @@ impl FilteredDiff {
             let old = actual
                 .inventory
                 .get(loc)
-                .filter(|n| visible_child(actual, n, |_| false));
+                .filter(|n| visible_child(actual, n, excluded));
             let desired = ideal
                 .inventory
                 .get(loc)
-                .filter(|n| visible_child(ideal, n, |owner| owner.inert() || omitted(owner)));
+                .filter(|n| visible_child(ideal, n, blocked));
             let new = desired.filter(|node| !node.inert() && !omitted(node));
             let bucket = match (old, new) {
                 (None, None) => continue,
                 (Some(node), None)
                     if desired.is_none()
-                        && retained_bundle(actual, ideal, node, dir, &omitted)? =>
+                        && retained_bundle(actual, ideal, node, dir, &blocked)? =>
                 {
                     &mut result.unchanged
                 }
@@ -503,6 +501,48 @@ mod inert_tests {
     use super::{FilteredDiff, Path};
     use crate::{Arborist, Shrinkwrap};
     use serde_json::json;
+
+    // npm/cli 7acc3775 lib/diff.js allChildren and diffNode. A selected
+    // fsChild does not reopen a filtered or inert package container.
+    #[test]
+    fn physical_child_dependencies_follow_their_package_container() {
+        let host = "node_modules/host";
+        let physical = "node_modules/host/physical";
+        let leaf = "node_modules/host/physical/node_modules/leaf";
+        let alias = "node_modules/alias";
+        let make = |populated: bool| {
+            let mut packages = json!({"":{"name":"project"}});
+            if populated {
+                packages[""]["dependencies"] = json!({"alias":format!("file:{physical}")});
+                packages[host] = json!({"version":"1.0.0"});
+                packages[physical] = json!({
+                    "name":"physical","version":"1.0.0","dependencies":{"leaf":"1"}
+                });
+                packages[leaf] = json!({"version":"1.0.0"});
+                packages[alias] = json!({"link":true,"resolved":physical});
+            }
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap()
+        };
+        let dir = Path::new(".");
+        let empty = make(false);
+        let actual = make(true);
+        let mut ideal = make(true);
+        let filters = [ideal.inventory.get(alias).unwrap()];
+        let selected = FilteredDiff::calculate(&actual, &ideal, &filters, dir).unwrap();
+        assert_eq!(selected.unchanged, [alias]);
+        let added = FilteredDiff::calculate(&empty, &ideal, &filters, dir).unwrap();
+        assert_eq!(added.added, [alias]);
+
+        ideal.inventory.nodes[physical].failed_optional = true;
+        let pass = FilteredDiff::calculate(&actual, &ideal, &[], dir).unwrap();
+        assert_eq!(pass.unchanged, [alias, host, leaf]);
+        ideal.inventory.nodes[host].failed_optional = true;
+        let remove = FilteredDiff::calculate(&actual, &ideal, &[], dir).unwrap();
+        assert_eq!(remove.removed, [host, leaf]);
+        let add = FilteredDiff::calculate(&empty, &ideal, &[], dir).unwrap();
+        assert_eq!(add.added, [alias]);
+    }
 
     #[test]
     fn only_inert_ideal_nodes_hide_their_branch() {

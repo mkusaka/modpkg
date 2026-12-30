@@ -224,6 +224,72 @@ fn project_only_patch_exclusions() {
     }
 }
 
+// npm/npm-packlist v11.3.0 test/patched-dependencies.js "a patch file
+// in a shared dir is dropped without dropping the rest of the dir".
+// Extend Object.values coverage to array-shaped declarations.
+#[test]
+fn array_patch_paths_keep_siblings_and_skip_non_strings() {
+    for explicit in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut pkg = serde_json::json!({
+            "name":"p", "version":"1.0.0",
+            "patchedDependencies":[null, 5, "../out.patch", "./src/a.patch", "src\\b.patch"]
+        });
+        if explicit {
+            pkg["files"] = serde_json::json!(["src"]);
+        }
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":pkg.to_string(),
+                "src":{"a.patch":"", "b.patch":"", "index.js":""}
+            }),
+        );
+        let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+        assert_eq!(report.files, ["src/index.js", "package.json"]);
+        assert_eq!(report.warnings.len(), if explicit { 2 } else { 0 });
+        for (kind, _) in report.warnings {
+            assert_eq!(kind, "patched-dependencies");
+        }
+    }
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js processPackage and
+// test/patched-dependencies.js "a dedicated patch dir is dropped even
+// when listed in files". Compare both direct and directory expansions.
+#[test]
+fn patch_warnings_follow_positive_rules_in_declaration_order() {
+    for (files, expected) in [
+        (serde_json::json!(["src", "!src/a.patch"]), vec!["a", "a"]),
+        (
+            serde_json::json!(["src/a.patch", "src/deep/b.patch"]),
+            vec!["deep/b", "a", "a"],
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({
+            "name":"p", "version":"1.0.0", "files":files,
+            "patchedDependencies":{
+                "b@1":"src/deep/b.patch","a@1":"src/a.patch","a@2":"src/a.patch"
+            }
+        });
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":pkg.to_string(),
+                "src":{"a.patch":"", "deep":{"b.patch":""}}
+            }),
+        );
+        let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+        assert_eq!(report.files, ["package.json"]);
+        assert_eq!(report.warnings.len(), expected.len());
+        for ((kind, text), name) in report.warnings.iter().zip(expected) {
+            assert_eq!(*kind, "patched-dependencies");
+            assert!(text.starts_with(&format!("excluding \"src/{name}.patch\"")));
+        }
+    }
+}
+
 #[test]
 fn malformed_patch_paths() {
     let tmp = tempfile::tempdir().unwrap();

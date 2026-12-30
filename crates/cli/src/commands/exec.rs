@@ -13,7 +13,6 @@ fn value_option(flag: &str) -> bool {
                 | "--cache"
                 | "--allow-scripts"
                 | "--allow-git"
-                | "--allow-directory"
         )
 }
 

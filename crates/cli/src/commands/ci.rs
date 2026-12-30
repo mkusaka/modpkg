@@ -152,7 +152,7 @@ pub(super) fn config_from_flags(
             typed.record("depth", Some(depth));
             continue;
         }
-        if arg == "--no-depth" || crate::utils::cmd_list::reset_install_choice(arg) {
+        if crate::utils::cmd_list::reset_install_choice(arg) {
             typed.record(&arg[5..], Some("null"));
             continue;
         }

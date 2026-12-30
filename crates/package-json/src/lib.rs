@@ -162,12 +162,16 @@ impl PackageJson {
         let fields = changes
             .as_object()
             .ok_or("Content data must be an object")?;
-        for (k, v) in fields {
-            next[k] = v.clone();
+        // npm runs the specialized updaters in order, then appends other
+        // properties. This matters for newly inserted keys on unsorted save.
+        for key in update_dependencies::TYPES {
+            if normalize::present(&changes[key]) {
+                next[key] = changes[key].clone();
+            }
         }
         update_dependencies(&mut next, &self.content, changes);
         if let Some(s) = changes.get("scripts")
-            && !s.is_null()
+            && normalize::present(s)
             && !s
                 .as_object()
                 .is_some_and(|m| m.values().all(Value::is_string))
@@ -178,12 +182,24 @@ impl PackageJson {
             );
         }
         if let Some(w) = changes.get("workspaces")
-            && !w.is_null()
+            && normalize::present(w)
             && !w
                 .as_array()
                 .is_some_and(|a| !a.is_empty() && a.iter().all(Value::is_string))
         {
             return Err("EWORKSPACESINVALID: workspaces should be an array of strings.".into());
+        }
+        for key in ["scripts", "workspaces"] {
+            if normalize::present(&changes[key]) {
+                next[key] = changes[key].clone();
+            }
+        }
+        for (k, v) in fields {
+            let key = k.as_str();
+            let known = matches!(key, "scripts" | "workspaces");
+            if !known && !update_dependencies::TYPES.contains(&key) {
+                next[k] = v.clone();
+            }
         }
         self.content = next;
         Ok(())
@@ -206,6 +222,13 @@ impl PackageJson {
 
     /// Render using explicit indent and newline metadata as in npm's write-json.
     pub fn render_with_format(&self, indent: &str, newline: &str) -> Result<String, String> {
+        // JSON.stringify limits an explicit indentation string to ten
+        // UTF-16 code units. Node replaces a split surrogate on UTF-8 output.
+        let limited = (indent.len() > 10).then(|| {
+            let units = indent.encode_utf16().take(10).collect::<Vec<_>>();
+            String::from_utf16_lossy(&units)
+        });
+        let indent = limited.as_deref().unwrap_or(indent);
         let content = JsonOrder(&self.content);
         let data = if indent.is_empty() {
             serde_json::to_string(&content).map_err(|e| e.to_string())?
@@ -229,7 +252,7 @@ impl PackageJson {
         let text = self.render().map_err(io::Error::other)?;
         // An unchanged manifest does not require directory write access.
         if let Some(original) = &self.original
-            && original.trim() == text.trim()
+            && original.trim_matches(normalize::js_space) == text.trim_matches(normalize::js_space)
         {
             return Ok(());
         }
@@ -288,6 +311,46 @@ mod tests {
         assert!(pretty.starts_with("{\r\n\t\"1\": 2,\r\n\t\"2\": 1,"));
         assert_eq!(parse(&pretty).unwrap().to_string(), expected);
         assert_eq!(pkg.content.to_string(), raw);
+    }
+
+    // npm/package-json v8.0.0 test/index.js "do not overwite unchanged
+    // file on EOF line added/removed". The same trim also ignores a BOM.
+    #[test]
+    fn no_op_save_preserves_a_bom_until_a_real_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("package.json");
+        for text in [
+            "\u{feff}{}",
+            "\u{feff}{\"name\":\"demo\"}",
+            "\u{feff}{\r\n\t\"name\": \"demo\"\r\n}\r\n",
+        ] {
+            fs::write(&file, text).unwrap();
+            let mut pkg = PackageJson::load(dir.path()).unwrap();
+            pkg.save().unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+            pkg.content["name"] = "edited".into();
+            pkg.save().unwrap();
+            let changed = fs::read_to_string(&file).unwrap();
+            assert!(!changed.starts_with('\u{feff}'));
+            assert_eq!(parse(&changed).unwrap()["name"], "edited");
+        }
+    }
+
+    // npm/package-json v8.0.0 test/index.js "custom formatting" and
+    // lib/index.js save() pass the indent metadata to JSON.stringify.
+    #[test]
+    fn explicit_indentation_uses_javascript_string_length() {
+        let pkg = PackageJson::from_content(serde_json::json!({"name":"x"})).unwrap();
+        let pair = "\u{1f600}";
+        for (input, prefix) in [
+            (" ".repeat(13), " ".repeat(10)),
+            ("\t".repeat(12), "\t".repeat(10)),
+            (pair.repeat(6), pair.repeat(5)),
+            (format!("         {pair}"), "         \u{fffd}".into()),
+        ] {
+            let text = pkg.render_with_format(&input, "\n").unwrap();
+            assert_eq!(text, format!("{{\n{prefix}\"name\": \"x\"\n}}\n"));
+        }
     }
 
     // @npmcli/package-json v8.0.0 lib/read-package.js decodes as UTF-8.

@@ -303,3 +303,16 @@ fn platform_overrides_and_resets_reach_script_children() {
     assert_eq!(child["npm_config_cpu"], "x64");
     assert_eq!(child["npm_config_libc"], "");
 }
+
+// npm/cli 7acc3775 config definitions depth and set-envs.js.
+#[test]
+fn depth_exports_numeric_zero_and_explicit_resets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".npmrc"), "depth=2\n").unwrap();
+    for (value, expected) in [("0", "0"), ("4", "4"), ("null", "")] {
+        let mut child = Env::new();
+        load(root, &[], &[("depth", value)]).set_script_config(&mut child);
+        assert_eq!(child["npm_config_depth"], expected);
+    }
+}

@@ -868,20 +868,29 @@ fn init_sets_color_for_local_initializers_without_consuming_child_options() {
     fs::write(
         &bin,
         r#"#!/bin/sh
-printf '%s\n' "$npm_config_long" "$npm_config_parseable" "$@" > display
+printf '%s\n' "$npm_config_long" "$npm_config_parseable" "$npm_config_depth" "$@" > display
 "#,
     )
     .unwrap();
     for args in [
-        &["demo", "-l", "-p", "--no-progress"][..],
-        &["--long", "true", "--parseable", "demo", "--unicode"],
+        &["demo", "-l", "-p", "--no-progress", "--depth=2"][..],
+        &[
+            "--long",
+            "true",
+            "--parseable",
+            "demo",
+            "--unicode",
+            "--depth",
+            "2",
+        ],
     ] {
         let mut flags = vec!["--offline", "--no-update-notifier"];
         flags.extend_from_slice(args);
-        flags.extend(["--", "--no-parseable", "--no-long"]);
+        flags.extend(["--", "--no-parseable", "--no-long", "--depth=4"]);
         init(root, &flags, true);
         let text = fs::read_to_string(root.join("display")).unwrap();
-        assert_eq!(text, "true\ntrue\n--no-parseable\n--no-long\n");
+        let expected = "true\ntrue\n2\n--no-parseable\n--no-long\n--depth=4\n";
+        assert_eq!(text, expected);
     }
     // An explicit false is still an initializer option. The child receives
     // an empty env value only when it resets a non-default inherited value.
@@ -1268,6 +1277,118 @@ fn workspace_init_resets_the_configured_lockfile_version() {
         let lock = fs::read(root.join("package-lock.json")).unwrap();
         let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
         assert_eq!(data["lockfileVersion"], expected, "{args:?}");
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "workspace init rejects
+// invalid strict policy before creating files", including repeated lists.
+#[test]
+fn workspace_init_rejects_strict_policy_before_initializing_either_manifest() {
+    for include_root in [false, true] {
+        for extra in [&[][..], &["--allow-scripts="]] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let original = r#"{"name":"project","version":"1.0.0"}"#;
+            let manifest = root.join("package.json");
+            fs::write(&manifest, original).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .args(["init", "-y", "-w", "packages/a", "--offline"])
+                .arg(format!("--include-workspace-root={include_root}"))
+                .arg("--no-ignore-scripts")
+                .args(["--strict-allow-scripts", "--allow-scripts=native"])
+                .args(extra)
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{out:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("EALLOWSCRIPTS"), "{stderr}");
+            assert!(stderr.contains(r#"the "allowScripts" field"#), "{stderr}");
+            assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+            assert!(!root.join("packages/a").exists());
+            assert!(!root.join("package-lock.json").exists());
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js "allow-remote=none still
+// blocks a user-supplied remote URL" and config's allow-file definition.
+#[test]
+fn workspace_init_checks_source_policies_before_fetching_archives() {
+    for (flag, spec, code) in [
+        ("--allow-file", "file:missing.tgz", "EALLOWFILE"),
+        (
+            "--allow-remote",
+            "https://registry.invalid/vendor.tgz",
+            "EALLOWREMOTE",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = serde_json::json!({"name":"root","dependencies":{"vendor":spec}});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args([flag, "none", "init", "-y", "-w", "member"])
+            .args(["--offline", "--ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(code), "{stderr}");
+        assert_eq!(read(root)["workspaces"][0], "member");
+        assert_eq!(read(&root.join("member"))["name"], "member");
+        assert!(!root.join("node_modules/vendor").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js "allow-directory=none
+// blocks default symlink install" and "allow-directory=root permits
+// top-level directory dependency" via lib/utils/update-workspaces.js.
+#[test]
+fn workspace_init_applies_directory_policy_after_creating_the_manifest() {
+    for (flags, allowed) in [
+        (&["--allow-directory=none"][..], false),
+        (&["--allow-directory", "root"], true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","dependencies":{"vendor":"file:vendor"}}"#,
+        )
+        .unwrap();
+        let vendor = root.join("vendor");
+        fs::create_dir(&vendor).unwrap();
+        let original = r#"{"name":"vendor","version":"1.0.0"}"#;
+        fs::write(vendor.join("package.json"), original).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["init", "-y", "-w", "member"])
+            .args(["--offline", "--ignore-scripts"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), allowed, "{out:?}");
+        assert_eq!(read(root)["workspaces"][0], "member");
+        assert_eq!(read(&root.join("member"))["name"], "member");
+        assert_eq!(root.join("package-lock.json").exists(), allowed);
+        assert_eq!(root.join("node_modules/vendor").exists(), allowed);
+        assert_eq!(
+            fs::read_to_string(vendor.join("package.json")).unwrap(),
+            original
+        );
+        if !allowed {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("EALLOWDIRECTORY"), "{stderr}");
+        }
     }
 }
 

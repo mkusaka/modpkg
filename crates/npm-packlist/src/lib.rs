@@ -290,16 +290,20 @@ fn walk(
             required.push(normalized(path));
         }
     }
-    let patches: Vec<_> = pkg["patchedDependencies"]
+    // npm-packlist uses Object.values on any object, including arrays.
+    let declared = &pkg["patchedDependencies"];
+    let patches: Vec<_> = declared
         .as_object()
         .into_iter()
-        .filter(|_| kind == Kind::Root)
         .flat_map(|m| m.values())
+        .chain(declared.as_array().into_iter().flatten())
+        .filter(|_| kind == Kind::Root)
         .filter_map(Value::as_str)
         .filter(|s| !s.starts_with(['/', '\\']) && !s.contains(':'))
         .map(normalized)
         .filter(|s| !s.split('/').any(|part| part == ".."))
         .collect();
+    let mut explicit: HashMap<_, _> = patches.iter().map(|p| (p.as_str(), false)).collect();
     let whitelist = pkg["files"].as_array();
     if kind == Kind::Root
         && whitelist.is_none()
@@ -375,10 +379,13 @@ fn walk(
                 included = *allow;
             }
         }
-        if patches.contains(&key) {
-            if whitelist.is_some() && included {
-                warnings.push(("patched-dependencies",format!("excluding {key:?} from the package tarball: patch files in patchedDependencies must not be published")));
-            }
+        if let Some(named) = explicit.get_mut(key.as_str()) {
+            // processPackage checks positive glob expansions for the file
+            // or its immediate directory, even after a later negation.
+            let parent = key.rsplit_once('/').map(|(dir, _)| dir);
+            *named = rules.iter().any(|(matcher, allow)| {
+                *allow && (matcher.is_match(&key) || parent.is_some_and(|p| matcher.is_match(p)))
+            });
             continue;
         }
         let ignore_file = matches!(
@@ -414,6 +421,18 @@ fn walk(
         }
         if included || mandatory(&key) || required.contains(&key) {
             result.push(key);
+        }
+    }
+    // Emit one warning per declaration in manifest order, independent
+    // of filesystem enumeration and duplicate path aliases.
+    for key in &patches {
+        if explicit[key.as_str()] {
+            warnings.push((
+                "patched-dependencies",
+                format!(
+                    "excluding {key:?} from the package tarball: patch files in patchedDependencies must not be published"
+                ),
+            ));
         }
     }
     Ok(result)

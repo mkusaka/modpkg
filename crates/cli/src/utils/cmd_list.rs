@@ -222,6 +222,8 @@ pub(crate) fn exec_config_value(flag: &str) -> bool {
         || matches!(
             flag,
             "--tag"
+                | "--allow-directory"
+                | "--depth"
                 | "--scope"
                 | "--user-agent"
                 | "--node-gyp"
@@ -246,7 +248,6 @@ fn exec_takes_value(arg: &str) -> bool {
             | "--logs-max"
             | "--loglevel"
             | "--allow-git"
-            | "--allow-directory"
             | "--allow-scripts"
             | "--omit"
             | "--include"
@@ -386,6 +387,7 @@ pub(crate) fn reset_install_choice(arg: &str) -> bool {
             | "--no-audit-level"
             | "--no-lockfile-version"
             | "--no-before"
+            | "--no-depth"
             | "--no-min-release-age"
     )
 }
@@ -757,6 +759,7 @@ fn diff_operand(arg: &str) -> bool {
 fn takes_value(arg: &str) -> bool {
     exec_takes_value(arg)
         || init_operand(arg)
+        || matches!(arg, "--allow-file" | "--allow-remote")
         || install_operand(arg)
         || diff_operand(arg)
         || matches!(
@@ -1421,6 +1424,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut first_value = None;
     let mut usage_only = None;
     let mut leading_install = None;
+    let mut leading_source = None;
+    let mut exec_source = true;
     let mut leading_exec = None;
     let mut leading_read = None;
     let mut leading_script_config = None;
@@ -1617,6 +1622,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 leading_audit_level.get_or_insert(i);
                 i += 2;
             }
+            s if install_operand(s) => {
+                leading_install.get_or_insert(i);
+                i += 2;
+            }
             s if s
                 .strip_prefix("--")
                 .is_some_and(modpkg_config::Config::script_number) =>
@@ -1632,14 +1641,15 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     });
                 i += 2;
             }
-            arg if reset_install_choice(arg) || arg == "--no-depth" => i += 1,
+            arg if reset_install_choice(arg) => i += 1,
             "--location" => {
                 leading_location.get_or_insert(i);
                 i += 2;
             }
             s if init_operand(s) => i += 2,
-            s if install_operand(s) => {
-                leading_install.get_or_insert(i);
+            "--allow-directory" | "--allow-file" | "--allow-remote" => {
+                leading_source.get_or_insert(i);
+                exec_source &= args[i] == "--allow-directory";
                 i += 2;
             }
             "--viewer" => {
@@ -1868,8 +1878,16 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
+    if let Some(index) = leading_source
+        && !install
+        && family != Some("init")
+        && !(family == Some("exec") && exec_source)
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_install
-        && !((run || matches!(family, Some("exec" | "init"))) && args[index] != "--depth")
+        && !run
+        && !matches!(family, Some("exec" | "init"))
         && (!read || args[index] != "--before")
         && family != Some("outdated")
         && !install
@@ -1991,13 +2009,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 // For Number options nopt converts a missing operand to
                 // Number(true), but an explicit empty string to Number("").
                 // Never consume a child separator or an option-shaped value.
-                if (registry_fetch_number(&args[end]) || (install && args[end] == "--depth"))
+                if (registry_fetch_number(&args[end]) || args[end] == "--depth")
                     && args.get(end + 1).is_none_or(|next| next == "--")
                 {
                     args[end].push_str("=1");
                 } else if args[end]
                     .strip_suffix('=')
-                    .is_some_and(registry_fetch_number)
+                    .is_some_and(|arg| registry_fetch_number(arg) || arg == "--depth")
                 {
                     args[end].push('0');
                 }
@@ -2808,6 +2826,9 @@ fn leading_install_options_bind_before_alias_resolution() {
         for (flag, normalized, value) in [
             ("--install-strategy", "--install-strategy", "nested"),
             ("--os", "--os", "linux"),
+            ("--allow-directory", "--allow-directory", "none"),
+            ("--allow-file", "--allow-file", "none"),
+            ("--allow-remote", "--allow-remote", "none"),
             ("--cpu", "--cpu", "arm64"),
             ("--libc", "--libc", "musl"),
             ("--enjoy-by", "--before", "2025-01-01"),

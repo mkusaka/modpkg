@@ -372,17 +372,18 @@ impl Node {
 
     /// Return the package containing this immediate node_modules entry.
     pub fn in_node_modules(&self) -> Option<&str> {
-        let (base, leaf) = self.location.rsplit_once("/node_modules/").or_else(|| {
-            self.location
-                .strip_prefix("node_modules/")
-                .map(|leaf| ("", leaf))
-        })?;
-        let valid = match leaf.split_once('/') {
-            Some((scope, name)) => {
-                scope.starts_with('@') && !name.is_empty() && !name.contains('/')
-            }
-            None => !leaf.is_empty() && !leaf.starts_with('@'),
-        };
-        valid.then_some(base)
+        package_parent(&self.location)
     }
+}
+
+pub(crate) fn package_parent(location: &str) -> Option<&str> {
+    let (base, leaf) = match location.rsplit_once("/node_modules/") {
+        Some(parts) => parts,
+        None => ("", location.strip_prefix("node_modules/")?),
+    };
+    let valid = match leaf.split_once('/') {
+        Some((scope, name)) => scope.starts_with('@') && !name.is_empty() && !name.contains('/'),
+        None => !leaf.is_empty() && !leaf.starts_with('@'),
+    };
+    valid.then_some(base)
 }

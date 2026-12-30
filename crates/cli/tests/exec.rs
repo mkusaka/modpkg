@@ -152,6 +152,48 @@ fn exec_resolves_relative_node_gyp_from_the_invoking_directory() {
     assert_eq!(parent, root.canonicalize().unwrap());
 }
 
+// npm/cli 7acc3775 workspaces/config/lib/set-envs.js: nullable depth
+// overrides an inherited project setting, while -- preserves child argv.
+#[test]
+fn scripts_receive_effective_depth_and_resets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "depth=5\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"test":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        r#"console.log(JSON.stringify([process.env.npm_config_depth, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let call = "--call=node show.cjs";
+    for (args, expected) in [
+        (
+            vec!["--depth", "2", "test", "--", "--depth"],
+            r#"["2","--depth"]"#,
+        ),
+        (vec!["--depth", "3", "exec", call], r#"["3"]"#),
+        (vec!["exec", call, "--depth="], r#"["0"]"#),
+        (vec!["run", "test", "--depth"], r#"["1"]"#),
+        (vec!["run", "test", "--no-depth"], r#"[""]"#),
+        (vec!["exec", call, "--depth=false"], r#"[""]"#),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .arg("--silent")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), expected);
+    }
+}
+
 // npm/cli 7acc3775 config definitions os, cpu and libc are nullable
 // strings. run.js and exec.js use the same config before spawning a child.
 #[test]
@@ -1046,7 +1088,24 @@ fn explicit_directory_uses_the_configured_exec_cache() {
     )
     .unwrap();
     fs::write(dir.join("index.js"), "console.log(process.argv[2])").unwrap();
-    for arg in ["first", "second"] {
+    // npm/cli 7acc3775 lib/commands/exec.js passes flatOptions to
+    // libnpmexec. A directory policy can follow the spec, up to --.
+    for args in [
+        ["--allow-directory", "none", "exec", "file:./local"],
+        ["exec", "file:./local", "--allow-directory", "none"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("npm_config_cache", root.join("cache"))
+            .env("npm_config_offline", "true")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("EALLOWDIRECTORY"));
+        assert!(!root.join("cache/_npx").exists());
+    }
+    for arg in ["first", "second", "--allow-directory=none"] {
         let out = run(root, &["--cache=cache", "--", "file:./local", arg]);
         assert!(out.status.success(), "{out:?}");
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), arg);

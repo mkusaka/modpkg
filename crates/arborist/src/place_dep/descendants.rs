@@ -367,3 +367,29 @@ fn direct_and_transitive_peers_check_the_same_child_slot() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/place-dep.js "dep with load error" extended
+// to a nested failure with an already installed ancestor.
+#[test]
+fn load_error_stops_at_the_first_attempted_slot() {
+    let slot = "node_modules/owner/node_modules/leaf";
+    for existing in [false, true] {
+        let mut packages = json!({
+            "":{"dependencies":{"leaf":"1","owner":"1"}},
+            "node_modules/leaf":{"version":"1.0.0"},
+            "node_modules/owner":{"version":"1.0.0","dependencies":{"leaf":"2"}}
+        });
+        if existing {
+            packages[slot] = json!({"version":"3.0.0"});
+        }
+        let mut tree = graph(packages);
+        let edge = tree.inventory.nodes["node_modules/owner"].edges_out["leaf"].clone();
+        let mut dep = Node::new("node_modules/leaf", json!({})).unwrap();
+        dep.errors.push(Error::new("testing", "oops"));
+        assert_eq!(tree.place_dep(&edge, &dep).unwrap(), slot);
+        assert_eq!(tree.inventory.nodes[slot].errors[0].code, "testing");
+        let ancestor = &tree.inventory.nodes["node_modules/leaf"];
+        assert_eq!(ancestor.version.as_deref(), Some("1.0.0"));
+        assert!(ancestor.errors.is_empty());
+    }
+}

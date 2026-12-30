@@ -107,7 +107,7 @@ fn install_tree(
     report: Option<&mut Report>,
 ) -> Result<(String, bool), String> {
     if spec.is_empty() {
-        return Err("EUSAGE: Usage: mod install -g <package>".into());
+        return Err(super::help::usage_error("install", ""));
     }
     let arg = npa(spec, Path::new(".")).map_err(|e| e.to_string())?;
     if link_project.is_some() {
@@ -1673,7 +1673,7 @@ fn install_requests<'a>(
     let mut engine_error = None;
     for raw in specs {
         if raw.is_empty() {
-            return Err("EUSAGE: Usage: mod install -g <package>".into());
+            return Err(super::help::usage_error("install", ""));
         }
         let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
         // Include the first source in strict batches so that its manifest
@@ -1754,9 +1754,7 @@ pub(super) fn run_with_config(
     // selects its etc/npmrc, while the caller's project npmrc is ignored.
     let cfg = super::ci::global_config(&flags, prefix, scope)?;
     super::install::warn_update_depth(cmd, &cfg);
-    if cfg.get("package-lock-only") == Some("true") {
-        return Err("ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages".into());
-    }
+    let lock_only = cfg.get("package-lock-only") == Some("true");
     // npm filters the destination before inferring "." for a bare global install.
     if cmd == "install"
         && !specs.is_empty()
@@ -1764,9 +1762,12 @@ pub(super) fn run_with_config(
     {
         let cwd = std::env::current_dir().map_err(io_error)?;
         let destination = Path::new(destination);
-        specs.retain(|arg| {
-            arg.is_empty() || super::workspaces::resolved_filter(&cwd, arg) != destination
-        });
+        specs.retain(|arg| super::workspaces::resolved_filter(&cwd, arg) != destination);
+    }
+    // npm validates the whole request before Arborist can reject a
+    // global lockfile-only operation or inspect a preceding package.
+    if cmd == "install" && specs.iter().any(|arg| arg.is_empty()) {
+        return Err(super::help::usage_error("install", ""));
     }
     let mut local = None;
     let inferred;
@@ -1776,7 +1777,7 @@ pub(super) fn run_with_config(
         // request. Missing project metadata is a filesystem error.
         let cwd = std::env::current_dir().map_err(io_error)?;
         let file = cwd.join("package.json");
-        if !file.try_exists().map_err(io_error)? {
+        if !lock_only && !file.try_exists().map_err(io_error)? {
             return Err(crate::utils::error_message::missing_manifest(&file));
         }
         inferred = ".".to_owned();
@@ -1803,15 +1804,18 @@ pub(super) fn run_with_config(
                 )
             })
         {
-            return Err("EUSAGE: mod uninstall -g <package>".into());
+            return Err(super::help::usage_error("uninstall", ""));
         }
         let pkg = PackageJson::load(&root)?;
         inferred = pkg.content["name"]
             .as_str()
-            .ok_or("EUSAGE: mod uninstall -g <package>")?
+            .ok_or_else(|| super::help::usage_error("uninstall", ""))?
             .to_owned();
         specs.push(&inferred);
         local = Some(root);
+    }
+    if lock_only {
+        return Err("ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages".into());
     }
     if matches!(cmd, "uninstall" | "update") {
         // A named global update validates its requests here. An update
