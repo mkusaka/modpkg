@@ -91,3 +91,35 @@ fn changing_root_override_context_reuses_the_locked_dependency_graph() {
     );
     assert_eq!(pinned, cleared.lockfile_v3().unwrap());
 }
+
+// npm/cli 7acc3775 test/node.js "detect that two nodes are the same
+// thing" and lib/node.js canReplaceWith. loadActual infers the slot,
+// while packageName remains null for an absent or falsy manifest name.
+#[test]
+fn actual_slot_name_alone_does_not_establish_package_identity() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let slot = "node_modules/a";
+    fs::create_dir_all(root.join(slot)).unwrap();
+    let pkg = json!({"name":"root","dependencies":{"a":"1"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let candidate = Node::new(slot, json!({"name":"a","version":"1.0.0"})).unwrap();
+    for name in [None, Some(Value::Null), Some(json!("")), Some(json!("a"))] {
+        let mut installed = json!({"version":"1.0.0"});
+        if let Some(value) = name {
+            installed["name"] = value;
+        }
+        let file = root.join(slot).join("package.json");
+        fs::write(file, installed.to_string()).unwrap();
+        let tree = Arborist::new(root).load_actual().unwrap();
+        let current = tree.inventory.get(slot).unwrap();
+        let named = installed["name"] == "a";
+        assert_eq!(current.name, "a");
+        assert_eq!(current.matches(&candidate), named);
+        assert_eq!(candidate.matches(current), named);
+        assert_eq!(tree.can_replace_with(slot, &candidate, &[]), named);
+        assert!(tree.can_replace_with(slot, current, &[]));
+    }
+}

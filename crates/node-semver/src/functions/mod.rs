@@ -1,4 +1,4 @@
-use crate::{Error, Options, Range, SemVer};
+use crate::{Error, Options, Range, RangeInput, SemVer};
 mod parse;
 pub use parse::{VersionInput, parse, parse_with, valid_with};
 pub fn valid(s: &str) -> Option<String> {
@@ -8,13 +8,38 @@ pub fn compare(a: &str, b: &str) -> Result<std::cmp::Ordering, Error> {
     compare_with(a, b, Options::default())
 }
 pub fn compare_with(a: &str, b: &str, options: Options) -> Result<std::cmp::Ordering, Error> {
-    Ok(SemVer::parse_with(a, options)?.cmp(&SemVer::parse_with(b, options)?))
+    compare_input(a, b, options)
+}
+pub fn compare_input<'a>(
+    a: impl Into<VersionInput<'a>>,
+    b: impl Into<VersionInput<'a>>,
+    options: Options,
+) -> Result<std::cmp::Ordering, Error> {
+    let left = a.into().construct(options)?;
+    let right = b.into().construct(options)?;
+    Ok(left.cmp(&right))
 }
 pub fn satisfies(s: &str, r: &str) -> bool {
     satisfies_with(s, r, Options::default())
 }
 pub fn satisfies_with(s: &str, r: &str, o: Options) -> bool {
-    SemVer::parse_with(s, o).is_ok_and(|v| Range::test_spec(r, &v, o))
+    satisfies_input(s, r, o)
+}
+
+/// Range.test reuses parsed versions. A range constructed with different
+/// options must be reparsed from its original expression.
+pub fn satisfies_input<'a>(
+    version: impl Into<VersionInput<'a>>,
+    range: impl Into<RangeInput<'a>>,
+    options: Options,
+) -> bool {
+    let Some(version) = parse_with(version, options) else {
+        return false;
+    };
+    match range.into() {
+        RangeInput::Raw(raw) => Range::test_spec(raw, &version, options),
+        input => Range::from_input(input, options).is_ok_and(|range| range.test(&version)),
+    }
 }
 
 mod diff;
@@ -60,6 +85,39 @@ pub fn prerelease(s: &str) -> Option<Vec<String>> {
 pub fn prerelease_with(s: &str, o: Options) -> Option<Vec<String>> {
     let pre = SemVer::parse_with(s, o).ok()?.prerelease;
     (!pre.is_empty()).then_some(pre)
+}
+
+// npm/node-semver@10745038 test/functions/satisfies.js, range tests and
+// negative range tests, extended to parsed operands and changed options.
+#[test]
+fn satisfies_preserves_parsed_versions_and_rebuilds_ranges() {
+    let options = Options::default();
+    for (spec, raw, expected) in [
+        ("1.0.0 - 2.0.0", "1.2.3", true),
+        ("1.0.0 - 2.0.0", "2.2.3", false),
+        ("^1.2.3+build", "1.3.0", true),
+        ("^1.2.3+build", "2.0.0", false),
+        ("=0.7.x", "0.7.0-asdf", false),
+        ("1.2.3-pre+asdf - 2.4.3-pre+asdf", "2.4.3-alpha", true),
+    ] {
+        let v = SemVer::parse(raw).unwrap();
+        let r = Range::parse(spec).unwrap();
+        assert_eq!(satisfies_input(&v, &r, options), expected);
+        assert_eq!(satisfies_input(raw, &r, options), expected);
+        assert_eq!(satisfies_input(&v, spec, options), expected);
+    }
+
+    let loose = Options {
+        loose: true,
+        ..options
+    };
+    let v = SemVer::parse_with("01.02.03", loose).unwrap();
+    let r = Range::parse_with("01.2", loose).unwrap();
+    assert!(satisfies_input(&v, &r, loose));
+    assert!(!satisfies_input(&v, &r, options));
+    assert!(satisfies_input(&v, "1.2", options));
+    assert!(!satisfies_input(&v, "blerg", options));
+    assert!(!satisfies_input("bad", &r, loose));
 }
 
 // npm/node-semver 10745038 test/functions/clean.js, "clean tests".

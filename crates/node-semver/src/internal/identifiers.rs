@@ -1,6 +1,33 @@
 //! Port of npm/node-semver/internal/identifiers.js.
 use std::cmp::Ordering;
 
+// Match the identifier prefix shared by COERCEFULL and BUILDSTRIPRE.
+pub(crate) fn identifier_len(s: &str, prerelease: bool) -> usize {
+    let mut len = 0;
+    for part in s.split('.') {
+        let n = part
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
+            .count();
+        if n == 0 {
+            break;
+        }
+        // COERCEFULL requires strict numeric prerelease tokens even in loose mode.
+        if prerelease
+            && n > 1
+            && part.starts_with('0')
+            && part[..n].bytes().all(|b| b.is_ascii_digit())
+        {
+            break;
+        }
+        len += n + usize::from(len > 0);
+        if n < part.len() {
+            break;
+        }
+    }
+    len
+}
+
 pub fn compare_identifiers(a: &str, b: &str) -> Ordering {
     let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     match (numeric(a), numeric(b)) {
@@ -20,6 +47,21 @@ pub fn rcompare_identifiers(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // npm/node-semver 10745038 internal/re.js BUILD and PRERELEASE.
+    #[test]
+    fn identifier_prefix_stops_before_unmatched_separators() {
+        for (text, build, prerelease) in [
+            ("a.01.b+next", "a.01.b", "a"),
+            ("01-beta..next", "01-beta", "01-beta"),
+            ("foo.bar.β", "foo.bar", "foo.bar"),
+            ("0.01", "0.01", "0"),
+            (".foo", "", ""),
+        ] {
+            assert_eq!(&text[..identifier_len(text, false)], build);
+            assert_eq!(&text[..identifier_len(text, true)], prerelease);
+        }
+    }
+
     // node-semver v7.8.6 test/internal/identifiers.js:
     // "rcompareIdentifiers and compareIdentifiers", extended to UTF-16 ordering.
     #[test]

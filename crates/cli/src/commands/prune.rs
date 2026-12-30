@@ -3,7 +3,7 @@ use crate::utils::reify_output;
 use crate::utils::reify_output::diff::{Details, Package};
 use crate::utils::resolve_allow_scripts::project;
 use modpkg_package_json::PackageJson;
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, io::IsTerminal, path::Path};
 pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let started = std::time::Instant::now();
     let selection = super::workspaces::select_implicit(args)?;
@@ -59,7 +59,8 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     if silent {
         return Ok(());
     }
-    let mut details = Details::new(dry_run, long, json);
+    let mut details = Details::new(dry_run, long, json)
+        .with_color(cfg.color_for_tty(std::io::stdout().is_terminal()));
     let mut funding = 0;
     if show {
         for loc in &removed {

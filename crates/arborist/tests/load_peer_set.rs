@@ -704,3 +704,49 @@ fn frozen_workspace_peer_edits_can_share_a_direct_production_pin() {
         assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
     }
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode (npm/cli#9249).
+// npm 11.21.3 buildIdealTree reuses the same leaf without fetching for
+// each pairing of production and optional owners. Only the optional-only
+// pairing marks the promoted provider optional.
+#[test]
+fn hoisted_optional_peer_keeps_the_flags_of_its_ordinary_owners() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({
+        "name":"root","dependencies":{"a":"1","b":"1","first":"1","second":"1"}
+    });
+    let plugin = json!({
+        "version":"1.0.0","peerDependencies":{"util":"2"},
+        "peerDependenciesMeta":{"util":{"optional":true}}
+    });
+    for a in ["dependencies", "optionalDependencies"] {
+        for b in ["dependencies", "optionalDependencies"] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"requires":true,"packages":{
+                    "":root,
+                    "node_modules/a":{"version":"1.0.0",(a):{"util":"1 || 2"}},
+                    "node_modules/b":{"version":"1.0.0",(b):{"util":"2"}},
+                    "node_modules/first":plugin,
+                    "node_modules/second":plugin,
+                    "node_modules/util":{"version":"1.0.0"},
+                    "node_modules/b/node_modules/util":{"version":"2.0.0"}
+                }
+            }))
+            .unwrap();
+            let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let ideal = Arborist::build_ideal_tree_with_lock(root.clone(), Some(&current), |e| {
+                panic!("unexpected request for {}@{}", e.name, e.spec)
+            })
+            .unwrap();
+            let provider = ideal.inventory.get("node_modules/util").unwrap();
+            assert_eq!(provider.version(), "2.0.0");
+            assert_eq!(provider.edges_in.len(), 4);
+            assert_eq!(ideal.inventory.query("name", Some("util")).count(), 1);
+            let flags = ideal.calc_dep_flags(Default::default());
+            let state = flags["node_modules/util"];
+            assert!(!state.extraneous && !state.peer);
+            assert_eq!(state.optional, a == "optionalDependencies" && b == a);
+        }
+    }
+}

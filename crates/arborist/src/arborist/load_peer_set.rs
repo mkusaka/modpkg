@@ -941,18 +941,38 @@ impl PeerSet {
     }
 }
 
+// Peers constrain the install slot. Ordinary consumers must agree on
+// which registry package supplies that slot, including scoped aliases.
+fn promotion_range(edge: &Edge, identity: &str) -> bool {
+    use modpkg_npm_package_arg::{resolve, Kind};
+
+    if edge.peer() || !edge.spec.starts_with("npm:") {
+        return (edge.peer() || edge.name == identity) && Range::parse(&edge.spec).is_ok();
+    }
+    if edge.spec != edge.raw_spec {
+        return false;
+    }
+    let Ok(spec) = resolve(Some(&edge.name), &edge.spec, std::path::Path::new(".")) else {
+        return false;
+    };
+    spec.kind == Kind::Alias
+        && spec.sub_spec.as_deref().is_some_and(|sub| {
+            let range = matches!(sub.kind, Kind::Version | Kind::Range);
+            range && sub.name.as_deref() == Some(identity)
+        })
+}
+
 impl Tree {
     // npm/cli #9249: search existing providers before fetching a fresh peer.
-    // Move only independent leaves. Check both destinations and all owners
+    // Reuse only resolved providers. Check both destinations and all owners
     // before changing either index, so a rejected move leaves the graph intact.
     pub(super) fn promote_optional_peer(&mut self, peer: &Edge) -> Option<()> {
-        use crate::EdgeType::{PeerOptional, Prod};
+        use crate::EdgeType::{Dev, Optional, Peer, PeerOptional, Prod};
         let root = self.root()?;
         let slot = format!("node_modules/{}", peer.name);
         let top = |loc: &str| crate::node::package_parent(loc) == Some("");
         if peer.to.as_deref() != Some(slot.as_str())
             || !top(&peer.from)
-            || root.edges_out.contains_key(&peer.name)
             || root.has_overrides()
             || Range::parse(&peer.spec).is_err()
         {
@@ -965,15 +985,18 @@ impl Tree {
                 && node.package["inBundle"] != true
                 && node.override_context.is_none()
         };
-        let leaf = |node: &Node| {
+        let old = self.inventory.get(&slot)?;
+        let identity = old.package_name();
+        let alias = identity != peer.name;
+        let provider = |node: &Node| {
             plain(node)
                 && node.name == peer.name
-                && node.package_name() == peer.name
-                && node.edges_out.is_empty()
+                && node.package_name() == identity
                 && !node.requested_optional_peer
+                && (!alias || self.registry_package_names(node) == [identity])
         };
-        let old = self.inventory.get(&slot)?;
-        if !leaf(old) || !plain(self.inventory.get(&peer.from)?) {
+        let consumer = self.inventory.get(&peer.from)?;
+        if !provider(old) || !plain(consumer) {
             return None;
         }
         // A single indexed provider leaves no candidate to promote.
@@ -986,49 +1009,127 @@ impl Tree {
             }
             let source = self.inventory.get(from)?;
             let request = source.edges_out.get(name)?;
-            if !top(from) || !plain(source) || Range::parse(&request.spec).is_err() {
+            if !plain(source) || !promotion_range(request, identity) {
+                return None;
+            }
+            if from.is_empty() {
+                // A broad direct range can share the winner. A stale pin
+                // still needs resolution before any peer can reuse it.
+                if !matches!(request.kind, Prod | Dev | Optional)
+                    || request.spec != request.raw_spec
+                    || root.bundles(name)
+                    || !self.edge_valid(request)
+                {
+                    return None;
+                }
+                owners.push(request);
+                continue;
+            }
+            if !top(from) {
                 return None;
             }
             match request.kind {
                 // Every plugin sees the same promoted slot. Do not fix
                 // the first optional peer at the expense of another.
-                PeerOptional => peers.push(request),
-                Prod if self.edge_valid(request) => owners.push(request),
+                Peer | PeerOptional => peers.push(request),
+                Prod | Optional if self.edge_valid(request) => owners.push(request),
                 // An invalid ordinary request may still be queued.
                 Prod => {}
                 _ => return None,
             }
         }
-        if owners.is_empty() {
+        // A peer-only slot has no ordinary consumer to displace. An
+        // unprocessed production request still needs the normal queue.
+        if owners.is_empty() && peers.len() != old.edges_in.len() {
+            return None;
+        }
+        let shared_only = alias
+            || owners
+                .iter()
+                .any(|edge| edge.optional() || edge.from.is_empty());
+        // The winner may depend on already-hoisted registry leaves.
+        // Moving it to the root cannot change those providers. A local
+        // or unresolved dependency still requires the ordinary queue.
+        let stable_dependency = |edge: &Edge| {
+            let Some(dep) = edge.to.as_deref().and_then(|loc| self.inventory.get(loc)) else {
+                return false;
+            };
+            top(&dep.location)
+                && dep.location != slot
+                && plain(dep)
+                && dep.name == dep.package_name()
+                && dep.edges_out.is_empty()
+                && matches!(edge.kind, Prod | Optional)
+                && edge.spec == edge.raw_spec
+                && Range::parse(&edge.spec).is_ok()
+                && self.edge_valid(edge)
+        };
+        let stable_children = |node: &Node| {
+            node.edges_out.values().all(stable_dependency)
+                && !node.edges_out.keys().any(|name| node.bundles(name))
+        };
+        if !stable_children(old) {
             return None;
         }
         let candidate = |source: &Node| {
             let from = source.location.as_str();
             let request = source.edges_out.get(&peer.name)?;
             let node = self.inventory.get(request.to.as_deref()?)?;
-            let [(origin, name)] = node.edges_in.as_slice() else {
-                return None;
-            };
-            if origin != from
-                || name != &peer.name
-                || request.kind != Prod
+            let shared = node.edges_in.len() > 1 || !node.edges_out.is_empty();
+            if !matches!(request.kind, Prod | Optional)
                 || node.in_node_modules() != Some(from)
-                || !leaf(node)
+                || !provider(node)
+                || !stable_children(node)
+                // A previous dependency must still have an incoming edge
+                // after replacement, even if its optionality has changed.
+                || old.edges_out.values().any(|prior| {
+                    node.edges_out
+                        .get(&prior.name)
+                        .is_none_or(|next| next.to != prior.to)
+                })
                 || !peers.iter().all(|edge| self.satisfied_by(edge, node))
                 || owners.iter().any(|owner| {
-                    from.strip_prefix(owner.from.as_str())
-                        .is_some_and(|suffix| suffix.starts_with("/node_modules/"))
+                    // A project request cannot move deeper, and an
+                    // optional branch can resolve or fail separately.
+                    let shadows = from
+                        .strip_prefix(owner.from.as_str())
+                        .is_some_and(|suffix| suffix.starts_with("/node_modules/"));
+                    (shared_only || shared || request.optional() || shadows)
                         && !self.satisfied_by(owner, node)
                 })
                 || !self.edge_valid(request)
-                || Range::parse(&request.spec).is_err()
+                || !promotion_range(request, identity)
                 || self
                     .bundler(&node.location)
                     .is_some_and(|bundler| !bundler.location.is_empty())
             {
                 return None;
             }
-            Some(node.location.as_str())
+            // A sibling consumer reaches this leaf through the same
+            // parent. Once the slot is vacated it must still see the
+            // promoted provider. Reject any conflicting or bundled edge.
+            let mut direct = false;
+            for (origin, name) in &node.edges_in {
+                if name != &peer.name {
+                    return None;
+                }
+                if origin == from {
+                    direct = true;
+                    continue;
+                }
+                let sibling = self.inventory.get(origin)?;
+                let edge = sibling.edges_out.get(name)?;
+                if sibling.in_node_modules() != Some(from)
+                    || !plain(sibling)
+                    || self.in_dependency_bundle(sibling)
+                    || !matches!(edge.kind, Prod | Optional | Peer | PeerOptional)
+                    || !promotion_range(edge, identity)
+                    || !self.edge_valid(edge)
+                {
+                    return None;
+                }
+            }
+            direct.then_some(node.location.as_str())
         };
         // #findHoistableNode visits children breadth first. Keep the
         // common two-level lookup free of an additional child index.
@@ -1092,7 +1193,7 @@ impl Tree {
                 }
             }
         }
-        // Both leaves have already been resolved and have no outgoing work.
+        // Rebase the winner before rebuilding reverse references.
         let nested = nested.to_owned();
         let mut prior = self.inventory.delete(&slot).unwrap();
         let mut winner = self.inventory.delete(&nested).unwrap();
@@ -1103,9 +1204,328 @@ impl Tree {
             self.inventory.add(prior);
         }
         winner.location = slot;
+        for edge in winner.edges_out.values_mut() {
+            edge.from.clone_from(&winner.location);
+        }
         self.inventory.add(winner);
         self.resolve_edges();
         Some(())
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode and place-dep.js. A dependency
+// already visible at the project root survives the move. A sibling only
+// visible at the old location would require another resolution instead.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_rebases_only_stable_hoisted_dependencies() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let nested = "node_modules/b/node_modules/util";
+    let slot = "node_modules/util";
+    for field in ["dependencies", "optionalDependencies"] {
+        for (child, previous) in [
+            ("node_modules/ch", None),
+            ("node_modules/ch", Some("dependencies")),
+            ("node_modules/ch", Some("optionalDependencies")),
+            ("node_modules/b/node_modules/ch", None),
+        ] {
+            let mut prior = json!({"version":"1.0.0"});
+            if let Some(key) = previous {
+                prior[key] = json!({"ch":"*"});
+            }
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":{"dependencies":{"a":"1","b":"1","plugin":"1"}},
+                    "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1 || 2"}},
+                    "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+                    "node_modules/plugin":{
+                        "version":"1.0.0","peerDependencies":{"util":"2"},
+                        "peerDependenciesMeta":{"util":{"optional":true}}
+                    },
+                    (slot):prior,
+                    (nested):{"version":"2.0.0",(field):{"ch":"1"}},
+                    (child):{"version":"1.0.0"}
+                }
+            }))
+            .unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+            let peer = plugin.edges_out["util"].clone();
+            let promoted = tree.promote_optional_peer(&peer).is_some();
+            assert_eq!(promoted, child == "node_modules/ch");
+            let dest = if promoted { slot } else { nested };
+            let edge = &tree.inventory.get(dest).unwrap().edges_out["ch"];
+            assert_eq!(edge.from, dest);
+            assert_eq!(edge.spec, "1");
+            assert_eq!(edge.to.as_deref(), Some(child));
+            assert!(tree.edge_valid(edge));
+            let dep = tree.inventory.get(child).unwrap();
+            assert_eq!(dep.edges_in.len(), 1);
+            assert_eq!(dep.edges_in[0].0, dest);
+            let flags = tree.calc_dep_flags(Default::default());
+            assert_eq!(flags[child].optional, field == "optionalDependencies");
+            assert!(!flags[child].extraneous);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode and lib/dep-valid.js alias case.
+// A peer can request the installed alias while both ordinary owners
+// identify the same underlying registry package.
+#[cfg(test)]
+#[test]
+fn promoted_alias_preserves_its_registry_identity() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for name in ["real", "@org/real", "util"] {
+        for candidate in [name, "different"] {
+            let nested = "node_modules/b/node_modules/util";
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":{"dependencies":{"a":"1","b":"1","plugin":"1"}},
+                    "node_modules/a":{
+                        "version":"1.0.0","dependencies":{"util":format!("npm:{name}@1 || 2")}
+                    },
+                    "node_modules/b":{
+                        "version":"1.0.0","dependencies":{"util":format!("npm:{candidate}@2")}
+                    },
+                    "node_modules/plugin":{
+                        "version":"1.0.0","peerDependencies":{"util":"2"},
+                        "peerDependenciesMeta":{"util":{"optional":true}}
+                    },
+                    "node_modules/util":{"name":name,"version":"1.0.0"},
+                    (nested):{"name":candidate,"version":"2.0.0"}
+                }
+            }))
+            .unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+            let peer = plugin.edges_out["util"].clone();
+            let promoted = tree.promote_optional_peer(&peer).is_some();
+            assert_eq!(promoted, candidate == name);
+            let provider = tree.inventory.get("node_modules/util").unwrap();
+            assert_eq!(provider.package_name(), name);
+            assert_eq!(tree.registry_package_names(provider), [name]);
+            assert_eq!(provider.version(), if promoted { "2.0.0" } else { "1.0.0" });
+            assert_eq!(tree.inventory.get(nested).is_none(), promoted);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode and place-dep.js. When another
+// child of the same parent already uses the nested provider, promotion
+// must preserve its request and update the reverse edge on the winner.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_reconnects_compatible_sibling_consumers() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let sibling = "node_modules/b/node_modules/inside";
+    let nested = "node_modules/b/node_modules/util";
+    let slot = "node_modules/util";
+    for field in ["dependencies", "optionalDependencies", "peerDependencies"] {
+        for range in ["1", "2", "*"] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":{"dependencies":{"a":"1","b":"1","plugin":"1"}},
+                    "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1 || 2"}},
+                    "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2","inside":"1"}},
+                    (sibling):{"version":"1.0.0",(field):{"util":range}},
+                    "node_modules/plugin":{
+                        "version":"1.0.0","peerDependencies":{"util":"2"},
+                        "peerDependenciesMeta":{"util":{"optional":true}}
+                    },
+                    (slot):{"version":"1.0.0"},
+                    (nested):{"version":"2.0.0"}
+                }
+            }))
+            .unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+            let peer = plugin.edges_out["util"].clone();
+            let promoted = tree.promote_optional_peer(&peer).is_some();
+            assert_eq!(promoted, range != "1");
+            let dest = if promoted { slot } else { nested };
+            let consumer = tree.inventory.get(sibling).unwrap();
+            assert_eq!(consumer.edges_out["util"].to.as_deref(), Some(dest));
+            let provider = tree.inventory.get(dest).unwrap();
+            assert_eq!(provider.version(), "2.0.0");
+            assert_eq!(provider.edges_in.len(), if promoted { 4 } else { 2 });
+        }
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode. A direct
+// dependency, dev dependency or optional dependency can share a promoted
+// leaf. npm 11.21.3 retains devOptional only for the dev/optional overlap.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_respects_direct_owner_ranges_and_flags() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for field in ["dependencies", "devDependencies", "optionalDependencies"] {
+        for range in ["1", "1 || 2", "2"] {
+            let mut root = json!({"name":"root","dependencies":{"b":"1","plugin":"1"}});
+            root[field]["util"] = range.into();
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":root,
+                    "node_modules/b":{"version":"1.0.0","optionalDependencies":{"util":"2"}},
+                    "node_modules/plugin":{
+                        "version":"1.0.0","peerDependencies":{"util":"2"},
+                        "peerDependenciesMeta":{"util":{"optional":true}}
+                    },
+                    "node_modules/util":{"version":"1.0.0"},
+                    "node_modules/b/node_modules/util":{"version":"2.0.0"}
+                }
+            }))
+            .unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+            let peer = plugin.edges_out["util"].clone();
+            let promoted = tree.promote_optional_peer(&peer).is_some();
+            assert_eq!(promoted, range == "1 || 2");
+            let slot = "node_modules/util";
+            let provider = tree.inventory.get(slot).unwrap();
+            if !promoted {
+                assert_eq!(provider.version(), "1.0.0");
+                assert_eq!(tree.inventory.query("name", Some("util")).count(), 2);
+                continue;
+            }
+            assert_eq!(provider.version(), "2.0.0");
+            assert!(tree.edge_valid(&tree.root().unwrap().edges_out["util"]));
+            assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
+            let state = tree.calc_dep_flags(Default::default())[slot];
+            assert_eq!(state.dev_optional, field == "devDependencies");
+            assert_eq!(state.optional, field == "optionalDependencies");
+            assert!(!state.dev && !state.extraneous && !state.peer);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode also handles a root slot whose
+// old provider has only peer consumers. The nested ordinary dependency
+// keeps the winner reachable even if all the peer requests are optional.
+#[cfg(test)]
+#[test]
+fn optional_peer_can_replace_a_peer_only_slot() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for optional in [false, true] {
+        for range in ["1 || 2", "1"] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":{"dependencies":{"b":"1","plugin":"1","second":"1"}},
+                    "node_modules/b":{"version":"1.0.0","optionalDependencies":{"util":"2"}},
+                    "node_modules/plugin":{
+                        "version":"1.0.0","peerDependencies":{"util":"2"},
+                        "peerDependenciesMeta":{"util":{"optional":true}}
+                    },
+                    "node_modules/second":{
+                        "version":"1.0.0","peerDependencies":{"util":range},
+                        "peerDependenciesMeta":{"util":{"optional":optional}}
+                    },
+                    "node_modules/util":{"version":"1.0.0"},
+                    "node_modules/b/node_modules/util":{"version":"2.0.0"}
+                }
+            }))
+            .unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+            let peer = plugin.edges_out["util"].clone();
+            let promoted = tree.promote_optional_peer(&peer).is_some();
+            assert_eq!(promoted, range == "1 || 2");
+            if promoted {
+                let slot = "node_modules/util";
+                let flags = tree.calc_dep_flags(Default::default());
+                assert_eq!(flags[slot].optional, optional);
+                assert!(!flags[slot].peer && !flags[slot].extraneous);
+                assert_eq!(tree.inventory.get(slot).unwrap().edges_in.len(), 3);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode and can-place-dep.js canPlacePeers.
+// A required plugin may already use the shared slot. Its constraint and
+// non-optional reachability must survive replacing the peer provider.
+#[cfg(test)]
+#[test]
+fn an_existing_required_peer_can_share_an_optional_peer_promotion() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for range in ["*", "1 || 2", "2", "1"] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"dependencies":{"a":"1","b":"1","plugin":"1","second":"1"}},
+                "node_modules/a":{"version":"1.0.0","optionalDependencies":{"util":"1 || 2"}},
+                "node_modules/b":{"version":"1.0.0","optionalDependencies":{"util":"2"}},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/second":{"version":"1.0.0","peerDependencies":{"util":range}},
+                "node_modules/util":{"version":"1.0.0"},
+                "node_modules/b/node_modules/util":{"version":"2.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        let peer = plugin.edges_out["util"].clone();
+        let promoted = tree.promote_optional_peer(&peer).is_some();
+        assert_eq!(promoted, range != "1");
+        let slot = "node_modules/util";
+        let provider = tree.inventory.get(slot).unwrap();
+        let expected = if promoted { "2.0.0" } else { "1.0.0" };
+        assert_eq!(provider.version(), expected);
+        let second = tree.inventory.get("node_modules/second").unwrap();
+        assert!(tree.edge_valid(&second.edges_out["util"]));
+        let state = tree.calc_dep_flags(Default::default())[slot];
+        assert!(!state.optional && !state.extraneous);
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode and
+// #nodeFromEdge: a displaced optional owner may need a new manifest.
+// Leave that case for normal resolution, including its failure policy.
+#[cfg(test)]
+#[test]
+fn optional_owners_are_never_displaced_by_a_leaf_promotion() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for (a, b) in [
+        ("optionalDependencies", "dependencies"),
+        ("dependencies", "optionalDependencies"),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"a":"1","b":"1","plugin":"1"}},
+                "node_modules/a":{"version":"1.0.0",(a):{"util":"1"}},
+                "node_modules/b":{"version":"1.0.0",(b):{"util":"2"}},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":"1.0.0"},
+                "node_modules/b/node_modules/util":{"version":"2.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        let peer = plugin.edges_out["util"].clone();
+        let before = tree.lockfile_v3().unwrap();
+        assert!(tree.promote_optional_peer(&peer).is_none());
+        assert_eq!(tree.lockfile_v3().unwrap(), before);
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::{Comparator, Error, Options, Range, SemVer};
+use crate::{Comparator, Error, Options, Range, RangeInput, SemVer, VersionInput};
 
 pub fn gtr(v: &str, r: &str) -> Result<bool, Error> {
     gtr_with(v, r, Options::default())
@@ -13,8 +13,19 @@ pub fn ltr_with(v: &str, r: &str, o: Options) -> Result<bool, Error> {
     outside(v, r, "<", o)
 }
 pub fn outside(v: &str, r: &str, direction: &str, o: Options) -> Result<bool, Error> {
-    let version = SemVer::parse_with(v, o)?;
-    let range = Range::parse_with(r, o)?;
+    outside_input(v, r, direction, o)
+}
+
+/// Apply outside.js to raw or parsed operands, rebuilding ranges from their
+/// original expression when the caller changes the prerelease policy.
+pub fn outside_input<'a>(
+    v: impl Into<VersionInput<'a>>,
+    r: impl Into<RangeInput<'a>>,
+    direction: &str,
+    o: Options,
+) -> Result<bool, Error> {
+    let version = v.into().construct(o)?;
+    let range = Range::from_input(r, o)?;
     let inclusive = match direction {
         ">" => ">=",
         "<" => "<=",
@@ -64,4 +75,37 @@ pub fn outside(v: &str, r: &str, direction: &str, o: Options) -> Result<bool, Er
         }
     }
     Ok(true)
+}
+
+// npm/node-semver 10745038 test/ranges/outside.js, "gtr tests", "ltr tests"
+// and the corresponding negative cases, extended to parsed operands.
+#[test]
+fn outside_accepts_version_and_range_objects() {
+    let opts = Options::default();
+    for (spec, low, high) in [
+        ("~1.2.2", "1.2.1", "1.3.0"),
+        ("~0.6.1-1", "0.6.1-0", "0.7.1-1"),
+        ("1.0.0 - 2.0.0", "0.0.1", "2.0.1"),
+        ("1.2.x || 2.x", "1.0.0", "3.0.0"),
+        ("0.1.20 || 1.2.4", "0.1.5", "1.2.5"),
+    ] {
+        let range = Range::parse(spec).unwrap();
+        for (text, less) in [(low, true), (high, false)] {
+            let version = SemVer::parse(text).unwrap();
+            assert_eq!(outside_input(&version, &range, "<", opts), Ok(less));
+            assert_eq!(outside_input(&version, &range, ">", opts), Ok(!less));
+            assert_eq!(ltr(text, spec), Ok(less));
+            assert_eq!(gtr(text, spec), Ok(!less));
+        }
+    }
+    let range = Range::parse("1.2").unwrap();
+    let v = SemVer::parse("1.2.0-alpha").unwrap();
+    let pre = Options {
+        include_prerelease: true,
+        ..opts
+    };
+    assert_eq!(outside_input(&v, &range, "<", pre), Ok(false));
+    assert_eq!(outside_input(&v, &range, "<", opts), Ok(true));
+    let bad = outside_input(&v, &range, "blerg", opts);
+    assert_eq!(bad, Err(Error::InvalidDirection));
 }

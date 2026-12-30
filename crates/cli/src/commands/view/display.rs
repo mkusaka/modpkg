@@ -7,28 +7,46 @@ fn age(when: i64) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
-    let seconds = now.saturating_sub(when.max(0) as u64 / 1000);
-    for (unit, duration) in [
-        ("year", 31536000),
-        ("month", 2592000),
-        ("week", 604800),
-        ("day", 86400),
-        ("hour", 3600),
-        ("minute", 60),
-        ("second", 1),
-    ] {
-        if seconds >= duration {
-            let count = seconds / duration;
-            return format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" });
-        }
+        .as_millis();
+    relative_date(when, now as i64)
+}
+
+// npm/cli 7acc3775 node_modules/tiny-relative-date/src/factory.js and
+// translations/en.js. Registry timestamps are milliseconds since the epoch.
+fn relative_date(when: i64, now: i64) -> String {
+    const DAY: i64 = 86_400_000;
+    let seconds = |date| now.abs_diff(date).saturating_add(500) / 1000;
+    let mut delta = seconds(when);
+    if (86_401..604_800).contains(&delta) {
+        // Use UTC midnight for the calendar-day window. The CLI builds
+        // chrono without local timezone support.
+        delta = seconds(when.div_euclid(DAY).saturating_mul(DAY));
     }
-    "just now".into()
+    let past = now >= when;
+    let phrase = match delta {
+        0..30 => return "just now".into(),
+        30..60 => format!("{delta} seconds"),
+        60..120 => "a minute".into(),
+        120..3600 => format!("{} minutes", delta / 60),
+        3600..7200 => "an hour".into(),
+        7200..86_400 => format!("{} hours", delta / 3600),
+        86_400..172_800 if past => return "yesterday".into(),
+        86_400..172_800 => return "tomorrow".into(),
+        172_800..604_800 => format!("{} days", delta / 86_400),
+        604_800..1_209_600 => "a week".into(),
+        1_209_600..2_592_000 => format!("{} weeks", delta / 604_800),
+        2_592_000..5_184_000 => "a month".into(),
+        5_184_000..31_536_000 => format!("{} months", delta / 2_592_000),
+        31_536_000..63_072_000 => "a year".into(),
+        _ => "over a year".into(),
+    };
+    let suffix = if past { "ago" } else { "from now" };
+    format!("{phrase} {suffix}")
 }
 
 pub(super) fn paint(color: bool, n: u8, s: &str) -> String {
     let s = printable(s);
-    if !color {
+    if !color || s.is_empty() {
         return s;
     }
     let reset = if n == 2 { 22 } else { 39 };
@@ -48,8 +66,15 @@ pub(super) fn summary(
     let cyan = |s: &str| style(36, s);
     let blue = |s: &str| style(34, s);
     let person = |v: &Value| {
-        let mut name = blue(v["name"].as_str().unwrap_or_default());
-        if let Some(email) = v["email"].as_str() {
+        // Chalk stringifies each field before unparsePerson tests email.
+        let field = |key: &str| match v.get(key) {
+            None => "undefined",
+            Some(Value::Null) => "null",
+            Some(value) => value.as_str().unwrap_or_default(),
+        };
+        let mut name = blue(field("name"));
+        let email = field("email");
+        if !email.is_empty() {
             name.push_str(&format!(" <{}>", style(2, email)));
         }
         name
@@ -61,6 +86,7 @@ pub(super) fn summary(
     let license = row["license"]
         .as_str()
         .or_else(|| row["license"]["type"].as_str())
+        .filter(|s| !s.is_empty())
         .unwrap_or("Proprietary");
     let deps = row["dependencies"].as_object().filter(|m| !m.is_empty());
     let count = deps.map_or_else(|| "none".to_owned(), |m| m.len().to_string());
@@ -78,12 +104,13 @@ pub(super) fn summary(
         cyan(&count),
         cyan(&versions.to_string())
     ));
-    if let Some(text) = row["description"].as_str() {
+    if let Some(text) = row["description"].as_str().filter(|s| !s.is_empty()) {
         emit(printable(text));
     }
     if let Some(site) = row["homepage"]["url"]
         .as_str()
         .or_else(|| row["homepage"].as_str())
+        .filter(|s| !s.is_empty())
     {
         emit(blue(site));
     }
@@ -99,11 +126,7 @@ pub(super) fn summary(
             printable(row["deprecated"].as_str().unwrap_or("true"))
         ));
     }
-    if let Some(words) = pack["keywords"]
-        .as_array()
-        .filter(|m| !m.is_empty())
-        .or_else(|| row["keywords"].as_array().filter(|m| !m.is_empty()))
-    {
+    if let Some(words) = pack["keywords"].as_array().filter(|m| !m.is_empty()) {
         emit(format!(
             "\nkeywords: {}",
             words
@@ -127,13 +150,12 @@ pub(super) fn summary(
     }
     if let Some(dist) = row["dist"].as_object() {
         emit("\ndist".to_string());
-        for key in ["tarball", "shasum", "integrity"] {
-            if let Some(s) = dist.get(key).and_then(Value::as_str) {
-                emit(format!(
-                    ".{key}: {}",
-                    style(if key == "tarball" { 34 } else { 32 }, s)
-                ));
-            }
+        for (key, color) in [("tarball", 34), ("shasum", 32)] {
+            let value = dist.get(key).and_then(Value::as_str).unwrap_or("undefined");
+            emit(format!(".{key}: {}", style(color, value)));
+        }
+        if let Some(s) = row["dist"]["integrity"].as_str().filter(|s| !s.is_empty()) {
+            emit(format!(".integrity: {}", style(32, s)));
         }
         if let Some(size) = dist
             .get("unpackedSize")
@@ -180,7 +202,8 @@ pub(super) fn summary(
         entries.sort_by_key(|(tag, v)| {
             std::cmp::Reverse((
                 tag.as_str() == "latest",
-                time(v).unwrap_or(0),
+                // V8 parses Date.parse(timeMap[version] || 0) as Jan 1, 2000.
+                time(v).unwrap_or(946_684_800_000),
                 tag.to_string(),
             ))
         });
@@ -199,5 +222,30 @@ pub(super) fn summary(
             line.push_str(&format!(" by {}", person(&row["_npmUser"])));
         }
         emit(format!("\n{line}"));
+    }
+}
+
+// npm/cli test/lib/commands/view.js "package with semver range" masks
+// publication times in snapshots. Keep the time and thresholds fixed here.
+#[cfg(test)]
+#[test]
+fn relative_publication_dates_match_tiny_relative_date() {
+    for (elapsed, expected) in [
+        (29_499_i64, "just now"),
+        (29_500, "30 seconds ago"),
+        (59_500, "a minute ago"),
+        (3_599_000, "59 minutes ago"),
+        (3_600_000, "an hour ago"),
+        (86_400_000, "yesterday"),
+        (86_401_000, "2 days ago"),
+        (604_800_000, "a week ago"),
+        (2_592_000_000, "a month ago"),
+        (31_536_000_000, "a year ago"),
+        (63_072_000_000, "over a year ago"),
+        (-60_000, "a minute from now"),
+        (-86_400_000, "tomorrow"),
+        (-63_072_000_000, "over a year from now"),
+    ] {
+        assert_eq!(relative_date(-elapsed, 0), expected, "{elapsed}");
     }
 }

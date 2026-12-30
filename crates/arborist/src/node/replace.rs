@@ -32,7 +32,7 @@ impl Tree {
             return false;
         };
         if current.name != replacement.name
-            || current.package_name() != replacement.package_name()
+            || current.identity_name() != replacement.identity_name()
             || !current.edges_out.is_empty()
                 && current.override_context != replacement.override_context
         {

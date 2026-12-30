@@ -393,3 +393,32 @@ fn dedupe_prunes_unused_installs_but_keeps_detached_sources() {
     assert!(tree.inventory.get("node_modules/unused").is_none());
     assert_eq!(tree.dedupe().unwrap(), 0);
 }
+
+// npm/cli 7acc3775 test/node.js "canDedupe()" and lib/node.js
+// getBundler. Only an active non-root bundle blocks the query.
+#[test]
+fn dedupe_query_rechecks_the_owner_of_marked_payloads() {
+    let slot = "node_modules/b/node_modules/a";
+    for declared in [true, false] {
+        for root_bundle in [true, false] {
+            let mut packages = json!({
+                "":{"name":"project","dependencies":{"a":"1","b":"1"}},
+                "node_modules/a":{"version":"1.0.0"},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"a":"1"}},
+                (slot):{"version":"1.0.0","inBundle":true}
+            });
+            if declared {
+                packages["node_modules/b"]["bundleDependencies"] = json!(["a"]);
+            }
+            if root_bundle {
+                packages[""]["bundleDependencies"] = json!(["b"]);
+            }
+            let mut tree = graph(packages);
+            for prefer in [true, false] {
+                assert_eq!(tree.can_dedupe(slot, prefer, false), root_bundle || !declared);
+            }
+            assert_eq!(tree.dedupe().unwrap(), 0);
+            assert!(tree.inventory.get(slot).is_some());
+        }
+    }
+}

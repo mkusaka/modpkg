@@ -486,6 +486,7 @@ pub(super) fn ci_with_config(
         config(&selection.args)?
     };
     super::workspaces::report_ignored_config(&cfg, ignored_config);
+    crate::base_cmd::warn_force(&cfg);
     super::script_env::report_legacy(&cfg, &selection.args);
     // Environment and npmrc layers can select global mode without any CLI
     // switch. Never clean a local node_modules tree for a global invocation.
@@ -1187,12 +1188,10 @@ pub(super) fn reify_selected(
             e.to_string()
         }
     })?;
-    if command == "ci" {
+    if command == "ci" && warn {
         warn_peer_overrides(&tree);
-        if cfg.get("loglevel") != Some("silent") {
-            for warning in tree.workspace_extension_warnings(&arb.path) {
-                eprintln!("mod warn {warning}");
-            }
+        for warning in tree.workspace_extension_warnings(&arb.path) {
+            eprintln!("mod warn {warning}");
         }
     }
     // Quiet and lock-only previews bypass the diff. Surface linked metadata
@@ -1229,16 +1228,8 @@ pub(super) fn reify_selected(
     let json = cfg.get("json") == Some("true");
     let show_diff = !json && !silent && (dry || cfg.get("long") == Some("true"));
     use std::io::IsTerminal;
-    let (add_label, remove_label, change_label) =
-        if show_diff && cfg.color_for_tty(std::io::stdout().is_terminal()) {
-            (
-                "\x1b[32madd\x1b[39m",
-                "\x1b[34mremove\x1b[39m",
-                "\x1b[36mchange\x1b[39m",
-            )
-        } else {
-            ("add", "remove", "change")
-        };
+    let color = show_diff && cfg.color_for_tty(std::io::stdout().is_terminal());
+    let (add_label, remove_label, change_label) = reify_output::diff::labels(color);
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     archive_warnings.emit(&cwd, &tree);
     let describe = |n: &modpkg_arborist::Node| {
@@ -1514,13 +1505,7 @@ pub(super) fn reify_selected(
     if silent {
         return Ok(corrected);
     }
-    let funding = if cfg.get("fund") == Some("false") {
-        0
-    } else {
-        modpkg_libnpmfund::read_tree_with_options(&tree, None, true, None)?["length"]
-            .as_u64()
-            .unwrap_or(0)
-    };
+    let funding = funding_count(cfg, &tree)?;
     if json {
         let mut result = reify_output::json_summary(add, remove, change, audited, funding, audit);
         reify_output::include_scripts(&mut result, &tree.unreviewed_scripts, &cwd);
@@ -1549,6 +1534,17 @@ pub(super) fn reify_selected(
         }
     }
     Ok(corrected)
+}
+
+pub(super) fn funding_count(
+    cfg: &modpkg_config::Config,
+    tree: &modpkg_arborist::Tree,
+) -> Result<u64, String> {
+    if cfg.get("fund") == Some("false") {
+        return Ok(0);
+    }
+    let info = modpkg_libnpmfund::read_tree_with_options(tree, None, true, None)?;
+    Ok(info["length"].as_u64().unwrap_or(0))
 }
 
 pub fn options(

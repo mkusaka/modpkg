@@ -136,7 +136,7 @@ fn view_fields() {
             json!([["latest", "next"], ["next"]]),
         ),
         (&["purple@^1", "items"], json!([{"tags":["one","two"]}])),
-        (&["rename@npm:purple@1.0.1", "version"], json!(["1.0.1"])),
+        (&["purple@1.0.1", "version"], json!(["1.0.1"])),
         (&["purple", "versions"], json!(["1.0.0", "1.0.1"])),
         (&["purple", "dist-tags.latest"], json!(["1.0.0"])),
     ];
@@ -150,6 +150,19 @@ fn view_fields() {
             *expected,
             "{all:?}"
         );
+    }
+    // npm/cli 7acc3775 test/lib/commands/view.js "throws when version
+    // not matched", extended to the original rawSpec of a registry alias.
+    for spec in ["npm:purple@1.0.1", "npm:purple"] {
+        let alias = format!("rename@{spec}");
+        let args = ["view", "--offline", "--json", alias.as_str(), "version"];
+        let out = invoke(d, &args);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = &data["error"];
+        assert_eq!(error["code"], "E404");
+        let summary = format!("No match found for version {spec}");
+        assert_eq!(error["summary"], summary);
     }
     let out = invoke(d, &["view", "--offline", "purple@2", "version"]);
     assert!(!out.status.success());
@@ -586,7 +599,7 @@ fn workspace_dist_tags_and_view_honor_scoped_paths() {
         out.stdout,
         b"@team/demo:\nbeta: 2.0.0-beta\nlatest: 1.0.0\n"
     );
-    let pack = json!({"name":"@team/demo","dist-tags":{"beta":"2.0.0-beta","latest":"1.0.0"},"maintainers":[{"name":"Bob","email":"bob@example.invalid"}],"versions":{"1.0.0":{"version":"1.0.0","name":"@team/demo","dependencies":{"other":"^3"},"keywords":["team","demo"],"bin":{"demo":"./run.js"},"dist":{"unpackedSize":4200}}}});
+    let pack = json!({"name":"@team/demo","keywords":["team","demo"],"dist-tags":{"beta":"2.0.0-beta","latest":"1.0.0"},"maintainers":[{"name":"Bob","email":"bob@example.invalid"}],"versions":{"1.0.0":{"version":"1.0.0","name":"@team/demo","dependencies":{"other":"^3"},"keywords":["version-only"],"bin":{"demo":"./run.js"},"dist":{"unpackedSize":4200}}}});
     let server = local_registry(d, "GET /private/team/@team%2fdemo ", pack);
     configure();
     let out = invoke(d, &["view", ".", "version", "--workspaces", "--json"]);
@@ -877,4 +890,101 @@ fn direct_archive_metadata_requires_explicit_permission() {
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(error.contains("E404") && error.contains(&url), "{out:?}");
     server.join().unwrap();
+}
+
+// npm/cli 7acc3775 test/lib/commands/view.js "package with no repo or
+// homepage", extended with #prettyView's empty optional display fields.
+#[test]
+fn pretty_view_uses_packument_keywords_and_skips_empty_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let worker = local_registry(
+        d,
+        "GET /prefix/navy ",
+        json!({
+            "name":"navy","dist-tags":{"latest":"1.0.0"},
+            "maintainers":[{"name":"Bob","email":""}],
+            "versions":{"1.0.0":{
+                "name":"navy","version":"1.0.0","license":"","homepage":"",
+                "description":"","keywords":["version-only"],
+                "dist":{"integrity":"","unpackedSize":0}
+            }}
+        }),
+    );
+    let out = invoke(d, &["view", "navy", "--no-color"]);
+    worker.join().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let expected = concat!(
+        "\nnavy@1.0.0 | Proprietary | deps: none | versions: 1\n",
+        "\ndist\n.tarball: undefined\n.shasum: undefined\n",
+        "\nmaintainers:\n- Bob\n",
+        "\ndist-tags:\nlatest: 1.0.0\n",
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
+
+// npm/cli 7acc3775 test/lib/commands/view.js "package with homepage",
+// extended to missing person fields and partially dated dist-tags.
+#[test]
+fn pretty_view_coerces_person_fields_and_orders_undated_tags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let worker = local_registry(
+        d,
+        "GET /prefix/mint ",
+        json!({
+            "name":"mint",
+            "dist-tags":{"latest":"1.1.0","vintage":"1.0.0","wip":"1.1.0"},
+            "time":{"1.0.0":"1999-03-03T00:00:00.000Z"},
+            "maintainers":[{"name":"Ana"},{"email":"b@example.test"},{"name":"Stu","email":null}],
+            "versions":{
+                "1.0.0":{"name":"mint","version":"1.0.0","dist":{}},
+                "1.1.0":{"name":"mint","version":"1.1.0","dist":{},"_npmUser":{"name":"Alice"}}
+            }
+        }),
+    );
+    let out = invoke(d, &["view", "mint", "--no-color"]);
+    worker.join().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let expected = concat!(
+        "\nmaintainers:\n- Ana <undefined>\n- undefined <b@example.test>\n- Stu <null>\n",
+        "\ndist-tags:\nlatest: 1.1.0\nwip: 1.1.0\nvintage: 1.0.0\n",
+        "\npublished by Alice <undefined>\n",
+    );
+    assert!(text.ends_with(expected), "{text}");
+}
+
+// npm/cli 7acc3775 test/lib/commands/view.js "all workspaces array field
+// --json" and search.js "<name> --json" use JSON.stringify for numbers.
+#[test]
+fn registry_output_uses_js_numbers_in_pretty_and_compact_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let numbers = json!([-0.0, 1.0, 1e-6, 1e21, 9007199254740993_i64, "1e-6"]);
+    let worker = local_registry(
+        d,
+        "GET /prefix/mint ",
+        json!({
+            "name":"mint","dist-tags":{"latest":"1.0.0"},
+            "versions":{"1.0.0":{"name":"mint","version":"1.0.0","values":numbers}}
+        }),
+    );
+    let out = invoke(d, &["view", "mint", "values", "--json"]);
+    worker.join().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let expected = "[\n  0,\n  1,\n  0.000001,\n  1e+21,\n  9007199254740992,\n  \"1e-6\"\n]\n";
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+
+    let worker = local_registry(
+        d,
+        "GET /prefix/-/v1/search?text=mint&size=2&from=0&quality=0.65&popularity=0.98&maintenance=0.5 ",
+        json!({"objects":[{"package":{"name":"mint","maintainers":[],"values":numbers}}]}),
+    );
+    let out = invoke(d, &["search", "mint", "--searchlimit=2", "--json"]);
+    worker.join().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let compact = r#""values":[0,1,0.000001,1e+21,9007199254740992,"1e-6"]"#;
+    assert!(text.contains(compact), "{text:?}");
 }

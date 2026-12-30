@@ -5,7 +5,7 @@ use crate::utils::reify_output::diff::{Details, Package};
 use crate::utils::resolve_allow_scripts::project;
 use modpkg_arborist::Shrinkwrap;
 use std::collections::BTreeMap;
-use std::{fs, path::Path};
+use std::{fs, io::IsTerminal, path::Path};
 pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     let started = std::time::Instant::now();
     if crate::utils::cmd_list::global_requested(args) {
@@ -80,7 +80,8 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     } else {
         0
     };
-    let mut details = Details::new(dry, long, json);
+    let mut details = Details::new(dry, long, json)
+        .with_color(cfg.color_for_tty(std::io::stdout().is_terminal()));
     if let Some(before) = before
         && removed > 0
     {

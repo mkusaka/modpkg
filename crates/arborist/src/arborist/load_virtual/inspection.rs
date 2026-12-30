@@ -58,9 +58,9 @@ impl Arborist {
         let Some(pkg) = manifest.as_ref() else {
             return self.read_virtual_nodes(lock, None, mode, folder);
         };
-        let members = if pkg.get("workspaces").is_some()
-            && lock.packages.values().any(|entry| mode.link(entry))
-        {
+        // A newly added workspace has no link or package in the lock
+        // yet. Its missing root request still makes the flags suspect.
+        let members = if pkg.get("workspaces").is_some() {
             modpkg_map_workspaces::map_workspaces(pkg, &self.path, &[])
                 .map_err(|e| Error::new(e.code, e.message))?
         } else {
@@ -134,7 +134,7 @@ impl Arborist {
                 updates.insert(loc, node);
             }
         }
-        if updates.is_empty() {
+        if updates.is_empty() && members.is_empty() {
             return Ok(tree);
         }
         // #resolveLinks constructs each link before refreshing its
@@ -160,7 +160,14 @@ impl Arborist {
         for node in updates.into_values().chain(aliases) {
             tree.inventory.add(node);
         }
-        tree.reload_edges()?;
+        if members.is_empty() {
+            tree.reload_edges()?;
+        } else {
+            // setWorkspaces uses the live manifest names. Replaying the
+            // locked names here would hide a rename from checkRootEdges
+            // and leave the old workspace link attached to the root.
+            tree.set_workspaces(members, &self.path)?;
+        }
         Ok(tree)
     }
 }
@@ -531,6 +538,11 @@ fn refreshed_target_and_later_alias_keep_an_absent_manifest_name() {
         let owner = tree.inventory.get("owner").unwrap();
         let first = tree.inventory.get("node_modules/owner").unwrap();
         let alias = tree.inventory.get("node_modules/alias").unwrap();
+        // The first link kept the locked package. Only that node
+        // still has a name matching the original workspace edge.
+        assert_eq!(tree.is_workspace(first), workspace);
+        assert!(!tree.is_workspace(owner));
+        assert!(!tree.is_workspace(alias));
         assert_eq!(first.declared_name(), Some("owner"));
         assert_eq!(first.pkgid(), "owner@1.0.0");
         for node in [owner, alias] {
@@ -542,5 +554,95 @@ fn refreshed_target_and_later_alias_keep_an_absent_manifest_name() {
         let mut unnamed = tree.inventory.query("packageName", None);
         assert_eq!(unnamed.next().unwrap().location, alias.location);
         assert!(unnamed.next().is_none());
+    }
+}
+
+// npm/cli 7acc3775 test/arborist/load-virtual.js "load a tree where
+// package.json edited", extended to a renamed workspace in the same
+// directory. The link keeps its locked name and follows the live version.
+#[cfg(test)]
+#[test]
+fn workspace_renames_refresh_root_requests_and_invalidate_locked_flags() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    let member = path.join("packages/lib");
+    fs::create_dir_all(&member).unwrap();
+    let root = json!({"name":"root","workspaces":["packages/*"]});
+    let data = json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":root,
+            "packages/lib":{"name":"lib","version":"1.0.0"},
+            "node_modules/lib":{"link":true,"resolved":"packages/lib"}
+        }
+    });
+    fs::write(path.join("package.json"), root.to_string()).unwrap();
+    fs::write(path.join("package-lock.json"), data.to_string()).unwrap();
+    let arb = Arborist::new(path);
+    for name in ["lib", "other", "LIB", "@scope/lib"] {
+        let live = json!({"name":name,"version":"2.0.0"});
+        fs::write(member.join("package.json"), live.to_string()).unwrap();
+        let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+        for tree in [
+            arb.load_virtual(),
+            arb.load_inspection_tree(lock, Some(root.clone())),
+        ] {
+            let tree = tree.unwrap();
+            let edges = &tree.root().unwrap().edges_out;
+            assert_eq!(edges.len(), 1);
+            let edge = &edges[name];
+            assert!(edge.workspace());
+            let linked = name.eq_ignore_ascii_case("lib");
+            assert_eq!(edge.to.as_deref(), linked.then_some("node_modules/lib"));
+            assert_eq!(tree.flags_suspect(true).unwrap(), name != "lib");
+            let link = tree.inventory.get("node_modules/lib").unwrap();
+            assert_eq!(link.package_name(), "lib");
+            assert_eq!(link.version(), "2.0.0");
+            assert_eq!(tree.is_workspace(link), linked);
+            let target = tree.inventory.get("packages/lib").unwrap();
+            assert_eq!(target.package_name(), name);
+            assert_eq!(tree.is_workspace(target), linked);
+        }
+        let pinned = arb.load_virtual_for_install().unwrap();
+        assert!(pinned.root().unwrap().edges_out["lib"].workspace());
+    }
+}
+
+// npm/cli 7acc3775 load-virtual.js setWorkspaces runs before
+// #checkRootEdges, even when none of the new members have lock records.
+#[cfg(test)]
+#[test]
+fn new_workspace_requests_do_not_require_an_existing_link_target() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    let member = path.join("packages/new");
+    fs::create_dir_all(&member).unwrap();
+    let root = json!({"name":"root","workspaces":["packages/*"]});
+    fs::write(path.join("package.json"), root.to_string()).unwrap();
+    fs::write(member.join("package.json"), r#"{"name":"new"}"#).unwrap();
+    let arb = Arborist::new(path);
+    for old in [false, true] {
+        let mut packages = json!({"":root});
+        if old {
+            packages["packages/old"] = json!({"name":"old","version":"1.0.0"});
+            packages["node_modules/old"] = json!({"link":true,"resolved":"packages/old"});
+        }
+        let data = json!({"lockfileVersion":3,"packages":packages});
+        fs::write(path.join("package-lock.json"), data.to_string()).unwrap();
+        let tree = arb.load_virtual().unwrap();
+        let edges = &tree.root().unwrap().edges_out;
+        assert_eq!(edges.len(), 1);
+        assert!(edges["new"].workspace() && edges["new"].missing());
+        assert!(tree.inventory.get("packages/new").is_none());
+        assert!(tree.flags_suspect(true).unwrap());
+        if old {
+            assert!(tree.virtual_flags().unwrap()["node_modules/old"].extraneous);
+        }
     }
 }

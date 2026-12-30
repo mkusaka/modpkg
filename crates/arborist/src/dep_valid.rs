@@ -43,12 +43,12 @@ pub(crate) fn is_git(spec: &str) -> bool {
     resolve(None, spec, Path::new(".")).is_ok_and(|arg| arg.kind == Kind::Git)
 }
 
-fn satisfies(version: Option<&str>, spec: &str) -> bool {
+fn satisfies(version: &str, spec: &str) -> bool {
     let opts = Options {
         loose: true,
         ..Options::default()
     };
-    let Some(version) = version.and_then(|v| SemVer::parse_with(v, opts).ok()) else {
+    let Ok(version) = SemVer::parse_with(version, opts) else {
         return false;
     };
     Range::parse_with(spec, opts).is_ok_and(|r| r.test(&version))
@@ -181,7 +181,7 @@ impl Node {
         let fetch = spec.fetch_spec.as_deref();
         match spec.kind {
             Kind::Version | Kind::Range => {
-                fetch.is_some_and(|s| s == "*" || satisfies(self.version.as_deref(), s))
+                fetch.is_some_and(|s| s == "*" || satisfies(self.version(), s))
             }
             Kind::Remote => fetch.is_some() && resolved().as_deref() == fetch,
             // npm validates the classified resolution, since hosted git
@@ -242,7 +242,7 @@ impl Node {
                 }
                 spec.git_range
                     .as_deref()
-                    .is_none_or(|range| satisfies(self.version.as_deref(), range))
+                    .is_none_or(|range| satisfies(self.version(), range))
             }
         }
     }
@@ -359,14 +359,19 @@ impl Tree {
     }
 
     fn edge_satisfied(&self, edge: &Edge, install_links: bool) -> bool {
-        let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
-            return edge.optional();
-        };
         let Some(source) = self.inventory.get(&edge.from) else {
             return false;
         };
+        let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
+            return edge.optional();
+        };
         if target.inert() {
             return edge.optional();
+        }
+        // Edge.satisfiedBy compares the exact install name before any
+        // directory-specific check, even for a normalized child lookup.
+        if target.name != edge.name {
+            return false;
         }
         if edge.override_key.is_some() && self.changed_git_ref(edge, target) {
             return false;

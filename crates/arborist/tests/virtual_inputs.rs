@@ -316,3 +316,39 @@ fn legacy_link_hydration_accepts_a_single_project_manifest_bom() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #loadNode. The physical
+// package parent may be loaded later. Folder inference and initial
+// dependency selection still happen when this record is encountered.
+#[test]
+fn disk_virtual_nodes_infer_scoped_names_and_observe_parent_insertion_order() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let slot = "node_modules/outer/node_modules/@scope/plugin";
+    for parent_first in [true, false] {
+        let mut packages = json!({"":{"name":"root"}});
+        if parent_first {
+            packages["node_modules/outer"] = json!({"version":"1.0.0"});
+        }
+        packages[slot] = json!({
+            "name":"","version":"1.0.0","dependencies":{"tool":"1"},
+            "devDependencies":{"tool":"2"}
+        });
+        if !parent_first {
+            packages["node_modules/outer"] = json!({"version":"1.0.0"});
+        }
+        packages["node_modules/tool"] = json!({"version":"2.0.0"});
+        let data = json!({"lockfileVersion":3,"packages":packages});
+        fs::write(tmp.path().join("package-lock.json"), data.to_string()).unwrap();
+        let tree = arb.load_virtual().unwrap();
+        let plugin = tree.inventory.get(slot).unwrap();
+        assert_eq!(plugin.package_name(), "@scope/plugin");
+        let edge = &plugin.edges_out["tool"];
+        assert_eq!(edge.dev(), !parent_first);
+        assert_eq!(tree.edge_valid(edge), !parent_first);
+        let strict = arb.load_virtual_for_install().unwrap();
+        let pinned = &strict.inventory.get(slot).unwrap().edges_out["tool"];
+        assert!(pinned.prod());
+        assert_eq!(pinned.spec, "1");
+    }
+}

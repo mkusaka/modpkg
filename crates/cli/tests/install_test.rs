@@ -1883,3 +1883,36 @@ fn workspace_config_warning_follows_the_invocation_not_the_selection() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/lib/npm.js "forceful loading". The warning is
+// emitted before command errors and only once across install and test.
+#[test]
+fn install_commands_report_force_once_even_if_test_cannot_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","scripts":{"test":"echo ok"}}"#,
+    )
+    .unwrap();
+    let warning = "using --force Recommended protections disabled.";
+    for (cmd, ok) in [
+        ("cit", false),
+        ("uninstall", false),
+        ("install", true),
+        ("ci", true),
+        ("it", true),
+        ("cit", true),
+        ("update", true),
+    ] {
+        let out = run(root, cmd, &["--force", "--loglevel=warn", "--no-color"]);
+        assert_eq!(out.status.success(), ok, "{cmd}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.matches(warning).count(), 1, "{cmd}: {err}");
+    }
+    for flag in ["--no-force", "--loglevel=error", "--silent"] {
+        let out = run(root, "it", &["--force", flag]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains(warning));
+    }
+}

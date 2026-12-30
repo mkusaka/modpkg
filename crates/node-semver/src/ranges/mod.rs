@@ -47,7 +47,7 @@ pub fn min_satisfying<'a, 'r>(
 mod min_version;
 mod outside;
 pub use min_version::{min_version, min_version_with};
-pub use outside::{gtr, gtr_with, ltr, ltr_with, outside};
+pub use outside::{gtr, gtr_with, ltr, ltr_with, outside, outside_input};
 mod simplify;
 mod subset;
 pub use simplify::{simplify, simplify_with};

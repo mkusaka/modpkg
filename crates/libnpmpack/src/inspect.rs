@@ -10,7 +10,7 @@ fn data_file(header: &tar::Header) -> bool {
     let kind = header.entry_type();
     // node-tar's ContiguousFile carries ordinary bytes. Do not treat a
     // malformed header with a link target as a second kind of file.
-    kind.is_file() || kind.is_contiguous() && header.as_bytes()[157] == 0
+    (kind.is_file() || kind.is_contiguous()) && header.as_bytes()[157] == 0
 }
 
 // getContents reports bundled names in archive order, before sorting files.
@@ -169,6 +169,14 @@ impl crate::Archive {
             }
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes)?;
+            // Match package-json's fs.readFile(..., 'utf8') for published
+            // documentation. Other root-level files retain strict decoding.
+            let stem = name.split_once('.').map_or(name, |(stem, _)| stem);
+            if name == "AUTHORS" || stem.eq_ignore_ascii_case("README") {
+                let text = String::from_utf8(bytes)
+                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+                return Ok(Some(text));
+            }
             return Ok(String::from_utf8(bytes).ok());
         }
         Ok(None)
@@ -269,8 +277,17 @@ fn inspection_and_packed_text_read_all_gzip_members() {
 // node-tar's ContiguousFile, also listed by lib/utils/tar.js getContents.
 #[test]
 fn contiguous_package_files_are_read_as_regular_payloads() {
-    for flag in *b"27" {
-        assert!(inspect(&sample_archive(flag, true)).is_err());
+    // npm/cli 7acc3775 node-tar parse.js rejects a physical linkpath on
+    // both File and ContiguousFile, including a purported package.json.
+    for flag in *b"0127" {
+        let data = sample_archive(flag, true);
+        assert!(inspect(&data).is_err());
+        let packed = crate::Archive {
+            contents: Value::Null,
+            manifest: Value::Null,
+            data,
+        };
+        assert!(packed.packed_text("README").unwrap().is_none());
     }
     for flag in *b"07" {
         let data = sample_archive(flag, false);
@@ -365,6 +382,31 @@ fn invalid_utf8_in_a_description_does_not_change_the_archive() {
     assert_eq!(contents["unpackedSize"], raw.len());
     assert_eq!(contents["files"][0]["size"], raw.len());
     assert_eq!(contents["size"], data.len());
+}
+
+// npm/cli 7acc3775 @npmcli/package-json/lib/normalize.js authors and readme.
+#[test]
+fn packed_documentation_replaces_invalid_utf8_without_rewriting_files() {
+    let mut tar = tar::Builder::new(Vec::new());
+    let body = b"a\xffb\xe2\x82";
+    for name in ["AUTHORS", "readme.md", "README", "other"] {
+        let mut header = tar::Header::new_ustar();
+        header.set_mode(0o644);
+        header.set_size(body.len() as u64);
+        tar.append_data(&mut header, format!("package/{name}"), &body[..])
+            .unwrap();
+    }
+    let packed = crate::Archive {
+        contents: Value::Null,
+        manifest: Value::Null,
+        data: tar.into_inner().unwrap(),
+    };
+    for name in ["AUTHORS", "readme.md", "README"] {
+        let text = packed.packed_text(name).unwrap().unwrap();
+        assert_eq!(text, "a\u{fffd}b\u{fffd}");
+    }
+    assert!(packed.packed_text("other").unwrap().is_none());
+    assert_eq!(&packed.data[512..512 + body.len()], body);
 }
 
 // npm/cli 7acc3775 pack and pacote.manifest: minizlib trailer failures

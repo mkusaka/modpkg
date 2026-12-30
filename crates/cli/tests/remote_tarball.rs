@@ -117,6 +117,42 @@ fn explicit_root_url_then_offline_ci() {
     assert_eq!(fs::read(lock).unwrap(), bytes);
 }
 
+// npm/cli 7acc3775 workspaces/arborist/lib/add-rm-pkg-deps.js keeps
+// optional URL requests in the public lock's compatibility section.
+#[test]
+fn optional_remote_add_and_inherited_request_keep_the_public_lock_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let data = archive(d);
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/demo.tgz", server.local_addr().unwrap());
+    let spec = format!("alias@{url}");
+    let config = "registry=http://127.0.0.1:1/\nfetch-retries=0";
+    fs::write(d.join(".npmrc"), config).unwrap();
+    let worker = serve(server, "/demo.tgz", data);
+    let add = ["install", "--allow-remote=root", "-O", spec.as_str()];
+    run(d, &add, true);
+    worker.join().unwrap();
+    for inherited in [false, true] {
+        if inherited {
+            let args = ["install", "--allow-remote=root", "--offline", "alias"];
+            run(d, &args, true);
+        }
+        let read = |file: &str| {
+            let bytes = fs::read(d.join(file)).unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let pkg = read("package.json");
+        assert!(pkg.get("dependencies").is_none());
+        assert_eq!(pkg["optionalDependencies"]["alias"], url);
+        let lock = read("package-lock.json");
+        let owner = &lock["packages"][""];
+        assert_eq!(owner["optionalDependencies"]["alias"], url);
+        assert_eq!(owner["dependencies"]["alias"], url);
+        assert_eq!(lock["packages"]["node_modules/alias"]["name"], "demo");
+    }
+}
+
 #[test]
 fn registry_host_replacement_preserves_lock_and_checks_registry_path() {
     for (source, setting) in [

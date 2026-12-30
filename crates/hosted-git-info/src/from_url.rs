@@ -33,7 +33,7 @@ fn is_github_shorthand(base: &str) -> bool {
 }
 
 pub fn from_url(input: &str) -> Option<GitHost> {
-    let (base, fragment) = input.split_once('#').unwrap_or((input, ""));
+    let (base, hash) = input.split_at(input.find('#').unwrap_or(input.len()));
     let shortcut = if is_github_shorthand(base) {
         Some(("github", base))
     } else {
@@ -42,7 +42,7 @@ pub fn from_url(input: &str) -> Option<GitHost> {
     if let Some((prefix, path)) = shortcut
         && let Some(&(provider, domain)) = HOSTS.iter().find(|(key, _)| *key == prefix)
     {
-        return shortcut_host(path, fragment, provider, domain);
+        return shortcut_host(path, hash, provider, domain);
     }
     let url = parse_url(input)?;
     let hostname = url.host_str()?;
@@ -114,11 +114,11 @@ impl HostRegistry {
     }
 
     pub fn from_url(&self, input: &str) -> Option<GitHost> {
-        let (base, fragment) = input.split_once('#').unwrap_or((input, ""));
+        let (base, hash) = input.split_at(input.find('#').unwrap_or(input.len()));
         if let Some((prefix, path)) = base.split_once(':')
             && let Some(host) = self.hosts.iter().rev().find(|h| prefix == h.provider)
         {
-            return shortcut_host(path, fragment, host.provider, host.domain);
+            return shortcut_host(path, hash, host.provider, host.domain);
         }
         if !base.contains(':') {
             return from_url(input);
@@ -153,13 +153,27 @@ impl HostRegistry {
 
 fn shortcut_host(
     path: &str,
-    fragment: &str,
+    hash: &str,
     provider: &'static str,
     domain: &'static str,
 ) -> Option<GitHost> {
     // hosted-git-info reads URL.pathname, not the query. Split before
     // decoding so an escaped question mark stays part of the project.
-    let path = path.split_once('?').map_or(path, |(path, _)| path);
+    // A leading slash selects hierarchical URL parsing. In particular the
+    // authority of github://host/user/project is not part of the owner.
+    // Ordinary github:user/project shortcuts have opaque paths.
+    // The URL parser drops literal tabs, newlines and trailing C0 characters
+    // before URI decoding. Keep the hash even when the fragment is empty:
+    // whitespace immediately before it still belongs to the path.
+    let parsed;
+    let special = path.starts_with('/') || path.bytes().chain(hash.bytes()).any(|b| b <= b' ');
+    let (path, fragment) = if special {
+        parsed = url::Url::parse(&format!("{provider}:{path}{hash}")).ok()?;
+        (parsed.path(), parsed.fragment().unwrap_or_default())
+    } else {
+        let path = path.split_once('?').map_or(path, |(path, _)| path);
+        (path, hash.strip_prefix('#').unwrap_or_default())
+    };
     let path = path.strip_prefix('/').unwrap_or(path);
     let path = path.split_once('@').map_or(path, |(_, s)| s);
     let (user, project) = match path.rsplit_once('/') {
@@ -176,6 +190,47 @@ fn shortcut_host(
         auth: None,
         representation: "shortcut",
     })
+}
+
+// npm/hosted-git-info v10.1.1 lib/from-url.js, gitHostShortcut pathname.
+#[test]
+fn hierarchical_shortcuts_exclude_the_authority_and_normalize_dot_segments() {
+    for (input, expected) in [
+        ("github://owner/project", "github:null/project"),
+        ("github://host/org/pkg.git?x#tag", "github:org/pkg#tag"),
+        ("github:/org/group/../pkg", "github:org/pkg"),
+        ("github:org/group/../pkg", "github:org/group/../pkg"),
+        ("github:///org/project", "github:org/project"),
+        ("github:////org/project", "github:/org/project"),
+        ("gitlab://host/org/pkg", "gitlab:org/pkg"),
+        ("github:/org/a%3Fb.git?x#ref", "github:org/a?b#ref"),
+    ] {
+        let host = from_url(input).unwrap();
+        assert_eq!(host.to_string(), expected, "{input}");
+        assert_eq!(host.representation, "shortcut");
+        assert!(host.auth.is_none());
+        assert!(host.fetch_spec().is_none());
+    }
+}
+
+// npm/hosted-git-info v10.1.1 lib/parse-url.js and lib/from-url.js.
+#[test]
+fn shortcut_url_whitespace_is_processed_before_decoding() {
+    for (input, project, reference) in [
+        ("github:org/p\tkg#ma\nin", "pkg", Some("main")),
+        ("org/pkg#feature\tbranch", "pkg", Some("featurebranch")),
+        ("github:org/pkg#main  ", "pkg", Some("main")),
+        ("github:org/pkg #main", "pkg ", Some("main")),
+        ("github://host/org/pkg #ref", "pkg ", Some("ref")),
+        ("github:org/pkg  ", "pkg", None),
+        ("github:org/pkg #", "pkg ", None),
+        ("github:org/pkg#feature%20", "pkg", Some("feature ")),
+        ("github:org/p%09kg#main%0A", "p\tkg", Some("main\n")),
+    ] {
+        let host = from_url(input).unwrap();
+        assert_eq!(host.project, project, "{input}");
+        assert_eq!(host.committish.as_deref(), reference, "{input}");
+    }
 }
 
 // npm/hosted-git-info v10.1.1 test/github.js shorthand and shortcuts,

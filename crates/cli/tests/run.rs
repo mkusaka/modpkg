@@ -2560,3 +2560,59 @@ console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_package_lock,
     );
     assert!(!root.join("package-lock.json").exists());
 }
+
+// npm/cli 7acc3775 lib/commands/run.js default restart runs a nested
+// start whose config exports follow workspaces/config/lib/set-envs.js.
+#[test]
+fn implicit_restart_consumes_nested_reporting_and_lock_switches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"scripts":{"stop":"node args.cjs","start":"node args.cjs"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    fs::write(
+        root.join("args.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_rebuild_bundle,
+  e.npm_config_audit, e.npm_config_fund, e.npm_config_update_notifier,
+  e.npm_config_omit_lockfile_registry_resolved, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    for key in [
+        "rebuild_bundle",
+        "audit",
+        "fund",
+        "update_notifier",
+        "omit_lockfile_registry_resolved",
+    ] {
+        let name = format!("npm_config_{key}");
+        cmd.env_remove(&name).env_remove(name.to_ascii_uppercase());
+    }
+    let out = cmd
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["restart", "--silent", "--"])
+        .args([
+            "--no-rebuild-bundle",
+            "--no-audit",
+            "--fund=false",
+            "--update-notifier",
+            "false",
+            "--omit-lockfile-registry-resolved",
+            "--",
+            "--no-fund",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            r#"["stop",null,null,null,null,null]"#,
+            r#"["start","","","","","true","--no-fund"]"#
+        ]
+    );
+    assert!(!root.join("package-lock.json").exists());
+}

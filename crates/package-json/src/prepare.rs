@@ -170,7 +170,8 @@ fn manual_pages(root: &Path, data: &mut Value) -> Result<(), String> {
                 })
                 .flatten()
             {
-                if file.file_type().is_file()
+                if file.depth() > 0
+                    && (file.file_type().is_file() || file.file_type().is_dir())
                     && file
                         .path()
                         .extension()
@@ -178,10 +179,17 @@ fn manual_pages(root: &Path, data: &mut Value) -> Result<(), String> {
                         .is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_digit())
                     && let Ok(path) = file.path().strip_prefix(root)
                 {
-                    pages.push(path.to_string_lossy().replace('\\', "/"));
+                    pages.push(path.to_string_lossy().into_owned());
                 }
             }
-            pages.sort_by_cached_key(|name| name.matches('/').count());
+            // glob includes matching directories. normalizePackageMan only
+            // converts ':' and '\\' to separators after glob ordering.
+            pages.sort_by_cached_key(|name| Path::new(name).components().count());
+            for page in &mut pages {
+                if page.contains([':', '\\']) {
+                    *page = relative(page);
+                }
+            }
         }
     }
     if pages.is_empty() {
@@ -330,7 +338,7 @@ impl PackageJson {
         }
         if let Some(fields) = data.as_object_mut() {
             crate::normalize::normalize_keywords(fields, None);
-            crate::normalize::normalize_people(fields);
+            crate::normalize::normalize_people(fields)?;
         }
         Ok(())
     }

@@ -434,3 +434,65 @@ fn matching_identity_precedes_peer_placement_in_both_checks() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/can-place-dep.js "conflict in root for nested
+// dep, no current". A virtual root also has location "", even when its
+// request differs from the target's own edge (checkCanPlace).
+#[test]
+fn virtual_request_at_the_same_location_obeys_the_target_constraint() {
+    let graph = |packages| {
+        let value = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(value).unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    };
+    let tree = graph(json!({"":{"name":"project","dependencies":{"a":"1"}}}));
+    let target = tree.inventory.get("").unwrap();
+    let original = target.edges_out["a"].clone();
+    let policy = CanPlaceDep::default();
+    for name in ["a", "A"] {
+        let slot = format!("node_modules/{name}");
+        let group = graph(json!({
+            "":{"name":"incoming","dependencies":{(name):"2"}},
+            (slot.as_str()):{"version":"2.0.0"}
+        }));
+        let request = &group.inventory.get("").unwrap().edges_out[name];
+        let dep = group.inventory.get(&slot).unwrap();
+        for (edge, expected) in [(request, Placement::Conflict), (&original, Placement::Ok)] {
+            assert_eq!(policy.check(&tree, target, edge, dep), expected);
+            let report = policy
+                .check_group(&tree, target, edge, &group, |_| false)
+                .unwrap();
+            assert_eq!(report.placement, expected);
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/node.js "node.version", lib/dep-valid.js and
+// lib/can-place-dep.js checkCanPlaceCurrent all read the live package.
+#[test]
+fn candidate_manifest_edits_affect_satisfaction_and_replacement_together() {
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"project","dependencies":{"a":"*"}},
+            "node_modules/a":{"version":"2.0.0"}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let root = tree.root().unwrap();
+    let edge = &root.edges_out["a"];
+    let policy = CanPlaceDep::default();
+    for (before, after, expected) in [
+        ("3.0.0", "1.0.0", Placement::Keep),
+        ("1.0.0", "3.0.0", Placement::Replace),
+        ("3.0.0", "", Placement::Keep),
+    ] {
+        let mut dep = Node::new("node_modules/a", json!({"name":"a","version":before})).unwrap();
+        dep.package["version"] = json!(after);
+        assert_eq!(dep.satisfies("a@1"), after == "1.0.0");
+        assert_eq!(dep.satisfies("a@3"), after == "3.0.0");
+        assert_eq!(dep.satisfies("a@npm:a@1"), after == "1.0.0");
+        assert_eq!(policy.check(&tree, root, edge, &dep), expected);
+    }
+}

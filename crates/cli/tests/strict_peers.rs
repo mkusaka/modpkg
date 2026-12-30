@@ -19,7 +19,16 @@ fn locked_transitive_peer_conflict_warns_or_fails_before_reification() {
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
     for command in ["install", "ci"] {
-        for (strict, force) in [(false, false), (true, false), (true, true)] {
+        // npm/cli 7acc3775 workspaces/arborist/lib/place-dep.js
+        // warnPeerConflict emits log.warn, independent of strict resolution.
+        for (strict, force, level) in [
+            (false, false, "warn"),
+            (true, false, "warn"),
+            (true, true, "warn"),
+            (false, false, "error"),
+            (true, true, "silent"),
+            (true, false, "error"),
+        ] {
             let output = Command::new(env!("CARGO_BIN_EXE_mod"))
                 .current_dir(root)
                 .args([
@@ -31,6 +40,7 @@ fn locked_transitive_peer_conflict_warns_or_fails_before_reification() {
                 ])
                 .arg(format!("--strict-peer-deps={strict}"))
                 .arg(format!("--force={force}"))
+                .arg(format!("--loglevel={level}"))
                 .output()
                 .unwrap();
             let text = String::from_utf8(output.stderr).unwrap();
@@ -42,6 +52,9 @@ fn locked_transitive_peer_conflict_warns_or_fails_before_reification() {
             if strict && !force {
                 assert!(text.contains("ERESOLVE"), "{text}");
                 assert!(!text.contains("overriding peer dependency"));
+            } else if level != "warn" {
+                assert!(!text.contains("overriding peer dependency"), "{text}");
+                assert!(!text.contains("j@2 from node_modules/a/node_modules/y"));
             } else {
                 assert_eq!(
                     text.matches("ERESOLVE overriding peer dependency").count(),

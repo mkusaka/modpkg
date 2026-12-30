@@ -31,25 +31,29 @@ pub(crate) fn description(readme: &str) -> String {
         .into()
 }
 
-fn person(value: &Value) -> Value {
-    let raw = value.as_str().map(str::to_owned).unwrap_or_else(|| {
+fn person(value: &Value) -> Result<Value, String> {
+    let raw = if let Some(text) = value.as_str() {
+        text.to_owned()
+    } else {
+        if value.is_null() {
+            return Err("Cannot read properties of null (reading 'name')".into());
+        }
         // stringifyPerson selects the first truthy alias before converting
         // its value to a string. Even an empty array suppresses the fallback.
-        let field = |key: &str| {
-            value
-                .get(key)
-                .filter(|v| present(v))
-                .and_then(|v| super::field_label(v).ok())
-        };
-        let mut text = field("name").unwrap_or_default().into_owned();
+        let field = |key: &str| value.get(key).filter(|v| present(v));
+        let mut text = field("name")
+            .map(super::field_label)
+            .transpose()?
+            .unwrap_or_default()
+            .into_owned();
         if let Some(email) = field("email").or_else(|| field("mail")) {
-            text.push_str(&format!(" <{email}>"));
+            text.push_str(&format!(" <{}>", super::field_label(email)?));
         }
         if let Some(url) = field("url").or_else(|| field("web")) {
-            text.push_str(&format!(" ({url})"));
+            text.push_str(&format!(" ({})", super::field_label(url)?));
         }
         text
-    });
+    };
     let mut parsed = json!({});
     let name = raw
         .split(['(', '<'])
@@ -69,7 +73,7 @@ fn person(value: &Value) -> Value {
             parsed[key] = value.into();
         }
     }
-    parsed
+    Ok(parsed)
 }
 
 impl crate::PackageJson {
@@ -93,12 +97,16 @@ fn email(s: &str) -> bool {
     matches!((s.find('@'),s.rfind('.')),(Some(a),Some(b)) if a<b)
 }
 
-fn bugs(data: &mut Fields, from_repo: Option<String>, mut changes: Option<&mut Vec<String>>) {
+fn bugs(
+    data: &mut Fields,
+    from_repo: Option<String>,
+    mut changes: Option<&mut Vec<String>>,
+) -> Result<(), String> {
     let Some(input) = data.get("bugs").filter(|v| present(v)) else {
         if let Some(url) = from_repo {
             data.insert("bugs".into(), json!({"url":url}));
         }
-        return;
+        return Ok(());
     };
     let mut result = Fields::new();
     if let Some(s) = input.as_str() {
@@ -121,7 +129,9 @@ fn bugs(data: &mut Fields, from_repo: Option<String>, mut changes: Option<&mut V
             }
         }
         if let Some(value) = url.filter(|v| present(v)) {
-            if value.as_str().is_some_and(|s| Url::parse(s).is_ok()) {
+            // URL.canParse coerces the input, but npm retains the original
+            // JSON value. The email check below explicitly requires a string.
+            if Url::parse(&super::field_label(value)?).is_ok() {
                 result.insert("url".into(), value.clone());
             } else {
                 change!(changes, "bugs.url field must be a string url. Deleted.");
@@ -144,6 +154,7 @@ fn bugs(data: &mut Fields, from_repo: Option<String>, mut changes: Option<&mut V
     } else {
         data.insert("bugs".into(), result.into());
     }
+    Ok(())
 }
 
 fn keywords(raw: &str) -> Vec<String> {
@@ -228,20 +239,22 @@ pub(crate) fn normalize_keywords(data: &mut Fields, changes: Option<&mut Vec<Str
     list(data, "keywords", changes);
 }
 
-pub(crate) fn normalize_people(data: &mut Fields) {
+pub(crate) fn normalize_people(data: &mut Fields) -> Result<(), String> {
     if let Some(value) = data.get_mut("author").filter(|v| present(v)) {
-        *value = person(value);
+        *value = person(value)?;
     }
     for key in ["maintainers", "contributors"] {
         if let Some(people) = data.get_mut(key).and_then(Value::as_array_mut) {
-            for value in people {
-                *value = person(value);
-            }
+            *people = people.iter().map(person).collect::<Result<_, _>>()?;
         }
     }
+    Ok(())
 }
 
-pub(super) fn normalize_data(data: &mut Fields, mut changes: Option<&mut Vec<String>>) {
+pub(super) fn normalize_data(
+    data: &mut Fields,
+    mut changes: Option<&mut Vec<String>>,
+) -> Result<(), String> {
     const MISSING: &str = "ERROR: No README data found!";
     if data
         .get("description")
@@ -251,12 +264,11 @@ pub(super) fn normalize_data(data: &mut Fields, mut changes: Option<&mut Vec<Str
         data.shift_remove("description");
     }
     if !data.get("description").is_some_and(present)
-        && let Some(readme) = data
-            .get("readme")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty() && *s != MISSING)
+        && let Some(readme) = data.get("readme").filter(|v| present(v))
+        && readme != MISSING
     {
-        data.insert("description".into(), description(readme).into());
+        let text = readme.as_str().ok_or("description.trim is not a function")?;
+        data.insert("description".into(), description(text).into());
     }
     if !data.get("description").is_some_and(present) {
         change!(changes, "No description");
@@ -277,7 +289,7 @@ pub(super) fn normalize_data(data: &mut Fields, mut changes: Option<&mut Vec<Str
         data,
         hosted.as_ref().and_then(|host| host.bugs()),
         changes.as_deref_mut(),
-    );
+    )?;
     normalize_keywords(data, changes.as_deref_mut());
     if !data.get("bundleDependencies").is_some_and(present)
         && data.get("bundledDependencies").is_some_and(present)
@@ -318,12 +330,13 @@ pub(super) fn normalize_data(data: &mut Fields, mut changes: Option<&mut Vec<Str
         }
         _ => (),
     }
-    normalize_people(data);
+    normalize_people(data)?;
     for (key, suggestion) in TYPOS {
         if data.contains_key(*key) {
             change!(changes, "{key} should probably be {suggestion}.");
         }
     }
+    Ok(())
 }
 const TYPOS: &[(&str, &str)] = &[
     ("dependancies", "dependencies"),
@@ -346,6 +359,64 @@ const TYPOS: &[(&str, &str)] = &[
     ("publicationConfig", "publishConfig"),
     ("script", "scripts"),
 ];
+
+// npm/package-json v8.0.0 test/normalize-data.js fixDescriptionField,
+// "non string" and "summarizes readme", including the trim error boundary.
+#[test]
+fn readme_must_be_text_only_when_deriving_a_description() {
+    let mut data = json!({
+        "description":true,
+        "readme":"# test package\ntest fixture readme\nsecond line\n\nthird line"
+    });
+    normalize_data(data.as_object_mut().unwrap(), None).unwrap();
+    assert_eq!(data["description"], "test fixture readme second line");
+    for readme in [json!(true), json!(1), json!([]), json!({})] {
+        let mut data = json!({"readme":readme});
+        let error = normalize_data(data.as_object_mut().unwrap(), None).unwrap_err();
+        assert_eq!(error, "description.trim is not a function");
+        data["description"] = json!("existing");
+        normalize_data(data.as_object_mut().unwrap(), None).unwrap();
+        assert_eq!(data["description"], "existing");
+    }
+    for readme in [json!(false), json!(0), Value::Null] {
+        let mut data = json!({"readme":readme});
+        normalize_data(data.as_object_mut().unwrap(), None).unwrap();
+        assert_eq!(data["readme"], "ERROR: No README data found!");
+        assert!(data.get("description").is_none());
+    }
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js fixBugsField,
+// "bugsTypos" and "object valid url", extended to URL.canParse coercion.
+#[test]
+fn bugs_url_coercion_keeps_the_original_field_value() {
+    for (input, expected) in [
+        (json!({"url":["https://example.org/issue"]}), true),
+        (json!({"web":[["https://example.org/issue"]]}), true),
+        (json!({"url":["invalid"]}), false),
+        (json!({"url":[]}), false),
+    ] {
+        let mut data = json!({"bugs":input});
+        bugs(data.as_object_mut().unwrap(), None, None).unwrap();
+        if expected {
+            let url = input.get("web").unwrap_or(&input["url"]);
+            assert_eq!(&data["bugs"]["url"], url);
+        } else {
+            assert!(data.get("bugs").is_none());
+        }
+    }
+    let mut data = json!({"bugs":{"url":["https://example.org"],"email":["a@example.org"]}});
+    let mut changes = Vec::new();
+    bugs(data.as_object_mut().unwrap(), None, Some(&mut changes)).unwrap();
+    assert_eq!(data["bugs"], json!({"url":["https://example.org"]}));
+    assert_eq!(changes, ["bugs.email field must be a string email. Deleted."]);
+    let mut pkg = crate::PackageJson::from_content(json!({
+        "name":"demo","version":"1.0.0","bugs":{"url":{"toString":1}}
+    }))
+    .unwrap();
+    let error = pkg.normalize_steps(&["normalizeData"], None).unwrap_err();
+    assert_eq!(error, "Cannot convert object to primitive value");
+}
 
 // npm/package-json v8.0.0 test/normalize-data.js fixFilesField and
 // fixBundleDependenciesField. Keep duplicate valid entries but infer
@@ -396,11 +467,32 @@ fn readme_and_keywords_match_javascript_whitespace() {
 fn people_use_the_first_complete_token_and_nonempty_aliases() {
     let raw = json!("Name <> <abc> () (url)");
     let expected = json!({"name":"Name","email":"abc","url":"url"});
-    assert_eq!(person(&raw), expected);
+    assert_eq!(person(&raw).unwrap(), expected);
     let nested = json!("\u{feff}Name\u{feff} <<abc>> ((url))");
-    assert_eq!(person(&nested), expected);
+    assert_eq!(person(&nested).unwrap(), expected);
     let aliases = json!({"name":"Name","email":"","mail":"abc","url":"","web":"url"});
-    assert_eq!(person(&aliases), expected);
+    assert_eq!(person(&aliases).unwrap(), expected);
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js fixPeople, extended to
+// null entries and string conversion failures in the selected aliases.
+#[test]
+fn people_conversion_rejects_null_members_and_nonprimitive_fields() {
+    for key in ["maintainers", "contributors"] {
+        let mut data = json!({(key):["first",null]});
+        let error = normalize_people(data.as_object_mut().unwrap()).unwrap_err();
+        assert_eq!(error, "Cannot read properties of null (reading 'name')");
+        assert_eq!(data[key], json!(["first", null]));
+    }
+    let mut data = json!({"author":null,"contributors":[false,0,""]});
+    normalize_people(data.as_object_mut().unwrap()).unwrap();
+    assert!(data["author"].is_null());
+    assert_eq!(data["contributors"], json!([{}, {}, {}]));
+    let invalid = json!({"url":{"toString":1},"web":"fallback"});
+    let error = person(&invalid).unwrap_err();
+    assert_eq!(error, "Cannot convert object to primitive value");
+    let valid = json!({"email":"a","mail":{"toString":1}});
+    assert_eq!(person(&valid).unwrap(), json!({"email":"a"}));
 }
 
 // npm/package-json v8.0.0 test/normalize-data.js, fixPeople "web and mail".
@@ -424,6 +516,6 @@ fn people_choose_aliases_before_string_conversion() {
             json!({"name":"[object Object]","url":",foo"}),
         ),
     ] {
-        assert_eq!(person(&input), expected);
+        assert_eq!(person(&input).unwrap(), expected);
     }
 }

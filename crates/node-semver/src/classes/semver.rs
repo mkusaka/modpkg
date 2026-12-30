@@ -78,14 +78,21 @@ impl SemVer {
         let major = number(parts.next().ok_or(InvalidVersion)?, o.loose)?;
         let minor = number(parts.next().ok_or(InvalidVersion)?, o.loose)?;
         let tail = parts.next().ok_or(InvalidVersion)?;
-        let (patch, pre) = tail.split_at(tail.bytes().take_while(u8::is_ascii_digit).count());
+        let mut width = tail.bytes().take_while(u8::is_ascii_digit).count();
+        // LOOSEPLAIN allows a prerelease without a separator. A dot after
+        // multiple digits makes the final digit its first identifier.
+        if o.loose && width > 1 && tail[width..].starts_with('.') {
+            width -= 1;
+        }
+        let (patch, pre) = tail.split_at(width);
         let patch = number(patch, o.loose)?;
         let prerelease = if pre.is_empty() {
             vec![]
         } else {
             identifiers(
                 pre.strip_prefix('-')
-                    .filter(|rest| !o.loose || !rest.is_empty())
+                    // In loose mode a hyphen alone can be an identifier.
+                    .filter(|rest| !o.loose || !rest.is_empty() && !rest.starts_with('.'))
                     .or(o.loose.then_some(pre))
                     .ok_or(InvalidVersion)?,
                 true,
@@ -252,5 +259,31 @@ impl SemVer {
             _ => return Err(InvalidVersion),
         }
         Ok(())
+    }
+}
+
+// npm/node-semver@10745038 internal/re.js PRERELEASELOOSE and
+// test/classes/semver.js "comparisons", extended to optional separators.
+#[test]
+fn loose_prerelease_can_start_with_a_digit_or_a_lone_hyphen() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    for (raw, expected) in [
+        ("1.2.3-", "1.2.3--"),
+        ("1.2.3-.1", "1.2.3--.1"),
+        ("1.2.3-.rc.02", "1.2.3--.rc.2"),
+        ("1.2.34.5", "1.2.3-4.5"),
+        ("1.2.345.beta.1+build", "1.2.34-5.beta.1"),
+    ] {
+        assert!(SemVer::parse(raw).is_err());
+        let parsed = SemVer::parse_with(raw, loose).unwrap();
+        assert_eq!(parsed.to_string(), expected);
+        assert_eq!(parsed, SemVer::parse(expected).unwrap());
+        assert!(crate::satisfies_with(expected, raw, loose));
+    }
+    for raw in ["1.2.3.4", "1.2.34..5", "1.2.3-."] {
+        assert!(SemVer::parse_with(raw, loose).is_err());
     }
 }

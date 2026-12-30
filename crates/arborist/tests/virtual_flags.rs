@@ -191,3 +191,35 @@ fn supplied_root_recalculates_descendants_unless_metadata_was_provided() {
         assert_eq!(input.packages["node_modules/p"]["dev"], true);
     }
 }
+
+// npm/cli 7acc3775 test/arborist/load-virtual.js "load a tree where
+// package.json edited" and #checkRootEdges. The lock must cover
+// the original spelling as well as agree on every normalized request.
+#[test]
+fn duplicated_lock_spellings_do_not_invalidate_matching_root_flags() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let live = json!({"name":"root","dependencies":{"a":"1"}});
+    fs::write(tmp.path().join("package.json"), live.to_string()).unwrap();
+    for (deps, suspect) in [
+        (json!({"A":"1","a":"1"}), false),
+        (json!({"a":"1","A":"1"}), false),
+        (json!({"Ａ":"1","a":"1"}), false),
+        (json!({"A":"1"}), true),
+        (json!({"A":"2","a":"1"}), true),
+    ] {
+        let lock = json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"root","dependencies":deps},
+                "node_modules/a":{"version":"1.0.0","dev":true}
+            }
+        });
+        fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
+        let tree = arb.load_virtual().unwrap();
+        assert_eq!(tree.flags_suspect(true).unwrap(), suspect, "{deps}");
+        assert_eq!(tree.virtual_flags().unwrap()["node_modules/a"].dev, !suspect);
+    }
+}

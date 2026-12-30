@@ -215,13 +215,13 @@ impl Arborist {
                 // #loadNode fills a falsy name from the package folder
                 // before inventory indexing or the creation of aliases.
                 // Keep the original lock and strict install inputs intact.
-                if inspect && !crate::node::truthy(&node.package["name"]) {
+                if mode != VirtualLoad::Strict && !crate::node::truthy(&node.package["name"]) {
                     node.package["name"] = node.name.clone().into();
                 }
                 // npm constructs non-links in lock order. A later parent
                 // changes isTop but does not undo the initial dev edges.
                 // Install paths never trust dev specs from nested records.
-                if inspect
+                if mode != VirtualLoad::Strict
                     && meta["devDependencies"].is_object()
                     && node
                         .in_node_modules()
@@ -339,10 +339,18 @@ impl Tree {
                 } else {
                     kind
                 };
-                count += 1;
-                changed |= root.edges_out.get(name).is_none_or(|live| {
-                    live.kind != expected || Some(live.spec.as_str()) != raw.as_str()
-                });
+                if changed {
+                    continue;
+                }
+                // checkRootEdges looks up edges in a CaseInsensitiveMap
+                // but deletes from a Set of exact names. A duplicate spelling
+                // can match the same edge without covering another request.
+                let Some(live) = root.placement_edge(name) else {
+                    changed = true;
+                    continue;
+                };
+                count += usize::from(live.name == *name);
+                changed = live.kind != expected || Some(live.spec.as_str()) != raw.as_str();
             }
         }
         if !pkg["workspaces"].is_null() {

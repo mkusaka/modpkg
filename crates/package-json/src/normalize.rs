@@ -734,7 +734,7 @@ impl PackageJson {
             let fields = self.content.as_object_mut().unwrap();
             dependencies(fields, changes.as_deref_mut());
             if full {
-                normalize_data::normalize_data(fields, changes);
+                normalize_data::normalize_data(fields, changes)?;
             }
         }
         Ok(())

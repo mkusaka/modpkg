@@ -229,14 +229,14 @@ fn diff_table(dry: bool, long: bool) {
         path: Path::new("test/i/bar"),
         ..bar
     };
-    let diff = |json| {
-        let mut details = Details::new(dry, long, json);
+    let diff = |json, color| {
+        let mut details = Details::new(dry, long, json).with_color(color);
         details.add(added, false);
         details.remove(bar);
         details.change(from, to);
         details
     };
-    let details = diff(true);
+    let details = diff(true, true);
     assert_eq!(details.lines().count(), 0);
     let report = details.report(0);
     assert_eq!(
@@ -251,7 +251,15 @@ fn diff_table(dry: bool, long: bool) {
         })
     );
     let count = |key: &str| report[key].as_u64().unwrap() as usize;
-    let lines = diff(false).lines().collect::<Vec<_>>().join("\n");
+    let colored = diff(false, true);
+    let expected = [
+        "\x1b[36mchange\x1b[39m bar 1.0.0 => 2.1.0",
+        "\x1b[34mremove\x1b[39m bar 1.0.0",
+        "\x1b[32madd\x1b[39m foo 1.0.0",
+    ];
+    assert!(colored.lines().eq(expected));
+    let plain = diff(false, false);
+    let lines = plain.lines().collect::<Vec<_>>().join("\n");
     let summary = output::summary(count("added"), count("removed"), count("changed"), 0, 42);
     assert_eq!(
         format!("{lines}\n{summary}"),

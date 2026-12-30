@@ -1075,19 +1075,23 @@ fn empty_global_operand_is_filtered_only_at_the_destination() {
 fn repeated_global_directory_install_has_no_additions() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    manifest(root, json!({"name":"project","version":"1.0.0"}));
+    let project = json!({
+        "name":"project","version":"1.0.0","funding":"https://example.invalid/project"
+    });
+    manifest(root, project);
     let prefix = root.join("global");
     let target = global_modules(&prefix).join("project");
     fs::create_dir_all(global_modules(&prefix)).unwrap();
     let path = prefix.to_str().unwrap();
     for (dry, count) in [(true, 1), (false, 1), (true, 0), (false, 0)] {
-        let mut args = vec!["install", "-g", "--prefix", path, "--json"];
+        let mut args = vec!["install", "-g", "--prefix", path, "--json", "--fund"];
         if dry {
             args.push("--dry-run");
         }
         let output = run(root, &args, true);
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["added"], count);
+        assert_eq!(report["funding"], 1);
         assert_eq!(report["changed"], 0);
         if dry && count == 1 {
             assert!(!target.is_symlink());
@@ -1914,7 +1918,22 @@ fn optional_lock_copy_is_scoped_to_the_edited_workspace() {
         &member,
         json!({"name":"x","version":"1.0.0","optionalDependencies":{"actual":"^1.0.0"}}),
     );
+    let sibling = root.join("packages/y");
+    manifest(
+        &sibling,
+        json!({"name":"y","version":"1.0.0","optionalDependencies":{"actual":"^1.0.0"}}),
+    );
+    let prior = fs::read(sibling.join("package.json")).unwrap();
+    let original = fs::read(member.join("package.json")).unwrap();
     let args = ["i", "actual@1", "-w", "x", "-O", "--package-lock-only"];
+    for flag in ["--no-save", "--dry-run"] {
+        let mut preview = args.to_vec();
+        preview.push(flag);
+        run(root, &preview, true);
+        assert!(!root.join("package-lock.json").exists());
+        assert_eq!(fs::read(member.join("package.json")).unwrap(), original);
+        assert_eq!(fs::read(sibling.join("package.json")).unwrap(), prior);
+    }
     run(root, &args, true);
     let pkg = read(&member, "package.json");
     assert!(pkg.get("dependencies").is_none());
@@ -1924,4 +1943,96 @@ fn optional_lock_copy_is_scoped_to_the_edited_workspace() {
     let owner = &lock["packages"]["packages/x"];
     assert_eq!(owner["dependencies"]["actual"], "1");
     assert_eq!(owner["optionalDependencies"]["actual"], "^1.1.0");
+    let untouched = &lock["packages"]["packages/y"];
+    assert!(untouched.get("dependencies").is_none());
+    assert_eq!(untouched["optionalDependencies"]["actual"], "^1.0.0");
+    assert_eq!(fs::read(sibling.join("package.json")).unwrap(), prior);
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 test/lib/utils/reify-output.js "single package",
+// "no message when funding config is false" and "no output when silent".
+#[test]
+fn lock_only_reports_funding_without_installing_or_requiring_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","dependencies":{"lib":"file:lib"}});
+    manifest(root, app);
+    manifest(
+        &root.join("lib"),
+        json!({"name":"lib","version":"1.0.0","funding":"https://example.invalid/lib"}),
+    );
+    for save in ["--no-save", "--save"] {
+        for enabled in [true, false] {
+            let fund = if enabled { "--fund" } else { "--no-fund" };
+            let mut args = vec!["i", "--no-audit", "--package-lock-only", save, fund];
+            let out = run(root, &args, true);
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(text.contains("up to date in "), "{text}");
+            assert_eq!(text.contains("1 package is looking for funding"), enabled);
+            args.push("--json");
+            let out = run(root, &args, true);
+            let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(body["added"], 0);
+            assert_eq!(body["funding"], u8::from(enabled));
+            args.push("--silent");
+            assert!(run(root, &args, true).stdout.is_empty());
+            assert!(!root.join("node_modules").exists());
+            assert_eq!(root.join("package-lock.json").exists(), save == "--save");
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/utils/reify-output.js "no message when
+// installing globally" suppresses the text hint only. JSON keeps the count.
+#[test]
+fn global_json_counts_funding_for_the_requested_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    fs::create_dir_all(global_modules(&prefix)).unwrap();
+    let path = prefix.to_str().unwrap();
+    let funding = "https://example.invalid/package";
+    seed_registry(root, "leaf", json!({"funding":funding}));
+    seed_registry(
+        root,
+        "actual",
+        json!({"funding":funding,"dependencies":{"leaf":"1"}}),
+    );
+    for (flag, dry, count) in [
+        ("--no-fund", true, 0),
+        ("--fund", true, 2),
+        ("--fund", false, 2),
+    ] {
+        let mut args = vec!["install", "-g", "--prefix", path, "actual", flag];
+        args.extend(["--ignore-scripts", "--json"]);
+        if dry {
+            args.push("--dry-run");
+        }
+        let out = run(root, &args, true);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["funding"], count, "{body}");
+    }
+}
+
+// npm/cli 7acc3775 test/lib/utils/reify-output.js "prints dedupe difference
+// on dry-run" also applies to the global install report.
+#[test]
+fn global_preview_colors_only_the_action_label() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"project","version":"1.0.0"}));
+    let prefix = root.join("global");
+    let path = prefix.to_str().unwrap();
+    fs::create_dir_all(global_modules(&prefix)).unwrap();
+    let green = "\x1b[32madd\x1b[39m";
+    let cases = [("--color=always", green), ("--no-color", "add")];
+    for (flag, label) in cases {
+        let args = ["i", "-g", "--prefix", path, "--dry-run", flag];
+        let out = run(root, &args, true);
+        let text = String::from_utf8(out.stdout).unwrap();
+        let line = format!("{label} project 1.0.0");
+        assert!(text.lines().any(|s| s == line), "{text:?}");
+        assert!(!global_modules(&prefix).join("project").exists());
+    }
 }

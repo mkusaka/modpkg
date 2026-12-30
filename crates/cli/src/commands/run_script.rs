@@ -387,6 +387,7 @@ pub fn run(
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
     super::script_env::report_legacy(&cfg, args);
+    crate::base_cmd::warn_force(&cfg);
     run_selected(input, command, selection, &pos, cfg, None)
 }
 
@@ -433,10 +434,6 @@ pub(super) fn run_selected(
     let mut aggregate = Vec::new();
     let mut bare_root = None;
     let mut exit = 0;
-    let force = cfg.get("force") == Some("true");
-    if force && !matches!(cfg.get("loglevel"), Some("error" | "silent")) {
-        eprintln!("mod warn using --force Recommended protections disabled.");
-    }
     // npm checks development engines on local invocations only. Workspace
     // selection has already rejected global mode before any script can run.
     if selection.workspace_prefix.is_some() {
@@ -839,6 +836,13 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
             Some("format-package-lock") => Some("npm_config_format_package_lock"),
             Some("save") => Some("npm_config_save"),
             Some("bin-links") => Some("npm_config_bin_links"),
+            Some("rebuild-bundle") => Some("npm_config_rebuild_bundle"),
+            Some("audit") => Some("npm_config_audit"),
+            Some("fund") => Some("npm_config_fund"),
+            Some("update-notifier") => Some("npm_config_update_notifier"),
+            Some("omit-lockfile-registry-resolved") => {
+                Some("npm_config_omit_lockfile_registry_resolved")
+            }
             _ if flag == "-S" => Some("npm_config_save"),
             Some("save-exact") => Some("npm_config_save_exact"),
             Some("save-bundle") => Some("npm_config_save_bundle"),
@@ -895,6 +899,10 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
             "npm_config_format_package_lock" => Some("format-package-lock"),
             "npm_config_save" => Some("save"),
             "npm_config_bin_links" => Some("bin-links"),
+            "npm_config_rebuild_bundle" => Some("rebuild-bundle"),
+            "npm_config_audit" => Some("audit"),
+            "npm_config_fund" => Some("fund"),
+            "npm_config_update_notifier" => Some("update-notifier"),
             _ => None,
         };
         if let Some(option) = default_on {

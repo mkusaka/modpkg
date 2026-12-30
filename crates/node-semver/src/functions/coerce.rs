@@ -2,31 +2,6 @@ use crate::{Options, SemVer};
 pub fn coerce(text: &str) -> Option<SemVer> {
     coerce_with(text, Options::default(), false)
 }
-fn identifier_len(s: &str, prerelease: bool) -> usize {
-    let mut len = 0;
-    for part in s.split('.') {
-        let n = part
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
-            .count();
-        if n == 0 {
-            break;
-        }
-        // COERCEFULL requires strict numeric prerelease tokens even in loose mode.
-        if prerelease
-            && n > 1
-            && part.starts_with('0')
-            && part[..n].bytes().all(|b| b.is_ascii_digit())
-        {
-            break;
-        }
-        len += n + usize::from(len > 0);
-        if n < part.len() {
-            break;
-        }
-    }
-    len
-}
 pub fn coerce_with(text: &str, o: Options, rtl: bool) -> Option<SemVer> {
     let mut result = None;
     let mut prev_end = 0;
@@ -58,7 +33,7 @@ pub fn coerce_with(text: &str, o: Options, rtl: bool) -> Option<SemVer> {
         if o.include_prerelease {
             for sign in ['-', '+'] {
                 if let Some(rest) = text[end..].strip_prefix(sign) {
-                    let n = identifier_len(rest, sign == '-');
+                    let n = crate::internal::identifiers::identifier_len(rest, sign == '-');
                     if n > 0 {
                         end += 1 + n;
                     }
@@ -104,7 +79,22 @@ pub fn coerce_input(
             let mut text = if n.abs() >= 1e21 || (n != 0.0 && n.abs() < 1e-6) {
                 format!("{n:e}")
             } else {
-                n.to_string()
+                // String(number) chooses the even last digit when two
+                // shortest decimals are equally close. Rust's shortest
+                // display can round up instead. Request its digit count
+                // explicitly to round the same fixed precision to even.
+                let shortest = n.to_string();
+                if let Some((_, fraction)) = shortest.split_once('.') {
+                    let precision = fraction.len();
+                    let rounded = format!("{n:.precision$}");
+                    if rounded.parse::<f64>() == Ok(n) {
+                        rounded
+                    } else {
+                        shortest
+                    }
+                } else {
+                    shortest
+                }
             };
             if n.abs() >= 1e21 {
                 text = text.replace('e', "e+");
@@ -112,6 +102,24 @@ pub fn coerce_input(
             coerce_with(&text, options, rtl).map(Cow::Owned)
         }
         _ => None,
+    }
+}
+
+// npm/node-semver 10745038 functions/coerce.js, String(version) for numbers.
+#[test]
+fn numeric_coercion_keeps_the_even_shortest_decimal_digit() {
+    let base = 2_f64.powi(50);
+    for (number, expected) in [
+        (base + 0.25, "1125899906842624.2.0"),
+        (base + 0.75, "1125899906842624.8.0"),
+        (-base - 0.25, "1125899906842624.2.0"),
+        (1.2, "1.2.0"),
+    ] {
+        for rtl in [false, true] {
+            let input = CoerceInput::Number(number);
+            let parsed = coerce_input(input, Options::default(), rtl).unwrap();
+            assert_eq!(parsed.to_string(), expected);
+        }
     }
 }
 

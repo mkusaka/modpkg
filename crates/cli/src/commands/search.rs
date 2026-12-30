@@ -295,7 +295,8 @@ fn search_with(
                 if i != 0 {
                     println!("\n,\n");
                 }
-                println!("{package}");
+                let text = modpkg_package_json::render_js_json(package, "").unwrap();
+                println!("{text}");
             }
             println!("]\n");
         }

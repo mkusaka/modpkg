@@ -72,8 +72,14 @@ impl Comparator {
         Ok(self.intersects(other.ok_or(Error::MissingComparator)?, options))
     }
     pub fn intersects(&self, other: &Self, o: Options) -> bool {
-        let (Some(a), Some(b)) = (&self.semver, &other.semver) else {
+        let Some(a) = &self.semver else {
             return true;
+        };
+        let Some(b) = &other.semver else {
+            // node-semver tests an exact left operand against Range("")
+            // before checking the right-hand ANY sentinel. That range
+            // excludes prereleases unless explicitly requested.
+            return !self.operator.is_empty() || o.include_prerelease || a.prerelease.is_empty();
         };
         for (lhs, rhs, v) in [(self, other, a), (other, self, b)] {
             if lhs.operator.is_empty() {
@@ -109,5 +115,29 @@ impl fmt::Display for Comparator {
             write!(f, "{}{v}", self.operator)?;
         }
         Ok(())
+    }
+}
+
+// npm/node-semver 10745038 test/ranges/intersects.js "intersect comparators"
+// and "ranges intersect", extended to the order of exact and ANY operands.
+#[test]
+fn exact_prerelease_on_the_left_observes_the_wildcard_range_policy() {
+    for loose in [false, true] {
+        for include_prerelease in [false, true] {
+            let options = Options {
+                loose,
+                include_prerelease,
+            };
+            let intersects = |a: &str, b: &str| crate::intersects_with(a, b, options).unwrap();
+            for spec in ["1.2.3-alpha", "=1.2.3-rc.1", "1.2.3-alpha || 2.0.0-rc"] {
+                assert_eq!(intersects(spec, "*"), include_prerelease, "{spec}");
+                assert!(intersects("*", spec), "{spec}");
+            }
+            let stable = "1.2.3-rc || 2.0.0";
+            for spec in ["1.2.3", ">=1.2.3-alpha", "~1.2.3-alpha", stable] {
+                assert!(intersects(spec, "*"), "{spec}");
+                assert!(intersects("*", spec), "{spec}");
+            }
+        }
     }
 }

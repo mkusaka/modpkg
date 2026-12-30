@@ -563,3 +563,54 @@ mod store {
         );
     }
 }
+
+// npm/cli 7acc3775 load-actual.js #linkActualWorkspaces and node.js
+// isWorkspace. The workspace map can fall back to a directory name,
+// but neither an unnamed member nor its synthesized link declares it.
+#[test]
+fn synthesized_link_keeps_the_members_declared_name_state() {
+    for name in [None, Some(Value::Null), Some(json!("")), Some(json!("lib"))] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let mut member = json!({"version":"1.0.0"});
+        if let Some(value) = name {
+            member["name"] = value;
+        }
+        package(root, "", json!({"name":"root","workspaces":["packages/lib"]}));
+        package(root, "packages/lib", member.clone());
+        let mut tree = Arborist::new(root).load_actual().unwrap();
+        tree.synthesize_workspace_links().unwrap();
+        let edge = &tree.root().unwrap().edges_out["lib"];
+        assert_eq!(edge.to.as_deref(), Some("node_modules/lib"));
+        for location in ["packages/lib", "node_modules/lib"] {
+            let node = tree.inventory.get(location).unwrap();
+            assert_eq!(node.declared_name(), member["name"].as_str());
+            assert_eq!(tree.is_workspace(node), member["name"] == "lib");
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/arborist/load-actual.js "recalc dep flags for
+// virtual load actual". An empty root and an absent hidden root record
+// have the same declarations, but installed orphans remain extraneous.
+#[test]
+fn hidden_cache_recomputes_reachability_even_for_an_empty_project() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let slot = "node_modules/abbrev";
+    package(root, "", json!({"name":"root"}));
+    package(root, slot, json!({"name":"abbrev","version":"1.1.1"}));
+    hidden(root, json!({(slot):{"version":"1.1.1"}}));
+    let arb = Arborist::new(root);
+    let (tree, rejection) = arb.load_actual_with_cache_status().unwrap();
+    assert!(rejection.is_none());
+    let snapshot = tree.loaded_lock_snapshot().unwrap();
+    assert!(snapshot.packages[slot].get("extraneous").is_none());
+    assert!(tree.virtual_flags().unwrap()[slot].extraneous);
+
+    let live = json!({"name":"root","dependencies":{"abbrev":"1"}});
+    package(root, "", live);
+    let (tree, rejection) = arb.load_actual_with_cache_status().unwrap();
+    assert!(rejection.is_none());
+    assert!(!tree.virtual_flags().unwrap()[slot].extraneous);
+}

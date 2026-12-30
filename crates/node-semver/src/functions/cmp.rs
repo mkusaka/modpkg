@@ -1,14 +1,26 @@
-use crate::{Error, Options, SemVer, compare_with};
+use crate::{Error, Options, SemVer, VersionInput, compare_input, compare_with};
 use std::cmp::Ordering;
 pub fn cmp(a: &str, op: &str, b: &str) -> Result<bool, Error> {
     cmp_with(a, op, b, Options::default())
 }
 pub fn cmp_with(a: &str, op: &str, b: &str, o: Options) -> Result<bool, Error> {
+    cmp_input(a, op, b, o)
+}
+
+/// Strict equality compares strings verbatim and parsed operands by their
+/// normalized version field. Other operators compare SemVer precedence.
+pub fn cmp_input<'a>(
+    a: impl Into<VersionInput<'a>>,
+    op: &str,
+    b: impl Into<VersionInput<'a>>,
+    options: Options,
+) -> Result<bool, Error> {
+    let (a, b) = (a.into(), b.into());
     // Dispatch before parsing operands so an unknown operator wins.
-    let order = || compare_with(a, b, o);
+    let order = || compare_input(a, b, options);
     Ok(match op {
-        "===" => a == b,
-        "!==" => a != b,
+        "===" => a.strict_text() == b.strict_text(),
+        "!==" => a.strict_text() != b.strict_text(),
         "" | "=" | "==" => order()?.is_eq(),
         "!=" => !order()?.is_eq(),
         ">" => order()?.is_gt(),
@@ -29,8 +41,15 @@ pub fn compare_build(a: &str, b: &str) -> Result<Ordering, Error> {
     compare_build_with(a, b, Options::default())
 }
 pub fn compare_build_with(a: &str, b: &str, options: Options) -> Result<Ordering, Error> {
-    let left = SemVer::parse_with(a, options)?;
-    let right = SemVer::parse_with(b, options)?;
+    compare_build_input(a, b, options)
+}
+pub fn compare_build_input<'a>(
+    a: impl Into<VersionInput<'a>>,
+    b: impl Into<VersionInput<'a>>,
+    options: Options,
+) -> Result<Ordering, Error> {
+    let left = a.into().construct(options)?;
+    let right = b.into().construct(options)?;
     Ok(left.compare_build(&right))
 }
 pub fn rcompare(a: &str, b: &str) -> Result<Ordering, Error> {
@@ -165,6 +184,47 @@ fn invalid_operator_precedes_operand_errors() {
     assert!(cmp("bad", "==", "bad").is_err());
 }
 
+// npm/node-semver@10745038 test/functions/compare-build.js, "compareBuild",
+// extended to parsed operands and SemVer constructor option changes.
+#[test]
+fn compare_build_reconstructs_only_when_options_change() {
+    let options = Options::default();
+    for (left, right, order) in [
+        ("1.0.0", "1.0.0+0", Ordering::Less),
+        ("1.0.0+0", "1.0.0+0", Ordering::Equal),
+        ("1.0.0+0", "1.0.0", Ordering::Greater),
+        ("1.0.0+0", "1.0.0+0.0", Ordering::Less),
+        ("1.0.0+0", "1.0.0+1", Ordering::Less),
+        ("1.0.0+1", "1.0.0+0", Ordering::Greater),
+        ("1.0.0+1.0", "1.0.0+1", Ordering::Greater),
+    ] {
+        let a = SemVer::parse(left).unwrap();
+        let b = SemVer::parse(right).unwrap();
+        assert_eq!(compare_build(left, right).unwrap(), order);
+        assert_eq!(compare_build_input(&a, &b, options).unwrap(), order);
+        assert_eq!(compare_input(&a, &b, options).unwrap(), Ordering::Equal);
+    }
+
+    let a = SemVer::parse("1.0.0+1").unwrap();
+    let b = SemVer::parse("1.0.0+0").unwrap();
+    for o in [
+        Options {
+            loose: true,
+            ..options
+        },
+        Options {
+            include_prerelease: true,
+            ..options
+        },
+    ] {
+        // new SemVer(parsed, changedOptions) reparses .version, which omits build.
+        assert_eq!(compare_build_input(&a, &b, o).unwrap(), Ordering::Equal);
+        assert_eq!(compare_build_input(&a, "1.0.0+0", o).unwrap(), Ordering::Less);
+        let mixed = compare_build_input("1.0.0+1", &b, o).unwrap();
+        assert_eq!(mixed, Ordering::Greater);
+    }
+}
+
 // npm/node-semver 10745038 test/functions/compare-build.js and rcompare.js.
 #[test]
 fn loose_comparisons_distinguish_build_order_from_version_order() {
@@ -178,4 +238,43 @@ fn loose_comparisons_distinguish_build_order_from_version_order() {
     assert_eq!(compare_build_with(a, b, loose).unwrap(), Ordering::Greater);
     assert_eq!(rcompare_with(a, b, loose).unwrap(), Ordering::Equal);
     assert_eq!(rcompare_with(a, "1.2.4", loose).unwrap(), Ordering::Greater);
+}
+
+// npm/node-semver 10745038 test/functions/cmp.js "equality tests" and
+// all 37 pairs in test/fixtures/equality.js, including parsed operands.
+#[test]
+fn strict_comparison_uses_version_only_for_parsed_operands() {
+    let check = |x: &str, y: &str, loose| {
+        let options = Options {
+            loose,
+            ..Options::default()
+        };
+        let a = SemVer::parse_with(x, options).unwrap();
+        let b = SemVer::parse_with(y, options).unwrap();
+        for op in ["", "=", "=="] {
+            assert!(cmp_with(x, op, y, options).unwrap());
+        }
+        assert!(!cmp_with(x, "!=", y, options).unwrap());
+        assert!(!cmp_with(x, "===", y, options).unwrap());
+        assert!(cmp_with(x, "!==", y, options).unwrap());
+        assert!(cmp_input(&a, "===", &b, options).unwrap());
+        assert!(!cmp_input(&a, "!==", &b, options).unwrap());
+        let canonical = a.to_string();
+        assert!(cmp_input(&a, "===", &canonical, options).unwrap());
+        assert!(cmp_input(&canonical, "===", &b, options).unwrap());
+        assert!(cmp_input(&a, "==", y, options).unwrap());
+        assert!(!cmp_input(&a, "===", y, options).unwrap());
+    };
+    for version in ["1.2.3", "1.2.3-0", "1.2.3-1", "1.2.3-beta"] {
+        for prefix in ["v", "=", "v ", "= ", " v", " =", " v ", " = "] {
+            check(version, &format!("{prefix}{version}"), true);
+        }
+    }
+    for version in ["1.2.3-beta", "1.2.3"] {
+        let left = format!("{version}+build");
+        let right = format!("{version}+otherbuild");
+        check(&left, &format!(" = {right}"), true);
+        check(&left, &right, false);
+    }
+    check("  v1.2.3+build", "1.2.3+otherbuild", false);
 }

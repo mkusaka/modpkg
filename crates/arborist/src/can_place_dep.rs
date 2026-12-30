@@ -121,8 +121,9 @@ impl CanPlaceDep {
             if declared.peer() && !tree.is_top_for_peers(target) {
                 return Conflict;
             }
-            if current.is_none() && declared.from != edge.from && !tree.satisfied_by(declared, dep)
-            {
+            // A virtual source can share the target's location. Only the
+            // original request (or its queue clone) bypasses this constraint.
+            if current.is_none() && declared != edge && !tree.satisfied_by(declared, dep) {
                 return Conflict;
             }
         }
@@ -211,11 +212,7 @@ impl CanPlaceDep {
         if peer_conflict {
             return if keep { Keep } else { Conflict };
         }
-        let try_replace = dep
-            .version
-            .as_deref()
-            .zip(current.version.as_deref())
-            .is_some_and(|(new, old)| compare(new, old).is_ok_and(|ord| ord.is_ge()));
+        let try_replace = compare(dep.version(), current.version()).is_ok_and(|ord| ord.is_ge());
         let can_replace =
             (try_replace || dedupe) && tree.can_replace_with(&current.location, dep, &[]);
         if try_replace && can_replace {

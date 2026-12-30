@@ -483,6 +483,10 @@ impl Arborist {
                     }
                 }
             }
+            // loadActual passes the scanned root to loadVirtual, then
+            // recalculates flags even for a project with no outgoing edges.
+            // Preserve the snapshot for provenance, not cached reachability.
+            tree.supplied_virtual_root = true;
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
             decorate_actual(&root, &mut tree, force_actual, reference);
@@ -896,12 +900,14 @@ impl Tree {
                 continue;
             }
             let path = format!("node_modules/{}", edge.name);
-            links.push(Node::with_target_mode(
+            let mut link = Node::with_target_mode(
                 &path,
                 target.package.clone(),
                 Some(target.location.clone()),
                 self.legacy_peer_deps,
-            )?);
+            )?;
+            link.manifest_name = target.manifest_name;
+            links.push(link);
         }
         if !links.is_empty() {
             for link in links {

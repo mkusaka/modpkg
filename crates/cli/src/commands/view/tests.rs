@@ -144,3 +144,23 @@ fn view_966_non_404_error_rejects() {
 fn view_975_non_404_error_rejects_with_single_arg() {
     case("975");
 }
+
+// npm/cli test/lib/commands/view.js "package with homepage", extended to
+// exercise lib/utils/format-bytes.js at decimal ties and unit boundaries.
+#[test]
+fn unpacked_size_uses_js_to_fixed() {
+    for (size, rendered) in [
+        (999, "999 B"),
+        (1050, "1.1 kB"),
+        (1150, "1.1 kB"),
+        (1250, "1.3 kB"),
+        (1750, "1.8 kB"),
+        (999_949, "999.9 kB"),
+        (999_950, "1.0 MB"),
+        (1_250_000, "1.3 MB"),
+        (999_950_000, "1.0 GB"),
+        (1_250_000_000, "1.3 GB"),
+    ] {
+        assert_eq!(format_bytes(size), rendered, "{size}");
+    }
+}

@@ -8,6 +8,24 @@ pub enum VersionInput<'a> {
     Parsed(&'a SemVer),
 }
 
+impl<'a> VersionInput<'a> {
+    // new SemVer(version, options) reparses an object when options differ.
+    // functions/parse.js intentionally keeps an existing object instead.
+    pub(crate) fn construct(self, options: Options) -> Result<Cow<'a, SemVer>, crate::Error> {
+        match self {
+            Self::Parsed(v) => SemVer::from_version(v, options),
+            Self::Text(s) => SemVer::parse_with(s, options).map(Cow::Owned),
+        }
+    }
+
+    pub(super) fn strict_text(self) -> Cow<'a, str> {
+        match self {
+            Self::Parsed(v) => Cow::Owned(v.to_string()),
+            Self::Text(s) => Cow::Borrowed(s),
+        }
+    }
+}
+
 impl<'a> From<&'a str> for VersionInput<'a> {
     fn from(raw: &'a str) -> Self {
         Self::Text(raw)

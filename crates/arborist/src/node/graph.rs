@@ -97,9 +97,15 @@ impl Node {
         self.matches_release(other)
     }
 
+    // lib/node.js packageName returns null when the loaded package
+    // declares no name. A slot can still have a usable installation name.
+    pub(crate) fn identity_name(&self) -> Option<&str> {
+        self.declared_name().filter(|name| !name.is_empty())
+    }
+
     fn matches_release(&self, other: &Self) -> bool {
-        !self.package_name().is_empty()
-            && self.package_name() == other.package_name()
+        self.identity_name()
+            .is_some_and(|name| other.identity_name() == Some(name))
             && !self.version().is_empty()
             && self.version() == other.version()
     }
@@ -176,7 +182,10 @@ impl Tree {
             .unwrap_or(node);
         self.root()
             .and_then(|root| {
-                let name = target.package_name();
+                // Node.isWorkspace uses this node's own packageName.
+                // A virtual link can retain its name after the target
+                // loses it. A folder fallback is not a declared name.
+                let name = node.identity_name()?;
                 root.edges_out.get(name).or_else(|| {
                     // npm's edgesOut is case insensitive. Look up alternate
                     // spellings via the target's links, not a root-wide scan.

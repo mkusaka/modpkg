@@ -26,9 +26,22 @@ impl Package<'_> {
     }
 }
 
+pub(crate) fn labels(color: bool) -> (&'static str, &'static str, &'static str) {
+    if color {
+        (
+            "\x1b[32madd\x1b[39m",
+            "\x1b[34mremove\x1b[39m",
+            "\x1b[36mchange\x1b[39m",
+        )
+    } else {
+        ("add", "remove", "change")
+    }
+}
+
 #[derive(Default)]
 pub struct Details {
     show: bool,
+    color: bool,
     json: bool,
     lines: Vec<String>,
     add: Vec<Value>,
@@ -45,10 +58,16 @@ impl Details {
         }
     }
 
+    pub fn with_color(mut self, color: bool) -> Self {
+        self.color = color;
+        self
+    }
+
     pub fn add(&mut self, ideal: Package<'_>, present: bool) {
         if self.show {
             let version = ideal.version.unwrap_or("undefined");
-            self.lines.push(format!("add {} {version}", ideal.name));
+            let (add, _, _) = labels(self.color);
+            self.lines.push(format!("{add} {} {version}", ideal.name));
         }
         // An optional package may disappear after planning, even though the
         // user still needs to see the attempted addition in the diff.
@@ -60,7 +79,9 @@ impl Details {
     pub fn remove(&mut self, actual: Package<'_>) {
         if self.show {
             let version = actual.version.unwrap_or("undefined");
-            self.lines.push(format!("remove {} {version}", actual.name));
+            let (_, remove, _) = labels(self.color);
+            self.lines
+                .push(format!("{remove} {} {version}", actual.name));
         }
         if self.json {
             self.remove.push(actual.entry());
@@ -71,8 +92,9 @@ impl Details {
         if self.show {
             let from = actual.version.unwrap_or("undefined");
             let to = ideal.version.unwrap_or("undefined");
+            let (_, _, change) = labels(self.color);
             self.lines
-                .push(format!("change {} {from} => {to}", actual.name));
+                .push(format!("{change} {} {from} => {to}", actual.name));
         }
         if self.json {
             self.change

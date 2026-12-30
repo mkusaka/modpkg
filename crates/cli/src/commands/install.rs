@@ -531,6 +531,32 @@ fn edit_target(
     Ok(Some(pkg))
 }
 
+// npm/cli lib/utils/reify-output.js reports the ideal inventory even
+// without a physical diff. Keep output buffered until owner hooks finish.
+fn lock_only_report(
+    cfg: &modpkg_config::Config,
+    tree: &modpkg_arborist::Tree,
+    started: std::time::Instant,
+) -> Result<String, String> {
+    use crate::utils::reify_output;
+
+    if cfg.get("loglevel") == Some("silent") {
+        return Ok(String::new());
+    }
+    let funding = super::ci::funding_count(cfg, tree)?;
+    if cfg.get("json") == Some("true") {
+        let summary = reify_output::json_summary(vec![], vec![], vec![], 0, funding, None);
+        return Ok(format!("{summary:#}\n"));
+    }
+    let mut report = reify_output::summary(0, 0, 0, 0, started.elapsed().as_millis());
+    report.push('\n');
+    if let Some(message) = reify_output::funding(funding, false) {
+        report.push_str(&message);
+        report.push('\n');
+    }
+    Ok(report)
+}
+
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     install_with_config(cmd, args, None).map(drop)
 }
@@ -541,6 +567,7 @@ pub(super) fn install_with_config(
     args: &[String],
     history: Option<&super::run_script::NoticeHistory>,
 ) -> Result<modpkg_config::Config, String> {
+    let started = std::time::Instant::now();
     let cmd = match script_command {
         "install-test" => "install",
         other => other,
@@ -639,6 +666,7 @@ pub(super) fn install_with_config(
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     // Workspace init already reported the invoking command's settings.
     if cmd != "init" {
+        crate::base_cmd::warn_force(&cfg);
         super::script_env::report_legacy(&cfg, &flags);
     }
     // npm.js checks devEngines before command-specific errors. Keep the
@@ -1024,6 +1052,11 @@ pub(super) fn install_with_config(
                         .ok_or("Missing package name")?
                         .to_owned(),
                 );
+                if arg.kind == Kind::Remote
+                    && save_section(&root, &name, requested) == "optionalDependencies"
+                {
+                    optional_copies.push((name.clone(), arg.raw_spec.clone()));
+                }
                 save_request(&mut root, &name, arg.raw_spec.into(), None);
                 selected.insert((location.clone(), name.clone()), manifest);
                 updates.push(name);
@@ -1151,6 +1184,11 @@ pub(super) fn install_with_config(
                         && !path.is_empty()
                     {
                         save_local(&mut root, name, path);
+                    } else if previous.kind == Kind::Remote
+                        && let Some(name) = previous.name.as_deref()
+                        && save_section(&root, name, requested) == "optionalDependencies"
+                    {
+                        optional_copies.push((name.to_owned(), previous.raw_spec));
                     }
                     continue;
                 }
@@ -1361,8 +1399,8 @@ pub(super) fn install_with_config(
         )
         .map_err(|e| e.to_string())?;
     drop(loading);
-    super::ci::warn_peer_overrides(&ideal);
-    if cfg.get("loglevel") != Some("silent") {
+    if warn {
+        super::ci::warn_peer_overrides(&ideal);
         for warning in ideal.workspace_extension_warnings(&arb.path) {
             eprintln!("mod warn {warning}");
         }
@@ -1387,7 +1425,9 @@ pub(super) fn install_with_config(
         ideal.retain_unsaved_header(reference.as_ref());
     }
     if !save_ideal {
-        if !lock_only {
+        if lock_only {
+            report = lock_only_report(&cfg, &ideal, started)?;
+        } else {
             reify(&cfg, Some(ideal))?;
         }
         finish_owner_hooks(report)?;
@@ -1571,16 +1611,8 @@ pub(super) fn install_with_config(
             // Patch recovery replaced the staged tree.
             yarn_edit = None;
         }
-    } else if cfg.get("json") == Some("true") && cfg.get("loglevel") != Some("silent") {
-        let summary = crate::utils::reify_output::json_summary(
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-            None,
-        );
-        report = format!("{summary:#}\n");
+    } else {
+        report = lock_only_report(&cfg, &ideal, started)?;
     }
     super::patch::warn_lock_upgrade(&cfg, warning);
     let _publication = saving

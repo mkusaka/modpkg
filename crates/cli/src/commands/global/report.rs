@@ -4,7 +4,7 @@ use crate::utils::reify_output::{
     summary,
 };
 use modpkg_config::Config;
-use std::{borrow::Cow, path::Path, time::Instant};
+use std::{borrow::Cow, io::IsTerminal, path::Path, time::Instant};
 
 // Arborist inventory keys use forward slashes even on Windows. Convert
 // only the public report, keeping the lexical paths used for filesystem
@@ -42,6 +42,7 @@ pub(super) struct Report {
     changed: usize,
     removed: usize,
     json: bool,
+    funded: Option<std::collections::HashSet<(String, Option<String>)>>,
     pub details: Details,
 }
 
@@ -56,7 +57,30 @@ impl Report {
             changed: 0,
             removed: 0,
             json,
-            details: Details::new(dry, long, json),
+            funded: (json && cfg.get("fund") != Some("false")).then(Default::default),
+            details: Details::new(dry, long, json)
+                .with_color(cfg.color_for_tty(std::io::stdout().is_terminal())),
+        }
+    }
+
+    // Global installs suppress the human funding hint, but not the JSON
+    // count. Deduplicate across staged requests as libnpmfund does.
+    pub fn funding(&mut self, name: &str, version: Option<&str>, package: &serde_json::Value) {
+        if let Some(funded) = &mut self.funded
+            && modpkg_libnpmfund::is_valid_funding(&package["funding"])
+        {
+            funded.insert((name.to_owned(), version.map(str::to_owned)));
+        }
+    }
+
+    pub fn tree_funding(&mut self, tree: &modpkg_arborist::Tree) {
+        if self.funded.is_none() {
+            return;
+        }
+        for (location, node) in tree.inventory.iter() {
+            if !location.is_empty() && node.target.is_none() && !node.inert() {
+                self.funding(node.package_name(), node.version.as_deref(), &node.package);
+            }
         }
     }
 
@@ -107,9 +131,10 @@ impl Report {
             return;
         }
         if self.json {
+            let count = self.funded.map_or(0, |packages| packages.len() as u64);
             println!(
                 "{}",
-                serde_json::to_string_pretty(&self.details.report(0)).unwrap()
+                serde_json::to_string_pretty(&self.details.report(count)).unwrap()
             );
         } else {
             for line in self.details.lines() {

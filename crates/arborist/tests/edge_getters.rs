@@ -187,3 +187,56 @@ fn superseded_requests_are_detached() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/edge.js "missing optional dep is fine" and
+// "clobbered and detached". A detached request has no optional exemption.
+#[test]
+fn missing_optional_edges_require_an_attached_source() {
+    for group in ["optionalDependencies", "peerDependencies"] {
+        let mut tree = graph(json!({
+            "":{"name":"root"},
+            (A):{
+                "version":"1.0.0",(group):{"missing":"1"},
+                "peerDependenciesMeta":{"missing":{"optional":true}}
+            }
+        }));
+        let edge = tree.inventory.get(A).unwrap().edges_out["missing"].clone();
+        assert!(tree.edge_valid(&edge));
+        assert_eq!(tree.edge_error(&edge), None);
+        tree.inventory.delete(A).unwrap();
+        assert!(!tree.edge_valid(&edge));
+        assert_eq!(tree.edge_error(&edge), Some("DETACHED"));
+    }
+}
+
+// npm/cli 7acc3775 lib/edge.js satisfiedBy and lib/dep-valid.js linkValid.
+// npm resolves the child through CaseInsensitiveMap before comparing its
+// slot name, independently of the target's declared package name.
+#[test]
+fn directory_edges_require_the_exact_resolved_child_spelling() {
+    for slot in ["node_modules/dep", "node_modules/Dep"] {
+        let exact = slot == "node_modules/dep";
+        for kind in ["file", "workspace", "copy"] {
+            let root = if kind == "workspace" {
+                json!({"name":"root","workspaces":["target"]})
+            } else {
+                json!({"name":"root","dependencies":{"dep":"file:target"}})
+            };
+            let record = if kind == "copy" {
+                json!({"name":"dep","version":"1.0.0","resolved":"file:target"})
+            } else {
+                json!({"link":true,"resolved":"target"})
+            };
+            let tree = graph(json!({
+                "":root,
+                (slot):record,
+                "target":{"name":"dep","version":"1.0.0"}
+            }));
+            let edge = &tree.root().unwrap().edges_out["dep"];
+            assert_eq!(edge.to.as_deref(), Some(slot));
+            let valid = tree.edge_valid_with_install_links(edge, kind == "copy");
+            assert_eq!(valid, exact);
+            assert_eq!(tree.edge_error(edge), (!exact).then_some("INVALID"));
+        }
+    }
+}

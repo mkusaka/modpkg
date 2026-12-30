@@ -173,7 +173,13 @@ fn format_bytes(n: u64) -> String {
     } else {
         (1_000_000_000., "GB")
     };
-    format!("{:.1} {unit}", n as f64 / divisor)
+    let value = n as f64 / divisor;
+    // JS toFixed rounds exact ties up. Only .25 and .75 are binary-exact
+    // tenths midpoints, and Rust already rounds .75 to .8.
+    if value.fract() == 0.25 {
+        return format!("{}.3 {unit}", value.trunc());
+    }
+    format!("{value:.1} {unit}")
 }
 mod display;
 pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
@@ -245,7 +251,7 @@ pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     if let Some(result) = render(&cfg, &pkg, &fields, json, fetch_packument, |s| {
         println!("{s}")
     })? {
-        println!("{}", serde_json::to_string_pretty(&result).unwrap());
+        println!("{}", modpkg_cli::display::pretty_json(&result).unwrap());
     }
     Ok(())
 }
@@ -331,7 +337,7 @@ fn workspace(
             } else {
                 modpkg_cli::display::keyed_json(values.into_iter().collect())
             };
-            emit(false, serde_json::to_string_pretty(&output).unwrap());
+            emit(false, modpkg_cli::display::pretty_json(&output).unwrap());
         }
     }
     Ok(failed)
@@ -396,8 +402,8 @@ fn render(
     fetch: impl FnOnce(&modpkg_config::Config, &PackageSpec) -> Result<Value, String>,
     mut emit: impl FnMut(String),
 ) -> Result<Option<Value>, String> {
-    let n = npa(pkg, Path::new(".")).map_err(super::install::argument_error)?;
-    let n = n.sub_spec.as_deref().unwrap_or(&n);
+    let spec = npa(pkg, Path::new(".")).map_err(super::install::argument_error)?;
+    let n = spec.sub_spec.as_deref().unwrap_or(&spec);
     if n.kind == Kind::Git && !matches!(cfg.get("allow-git"), Some("all" | "root")) {
         return Err(format!(
             "EALLOWGIT: {}: Fetching packages of type \"git\" have been disabled",
@@ -419,10 +425,12 @@ fn render(
         .or_else(|| pack["name"].as_str())
         .ok_or("Missing package name")?
         .to_string();
-    let wanted = if n.raw_spec == "*" || matches!(n.kind, Kind::Directory | Kind::Git) {
+    // pacote fetches an alias target, but view.js #getData selects
+    // versions using the original npa request, including its npm: prefix.
+    let wanted = if spec.raw_spec == "*" || matches!(spec.kind, Kind::Directory | Kind::Git) {
         cfg.get("tag").unwrap_or("latest")
     } else {
-        &n.raw_spec
+        &spec.raw_spec
     };
     let pretty = !json && fields.is_empty();
     let metadata = if pretty {

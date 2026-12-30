@@ -118,6 +118,12 @@ impl Range {
             formatted: Default::default(),
         })
     }
+    /// Parse a string with the range's options. An invalid version never
+    /// matches, even when the range contains an ANY comparator.
+    pub fn test_str(&self, raw: &str) -> bool {
+        SemVer::parse_with(raw, self.options).is_ok_and(|version| self.test(&version))
+    }
+
     pub fn test(&self, v: &SemVer) -> bool {
         self.set.iter().any(|g| test_group(g, v, self.options))
     }
@@ -366,20 +372,7 @@ fn strip_build_metadata(s: &str) -> Cow<'_, str> {
     let mut stripped = String::with_capacity(s.len());
     stripped.push_str(first);
     for part in rest.split('+') {
-        let mut consumed = 0;
-        for id in part.split('.') {
-            let len = id
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
-                .count();
-            if len == 0 {
-                break;
-            }
-            consumed += usize::from(consumed > 0) + len;
-            if len != id.len() {
-                break;
-            }
-        }
+        let consumed = crate::internal::identifiers::identifier_len(part, false);
         if consumed == 0 {
             stripped.push('+');
         }
@@ -434,6 +427,7 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
         }
     }
     let mut out: Vec<Comparator> = Vec::new();
+    let mut null = None;
     for s in list {
         if s == if o.include_prerelease {
             ">=0.0.0-0"
@@ -443,8 +437,14 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
             continue;
         }
         let c = Comparator::parse_with(&s, o)?;
+        // Range.parseRange constructs every comparator before it collapses
+        // an empty set. A later generated bound can still fail validation.
+        if null.is_some() {
+            continue;
+        }
         if null_set(&c) {
-            return Ok(vec![c]);
+            null = Some(c);
+            continue;
         }
         if !out
             .iter()
@@ -452,6 +452,9 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
         {
             out.push(c);
         }
+    }
+    if let Some(c) = null {
+        return Ok(vec![c]);
     }
     if out.is_empty() && valid {
         out.push(Comparator::parse_with("", o)?);
@@ -516,6 +519,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn string_tests_use_the_ranges_own_options() {
+        // npm/node-semver@10745038 test/classes/range.js "range tests" and
+        // "negative range tests", test/fixtures/range-{include,exclude}.js.
+        let any = Range::parse("*").unwrap();
+        for raw in ["", "not a version", "v1.2.3-foo", "01.2.3"] {
+            assert!(!any.test_str(raw));
+        }
+        let loose = Options {
+            loose: true,
+            ..Options::default()
+        };
+        let range = Range::parse_with("~ 1.0.3alpha", loose).unwrap();
+        assert!(range.test_str("1.0.12"));
+        assert!(range.test_str("01.0.3beta"));
+        assert!(!range.test_str("1.1.0beta"));
+
+        let pre = Options {
+            include_prerelease: true,
+            ..Options::default()
+        };
+        for (spec, lower, upper) in [
+            ("2.x", "2.0.0-pre.0", "3.0.0-pre.0"),
+            ("1.1.x", "1.1.0-a", "1.2.0-a"),
+            ("~1.1", "1.1.0-a", "1.2.0-a"),
+            ("^1.0.0", "1.0.1-rc1", "2.0.0-rc1"),
+        ] {
+            let range = Range::parse_with(spec, pre).unwrap();
+            assert!(range.test_str(lower), "{spec}");
+            assert!(!range.test_str(upper), "{spec}");
+            assert!(!Range::parse(spec).unwrap().test_str(lower), "{spec}");
+        }
+    }
+
+    #[test]
     fn range_build_metadata_is_removed_globally() {
         // npm/node-semver@10745038 test/fixtures/range-parse.js, extended to adjacent builds.
         for (spec, expected) in [
@@ -558,6 +595,30 @@ mod tests {
         };
         let range = Range::parse_with("1 - =2.0.0", options).unwrap();
         assert_eq!(range.format(), ">=1.0.0-0 <2.0.1-0");
+    }
+
+    #[test]
+    fn empty_sets_still_validate_later_expanded_bounds() {
+        // npm/node-semver@10745038 test/fixtures/range-parse.js, extending
+        // ">=1.2.3 <* <2.0.0" to bounds exceeding MAX_SAFE_INTEGER.
+        for loose in [false, true] {
+            for include_prerelease in [false, true] {
+                let options = Options {
+                    loose,
+                    include_prerelease,
+                };
+                let valid = Range::parse_with(">=1.2.3 <* <2.0.0", options).unwrap();
+                assert_eq!(valid.format(), "<0.0.0-0");
+                for spec in [
+                    "<* <=9007199254740991.x",
+                    "<=9007199254740991.x <*",
+                    "1 || >* ^9007199254740991.0.0",
+                ] {
+                    assert!(Range::parse_with(spec, options).is_err(), "{spec}");
+                    assert!(!crate::satisfies_with("1.2.3", spec, options));
+                }
+            }
+        }
     }
 
     #[test]

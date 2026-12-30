@@ -210,6 +210,37 @@ fn directory_manuals_list_parent_matches_before_nested_pages() {
     assert_eq!(data["man"], json!(declared));
 }
 
+// npm/package-json v8.0.0 lib/normalize.js mans uses glob without nodir.
+#[test]
+fn manual_glob_includes_matching_directories_but_not_the_search_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "docs.1/help.2/topic.3", "manual");
+    let data = prepare(root, json!({"directories":{"man":"docs.1"}}));
+    let expected = ["docs.1/help.2", "docs.1/help.2/topic.3"];
+    assert_eq!(data["man"], json!(expected));
+}
+
+// npm/package-json v8.0.0 normalizePackageMan applies secureAndUnixifyPath
+// to each glob result, even when a separator was a literal filename byte.
+#[cfg(unix)]
+#[test]
+fn manual_glob_normalizes_separators_after_ordering() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for page in ["nested/topic.1", "z:doc.2", r"a\doc.3", "b:..:help.4"] {
+        write(root, &format!("man/{page}"), "manual");
+    }
+    let data = prepare(root, json!({"directories":{"man":"man"}}));
+    let expected = [
+        "man/z/doc.2",
+        "man/help.4",
+        "man/a/doc.3",
+        "man/nested/topic.1",
+    ];
+    assert_eq!(data["man"], json!(expected));
+}
+
 // npm/package-json v8.0.0 test/prepare.js "directories.man with man",
 // extended to path.join's trailing separator and empty string behavior.
 #[test]

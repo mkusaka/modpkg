@@ -104,7 +104,7 @@ fn install_tree(
     dry: bool,
     link_project: Option<&Path>,
     mut refresh: Refresh,
-    report: Option<&mut Report>,
+    mut report: Option<&mut Report>,
 ) -> Result<(String, bool), String> {
     if spec.is_empty() {
         return Err(super::help::usage_error("install", ""));
@@ -147,6 +147,7 @@ fn install_tree(
                 }
             }
             if let Some(report) = report {
+                report.funding(&name, version, manifest);
                 if added {
                     report.record(&path, &name, None, version);
                 } else if repair {
@@ -790,7 +791,10 @@ fn install_tree(
             return Ok((name, false));
         }
     }
-    if let Some(report) = report {
+    if let Some(report) = report.as_deref_mut() {
+        if dry {
+            report.tree_funding(&ideal);
+        }
         // Events are displayed in reverse order by reify-output.
         let top = format!("node_modules/{name}");
         if refresh_nested {
@@ -891,6 +895,9 @@ fn install_tree(
             extract,
         )
         .map_err(|e| e.to_string())?;
+    if let Some(report) = report {
+        report.tree_funding(&tree);
+    }
     if let Some(lock) = review_lock {
         fs::write(dir.join("package-lock.json"), lock.to_string()).map_err(io_error)?;
         let prefix = format!("node_modules/{name}/node_modules/");
@@ -1770,6 +1777,7 @@ pub(super) fn run_with_config(
     // Load the global scope before reading config files. A CLI prefix
     // selects its etc/npmrc, while the caller's project npmrc is ignored.
     let cfg = super::ci::global_config(&flags, prefix, scope)?;
+    crate::base_cmd::warn_force(&cfg);
     super::install::warn_update_depth(cmd, &cfg);
     let lock_only = cfg.get("package-lock-only") == Some("true");
     // install.js resolves an explicit npm self-update before filtering

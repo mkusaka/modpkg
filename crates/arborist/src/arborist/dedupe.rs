@@ -17,7 +17,10 @@ impl Tree {
         };
         // The read-only query supports links. The mutation path keeps its
         // separate guards for physical targets and incoming edges.
-        if node.package["inBundle"] == true || self.in_dependency_bundle(node) {
+        // Node.inDepBundle is determined by the current owner, not a
+        // possibly stale inBundle bit. dedupe_candidate still protects
+        // marked payloads from mutation.
+        if self.in_dependency_bundle(node) {
             return false;
         }
         // npm walks resolveParent twice, including filesystem parents
