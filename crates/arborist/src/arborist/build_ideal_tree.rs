@@ -509,7 +509,10 @@ impl Arborist {
                 if !explicit && self.check_peer_override(&tree, &edge)? {
                     continue;
                 }
-                if tree.trust_optional_peers && edge.kind == crate::EdgeType::PeerOptional {
+                if !displaced
+                    && tree.trust_optional_peers
+                    && edge.kind == crate::EdgeType::PeerOptional
+                {
                     continue;
                 }
                 if !explicit

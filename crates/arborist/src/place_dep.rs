@@ -214,11 +214,38 @@ impl Tree {
             let eligible = self.is_top_for_peers(target)
                 || !target.placement_edge(&edge.name).is_some_and(Edge::peer);
             if eligible {
-                let action = policy.check(self, target, edge, dep);
+                // place-dep.js can retain a conflicting transitive peer at
+                // the last eligible target. A shallow direct child cannot
+                // hoist to the project. Keep its owner's explicit pin and
+                // let check_peer_override apply strict/force to the real edge.
+                let allow_override = |peer: &Edge, provider: &Node| {
+                    strategy == InstallStrategy::Shallow
+                        && parent == edge.from
+                        && parent.starts_with("node_modules/")
+                        && !parent.contains("/node_modules/")
+                        && edge.kind == crate::EdgeType::Prod
+                        && peer.kind == crate::EdgeType::Peer
+                        && peer.override_key.is_none()
+                        && dep.edges_out.get(&peer.name) == Some(peer)
+                        && dep.target.is_none()
+                        && provider.target.is_none()
+                        && target.edges_out.get(&peer.name).is_some_and(|pin| {
+                            pin.kind == crate::EdgeType::Prod
+                                && pin.to.as_deref() == Some(&provider.location)
+                                && self.edge_valid(pin)
+                                && modpkg_node_semver::intersects(&pin.spec, &peer.spec)
+                                    == Ok(false)
+                        })
+                };
+                let action =
+                    policy.check_with_peer_override(self, target, edge, dep, allow_override);
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {
                         self.placement_child(parent, &peer.edge.name)
-                            .is_some_and(|provider| !peer.satisfied_by(provider))
+                            .is_some_and(|provider| {
+                                !peer.satisfied_by(provider)
+                                    && !allow_override(&peer.edge, provider)
+                            })
                     })
                 {
                     break;

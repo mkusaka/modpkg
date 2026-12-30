@@ -120,17 +120,48 @@ impl Arborist {
 
     /// Reify's packageLockOnly branch skips physical retirement entirely.
     /// The public lock still drops unreachable packages, independent of omit.
-    pub fn prune_lock_only(&self, dry_run: bool) -> Result<Tree, Error> {
+    pub fn prune_lock_only(&self, dry_run: bool, indent: Option<&str>) -> Result<Tree, Error> {
         let actual = self.load_actual()?;
         if dry_run {
             return Ok(actual);
         }
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut baseline = None;
-        if let Some(editor) = self.prune_lock(&root, &actual, &mut baseline)? {
-            editor.save(None, None)?;
-        }
+        let editor = self.prune_lock(&root, &actual, &mut baseline)?;
+        let ideal = baseline.as_ref().unwrap_or(&actual);
+        let flags = ideal.calc_dep_flags(Flags::default());
+        let inert: indexmap::IndexSet<_> = ideal
+            .inventory
+            .iter()
+            .filter(|(loc, _)| !loc.is_empty() && flags[*loc].extraneous)
+            .map(|(loc, _)| loc.to_owned())
+            .collect();
+        // Without a validated public baseline only an empty package table
+        // is safe. Do not take source provenance from installed manifests.
+        let data = if baseline.is_some() || ideal.inventory.iter().len() == inert.len() + 1 {
+            Some(ideal.hidden_lockfile_for(&flags, &inert)?)
+        } else {
+            None
+        };
+        publish_locks(&root, data, || {
+            if let Some(editor) = editor {
+                editor.save(None, indent)?;
+            }
+            Ok(())
+        })?;
         Ok(baseline.unwrap_or(actual))
+    }
+
+    /// npm/cli reify.js saves the hidden ideal tree even in lock-only mode.
+    /// The caller publishes the public lock atomically or returns an error,
+    /// in which case the previous hidden lock is restored.
+    pub fn save_lock_only(
+        &self,
+        ideal: &Tree,
+        publish: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let root = self.path.canonicalize().map_err(io_error)?;
+        publish_locks(&root, Some(ideal.hidden_lockfile()?), publish)
     }
 
     /// Only retire installed entries under the project and its declared workspaces.
@@ -324,7 +355,12 @@ impl Arborist {
             None
         };
         paths.extend(targets);
-        retire(&root, &paths, lock.as_ref(), cache)?;
+        retire(&root, &paths, cache, || {
+            if let Some(editor) = lock {
+                editor.save(None, None)?;
+            }
+            Ok(())
+        })?;
         Ok((removals, tree))
     }
 }
@@ -392,11 +428,34 @@ impl Tree {
     }
 }
 
+fn publish_locks(
+    root: &Path,
+    data: Option<serde_json::Value>,
+    publish: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let Some(data) = data else {
+        return publish();
+    };
+    // Do not create node_modules or follow a symlink to write the cache.
+    let modules = root.join("node_modules");
+    if !modules.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return publish();
+    }
+    let hidden = modules.join(".package-lock.json");
+    let paths = match hidden.symlink_metadata() {
+        Ok(meta) if meta.is_file() => vec![hidden],
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        _ => return publish(),
+    };
+    let reference = fs::read(root.join("package.json")).map_err(io_error)?;
+    retire(root, &paths, Some((data, reference)), publish)
+}
+
 fn retire(
     root: &Path,
     paths: &[PathBuf],
-    lock: Option<&LockfileEditor>,
     cache: Option<(serde_json::Value, Vec<u8>)>,
+    publish: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let trash = root.join(format!(".modpkg-prune-{}", std::process::id()));
     fs::create_dir(&trash).map_err(io_error)?;
@@ -413,10 +472,7 @@ fn retire(
             fs::hard_link(trash.join(".package-lock.json"), &hidden).map_err(io_error)?;
             published = true;
         }
-        if let Some(editor) = lock {
-            editor.save(None, None)?;
-        }
-        Ok(())
+        publish()
     })();
     if let Err(error) = result {
         if published {

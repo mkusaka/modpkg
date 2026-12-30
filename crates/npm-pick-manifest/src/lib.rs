@@ -70,11 +70,11 @@ fn publication_time(date: &str) -> Option<i64> {
         && let Some((local, zone)) = date.rsplit_once(' ')
         && !local.starts_with("00")
         && local.get(..10).is_some_and(iso_day_fields)
-        && (local.len() == 10 || local.len() >= 16)
+        && (local.len() == 10 || local.len() >= 14)
         && let Some(zone) = legacy_zone(zone, local.len() > 10)
     {
         zoned = if let Some((day, clock)) = local.split_once(' ') {
-            format!("{day}T{clock}{zone}")
+            legacy_time(day, clock, &zone)?
         } else {
             format!("{local}T00:00{zone}")
         };
@@ -102,6 +102,34 @@ fn publication_time(date: &str) -> Option<i64> {
     }
     let suffix = if prefix == 4 { "-01-01" } else { "-01" };
     publication_timestamp(&format!("{day}{suffix}{time}"))
+}
+
+fn clock_field(s: &str) -> bool {
+    (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+// V8 accepts a space-separated AM/PM marker and unpadded fields
+// in the legacy clock. Convert to 24-hour time before applying the zone.
+fn legacy_time(day: &str, clock: &str, zone: &str) -> Option<String> {
+    let (time, marker) = clock.split_once(' ').unwrap_or((clock, ""));
+    let (hours, rest) = time.split_once(':')?;
+    let (minutes, seconds) = rest.split_at(rest.find(':').unwrap_or(rest.len()));
+    if !clock_field(hours) || !clock_field(minutes) {
+        return None;
+    }
+    let mut hour = hours.parse::<u8>().ok()?;
+    if !marker.is_empty() {
+        if hour > 12 {
+            return None;
+        }
+        hour %= 12;
+        if marker.eq_ignore_ascii_case("pm") {
+            hour += 12;
+        } else if !marker.eq_ignore_ascii_case("am") {
+            return None;
+        }
+    }
+    Some(format!("{day}T{hour:02}:{minutes:0>2}{seconds}{zone}"))
 }
 
 fn legacy_zone(zone: &str, has_clock: bool) -> Option<std::borrow::Cow<'_, str>> {
@@ -146,8 +174,7 @@ fn legacy_zone(zone: &str, has_clock: bool) -> Option<std::borrow::Cow<'_, str>>
         None if digits.len() <= 2 => (digits, "00"),
         None => digits.split_at(digits.len() - 2),
     };
-    let valid = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
-    if !valid(hours) || !valid(minutes) {
+    if !clock_field(hours) || !clock_field(minutes) {
         return None;
     }
     if hours.len() == 2 && offset.len() >= 5 && minutes.len() == 2 {

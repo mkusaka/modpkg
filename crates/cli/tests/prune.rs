@@ -43,7 +43,7 @@ fn dedupe_and_preview() {
         ("find-dupes", Some("--no-dry-run")),
     ] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
-        cmd.args([name, "--json", "--package-lock-only"]);
+        cmd.args([name, "--json"]);
         if let Some(arg) = flag {
             cmd.arg(arg);
         } else {
@@ -59,7 +59,7 @@ fn dedupe_and_preview() {
     }
     for cmd in ["find-dupes", "dedupe"] {
         let result = Command::new(env!("CARGO_BIN_EXE_mod"))
-            .args([cmd, "--json=true", "--dry-run", "--package-lock-only"])
+            .args([cmd, "--json=true", "--dry-run"])
             .current_dir(root)
             .output()
             .unwrap();
@@ -69,6 +69,18 @@ fn dedupe_and_preview() {
         assert_eq!(plan["remove"][0]["name"], "x");
         assert_eq!(fs::read(&file).unwrap(), original);
     }
+    let preview = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["dedupe", "--dry-run", "--json", "--package-lock-only"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(report["removed"], 0);
+    assert_eq!(report["remove"], serde_json::json!([]));
+    assert_eq!(fs::read(&file).unwrap(), original);
+    // Updating the public lock skips the physical diff even for a
+    // duplicate that would have been removed by a normal install.
     for cmd in ["find-dupes", "dedupe"] {
         let result = Command::new(env!("CARGO_BIN_EXE_mod"))
             .args([cmd, "--json", "--package-lock-only"])
@@ -76,10 +88,9 @@ fn dedupe_and_preview() {
             .output()
             .unwrap();
         assert!(result.status.success(), "{result:?}");
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["removed"],
-            1
-        );
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["removed"], 0);
+        assert_eq!(report["remove"], serde_json::json!([]));
         let current: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         assert_eq!(
             current["packages"]
@@ -167,13 +178,22 @@ fn lock_only_prune_drops_unreachable_records_without_retiring_packages() {
         "packages":{"":owner,"node_modules/unused":{"version":"1.0.0"}}
     });
     fs::write(&path, lock.to_string()).unwrap();
-    for dry in [true, false] {
+    let hidden = root.join("node_modules/.package-lock.json");
+    let mut expected = lock.clone();
+    expected["packages"] = serde_json::json!({});
+    fs::write(&hidden, expected.to_string()).unwrap();
+    for (dry, compact) in [(true, false), (false, false), (false, true)] {
+        if compact {
+            fs::write(&path, lock.to_string()).unwrap();
+            fs::remove_file(&hidden).unwrap();
+        }
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
             .env("HOME", root)
             .env("USERPROFILE", root)
             .args(["prune", "--offline", "--json", "--package-lock-only"])
             .arg(format!("--dry-run={dry}"))
+            .arg(format!("--format-package-lock={}", !compact))
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
@@ -185,7 +205,11 @@ fn lock_only_prune_drops_unreachable_records_without_retiring_packages() {
         let data = fs::read_to_string(&path).unwrap();
         if dry {
             assert_eq!(data, lock.to_string());
+            assert_eq!(fs::read_to_string(&hidden).unwrap(), expected.to_string());
         } else {
+            let cache = fs::read_to_string(&hidden).unwrap();
+            assert_eq!(cache, format!("{expected:#}\n"));
+            assert_eq!(data.ends_with('\n'), !compact, "{data}");
             let after: serde_json::Value = serde_json::from_str(&data).unwrap();
             assert!(after["packages"].get("node_modules/unused").is_none());
             assert_eq!(after["packages"][""]["name"], "fixture");

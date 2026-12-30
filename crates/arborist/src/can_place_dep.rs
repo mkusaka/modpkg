@@ -111,6 +111,17 @@ impl CanPlaceDep {
     /// }
     /// ```
     pub fn check(&self, tree: &Tree, target: &Node, edge: &Edge, dep: &Node) -> Placement {
+        self.check_with_peer_override(tree, target, edge, dep, |_, _| false)
+    }
+
+    pub(crate) fn check_with_peer_override(
+        &self,
+        tree: &Tree,
+        target: &Node,
+        edge: &Edge,
+        dep: &Node,
+        allow_override: impl Fn(&Edge, &Node) -> bool,
+    ) -> Placement {
         use Placement::*;
         let child = |name: &str| tree.placement_child(&target.location, name);
         let current = child(&edge.name);
@@ -145,7 +156,7 @@ impl CanPlaceDep {
         let mut peer_conflict = false;
         for peer in dep.edges_out.values().filter(|e| e.peer()) {
             if let Some(provider) = child(&peer.name) {
-                if !dep.accepts_peer(peer, provider) {
+                if !dep.accepts_peer(peer, provider) && !allow_override(peer, provider) {
                     // A direct project dependency can constrain a broad
                     // provider request. Keep the peer pending so the ideal
                     // queue can select a version satisfying every consumer.

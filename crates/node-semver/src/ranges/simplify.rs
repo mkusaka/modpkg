@@ -28,10 +28,11 @@ pub fn simplify_in_place<'a>(
 fn ordered<'a>(versions: &[&'a str], o: Options) -> Result<Vec<(SemVer, &'a str)>, Error> {
     // JavaScript's sort never calls compare for a single element. An invalid
     // singleton is then rejected by satisfies, leaving no matching versions.
-    if let [s] = versions
-        && SemVer::parse_with(s, o).is_err()
-    {
-        return Ok(Vec::new());
+    if let [s] = versions {
+        return Ok(match SemVer::parse_with(s, o) {
+            Ok(v) => vec![(v, *s)],
+            Err(_) => Vec::new(),
+        });
     }
     let mut sorted = versions
         .iter()
@@ -51,35 +52,64 @@ fn simplified(sorted: &[(SemVer, &str)], input: RangeInput<'_>, o: Options) -> S
         _ => &r.raw,
     };
     let mut first = None;
-    let mut groups = vec![];
+    let mut result = String::new();
     for (i, (v, _)) in sorted.iter().enumerate() {
         if r.test(v) {
             first.get_or_insert(i);
         } else if let Some(j) = first.take() {
+            if !result.is_empty() {
+                result.push_str(" || ");
+            }
             let start = sorted[j].1;
             let end = sorted[i - 1].1;
-            groups.push(if start == end {
-                start.to_string()
-            } else if j == 0 {
-                format!("<={end}")
+            if start == end {
+                result.push_str(start);
             } else {
-                format!("{start} - {end}")
-            });
+                if j == 0 {
+                    result.push_str("<=");
+                } else {
+                    result.push_str(start);
+                    result.push_str(" - ");
+                }
+                result.push_str(end);
+            }
         }
     }
     if let Some(j) = first {
-        groups.push(if j == 0 {
-            "*".into()
+        if j == 0 {
+            result.push('*');
         } else {
-            format!(">={}", sorted[j].1)
-        });
+            if !result.is_empty() {
+                result.push_str(" || ");
+            }
+            result.push_str(">=");
+            result.push_str(sorted[j].1);
+        }
     }
-    let result = groups.join(" || ");
     if result.encode_utf16().count() < range.encode_utf16().count() {
         result
     } else {
         range.to_string()
     }
+}
+
+// npm/node-semver@10745038 ranges/simplify.js builds singleton,
+// initial, bounded and open-ended groups from the sorted input.
+#[test]
+fn simplify_preserves_group_boundaries_and_singleton_parsing() {
+    let versions = [
+        "1.0.0", "1.0.1", "1.0.2", "2.0.0", "3.0.0", "4.0.0", "5.0.0", "5.0.1", "5.0.2", "6.0.0",
+    ];
+    let range = "1.0.0 || 1.0.1 || 2.0.0 || 4.0.0 || 5.0.0 || 5.0.2 || 6.0.0";
+    let expected = "<=1.0.1 || 2.0.0 || 4.0.0 - 5.0.0 || >=5.0.2";
+    assert_eq!(simplify(&versions, range).unwrap(), expected);
+    assert_eq!(simplify(&["1.2.3"], "^1.0.0").unwrap(), "*");
+    assert_eq!(simplify(&["bad"], "*").unwrap(), "");
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    assert_eq!(simplify_with(&["01.02.03"], "^1.0.0", loose).unwrap(), "*");
 }
 
 // npm/node-semver@10745038 test/ranges/simplify.js, with shuffled input.

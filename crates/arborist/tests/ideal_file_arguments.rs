@@ -120,3 +120,54 @@ fn parent_directory_link_has_no_project_fs_parent() {
     assert_eq!(request.raw_spec, "file:../");
     assert!(tree.edge_valid(request));
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #loadPeerSet and place-dep.js.
+// A shallow global archive has no higher slot for w. The owner's direct
+// j@1 wins against w's peer j@2 unless strict mode rejects the conflict.
+#[test]
+fn global_archive_preview_honors_force_over_strict_peers() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path().join("project");
+    let prefix = tmp.path().join("global");
+    fs::create_dir(&cwd).unwrap();
+    fs::create_dir(&prefix).unwrap();
+    // Gzip-compressed ustar with a@1.0.0 depending on j@1 and w@1.
+    let bytes = STANDARD
+        .decode(concat!(
+            "H4sIAAAAAAACA+3Nuw6CQBCF4X0UM7XBRQkkvM0GJgaMy4b1UhDe3QULE2ujhf/X",
+            "nJkzxQTXnNxRd+GZWR8Hbz7MJmVRrJm8p7VV9ZqXPs/Lw95srPmCa7y4Mb03/2kS",
+            "784qtTjZyk3H2A0+bXlmM5uaVoP6Vn3TaZR6kn65pf6+5jwbAAAAAAAAAAAAAAAA",
+            "AMBvPACeDc21ACgAAA==",
+        ))
+        .unwrap();
+    let file = "a-1.0.0.tgz";
+    fs::write(cwd.join(file), bytes).unwrap();
+    for strict in [false, true] {
+        for force in [false, true] {
+            let result = Arborist::new_global(&prefix, &[])
+                .unwrap()
+                .with_strict_peer_deps(strict)
+                .with_force_peer_deps(force)
+                .preview_global_archive(&cwd, file, |edge| {
+                    let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                    if edge.name == "w" {
+                        pkg["peerDependencies"] = json!({"j":"2"});
+                    }
+                    Ok(pkg)
+                });
+            if strict && !force {
+                assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                continue;
+            }
+            let tree = result.unwrap();
+            let host = tree.inventory.get("node_modules/a/node_modules/j").unwrap();
+            let plugin = tree.inventory.get("node_modules/a/node_modules/w").unwrap();
+            assert_eq!(host.version(), "1.0.0");
+            assert!(!tree.edge_valid(&plugin.edges_out["j"]));
+            assert!(tree.inventory.get("node_modules/j").is_none());
+        }
+    }
+    assert!(!prefix.join("node_modules").exists());
+}

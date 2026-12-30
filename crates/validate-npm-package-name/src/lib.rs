@@ -22,7 +22,7 @@ pub enum Input<'a> {
 /// Exact membership in Node's builtinModules. Package name validation
 /// separately lowercases its input before checking for a conflict.
 pub fn is_builtin_module(name: &str) -> bool {
-    builtins::MODULES.contains(&name)
+    builtins::MODULES.binary_search(&name).is_ok()
 }
 
 pub fn validate(name: &str) -> Validation {
@@ -68,14 +68,22 @@ pub fn validate_input(input: Input<'_>) -> Validation {
     {
         errors.push("name cannot contain leading or trailing spaces".into());
     }
-    let lower = name.to_lowercase();
-    if matches!(lower.as_str(), "node_modules" | "favicon.ico") {
+    // Ordinary lowercase ASCII package names need no temporary String.
+    // Keep full Unicode casing for warnings about legacy package names.
+    let folded;
+    let lower = if name.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+        name
+    } else {
+        folded = name.to_lowercase();
+        folded.as_str()
+    };
+    if matches!(lower, "node_modules" | "favicon.ico") {
         errors.push(format!("{lower} is not a valid package name"));
     }
-    if is_builtin_module(&lower) {
+    if is_builtin_module(lower) {
         warnings.push(format!("{name} is a core module name"));
     }
-    if name.encode_utf16().count() > 214 {
+    if name.len() > 214 && name.encode_utf16().count() > 214 {
         warnings.push("name can no longer contain more than 214 characters".into());
     }
     if lower != name {
@@ -108,6 +116,32 @@ pub fn validate_input(input: Input<'_>) -> Validation {
         errors.push("name can only contain URL-friendly characters".into());
     }
     done(warnings, errors)
+}
+
+// npm/cli 7acc3775 validate-npm-package-name/lib/index.js tests
+// builtin membership on the lowercase spelling and length in UTF-16.
+#[test]
+fn builtin_membership_and_length_warnings_match_javascript() {
+    assert!(builtins::MODULES.windows(2).all(|w| w[0] < w[1]));
+    for &name in builtins::MODULES {
+        assert!(is_builtin_module(name), "{name}");
+        let upper = name.to_ascii_uppercase();
+        assert!(!is_builtin_module(&upper));
+        let warning = format!("{upper} is a core module name");
+        assert!(validate(&upper).warnings.contains(&warning));
+    }
+    assert!(validate("@scope/http").warnings.is_empty());
+    assert!(validate(&"🌱".repeat(107)).warnings.is_empty());
+    let too_long = format!("{}a", "🌱".repeat(107));
+    assert_eq!(
+        validate(&too_long).warnings,
+        ["name can no longer contain more than 214 characters"]
+    );
+    let unusual = validate("Kite");
+    assert_eq!(
+        unusual.warnings,
+        ["name can no longer contain capital letters"]
+    );
 }
 
 fn done(warnings: Vec<String>, errors: Vec<String>) -> Validation {

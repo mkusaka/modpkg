@@ -171,6 +171,7 @@ impl Arborist {
         let mut preview = Self::new_global(cwd, &[])?
             .with_legacy_peer_deps(self.legacy_peer_deps)
             .with_strict_peer_deps(self.strict_peer_deps)
+            .with_force_peer_deps(self.force_peer_deps)
             .preview_ideal_tree(root, None, &[], |edge| {
                 if edge.from.is_empty() && edge.name == name && edge.spec == request {
                     Ok(relative.clone())

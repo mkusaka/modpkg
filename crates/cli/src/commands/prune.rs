@@ -10,6 +10,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = selection.workspace_prefix.as_ref().unwrap_or(&cwd);
     let cfg = super::ci::config_at(&selection.args, root)?;
+    super::script_env::report_legacy(&cfg, &selection.args);
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;
     let selection = selection
@@ -40,7 +41,9 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let options = super::ci::options(&cfg, false);
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let (removed, tree) = if lock_only {
-        arb.prune_lock_only(dry_run).map(|tree| (Vec::new(), tree))
+        let indent = (cfg.get("format-package-lock") == Some("false")).then_some("");
+        arb.prune_lock_only(dry_run, indent)
+            .map(|tree| (Vec::new(), tree))
     } else if selection.workspace_prefix.is_some() {
         // npm passes the selected member names to Arborist. Including the
         // root seeds its dependencies separately, never the root as a member.

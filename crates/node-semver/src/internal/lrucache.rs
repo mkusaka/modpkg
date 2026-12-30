@@ -32,10 +32,12 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
     }
     pub(crate) fn get(&mut self, key: &K) -> Option<&V> {
         let (age, value) = self.by_key.get_mut(key)?;
-        self.by_age.remove(age);
+        // Move the stored key on promotion. A newly allocated but equal
+        // lookup string must not replace the Arc shared by both indexes.
+        let stored = self.by_age.remove(age)?;
         self.tick += 1;
         *age = self.tick;
-        self.by_age.insert(*age, key.clone());
+        self.by_age.insert(*age, stored);
         Some(value)
     }
     pub(crate) fn set(&mut self, key: K, value: Option<V>) {
@@ -74,6 +76,24 @@ mod tests {
         assert_eq!(c.recent_if(|k| *k == MAX), Some(&MAX));
         c.set(MAX, None);
         assert_eq!(c.recent_if(|k| *k == 0), Some(&0));
+    }
+
+    // npm/node-semver 10745038 internal/lrucache.js promotes on get.
+    #[test]
+    fn promoting_an_equal_key_keeps_the_original_allocation() {
+        use std::sync::Arc;
+
+        let mut cache = LruCache::new();
+        let original: Arc<str> = Arc::from("^1.2.3");
+        cache.set(original.clone(), Some(1));
+        cache.set(Arc::from("^2.0.0"), Some(2));
+        let lookup: Arc<str> = Arc::from("^1.2.3");
+        assert_eq!(cache.get(&lookup), Some(&1));
+        assert!(Arc::ptr_eq(cache.recent_key().unwrap(), &original));
+        assert_eq!(Arc::strong_count(&lookup), 1);
+        cache.set(lookup, None);
+        assert_eq!(Arc::strong_count(&original), 1);
+        assert_eq!(cache.recent_if(|k| k.as_ref() == "^2.0.0"), Some(&2));
     }
 
     #[test]

@@ -18,12 +18,32 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     // Config can select a root-only reify after parsing. find-dupes always
     // needs the dry-run option on that path, including after --no-dry-run.
     if find {
+        // FindDupes.exec dispatches dedupe with an empty argument list.
+        // Keep config operands paired, including values resembling package
+        // names, and never interpret a literal tail as configuration.
+        let mut args = std::mem::take(&mut selection.args).into_iter();
+        while let Some(flag) = args.next() {
+            if flag == "--" {
+                break;
+            }
+            if flag == "-" || !flag.starts_with('-') {
+                continue;
+            }
+            let takes_value = ci::takes_value(&flag);
+            selection.args.push(flag);
+            if takes_value {
+                let value = args.next().filter(|v| v != "--");
+                let value = value.ok_or("EUSAGE: missing find-dupes option value")?;
+                selection.args.push(value);
+            }
+        }
         selection.args.push("--dry-run".into());
     }
     if json {
         selection.args.push("--json".into());
     }
     let cfg = ci::config(&selection.args)?;
+    super::script_env::report_legacy(&cfg, &selection.args);
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;
     let scope = selection.effective_scope(args, &cfg)?;
@@ -64,7 +84,10 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     let long = cfg.get("long") == Some("true");
     // Normal installs only require the counts. Save the minimal old identity
     // needed to report paths after in-place promotion and removal.
-    let before = (scope.is_none() && !silent && (dry || long || json)).then(|| {
+    // npm/cli 7acc3775 reify.js _diffTrees returns before computing
+    // any physical additions or removals in packageLockOnly mode.
+    let physical = scope.is_none() && !lock_only;
+    let before = (physical && !silent && (dry || long || json)).then(|| {
         tree.inventory
             .iter()
             .map(|(loc, n)| (loc.to_owned(), (n.name.clone(), n.version.clone())))
@@ -119,23 +142,42 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     }
     // npm dedupes the full ideal tree and saves its lock, then reconciles
     // unselected actual packages for the physical tree and hidden lock.
-    let pending = if !dry && removed > 0 {
+    let persist = lock_only || cfg.get("package-lock") != Some("false");
+    let mut pending = if !dry && removed > 0 && persist {
         if !has_lock && lock_only {
             return Err("ENOLOCK: dedupe requires a package-lock.json to reify changes".into());
         }
-        let lock = tree.lockfile().map_err(|e| e.to_string())?;
-        let reference = fs::read(if has_lock {
-            path
+        let version = ci::lockfile_version(&cfg)?;
+        let omit = cfg.get("omit-lockfile-registry-resolved") == Some("true");
+        let lock = tree
+            .lockfile_for_install(version, omit)
+            .map_err(|e| e.to_string())?;
+        let text = if cfg.get("format-package-lock") == Some("false") {
+            Shrinkwrap::render_compact(&lock)
         } else {
-            Path::new("package.json")
-        })
+            let reference = fs::read(if has_lock {
+                path
+            } else {
+                Path::new("package.json")
+            })
+            .map_err(|e| e.to_string())?;
+            Shrinkwrap::render(&lock, &reference)
+        }
         .map_err(|e| e.to_string())?;
-        let text = Shrinkwrap::render(&lock, &reference).map_err(|e| e.to_string())?;
         Some(install::stage("package-lock.json", &text)?)
     } else {
         None
     };
-    if scoped_payload {
+    if lock_only && !dry && has_lock {
+        arb.save_lock_only(&tree, || {
+            if let Some(tmp) = pending.take() {
+                tmp.persist(path)
+                    .map_err(|e| modpkg_arborist::Error::new("EIO", e.to_string()))?;
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    } else if scoped_payload {
         ci::reify_selected(
             &cfg,
             Some(tree),
@@ -146,7 +188,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
             None,
         )
         .map(drop)?;
-    } else if pending.is_some() && !lock_only {
+    } else if !dry && removed > 0 && !lock_only {
         ci::reify_quiet(&cfg, Some(tree), false, true, "dedupe")?;
     }
     if let Some(tmp) = pending {
@@ -157,10 +199,10 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         return Ok(());
     }
     // package-lock-only skips the physical diff in npm.
-    let (added, removed, changed) = if scoped {
-        (0, 0, 0)
-    } else {
+    let (added, removed, changed) = if physical {
         (added, removed, changed)
+    } else {
+        (0, 0, 0)
     };
     if json {
         println!("{}", details.report(funding));

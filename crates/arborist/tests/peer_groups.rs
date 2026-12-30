@@ -579,9 +579,17 @@ fn split_missing_peers_are_omitted_only_from_the_installed_tree() {
 fn a_broad_sibling_request_is_refined_to_the_cached_peer_manifest() {
     let root = json!({"dependencies":{"a":"1"}});
     for provider in ["j", "zz"] {
-        for strict in [false, true] {
+        for (strict, save, optional) in [
+            (false, true, false),
+            (true, true, false),
+            (false, true, true),
+            (true, true, true),
+            (false, false, true),
+            (true, false, true),
+        ] {
             let mut lookups = 0;
             let tree = Arborist::new(".")
+                .with_save(save)
                 .with_strict_peer_deps(strict)
                 .build_ideal_tree_at(root.clone(), None, &[], |edge| {
                     let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
@@ -595,6 +603,9 @@ fn a_broad_sibling_request_is_refined_to_the_cached_peer_manifest() {
                         }
                     } else {
                         pkg["peerDependencies"] = json!({(provider):"1"});
+                        if optional {
+                            pkg["peerDependenciesMeta"] = json!({(provider):{"optional":true}});
+                        }
                     }
                     Ok(pkg)
                 })
@@ -607,6 +618,133 @@ fn a_broad_sibling_request_is_refined_to_the_cached_peer_manifest() {
             assert_eq!(pin.edges_in.len(), 3);
             assert!(!tree.calc_dep_flags(Default::default())[slot.as_str()].peer);
             assert_eq!(tree.peer_overrides().count(), 0);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet. If both peers satisfy the parent,
+// strict mode allows the split and queue order chooses the outer slot.
+#[test]
+fn broad_parent_can_share_either_disjoint_peer() {
+    let root = json!({"dependencies":{"a":"1"}});
+    // npm 11.21.3 can replace the initial j@2 in both slots.
+    for demand in ["*", "1 || 2", "1 || 2 || 3"] {
+        for (first, second) in [("1", "2"), ("2", "1"), ("1", "3"), ("3", "1")] {
+            if demand == "1 || 2" && (first == "3" || second == "3") {
+                continue;
+            }
+            for strict in [false, true] {
+                let tree = Arborist::new(".")
+                    .with_strict_peer_deps(strict)
+                    .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+                        match edge.name.as_str() {
+                            "a" => pkg["dependencies"] = json!({"w":"1","x":"1","j":demand}),
+                            "w" => pkg["peerDependencies"] = json!({"j":first}),
+                            "x" => pkg["peerDependencies"] = json!({"j":second}),
+                            "j" if edge.spec == "3" => pkg["version"] = json!("3.0.0"),
+                            "j" if edge.spec != "1" => pkg["version"] = json!("2.0.0"),
+                            "j" => {}
+                            _ => panic!("{edge:?}"),
+                        }
+                        Ok(pkg)
+                    })
+                    .unwrap();
+                let flags = tree.calc_dep_flags(Default::default());
+                let top = "node_modules/j";
+                let nested = "node_modules/a/node_modules/j";
+                for (slot, major) in [(top, first), (nested, second)] {
+                    let node = tree.inventory.get(slot).unwrap();
+                    assert_eq!(node.version(), format!("{major}.0.0"));
+                }
+                assert!(flags[top].peer && !flags[nested].peer);
+                assert_eq!(tree.peer_overrides().count(), 0);
+            }
+        }
+    }
+}
+
+fn broad_groups(
+    strict: bool,
+    provider: &str,
+    specs: [&str; 4],
+) -> Result<modpkg_arborist::Tree, modpkg_arborist::Error> {
+    let root = json!({"dependencies":{"a":"1"}});
+    Arborist::new(".")
+        .with_strict_peer_deps(strict)
+        .build_ideal_tree_at(root, None, &[], |edge| {
+            let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+            if edge.name == "a" {
+                pkg["dependencies"] = json!({"w":"1","x":"1","y":"1","z":"1",(provider):"*"});
+            } else if edge.name == provider {
+                let v = if edge.spec == "*" { "2" } else { &edge.spec };
+                pkg["version"] = json!(format!("{v}.0.0"));
+            } else {
+                let index = ["w", "x", "y", "z"]
+                    .iter()
+                    .position(|&name| name == edge.name)
+                    .unwrap();
+                pkg["peerDependencies"] = json!({(provider):specs[index]});
+            }
+            Ok(pkg)
+        })
+}
+
+// npm/cli 7acc3775 #325 and #loadPeerSet. A run of matching
+// peers shares a slot regardless of the provider's queue position.
+#[test]
+fn broad_parent_keeps_contiguous_peer_groups_together() {
+    for specs in [
+        ["1", "1", "1", "2"],
+        ["2", "1", "1", "1"],
+        ["3", "3", "1", "1"],
+        ["1", "3", "3", "3"],
+    ] {
+        for provider in ["j", "zz"] {
+            for strict in [false, true] {
+                let tree = broad_groups(strict, provider, specs).unwrap();
+                let flags = tree.calc_dep_flags(Default::default());
+                for (name, spec) in ["w", "x", "y", "z"].into_iter().zip(specs) {
+                    let top = spec == specs[0];
+                    let prefix = if top { "" } else { "node_modules/a/" };
+                    let consumer = format!("{prefix}node_modules/{name}");
+                    let host = format!("{prefix}node_modules/{provider}");
+                    let edge = &tree.inventory.get(&consumer).unwrap().edges_out[provider];
+                    assert_eq!(edge.to.as_deref(), Some(host.as_str()));
+                    assert!(tree.edge_valid(edge));
+                    assert_eq!(flags[host.as_str()].peer, top);
+                }
+                assert_eq!(tree.peer_overrides().count(), 0);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #325. A broad parent can accept both versions,
+// but a later consumer still sees the private provider after the split.
+#[test]
+fn repeated_outer_range_cannot_displace_a_private_peer() {
+    for specs in [
+        ["1", "1", "2", "1"],
+        ["1", "2", "1", "2"],
+        ["1", "2", "3", "1"],
+        ["1", "3", "1", "3"],
+        ["2", "1", "3", "2"],
+    ] {
+        for provider in ["j", "zz"] {
+            let err = broad_groups(true, provider, specs).unwrap_err();
+            assert_eq!(err.code, "ERESOLVE");
+            let tree = broad_groups(false, provider, specs).unwrap();
+            let private = format!("node_modules/a/node_modules/{provider}");
+            let inner = if specs[1] == specs[0] { specs[2] } else { specs[1] };
+            let expected = specs[2..].iter().filter(|&&spec| spec != inner).count();
+            let host = tree.inventory.get(&private).unwrap();
+            assert_eq!(host.version(), format!("{inner}.0.0"));
+            assert_eq!(tree.peer_overrides().count(), expected);
+            for edge in tree.peer_overrides() {
+                assert_eq!(edge.to.as_deref(), Some(private.as_str()));
+                assert!(!tree.edge_valid(edge));
+            }
         }
     }
 }

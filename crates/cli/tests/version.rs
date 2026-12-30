@@ -715,6 +715,9 @@ fn workspace_version_lock_format_retains_the_link_and_custom_fields() {
         r#"{"name":"member","version":"1.0.0"}"#,
     )
     .unwrap();
+    let modules = root.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    let hidden = modules.join(".package-lock.json");
     for (format, version) in [(2, "1.0.1"), (3, "1.0.2"), (2, "1.0.3")] {
         let flag = format!("--lockfile-version={format}");
         let flags = [
@@ -726,6 +729,12 @@ fn workspace_version_lock_format_retains_the_link_and_custom_fields() {
         ];
         run(root, &flags, true);
         let mut lock = read(root, "package-lock.json");
+        let snapshot: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+        assert_eq!(snapshot["lockfileVersion"], 3);
+        assert_eq!(snapshot["packages"]["member"]["version"], version);
+        assert_eq!(snapshot["packages"]["node_modules/member"]["link"], true);
+        assert!(snapshot["packages"].get("").is_none());
+        assert!(!modules.join("member").exists());
         assert_eq!(lock["lockfileVersion"], format);
         assert_eq!(lock["packages"]["member"]["version"], version);
         assert_eq!(lock["packages"]["node_modules/member"]["link"], true);

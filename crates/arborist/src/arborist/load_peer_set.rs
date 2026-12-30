@@ -436,7 +436,8 @@ impl Tree {
         provider.kind == crate::EdgeType::Prod
             && provider.to.as_deref() == Some(&target.location)
             && self.edge_valid(provider)
-            && modpkg_node_semver::intersects(&provider.spec, &edge.spec) == Ok(false)
+            && (modpkg_node_semver::intersects(&provider.spec, &edge.spec) == Ok(false)
+                || direct && self.sibling_peer_wins(edge, owner, target))
     }
 
     // Force only settles a semver disagreement between direct project

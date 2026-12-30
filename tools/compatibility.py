@@ -4626,6 +4626,47 @@ def workspace_dedupe(home, command, registry):
     return results
 
 
+def compare_prune_lock_only(base):
+    """Keep installed payloads and bins intact while npm refreshes the locks."""
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    results = {}
+    for label, command in (("npm", oracle), ("mod", [binary])):
+        root = base / label
+        modules = root / "node_modules"
+        (modules / "unused").mkdir(parents=True)
+        (modules / ".bin").mkdir()
+        (modules / ".bin/unused").write_bytes(b"keep")
+        (modules / "unused/index.js").write_bytes(b"module.exports = 1")
+        owner = {"name": "fixture", "version": "1.0.0"}
+        (root / "package.json").write_text(json.dumps(owner))
+        (modules / "unused/package.json").write_text(json.dumps(dict(owner, name="unused")))
+        public = root / "package-lock.json"
+        lock = {**owner, "lockfileVersion": 3, "requires": True,
+                "packages": {"": owner, "node_modules/unused": {"version": "1.0.0"}}}
+        public.write_text(json.dumps(lock, indent=2) + "\n")
+        (modules / ".package-lock.json").write_text(json.dumps({**lock, "packages": {}}))
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_update_notifier="false")
+        before = snapshot(root)
+        for dry in ("true", "false"):
+            report = json.loads(subprocess.check_output(
+                [*command, "prune", "--offline", "--package-lock-only", "--json",
+                 "--no-fund", "--no-audit", "--ignore-scripts", f"--dry-run={dry}"],
+                cwd=root, env=env, timeout=30))
+            after = snapshot(root)
+            assert report["removed"] == 0, report
+            assert (after == before) == (dry == "true"), (label, dry, before, after)
+            locks = ("package-lock.json", "node_modules/.package-lock.json")
+            assert after == {**before, **{key: after[key] for key in locks}}, after
+            if dry == "false":
+                assert list(json.loads(public.read_text())["packages"]) == [""]
+                assert not json.loads((modules / ".package-lock.json").read_text())["packages"]
+            if label == "npm":
+                results[dry] = report, after
+            else:
+                assert (report, after) == results[dry], (dry, report, after, results[dry])
+
+
 def workspace_prune(home, command, registry, state):
     """Prune one workspace offline without removing other extraneous nodes."""
     root = home / "app"
@@ -5072,6 +5113,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
 
     compare_group("Offline installation scopes", d, (
         (compare_install_scope, "install-test"),
+        (compare_prune_lock_only, "lock-only-prune"),
         (prefixed_directory_requests, "directory-requests"),
         (compact_project_locks, "lock-format"),
         (compare_uninstall_scope, "uninstall"),

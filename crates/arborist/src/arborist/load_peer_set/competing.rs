@@ -85,7 +85,8 @@ impl Tree {
             return matches!(request.kind, EdgeType::Prod | EdgeType::Optional)
                 && request.to == edge.to
                 && self.edge_valid(request)
-                && modpkg_node_semver::intersects(&request.spec, &edge.spec) == Ok(false);
+                && (modpkg_node_semver::intersects(&request.spec, &edge.spec) == Ok(false)
+                    || request.kind == EdgeType::Prod && !edge.optional() && anchored(target));
         }
         anchored(target)
     }
@@ -308,22 +309,38 @@ impl Tree {
         // leaf whose complete set of consumers accepts the new pin.
         let mut retired = None;
         if modpkg_node_semver::intersects(&request.spec, &peer.spec).ok()? {
-            if optional || !provider.edges_out.is_empty() {
-                return None;
-            }
-            let key = (peer.name.clone(), peer.spec.clone());
-            let pkg = group.manifests.get(&key)?;
-            let candidate = Node::new(&provider.location, pkg.clone()).ok()?;
-            if !ordinary(&candidate)
-                || !candidate.edges_out.is_empty()
-                || !candidate.dep_valid(&request.spec)
-                || !candidate.dep_valid(&peer.spec)
+            if !provider.edges_out.is_empty()
                 || self.inventory.iter().any(|(loc, _)| {
                     loc.strip_prefix(&provider.location)
                         .is_some_and(|suffix| suffix.starts_with("/node_modules/"))
                 })
             {
                 return None;
+            }
+            if optional {
+                // Optional peers have no lookahead manifest. A required
+                // parent's request must accept every possible result.
+                if request.kind != Prod
+                    || !modpkg_node_semver::subset_with(
+                        &peer.spec,
+                        &request.spec,
+                        Default::default(),
+                    )
+                    .unwrap_or(false)
+                {
+                    return None;
+                }
+            } else {
+                let key = (peer.name.clone(), peer.spec.clone());
+                let pkg = group.manifests.get(&key)?;
+                let candidate = Node::new(&provider.location, pkg.clone()).ok()?;
+                if !ordinary(&candidate)
+                    || !candidate.edges_out.is_empty()
+                    || !candidate.dep_valid(&request.spec)
+                    || !candidate.dep_valid(&peer.spec)
+                {
+                    return None;
+                }
             }
             retired = Some(provider.location.clone());
         }
@@ -473,6 +490,65 @@ impl Tree {
         {
             return Ok(());
         }
+        // A broad parent can follow either peer. npm gives the first
+        // consumer the outer slot and lets the second share the parent's
+        // private provider, regardless of which version arrived first.
+        let first = group[0];
+        if let Some(split) = group.iter().position(|edge| edge.spec != first.spec) {
+            let second = group[split];
+            let covers = |edge: &&Edge| {
+                !edge.optional()
+                    && modpkg_node_semver::subset_with(
+                        &edge.spec,
+                        &request.spec,
+                        Default::default(),
+                    )
+                    .unwrap_or(false)
+            };
+            let first_matches = self.edge_valid(first);
+            let second_matches = self.edge_valid(second);
+            // If neither matches the initial leaf, the second peer can
+            // replace it in the private slot. All incoming ranges there
+            // accept that replacement, even when it is a downgrade.
+            let replace_leaf = !first_matches && !second_matches && host.edges_out.is_empty();
+            if self.original.is_none()
+                && request.kind == EdgeType::Prod
+                && (first_matches != second_matches || replace_leaf)
+                && group[split..].iter().all(|edge| {
+                    edge.spec == second.spec
+                        || self.inventory.nodes[&edge.from].edges_out.len() == 1
+                            && modpkg_node_semver::intersects(&edge.spec, &second.spec)
+                                == Ok(false)
+                })
+                && group.iter().all(covers)
+                && modpkg_node_semver::intersects(&first.spec, &second.spec) == Ok(false)
+            {
+                if !first_matches {
+                    plan.moves.insert(provider, child_location(parent, name));
+                }
+                for (index, edge) in group.iter().enumerate() {
+                    let consumer = &self.inventory.nodes[&edge.from];
+                    // Keep a later, incompatible sibling away from the
+                    // private slot until its anchor can replace the initial
+                    // selection. Otherwise the stale binding gets a vote.
+                    let defer = index > split && !second_matches && edge.spec != second.spec;
+                    if defer {
+                        let anchor = &self.inventory.nodes[&second.from];
+                        plan.deferred
+                            .entry(child_location(parent, &anchor.name))
+                            .or_default()
+                            .insert(
+                                child_location("", &consumer.name),
+                                child_location(parent, &consumer.name),
+                            );
+                    }
+                    let dest = if index < split || defer { "" } else { parent };
+                    let target = child_location(dest, &consumer.name);
+                    plan.moves.insert(edge.from.clone(), target);
+                }
+                return Ok(());
+            }
+        }
         // The first peer the parent cannot satisfy takes the root.
         // Consumers of the same range follow it, regardless of the
         // position of a compatible sibling in the dependency queue.
@@ -583,13 +659,14 @@ impl Tree {
             } else if !self.relocate_peer_set(grouping.moves, peers, pending) {
                 return Ok(false);
             }
+            let refine = grouping.retired.is_some();
             if let Some(slot) = grouping.retired {
                 self.inventory.delete(&slot);
                 self.resolve_edges();
             }
             if let Some((outer, name)) = grouping
                 .optional_provider
-                .filter(|_| !self.trust_optional_peers)
+                .filter(|_| refine || !self.trust_optional_peers)
             {
                 group.displaced.insert(peers[outer].clone(), name);
                 peers.swap(start, outer);

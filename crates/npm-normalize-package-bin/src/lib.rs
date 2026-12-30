@@ -10,6 +10,40 @@ fn index(key: &str) -> u32 {
     key.parse().unwrap_or(u32::MAX)
 }
 
+// Both array reduction and the final clean object keep the original
+// position of a replaced key. Index larger inputs without paying for a
+// hash table in the usual single-command case.
+fn reduce<'a, T>(fields: impl IntoIterator<Item = (&'a str, T)>) -> Vec<(&'a str, T)> {
+    let mut out = Vec::<(&str, T)>::new();
+    let mut positions = std::collections::HashMap::new();
+    for (name, value) in fields {
+        let pos = if out.len() < 16 {
+            out.iter().position(|(key, _)| *key == name)
+        } else {
+            if positions.is_empty() {
+                positions.extend(out.iter().enumerate().map(|(i, (key, _))| (*key, i)));
+            }
+            let i = *positions.entry(name).or_insert(out.len());
+            (i < out.len()).then_some(i)
+        };
+        if let Some(i) = pos {
+            out[i].1 = value;
+        } else {
+            out.push((name, value));
+        }
+    }
+    out.sort_by_key(|(key, _)| index(key));
+    out
+}
+
+fn bin_name(key: &str) -> Option<&str> {
+    let name = key
+        .trim_end_matches(['/', '\\', ':'])
+        .rsplit(['/', '\\', ':'])
+        .next()?;
+    (!matches!(name, "" | "." | ".." | "__proto__")).then_some(name)
+}
+
 /// Apply npm's key ordering and last-write semantics. A consumer can
 /// reject a target before it displaces an earlier valid entry.
 pub fn entries<T>(
@@ -17,69 +51,47 @@ pub fn entries<T>(
     windows: bool,
     mut target: impl FnMut(&str) -> Option<T>,
 ) -> Vec<(String, T)> {
-    let mut bins = Vec::<(String, T)>::new();
-    let mut insert = |key: &str, value: &str| {
-        let name = key
-            .trim_end_matches(['/', '\\', ':'])
-            .rsplit(['/', '\\', ':'])
-            .next()
-            .unwrap_or_default();
-        if matches!(name, "" | "." | ".." | "__proto__") {
-            return;
-        }
-        let Some(path) = target(value) else {
-            return;
-        };
-        if let Some((_, target)) = bins.iter_mut().find(|(k, _)| k == name) {
-            *target = path;
-        } else {
-            bins.push((name.to_owned(), path));
-        }
-    };
-    match &pkg["bin"] {
+    let raw = match &pkg["bin"] {
         Value::String(v) => {
-            if let Some(key) = pkg["name"].as_str() {
-                insert(key, v);
-            }
+            return match pkg["name"].as_str().and_then(bin_name) {
+                Some(name) => target(v)
+                    .map(|path| vec![(name.to_owned(), path)])
+                    .unwrap_or_default(),
+                None => Vec::new(),
+            };
         }
         Value::Object(o) => {
             // Sort before basename collisions, then enumerate the clean
             // object again below. A later alias may replace a numeric key.
-            let mut entries: Vec<_> = o.iter().collect();
+            let mut entries: Vec<_> = o
+                .iter()
+                .filter_map(|(key, value)| Some((key.as_str(), value.as_str()?)))
+                .collect();
             entries.sort_by_key(|(key, _)| index(key));
-            for (key, value) in entries {
-                if let Some(value) = value.as_str() {
-                    insert(key, value);
-                }
-            }
+            entries
         }
-        Value::Array(a) => {
-            let mut entries = Vec::<(&str, &str)>::new();
-            for value in a.iter().filter_map(Value::as_str) {
-                let separator = |c| c == '/' || (windows && c == '\\');
-                // path.win32.basename strips a drive prefix before the
-                // array reduction. Keep the original target for validation.
-                let path = match value.as_bytes() {
-                    [drive, b':', ..] if windows && drive.is_ascii_alphabetic() => &value[2..],
-                    _ => value,
-                };
-                let basename = path.trim_end_matches(separator);
-                let key = basename.rsplit(separator).next().unwrap_or_default();
-                if let Some((_, target)) = entries.iter_mut().find(|(name, _)| *name == key) {
-                    *target = value;
-                } else {
-                    entries.push((key, value));
-                }
-            }
-            entries.sort_by_key(|(key, _)| index(key));
-            for (key, value) in entries {
-                insert(key, value);
-            }
-        }
-        _ => (),
-    }
-    bins.sort_by_key(|(key, _)| index(key));
-    bins
+        Value::Array(a) => reduce(a.iter().filter_map(Value::as_str).map(|value| {
+            let separator = |c| c == '/' || (windows && c == '\\');
+            // path.win32.basename strips a drive prefix before the
+            // array reduction. Keep the original target for validation.
+            let path = match value.as_bytes() {
+                [drive, b':', ..] if windows && drive.is_ascii_alphabetic() => &value[2..],
+                _ => value,
+            };
+            let basename = path.trim_end_matches(separator);
+            let key = basename.rsplit(separator).next().unwrap_or_default();
+            (key, value)
+        })),
+        _ => return Vec::new(),
+    };
+    let clean = raw.into_iter().filter_map(|(key, value)| {
+        let name = bin_name(key)?;
+        Some((name, target(value)?))
+    });
+    reduce(clean)
+        .into_iter()
+        .map(|(name, path)| (name.to_owned(), path))
+        .collect()
 }
 
 // Use slash-separated metadata on every host. Filesystem consumers
@@ -118,6 +130,26 @@ fn windows_array_basenames_drop_drive_prefixes_before_duplicate_resolution() {
         let pkg = serde_json::json!({"bin":["bin", target, "dir/bin"]});
         let bins = entries(&pkg, windows, |s| Some(s.to_owned()));
         assert_eq!(bins, [("bin".to_owned(), expected.to_owned())]);
+    }
+}
+
+// npm/npm-normalize-package-bin v6.0.0 lib/index.js normalizeArray
+// and normalizeObject enumerate numeric keys before aliases at both steps.
+#[test]
+fn large_bin_lists_keep_the_first_position_and_last_valid_target() {
+    let mut paths: Vec<_> = (0..100).map(|i| format!("bin/tool{i}")).collect();
+    for path in ["alias:tool2", "another/tool2", "10", "2", "dir/10", "dir/2"] {
+        paths.push(path.into());
+    }
+    let pkg = serde_json::json!({"bin":paths});
+    for windows in [false, true] {
+        let bins = entries(&pkg, windows, |s| Some(s.to_owned()));
+        assert_eq!(bins.len(), 102);
+        assert_eq!(bins[0], ("2".to_owned(), "dir/2".to_owned()));
+        assert_eq!(bins[1], ("10".to_owned(), "dir/10".to_owned()));
+        assert_eq!(bins[4], ("tool2".to_owned(), "alias:tool2".to_owned()));
+        let filtered = entries(&pkg, windows, |s| (!s.contains(':')).then(|| s.to_owned()));
+        assert_eq!(filtered[4], ("tool2".to_owned(), "another/tool2".to_owned()));
     }
 }
 

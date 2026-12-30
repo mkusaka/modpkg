@@ -253,14 +253,25 @@ fn dependency_keys(value: &Value) -> Option<Vec<String>> {
 fn dedupe_optional(
     deps: &mut Value,
     mut names: Vec<String>,
-    mut changes: Option<&mut Vec<String>>,
+    changes: Option<&mut Vec<String>>,
 ) -> bool {
-    if changes.is_some() {
+    if let Some(log) = changes {
         names.sort_by_key(|name| object_key_index(name));
+        for name in &names {
+            log.push(format!(r#"optionalDependencies."{name}" was removed"#));
+        }
+    }
+    // For many removals, scan the ordered map once instead of shifting
+    // its remaining entries on every deletion. Preserve survivor order.
+    if names.len() > 8
+        && let Value::Object(map) = deps
+    {
+        let remove: std::collections::HashSet<_> = names.into_iter().collect();
+        map.retain(|key, _| !remove.contains(key));
+        return map.is_empty();
     }
     let mut deleted = 0;
     for name in names {
-        change!(changes, r#"optionalDependencies."{name}" was removed"#);
         match deps {
             Value::Object(map) => {
                 map.shift_remove(&name);
@@ -1336,6 +1347,27 @@ fn dependency_changes_follow_conversion_then_property_order() {
             r#"Removed invalid "dependencies.z""#,
         ]
     );
+}
+
+// npm/package-json v8.0.0 test/normalize.js "dedupe optional deps out of regular deps".
+#[test]
+fn optional_dedupe_preserves_survivors_and_reports_every_attempt_in_key_order() {
+    let input = json!({
+        "dependencies":{"z":"0","a":"1","b":"2","x":"3","c":"4","d":"5","y":"6"},
+        "optionalDependencies":{
+            "b":"*","10":"*","d":"*","c":"*","e":"*","a":"*","2":"*","f":"*","g":"*"
+        }
+    });
+    let mut pkg = PackageJson::from_content(input).unwrap();
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["optionalDedupe"], Some(&mut changes))
+        .unwrap();
+    let deps = pkg.content["dependencies"].as_object().unwrap();
+    let keys: Vec<_> = deps.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["z", "x", "y"]);
+    let expected = ["2", "10", "b", "d", "c", "e", "a", "f", "g"]
+        .map(|name| format!(r#"optionalDependencies."{name}" was removed"#));
+    assert_eq!(changes, expected);
 }
 
 // npm/package-json v8.0.0 test/normalize.js, "dedupe optional deps out of regular deps".

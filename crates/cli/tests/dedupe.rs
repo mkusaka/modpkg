@@ -89,10 +89,37 @@ fn missing_lock_preview_does_not_invent_a_lock() {
     }
     let preview = run(root, "find-dupes");
     assert!(preview.status.success(), "{preview:?}");
-    assert_eq!(
-        serde_json::from_slice::<Value>(&preview.stdout).unwrap()["removed"],
-        1
-    );
+    let summary: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(summary["removed"], 0);
+    assert_eq!(summary["remove"], json!([]));
+    // npm/cli 7acc3775 test/lib/commands/find-dupes.js "should run
+    // dedupe in dryRun mode". Positional arguments never filter the tree.
+    for args in [
+        &["unknown", "--no-dry-run"][..],
+        &["x", "--", "--global"],
+        &["--loglevel", "warn", "--", "--no-dry-run"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["find-dupes", "--json", "--offline"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(plan["removed"], 1);
+        assert_eq!(plan["remove"][0]["name"], "x");
+        assert!(nested.exists() && !path.exists());
+    }
+    let physical = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["find-dupes", "--json", "--offline"])
+        .output()
+        .unwrap();
+    assert!(physical.status.success(), "{physical:?}");
+    let summary: Value = serde_json::from_slice(&physical.stdout).unwrap();
+    assert_eq!(summary["removed"], 1);
+    assert_eq!(summary["remove"][0]["name"], "x");
     let result = run(root, "dedupe");
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("ENOLOCK"));
@@ -234,5 +261,101 @@ fn local_cli_overrides_the_corresponding_inherited_global_setting() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/dedupe.js passes flatOptions to
+// Arborist reify.js. packageLockOnly enables saving despite --no-package-lock.
+#[test]
+fn dedupe_serializes_the_requested_lock_format_and_omits_registry_urls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = json!({"name":"fixture","dependencies":{"x":"1.0.0","a":"1"}});
+    let lock = json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":owner,
+            "node_modules/x":{
+                "version":"1.0.0",
+                "resolved":"https://registry.npmjs.org/x/-/x-1.0.0.tgz"
+            },
+            "node_modules/a":{"version":"1.0.0","dependencies":{"x":"1.0.0"}},
+            "node_modules/a/node_modules/x":{"version":"1.0.0"}
+        }
+    });
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    let file = root.join("package-lock.json");
+    let original = format!("{lock:#}\n");
+    fs::write(&file, &original).unwrap();
+    let modules = root.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    let hidden = modules.join(".package-lock.json");
+    fs::write(&hidden, "{}").unwrap();
+    for action in ["find-dupes", "dedupe"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([action, "--offline"])
+            .args(["--package-lock-only", "--no-package-lock"])
+            .args(["--lockfile-version=2", "--no-format-package-lock"])
+            .arg("--omit-lockfile-registry-resolved")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let body = fs::read_to_string(&file).unwrap();
+        if action == "find-dupes" {
+            assert_eq!(body, original);
+            assert_eq!(fs::read_to_string(&hidden).unwrap(), "{}");
+            continue;
+        }
+        assert!(!body.contains('\n'));
+        let after: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(after["lockfileVersion"], 2);
+        assert_eq!(after["dependencies"]["x"]["version"], "1.0.0");
+        assert_eq!(after["packages"]["node_modules/x"]["version"], "1.0.0");
+        assert!(after["packages"]["node_modules/x"].get("resolved").is_none());
+        let duplicate = "node_modules/a/node_modules/x";
+        assert!(after["packages"].get(duplicate).is_none());
+        let cache = fs::read_to_string(&hidden).unwrap();
+        assert!(cache.ends_with('\n'));
+        let snapshot: Value = serde_json::from_str(&cache).unwrap();
+        assert_eq!(snapshot["lockfileVersion"], 3);
+        assert!(snapshot["packages"].get(duplicate).is_none());
+        assert_eq!(snapshot["packages"]["node_modules/x"]["version"], "1.0.0");
+        assert!(!modules.join("x").exists());
+    }
+}
+
+// Both prune and dedupe use the same public/hidden publication transaction.
+// A failed public save must leave neither a new cache nor a retired old one.
+#[test]
+fn lock_only_publication_rolls_back_hidden_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = json!({"name":"app","version":"1.0.0"});
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    let lock = json!({"lockfileVersion":3,"requires":true,"packages":{"":owner}});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let arb = modpkg_arborist::Arborist::new(root);
+    let tree = arb.load_virtual().unwrap();
+    let modules = root.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    let hidden = modules.join(".package-lock.json");
+    for existing in [false, true] {
+        if existing {
+            fs::write(&hidden, "previous").unwrap();
+        }
+        let err = arb
+            .save_lock_only(&tree, || {
+                let data: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+                assert_eq!(data["lockfileVersion"], 3);
+                Err(modpkg_arborist::Error::new("EIO", "cannot save public lock"))
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "EIO");
+        if existing {
+            assert_eq!(fs::read_to_string(&hidden).unwrap(), "previous");
+        } else {
+            assert!(!hidden.exists());
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! npm/cli lib/commands/version.js, local package.
 mod update_workspaces;
-use modpkg_arborist::Shrinkwrap;
+use modpkg_arborist::{Arborist, Error, Shrinkwrap};
 use modpkg_libnpmversion::Options;
 use modpkg_package_json::PackageJson;
 use serde_json::json;
@@ -250,17 +250,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                 }
                 if dirty {
                     update_lock_format(&mut lock.content, diagnostics)?;
-                    lock.save_with(|data, previous| {
-                        if format_lock {
-                            let manifest = std::fs::read(root.join("package.json"))
-                                .map_err(|e| e.to_string())?;
-                            Shrinkwrap::render_formatted(data, &manifest, previous)
-                        } else {
-                            Shrinkwrap::render_compact(data)
-                        }
-                        .map_err(|e| e.to_string())
-                    })
-                    .map_err(|e| e.to_string())?;
+                    save_workspace_lock(root, &mut lock, lock_only, format_lock)?;
                 }
             } else if lock_only {
                 create_workspace_lock(root, diagnostics, format_lock)?;
@@ -314,6 +304,41 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     Ok(())
 }
 
+fn save_workspace_lock(
+    root: &std::path::Path,
+    lock: &mut PackageJson,
+    lock_only: bool,
+    format_lock: bool,
+) -> Result<(), String> {
+    // Arborist reify.js still writes a hidden ideal tree in lock-only
+    // mode when node_modules exists. Never create the directory for it.
+    let modules = root.join("node_modules");
+    let hidden = if lock_only && modules.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        let sw = Shrinkwrap::from_json(lock.content.clone()).map_err(|e| e.to_string())?;
+        Some(Arborist::load_from_shrinkwrap(sw, None).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    let mut publish = || {
+        lock.save_with(|data, previous| {
+            if format_lock {
+                let manifest = std::fs::read(root.join("package.json")).map_err(|e| e.to_string())?;
+                Shrinkwrap::render_formatted(data, &manifest, previous)
+            } else {
+                Shrinkwrap::render_compact(data)
+            }
+            .map_err(|e| e.to_string())
+        })
+        .map_err(|e| Error::new("EIO", e.to_string()))
+    };
+    if let Some(tree) = hidden {
+        Arborist::new(root).save_lock_only(&tree, publish)
+    } else {
+        publish()
+    }
+    .map_err(|e| e.to_string())
+}
+
 // Version 2 mirrors the package table in a legacy dependency tree. Derive
 // only that table so changing formats preserves custom package metadata.
 fn update_lock_format(
@@ -330,8 +355,7 @@ fn update_lock_format(
         return Ok(());
     }
     let sw = Shrinkwrap::from_json(lock.clone()).map_err(|e| e.to_string())?;
-    let tree = modpkg_arborist::Arborist::load_from_shrinkwrap(sw, None)
-        .map_err(|e| e.to_string())?;
+    let tree = Arborist::load_from_shrinkwrap(sw, None).map_err(|e| e.to_string())?;
     let mut legacy = tree
         .lockfile_with_version(Some(2))
         .map_err(|e| e.to_string())?;
@@ -358,7 +382,6 @@ fn create_workspace_lock(
     cfg: &modpkg_config::Config,
     format_lock: bool,
 ) -> Result<(), String> {
-    use modpkg_arborist::{Arborist, Error};
     use std::io::Write;
 
     let arb = Arborist::new(root)
@@ -406,9 +429,12 @@ fn create_workspace_lock(
     }
     let mut temp = builder.tempfile_in(root).map_err(|e| e.to_string())?;
     temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    temp.persist_noclobber(root.join("package-lock.json"))
-        .map_err(|e| e.error.to_string())?;
-    Ok(())
+    arb.save_lock_only(&tree, || {
+        temp.persist_noclobber(root.join("package-lock.json"))
+            .map_err(|e| Error::new("EIO", e.error.to_string()))?;
+        Ok(())
+    })
+    .map_err(|e| e.to_string())
 }
 
 // Version.list uses the truthiness of the raw value without converting

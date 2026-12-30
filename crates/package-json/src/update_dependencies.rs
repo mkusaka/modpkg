@@ -18,38 +18,35 @@ pub fn update_dependencies(next: &mut Value, original: &Value, changes: &Value) 
         && let Some(optional) = changes["optionalDependencies"].as_object()
         && let Some(deps) = next.get_mut("dependencies").and_then(Value::as_object_mut)
     {
-        for key in optional.keys() {
-            deps.shift_remove(key);
-        }
+        // One pass keeps the remaining insertion order without shifting
+        // the tail of a large dependency map for each optional package.
+        deps.retain(|name, _| !optional.contains_key(name));
     }
     for key in TYPES {
         if let Some(values) = changes[key].as_object() {
-            if values.is_empty() {
+            let Some(deps) = next
+                .get_mut(key)
+                .and_then(Value::as_object_mut)
+                .filter(|d| !d.is_empty() && !values.is_empty())
+            else {
                 if let Some(m) = next.as_object_mut() {
                     m.shift_remove(key);
                 }
                 continue;
-            }
-            let mut items: Vec<_> = next[key]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
+            };
             // orderDeps uses localeCompare('en'). Object.keys enumerates
             // integer indices first even when inserted in a different order.
-            items.sort_by(|(a, _), (b, _)| {
+            let order = |a: &str, b: &str| {
                 crate::normalize::object_key_index(a)
                     .cmp(&crate::normalize::object_key_index(b))
                     .then_with(|| ENGLISH.compare(a, b))
-            });
-            if items.is_empty() {
-                if let Some(m) = next.as_object_mut() {
-                    m.shift_remove(key);
-                }
-            } else {
-                next[key] = Value::Object(items.into_iter().collect());
+            };
+            if deps.keys().is_sorted_by(|a, b| order(a, b).is_le()) {
+                continue;
             }
+            let mut items: Vec<_> = std::mem::take(deps).into_iter().collect();
+            items.sort_by(|(a, _), (b, _)| order(a, b));
+            deps.extend(items);
         }
     }
     if let Some(peers) = original["peerDependencies"].as_object() {
@@ -61,6 +58,40 @@ pub fn update_dependencies(next: &mut Value, original: &Value, changes: &Value) 
                 next["dependencies"][name] = new;
             }
         }
+    }
+}
+
+// npm/package-json v8.0.0 lib/update-dependencies.js removes optional
+// duplicates before restoring peers that were also production dependencies.
+#[test]
+fn large_optional_sections_keep_peer_reinsertion_order() {
+    use serde_json::json;
+
+    let original = json!({"dependencies":{"d000":"orig"},"peerDependencies":{"d000":"old"}});
+    for reverse in [false, true] {
+        let mut changes = json!({
+            "dependencies":{}, "optionalDependencies":{}, "peerDependencies":{"d000":"next"}
+        });
+        for i in 0..128 {
+            let n = if reverse { 127 - i } else { i };
+            let key = format!("d{n:03}");
+            changes["dependencies"][&key] = json!("prod");
+            if n % 2 == 0 {
+                changes["optionalDependencies"][&key] = json!("opt");
+            }
+        }
+        let mut pkg = crate::PackageJson::from_content(original.clone()).unwrap();
+        pkg.update(&changes).unwrap();
+        let deps = pkg.content["dependencies"].as_object().unwrap();
+        let optional = pkg.content["optionalDependencies"].as_object().unwrap();
+        assert_eq!(deps.len(), 65);
+        assert_eq!(optional.len(), 64);
+        assert_eq!(deps.keys().next().unwrap(), "d001");
+        assert_eq!(deps.keys().next_back().unwrap(), "d000");
+        assert_eq!(deps["d000"], "next");
+        assert_eq!(optional["d000"], "opt");
+        assert!(optional.keys().is_sorted());
+        assert_eq!(changes["dependencies"]["d000"], "prod");
     }
 }
 

@@ -19,6 +19,50 @@ fn normalized(s: &str) -> String {
         .to_owned()
 }
 
+// globSync recognizes alternation and optional groups inside files
+// patterns. Keep the groups independent instead of expanding every
+// combination. Leave nested groups and character classes untouched.
+fn file_extglobs(mut pattern: &str) -> Option<String> {
+    if !pattern.contains("@(") && !pattern.contains("?(") {
+        return None;
+    }
+    if pattern.contains(['[', ']', '{', '}']) {
+        return None;
+    }
+    let mut result = String::with_capacity(pattern.len());
+    while let Some((prefix, rest)) = pattern.split_once('(') {
+        let optional = prefix.ends_with('?');
+        let prefix = prefix.strip_suffix(['@', '?'])?;
+        let (body, suffix) = rest.split_once(')')?;
+        if prefix.contains(')')
+            || body.contains(['(', '/', ','])
+            || body.contains("**")
+            || body.split('|').any(str::is_empty)
+        {
+            return None;
+        }
+        result.push_str(prefix);
+        if optional || body.contains('|') {
+            result.push('{');
+            if optional {
+                result.push(',');
+            }
+            result.push_str(&body.replace('|', ","));
+            result.push('}');
+        } else if body.contains(['*', '?']) {
+            return None;
+        } else {
+            result.push_str(body);
+        }
+        pattern = suffix;
+    }
+    if pattern.contains(')') {
+        return None;
+    }
+    result.push_str(pattern);
+    Some(result)
+}
+
 // globSync expands brace ranges in either direction. When only the
 // last digit or ASCII letter changes, one class covers the entire range.
 fn brace_range(pattern: &str) -> Option<String> {
@@ -460,6 +504,8 @@ fn walk(
             }
             if let Some(range) = brace_range(&pattern) {
                 pattern = range;
+            } else if let Some(extglob) = file_extglobs(&pattern) {
+                pattern = extglob;
             }
             if !pattern.is_empty() {
                 // npm-packlist v11 treats malformed globs as matching nothing.

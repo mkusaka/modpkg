@@ -126,6 +126,35 @@ fn file_ranges_select_and_exclude_in_both_directions() {
     }
 }
 
+// npm/npm-packlist v11.3.0 processPackage calls globSync on both
+// positive and negated files entries before creating ignore-walk rules.
+#[test]
+fn files_extglobs_expand_optional_suffixes_and_alternatives_before_exclusion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for name in ["a.js", "a.jsx", "a.ts", "a.tsx", "b.js", "b.mjs", "b.css"] {
+        fs::write(root.join(name), "").unwrap();
+    }
+    for (rules, expected) in [
+        (
+            serde_json::json!(["*.@(ts|js)?(x)", "!b.@(js|ts)"]),
+            vec!["a.js", "package.json", "a.jsx", "a.ts", "a.tsx"],
+        ),
+        (
+            serde_json::json!(["*.?(m)js"]),
+            vec!["a.js", "b.js", "package.json", "b.mjs"],
+        ),
+        (
+            serde_json::json!(["@(*.js|*.ts)"]),
+            vec!["a.js", "b.js", "package.json", "a.ts"],
+        ),
+    ] {
+        let pkg = serde_json::json!({"files":rules});
+        assert_eq!(modpkg_npm_packlist::packlist(root, &pkg).unwrap(), expected);
+    }
+}
+
 // npm/npm-packlist v11.3.0 processPackage, non-expanding brace forms.
 #[test]
 fn literal_file_entries_with_braces_do_not_select_unbraced_siblings() {
