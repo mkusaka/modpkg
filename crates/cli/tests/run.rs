@@ -3276,7 +3276,9 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
             .env("HOME", root)
             .env("USERPROFILE", root)
             .args(args)
-            .args(["--no-description", "--link", "true", "--diff-name-only"])
+            // npm/cli workspaces/config/lib/definitions/index.js desc shorthand.
+            .args(["--no-description", "false", "--desc", "false"])
+            .args(["--link", "true", "--diff-name-only"])
             .args(["--diff-text", "--diff-no-prefix", "--diff-ignore-all-space"])
             .output()
             .unwrap();
@@ -3286,4 +3288,90 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
         assert_eq!(row, r#"["","true","true","true","true","true"]"#, "{args:?}");
         fs::remove_file(path).unwrap();
     }
+}
+
+// npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js and test/lib/commands/run.js.
+// The config value belongs to the parent. Only the literal tail reaches node.
+#[test]
+fn script_strings_preserve_the_separator_and_export_true() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({"name":"app","scripts":{"show":"node probe.cjs"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let script = r#"const key = 'npm_config_' + process.argv[2]
+console.log(JSON.stringify([process.env[key], ...process.argv.slice(3)]))"#;
+    fs::write(root.join("probe.cjs"), script).unwrap();
+    for key in ["init-type", "init-license", "tag", "scope", "save-prefix"] {
+        let flag = format!("--{key}");
+        let name = key.replace('-', "_");
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["run", "show", "--silent", &flag, "--", &name, "--offline"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}: {out:?}");
+        let result = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(result.trim(), r#"["true","--offline"]"#, "{flag}");
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/run.js restart invokes another npm start.
+// Only the nested invocation parses options after the first separator.
+#[test]
+fn restart_applies_template_and_dependency_strings_to_implicit_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({"scripts":{"start":"node probe.cjs"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let script = r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_init_type, e.npm_config_init_license,
+  e.npm_config_tag, e.npm_config_scope, e.npm_config_save_prefix, ...process.argv.slice(2)]))"#;
+    fs::write(root.join("probe.cjs"), script).unwrap();
+    let check = |args: &[&str], expected: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for name in ["init_type", "init_license", "tag", "scope", "save_prefix"] {
+            let key = format!("npm_config_{name}");
+            cmd.env_remove(&key).env_remove(key.to_ascii_uppercase());
+        }
+        let out = cmd
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["restart", "--silent", "--"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.trim(), expected);
+    };
+    check(
+        &[
+            "--init-type",
+            "module",
+            "--init-license=MIT",
+            "--tag",
+            "next",
+            "--scope=demo",
+            "--save-prefix=~",
+            "--",
+            "--tail",
+        ],
+        r#"["module","MIT","next","demo","~","--tail"]"#,
+    );
+    check(
+        &["--init-type", "--", "--tail"],
+        r#"["true",null,null,null,null,"--tail"]"#,
+    );
+    check(
+        &[
+            "--no-init-type",
+            "--no-tag",
+            "--no-scope",
+            "--no-save-prefix",
+        ],
+        r#"["false",null,"false","false","false"]"#,
+    );
 }

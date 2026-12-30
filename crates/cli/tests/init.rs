@@ -2288,6 +2288,7 @@ fn interactive_init_validates_defaults_and_normalizes_the_accepted_version() {
     let pkg = read(root);
     assert_eq!(pkg["version"], "1.2.3");
     assert_eq!(pkg["description"], "  hello  ");
+    assert!(pkg.get("keywords").is_none());
     assert_eq!(pkg["license"], "MIT");
     assert_eq!(pkg["type"], "commonjs");
 }
@@ -2646,4 +2647,84 @@ fn init_compares_the_dotted_version_with_its_normalized_default() {
     let args = ["-y", "--userconfig=user.rc", "--init-version=3.2.1"];
     init(&root, &args, true);
     assert_eq!(read(&root)["version"], "2.0.0");
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/parse-field.js, nopt's
+// validateBoolean and init-package-json/lib/default-input.js getConfig.
+#[test]
+fn init_private_coerces_npmrc_values_before_applying_the_explicit_option_gate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (config, expected) in [
+        ("init-private=", Some(true)),
+        ("init-private=0", Some(false)),
+        ("init-private=-0.0", Some(false)),
+        ("init-private=1", Some(true)),
+        ("init-private=null", Some(false)),
+        ("init-private=no", Some(true)),
+        ("init.private=true", None),
+        ("init.private=true\ninit-private=false", Some(true)),
+        ("init.private=false\ninit-private=true", Some(true)),
+    ] {
+        fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        fs::write(root.join(".npmrc"), config).unwrap();
+        init(root, &["-y", "--offline"], true);
+        let pkg = read(root);
+        let expected = expected.map(serde_json::Value::Bool);
+        assert_eq!(pkg.get("private"), expected.as_ref(), "{config}");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js allows
+// '' or a URL for both spellings; default-input.js prefers the dotted URL.
+#[test]
+fn invalid_init_author_urls_expose_inherited_settings_but_empty_values_reset() {
+    let inherited = "Owner (https://user.example/)";
+    let dashed = "Owner (https://dash.example/)";
+    let dot = "Owner (https://dot.example/)";
+    for (user, project, expected) in [
+        ("init-author-url", "init-author-url=bad", inherited),
+        ("init-author-url", "init.author.url=bad", inherited),
+        ("init-author-url", "init-author-url=", "Owner"),
+        ("init.author.url", "init.author.url=bad", inherited),
+        ("init.author.url", "init.author.url=", "Owner"),
+        (
+            "init-author-url",
+            "init.author.url=bad\ninit-author-url=https://Dash.Example",
+            dashed,
+        ),
+        (
+            "init-author-url",
+            "init.author.url=https://Dot.Example\ninit-author-url=https://Dash.Example",
+            dot,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("demo");
+        fs::create_dir(&root).unwrap();
+        let config = format!("{user}=https://User.Example\n");
+        fs::write(root.join("user.rc"), config).unwrap();
+        fs::write(root.join(".npmrc"), project).unwrap();
+        let args = ["-y", "--userconfig=user.rc", "--init-author-name=Owner"];
+        init(&root, &args, true);
+        assert_eq!(read(&root)["author"], expected, "{user}: {project}");
+    }
+}
+
+// npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js String lookahead.
+// A literal separator supplies true and is not an initializer argument.
+#[test]
+fn init_strings_read_true_before_a_separator() {
+    for (flag, field) in [
+        ("--init-type", "type"),
+        ("--init-license", "license"),
+        ("--init-author-name", "author"),
+        ("--init.author.name", "author"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        init(root, &["-y", "--offline", flag, "--"], true);
+        assert_eq!(read(root)[field], "true", "{flag}");
+    }
 }

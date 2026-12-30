@@ -170,6 +170,36 @@ fn linked_workspace_synthesis_only_indexes_root_fs_children() {
     }
 }
 
+// npm/cli 7acc3775 load-actual.js #linkActualWorkspaces, confirmed
+// with npm 11.21.3. Array indices are explicit dependency names. Only
+// the undeclared numeric-looking workspace can receive a virtual link.
+#[test]
+fn declared_numeric_workspaces_still_require_installed_links() {
+    for field in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        package(
+            root,
+            "",
+            json!({"name":"root","workspaces":["ws/*"],(field):["1"]}),
+        );
+        package(root, "ws/w", json!({"name":"0","version":"1.0.0"}));
+        package(root, "ws/high", json!({"name":"01","version":"1.0.0"}));
+        let mut tree = Arborist::new(root).load_actual().unwrap();
+        tree.synthesize_workspace_links().unwrap();
+        let edges = &tree.root().unwrap().edges_out;
+        assert_eq!(edges["0"].kind, EdgeType::Workspace);
+        assert!(edges["0"].to.is_none(), "{field}");
+        assert!(tree.inventory.get("node_modules/0").is_none());
+        assert_eq!(edges["01"].to.as_deref(), Some("node_modules/01"));
+    }
+}
+
 #[cfg(unix)]
 mod store {
     use super::*;
@@ -1178,5 +1208,45 @@ fn unnamed_inspection_roots_fall_back_to_the_scoped_folder_before_id() {
         assert_eq!(project.package["name"], "@demo/app");
         assert_eq!(project.package["_id"], "@demo/app@1.2.3");
         assert_eq!(tree.query_selector_all("[_id]", "").unwrap().len(), 1);
+    }
+}
+
+// npm/cli 7acc3775 load-virtual.js #loadNode and diff.js getAction.
+// A validated hidden lock supplies the installed patch identity without
+// adding a patched field to the live manifest or to a forced scan.
+#[test]
+fn diff_compares_patch_identity_from_the_validated_hidden_lock() {
+    use modpkg_arborist::{FilteredDiff, Shrinkwrap};
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let slot = "node_modules/dep";
+    let project = json!({"name":"root","dependencies":{"dep":"1"}});
+    let dep = json!({"name":"dep","version":"1.0.0"});
+    package(root, "", project.clone());
+    package(root, slot, dep.clone());
+    let patch = |hash: &str| json!({"integrity":hash,"path":"fix.patch"});
+    let packages = json!({(slot):{"version":"1.0.0","patched":patch("sha512-a")}});
+    hidden(root, packages);
+    let arb = Arborist::new(root);
+    let actual = arb.load_actual().unwrap();
+    let forced = arb.load_actual_force().unwrap();
+    assert!(actual.loaded_lock_snapshot().is_some());
+    let node = actual.inventory.get(slot).unwrap();
+    assert!(node.package.get("patched").is_none());
+    let same = FilteredDiff::calculate(&actual, &actual, &[], root).unwrap();
+    assert!(same.changed.is_empty());
+    for hash in [Some("sha512-a"), Some("sha512-b"), None] {
+        let mut next = dep.clone();
+        if let Some(value) = hash {
+            next["patched"] = patch(value);
+        }
+        let data = json!({"lockfileVersion":3,"packages":{"":project,(slot):next}});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let ideal = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], root).unwrap();
+        assert_eq!(!diff.changed.is_empty(), hash != Some("sha512-a"));
+        let diff = FilteredDiff::calculate(&forced, &ideal, &[], root).unwrap();
+        assert_eq!(!diff.changed.is_empty(), hash.is_some());
     }
 }

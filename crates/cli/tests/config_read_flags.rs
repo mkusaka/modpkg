@@ -35,6 +35,7 @@ fn config_get_shorthands() {
         (&["get", "long", "-l", "false"], "false"),
         (&["get", "parseable", "-p"], "true"),
         (&["get", "description", "--desc"], "true"),
+        (&["get", "description", "--desc=false"], "false"),
         (
             &["c", "get", "save-dev", "save-exact", "-D", "-E"],
             "save-dev=true\nsave-exact=true",

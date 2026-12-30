@@ -150,6 +150,23 @@ fn string_queries_merge_array_values_before_setting_search_params() {
     let expected = "a=new&orig=1&2=y&10=x&z=one+two%2C%2B&01=first&blank=";
     assert_eq!(url.query(), Some(expected));
 
+    let plain = request_url_with_query_string("/hello", None, &c, query).unwrap();
+    let expected = "2=y&10=x&z=one+two%2C%2B&a=new&01=first&blank=";
+    assert_eq!(plain.query(), Some(expected));
+    for (raw, expected) in [
+        ("who=wor ld", Some("who=wor+ld")),
+        ("=text", Some("=text")),
+        ("blank", Some("blank=")),
+        ("a=one=a", Some("a=one%3Da")),
+        ("", None),
+        ("&", None),
+    ] {
+        let plain = request_url_with_query_string("/hello", None, &c, raw).unwrap();
+        assert_eq!(plain.query(), expected, "{raw}");
+    }
+    let replaced = request_url_with_query_string(uri, None, &c, "a=one").unwrap();
+    assert_eq!(replaced.query(), Some("a=one&orig=1"));
+
     for query in ["a=x&%61=y&a=&%61=z", "%61=x&a=y&%61=&a=z"] {
         let url = request_url_with_query_string("/hello", None, &c, query).unwrap();
         assert_eq!(url.query(), Some("a=x%2Cy%2C%2Cz"));

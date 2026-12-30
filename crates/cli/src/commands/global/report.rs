@@ -83,6 +83,29 @@ impl Report {
         }
     }
 
+    pub fn counts_funding(&self) -> bool {
+        self.funded.is_some()
+    }
+
+    // Traverse the synthetic global root's dependencies like libnpmfund.
+    // Actual inventories may also contain extraneous or cyclic subtrees.
+    pub fn retained_funding(&mut self, tree: &modpkg_arborist::Tree) {
+        let mut pending = vec![""];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(location) = pending.pop() {
+            let Some(node) = tree.inventory.get(location) else {
+                continue;
+            };
+            if node.inert() || node.target.is_some() || !seen.insert(location) {
+                continue;
+            }
+            if !location.is_empty() {
+                self.funding(node.package_name(), node.version.as_deref(), &node.package);
+            }
+            pending.extend(node.edges_out.values().filter_map(|edge| edge.to.as_deref()));
+        }
+    }
+
     pub fn tree_funding(&mut self, tree: &modpkg_arborist::Tree) {
         if self.funded.is_none() {
             return;

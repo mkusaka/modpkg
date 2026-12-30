@@ -8,14 +8,12 @@ use std::{fs, path::Path};
 fn setting<'a>(cfg: &'a Config, key: &str) -> Option<&'a str> {
     let dotted = format!("init.{key}");
     let dashed = format!("init-{}", key.replace('.', "-"));
-    let explicit = |key: &str| cfg.source(key).is_some_and(|s| s != Source::Default);
-    if explicit(&dotted)
+    if cfg.source(&dotted).is_some_and(|s| s != Source::Default)
         && let Some(value) = cfg.get(&dotted).filter(|s| !s.is_empty())
     {
         return Some(value);
     }
-    cfg.get(&dashed)
-        .filter(|s| !s.is_empty() && (key != "private" || explicit(&dashed)))
+    cfg.get(&dashed).filter(|s| !s.is_empty())
 }
 
 // @npmcli/config validates a Semver in each layer, then default-input.js
@@ -35,6 +33,28 @@ fn default_version(cfg: &Config) -> String {
         .filter(|v| v != DEFAULT)
         .or_else(|| version("init-version"))
         .unwrap_or_else(|| DEFAULT.to_owned())
+}
+
+// Both URL definitions allow the empty string. nopt.clean removes an
+// invalid URL from its own layer, exposing the next inherited value.
+fn default_author_url(cfg: &Config) -> Option<String> {
+    use Source::{Builtin, Cli, Environment, Global, Project, User};
+
+    let url = |key: &str| {
+        [Cli, Environment, Project, User, Global, Builtin]
+            .into_iter()
+            .find_map(|source| {
+                let raw = cfg.get_all_at(source, key).last()?;
+                // The CLI already validates options before calling init.
+                // A native caller may supply a pre-bound literal instead.
+                if raw.is_empty() || source == Cli {
+                    return Some(raw.clone());
+                }
+                url::Url::parse(raw).ok().map(|url| url.to_string())
+            })
+            .filter(|value| !value.is_empty())
+    };
+    url("init.author.url").or_else(|| url("init-author-url"))
 }
 
 fn entry_names(dir: &Path) -> Vec<String> {
@@ -206,22 +226,8 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         if let Some(email) = setting(cfg, "author.email") {
             value.push_str(&format!(" <{email}>"))
         }
-        if let Some(url) = setting(cfg, "author.url") {
-            let normalized = ["init-author-url", "init.author.url"].iter().any(|k| {
-                matches!(
-                    cfg.source(k),
-                    Some(Source::Environment | Source::User | Source::Global | Source::Project)
-                ) && cfg.get(k) == Some(url)
-            });
-            // Config files and environment entries go through nopt.clean.
-            // A caller's pre-bound options can include a literal URL.
-            if normalized {
-                if let Ok(parsed) = url::Url::parse(url) {
-                    value.push_str(&format!(" ({parsed})"));
-                }
-            } else {
-                value.push_str(&format!(" ({url})"));
-            }
+        if let Some(url) = default_author_url(cfg) {
+            value.push_str(&format!(" ({url})"));
         }
         pkg["author"] = value.into();
     }
@@ -234,13 +240,17 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         pkg["type"] = setting(cfg, "type").unwrap_or("commonjs").into()
     }
     // npm tests private against undefined, preserving explicit null and false.
-    if pkg.get("private").is_none()
-        && let Some(value) = setting(cfg, "private")
-    {
-        pkg["private"] = value
-            .parse::<bool>()
-            .map_err(|_| "Invalid init-private value")?
-            .into();
+    let source = cfg.source("init-private");
+    if pkg.get("private").is_none() && source.is_some_and(|s| s != Source::Default) {
+        // default-input.js checks isDefault on the dashed option even
+        // when getConfig found a truthy dotted value in the same project.
+        let dotted = cfg.source("init.private").and_then(|source| {
+            let layers = cfg.display_layers();
+            layers.get(&source)?.get("init.private").cloned()
+        });
+        pkg["private"] = dotted
+            .filter(|value| !missing_default(value))
+            .unwrap_or_else(|| Value::Bool(cfg.get("init-private") == Some("true")));
     }
     Ok(())
 }
@@ -290,6 +300,10 @@ pub fn prepare_with_feedback(
                 // The fallback runs on a blank answer; only a detected
                 // framework supplies a visible prompt default.
                 data[key]["test"].as_str().filter(|cmd| *cmd != NO_TEST)
+            } else if matches!(key, "license" | "type") {
+                // promzard treats an object argument as prompt options,
+                // not a string representation of the original field.
+                data[key].as_str().or_else(|| data[key]["default"].as_str())
             } else {
                 data[key].as_str()
             }
@@ -321,7 +335,18 @@ pub fn prepare_with_feedback(
                     _ => break answer,
                 }
             };
-            if value.is_empty() {
+            // With no string default the type transform keeps the blank
+            // answer and init removes an unanswered license at finalization.
+            if value.is_empty() && !matches!(key, "license" | "type") {
+                // The keywords transform returns undefined for a blank
+                // answer. Only --yes supplies the empty-string default.
+                if key == "keywords" {
+                    if let Some(original) = old.get(key) {
+                        data[key].clone_from(original);
+                    } else {
+                        data.as_object_mut().unwrap().shift_remove(key);
+                    }
+                }
                 continue;
             }
             match key {

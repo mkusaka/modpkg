@@ -1,8 +1,8 @@
 use crate::env_replace;
 use std::{collections::BTreeMap, path::Path};
 
-/// Scalar and list values are represented as text. Only path and empty boolean coercions
-/// happen here. Consumers parse numbers and dates according to the requested option.
+/// Scalar and list values are represented as text. Consumers parse numbers
+/// and dates according to the requested option.
 pub(crate) fn parse_field(
     key: &str,
     value: &str,
@@ -17,6 +17,16 @@ pub(crate) fn parse_field(
             .to_string_lossy()
             .into_owned(),
         "init-version" | "init.version" => modpkg_node_semver::valid(&value).unwrap_or(value),
+        // parse-field.js makes a bare boolean true. nopt then coerces
+        // numeric strings by value and other non-empty strings to true.
+        "init-private" => {
+            let enabled = match value.as_str() {
+                "" => true,
+                "false" | "null" => false,
+                raw => crate::typed_field::number(raw).and_then(|n| n.as_f64()) != Some(0.0),
+            };
+            enabled.to_string()
+        }
         "offline" | "prefer-offline" | "prefer-online" | "ignore-scripts" | "audit" | "fund"
         | "global"
             if value.is_empty() =>

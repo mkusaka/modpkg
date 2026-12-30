@@ -122,13 +122,14 @@ fn file_pattern_groups(pattern: &str) -> Option<String> {
 // globSync expands brace ranges in either direction. When only the
 // last digit or ASCII letter changes, one class covers the entire range.
 fn brace_range(pattern: &str) -> Option<String> {
-    if !pattern.contains('{') || !pattern.contains("..") {
+    if !pattern.contains('{') {
         return None;
     }
     // Keep independent alternatives in glob syntax. Bound the product
     // of generated alternatives without constructing their Cartesian list.
     let mut rest = pattern;
     let mut result = String::with_capacity(pattern.len());
+    let sequences = pattern.contains("..");
     let mut remaining = 128usize;
     let mut changed = false;
     while let Some((prefix, body)) = rest.split_once('{') {
@@ -141,6 +142,13 @@ fn brace_range(pattern: &str) -> Option<String> {
             result.push('{');
             result.push_str(range);
             result.push('}');
+        } else if !sequences {
+            // A neighboring comma group or character class does not
+            // turn singleton braces into a one-item alternation.
+            result.push_str("[{]");
+            result.push_str(range);
+            result.push_str("[}]");
+            changed = true;
         } else {
             let replacement = sequence(range)?;
             remaining /= 1 + replacement.matches(',').count();
@@ -342,11 +350,33 @@ fn excluded(lower: &str, kind: Kind, required_doc: bool) -> bool {
     false
 }
 
+// globSync uses minimatch. With an ASCII pattern, ? and character
+// classes consume UTF-16 code units rather than individual UTF-8 bytes.
+// The surrogate path is used only for matching, never for filesystem I/O.
+fn glob_match(path: &Path, matcher: &GlobMatcher) -> bool {
+    let pat = matcher.glob().glob();
+    if path.as_os_str().is_ascii()
+        || !pat.contains(['?', '['])
+        || !pat.is_ascii()
+        || pat.contains('\0')
+    {
+        return matcher.is_match(path);
+    }
+    let Some(key) = path.to_str() else {
+        return false;
+    };
+    let units: String = key
+        .encode_utf16()
+        .map(|unit| if unit < 128 { unit as u8 as char } else { '\0' })
+        .collect();
+    matcher.is_match(units)
+}
+
 fn matches(path: &str, matcher: &GlobMatcher) -> bool {
     Path::new(path)
         .ancestors()
         .take_while(|p| !p.as_os_str().is_empty())
-        .any(|p| matcher.is_match(p))
+        .any(|p| glob_match(p, matcher))
 }
 
 fn ignore_path(dir: &Path) -> io::Result<Option<PathBuf>> {
@@ -420,6 +450,16 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
     Ok(())
 }
 
+// An optional prefix can start a filename when omitting it still
+// leaves a literal name. Never expose a rule marker, collapse a path
+// component, or join two stars into a recursive wildcard.
+fn can_omit_group(prefix: &str, suffix: &str) -> bool {
+    if matches!(prefix, "" | "!") || prefix.ends_with('/') {
+        return suffix.starts_with(|c: char| c.is_ascii_alphanumeric());
+    }
+    !prefix.ends_with('*') || !suffix.starts_with('*')
+}
+
 // GitignoreBuilder discards the empty arm in e.g. index{,.min}.js.
 // Split one optional literal group into two rules without constructing
 // a Cartesian product or changing the meaning of adjacent wildcards.
@@ -438,9 +478,7 @@ fn optional_brace(line: &str) -> Option<[String; 2]> {
             continue;
         }
         let prefix = &line[..line.len() - tail.len() - 1];
-        if matches!(prefix, "" | "!")
-            || prefix.ends_with('/')
-            || prefix.ends_with('*') && suffix.starts_with('*')
+        if !can_omit_group(prefix, suffix)
             || !group
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".-_,+".contains(&b))
@@ -463,10 +501,8 @@ fn optional_brace(line: &str) -> Option<[String; 2]> {
 fn optional_ignore(line: &str) -> Option<[String; 2]> {
     let (prefix, rest) = line.split_once("?(")?;
     let (body, suffix) = rest.split_once(')')?;
-    if matches!(prefix, "" | "!")
-        || prefix.ends_with('/')
+    if !can_omit_group(prefix, suffix)
         || suffix.contains("?(")
-        || prefix.ends_with('*') && suffix.starts_with('*')
         || line.strip_prefix('!').unwrap_or(line).contains(['!', '#'])
         || !body
             .bytes()
@@ -769,7 +805,7 @@ fn walk(
             }
         }
     }
-    let selected = |path: &Path| rules.iter().any(|(g, allow)| *allow && g.is_match(path));
+    let selected = |path: &Path| rules.iter().any(|(g, allow)| *allow && glob_match(path, g));
     // WalkDir is depth-first. Keep only active ancestors, so sibling
     // ignore files can be released as soon as their subtrees finish.
     let mut ignores = Vec::<(usize, Gitignore, bool)>::new();

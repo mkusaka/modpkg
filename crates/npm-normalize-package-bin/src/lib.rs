@@ -52,6 +52,7 @@ pub fn entries<T>(
     mut target: impl FnMut(&str) -> Option<T>,
 ) -> Vec<(String, T)> {
     let raw = match &pkg["bin"] {
+        Value::String(v) if v.is_empty() => return Vec::new(),
         Value::String(v) => {
             return match pkg["name"].as_str().and_then(bin_name) {
                 Some(name) => target(v)
@@ -187,6 +188,23 @@ fn large_bin_lists_keep_the_first_position_and_last_valid_target() {
         assert_eq!(bins[4], ("tool2".to_owned(), "alias:tool2".to_owned()));
         let filtered = entries(&pkg, windows, |s| (!s.contains(':')).then(|| s.to_owned()));
         assert_eq!(filtered[4], ("tool2".to_owned(), "another/tool2".to_owned()));
+    }
+}
+
+// npm/npm-normalize-package-bin v6.0.0 lib/index.js removes a falsy bin
+// before normalizeString can derive a name or inspect a target.
+#[test]
+fn empty_string_shorthand_never_reaches_the_target_consumer() {
+    use serde_json::json;
+
+    for bin in [json!(""), json!(false), json!(0), Value::Null] {
+        let mut pkg = json!({"name":"demo","bin":bin});
+        for windows in [false, true] {
+            let bins = entries(&pkg, windows, |target| Some(target.to_owned()));
+            assert!(bins.is_empty());
+        }
+        normalize(&mut pkg);
+        assert_eq!(pkg, json!({"name":"demo"}));
     }
 }
 

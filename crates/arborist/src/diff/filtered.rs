@@ -143,17 +143,12 @@ pub(super) fn visible_child(tree: &Tree, node: &Node, blocked: impl Fn(&Node) ->
     false
 }
 
-fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Result<bool, Error> {
-    changed_with_metadata(actual, ideal, a, b, dir, &a.package)
-}
-
-pub(super) fn changed_with_metadata(
+pub(super) fn changed(
     actual: &Tree,
     ideal: &Tree,
     a: &Node,
     b: &Node,
     dir: &Path,
-    metadata: &serde_json::Value,
 ) -> Result<bool, Error> {
     // The project root is a traversal container, never an install action.
     if a.location.is_empty() && b.location.is_empty() {
@@ -161,11 +156,13 @@ pub(super) fn changed_with_metadata(
     }
     let old = actual.link(&a.location).map_or(a, |link| link.target());
     let new = ideal.link(&b.location).map_or(b, |link| link.target());
+    let old_patch = super::patch_integrity(actual.diff_metadata(a));
+    let new_patch = super::patch_integrity(ideal.diff_metadata(b));
     if old.version() != new.version()
         || a.target != b.target
-        || super::patch_integrity(metadata) != super::patch_integrity(&b.package)
+        || old_patch != new_patch
         || b.package["patchRemoved"] == true
-        || (b.target.is_none() && !super::same_diff_source(a, b))
+        || (b.target.is_none() && !super::same_diff_source(a, b, dir))
     {
         return Ok(true);
     }
@@ -199,41 +196,119 @@ impl Tree {
 
 // npm transfers direct and transitive bundled children to an unchanged
 // ideal parent before walking it. Keep both input trees immutable here.
-fn retained_bundle(
-    actual: &Tree,
-    ideal: &Tree,
+pub(super) fn transferred_parent<'a>(
+    actual: &'a Tree,
+    ideal: &'a Tree,
     node: &Node,
     dir: &Path,
     blocked: &impl Fn(&Node) -> bool,
-) -> Result<bool, Error> {
+) -> Result<Option<(&'a Node, &'a Node)>, Error> {
     if !has_bundle_ancestor(ideal, node) {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(owner) = actual.bundler(&node.location) else {
-        return Ok(false);
+        return Ok(None);
     };
-    let Some(next) = ideal.inventory.get(&owner.location) else {
-        return Ok(false);
-    };
+    // diffNode visits package children, never a project root or an
+    // fsChild container. A parent can itself be bundled by the project:
+    // the outermost bundler and the node doing the swap then differ.
+    for (i, _) in node.location.match_indices("/node_modules/") {
+        if i < owner.location.len() {
+            continue;
+        }
+        let location = &node.location[..i];
+        let Some(next) = ideal.inventory.get(location) else {
+            continue;
+        };
+        if next.in_node_modules().is_none() || !declares_bundle(next) || blocked(next) {
+            continue;
+        }
+        let Some(parent) = actual.inventory.get(location) else {
+            continue;
+        };
+        if visible_child(ideal, next, blocked) && !changed(actual, ideal, parent, next, dir)? {
+            return Ok(Some((parent, next)));
+        }
+    }
+    Ok(None)
+}
+
+fn declares_bundle(next: &Node) -> bool {
     let declarations = next
         .package
         .get("bundleDependencies")
         .unwrap_or(&next.package["bundledDependencies"]);
     // npm checks the length after PackageJson.syncNormalize. A true
     // declaration expands to dependency names, which may be empty.
-    let bundled = match declarations {
-        serde_json::Value::Bool(true) => next.package["dependencies"]
-            .as_object()
-            .is_some_and(|deps| !deps.is_empty()),
+    match declarations {
+        serde_json::Value::Bool(true) => match &next.package["dependencies"] {
+            serde_json::Value::Object(map) => !map.is_empty(),
+            serde_json::Value::Array(items) => !items.is_empty(),
+            _ => false,
+        },
         serde_json::Value::Array(items) => !items.is_empty(),
         serde_json::Value::Object(map) => !map.is_empty(),
         _ => false,
-    };
-    Ok(!owner.location.is_empty()
-        && !blocked(next)
-        && visible_child(ideal, next, blocked)
-        && bundled
-        && !changed(actual, ideal, owner, next, dir)?)
+    }
+}
+
+// A changed declaration or bundler needs a projected graph. npm moves
+// direct bundled children with their entire subtrees, then resolves
+// them alongside the ideal siblings. Do not keep edges from an actual
+// sibling that was removed, or lose requests from an added sibling.
+fn projected_members(actual: &Tree, ideal: &Tree, parent: &Node) -> HashSet<String> {
+    let prefix = format!("{}/node_modules/", parent.location);
+    let moved: HashSet<_> = actual
+        .inventory
+        .iter()
+        .filter(|(_, node)| node.in_node_modules() == Some(parent.location.as_str()))
+        .filter(|(loc, _)| actual.bundler(loc).is_some())
+        .map(|(_, node)| node.name.as_str())
+        .collect();
+    let mut inventory = crate::Inventory::default();
+    inventory.add(parent.clone());
+    for (tree, transferred) in [(actual, true), (ideal, false)] {
+        for (loc, node) in tree.inventory.iter() {
+            let Some(slot) = loc.strip_prefix(&prefix) else {
+                continue;
+            };
+            let name = slot.split_once("/node_modules/").map_or(slot, |(n, _)| n);
+            if moved.contains(name) == transferred {
+                inventory.add(node.clone());
+            }
+        }
+    }
+    let mut projected = Tree::from_inventory(inventory, ideal.legacy_peer_deps);
+    projected.resolve_edges();
+    projected
+        .bundle_members(false)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(super) fn bundled_after_transfer<'a>(
+    actual: &Tree,
+    ideal: &Tree,
+    owner: &Node,
+    parent: &'a Node,
+    loc: &str,
+    projections: &mut HashMap<&'a str, Option<HashSet<String>>>,
+) -> bool {
+    let key = parent.location.as_str();
+    let members = projections.entry(key).or_insert_with(|| {
+        // getAction distinguishes inBundle from inDepBundle. A child
+        // transferred under a project bundle is still an installation.
+        if let Some(outer) = ideal.bundler(key) {
+            return outer.location.is_empty().then(HashSet::new);
+        }
+        let same = ["bundleDependencies", "bundledDependencies"]
+            .iter()
+            .all(|&key| owner.package[key] == parent.package[key])
+            && owner.package["dependencies"] == parent.package["dependencies"];
+        (!same || actual.bundler(key).is_some()).then(|| projected_members(actual, ideal, parent))
+    });
+    members.as_ref().is_none_or(|set| set.contains(loc))
 }
 
 impl FilteredDiff {
@@ -312,46 +387,73 @@ impl FilteredDiff {
             .map(|(loc, _)| loc)
             .collect();
         let mut result = Self::default();
+        let mut projections = HashMap::new();
+        let mut replaced = HashSet::new();
+        let mut omitted_transfers = HashSet::new();
+        let mut actual_flags = None;
         for loc in paths {
+            if !omitted_transfers.is_empty()
+                && loc
+                    .match_indices("/node_modules/")
+                    .any(|(i, _)| omitted_transfers.contains(&loc[..i]))
+            {
+                continue;
+            }
             let old = actual
                 .inventory
                 .get(loc)
                 .filter(|n| visible_child(actual, n, excluded));
+            // Parent paths precede their descendants in the ordered set.
+            // Replacing an ideal child with the actual bundled child also
+            // detaches every ideal-only descendant of that slot.
+            if old.is_none()
+                && !replaced.is_empty()
+                && loc
+                    .match_indices("/node_modules/")
+                    .any(|(i, _)| replaced.contains(&loc[..i]))
+            {
+                continue;
+            }
             let desired = ideal
                 .inventory
                 .get(loc)
                 .filter(|n| visible_child(ideal, n, blocked));
             let new = desired.filter(|node| !node.inert() && !omitted(node));
-            let bucket = match (old, new) {
-                (None, None) => continue,
-                (Some(node), next)
-                    if (desired.is_none() || next.is_some())
-                        && retained_bundle(actual, ideal, node, dir, &blocked)? =>
-                {
-                    // diffNode moves the actual child before comparing
-                    // slots. It replaces even an existing ideal child.
-                    // A moved child no longer bundled by its new parent
-                    // becomes an addition if no sibling can require it.
-                    let unbundled = node
-                        .in_node_modules()
-                        .and_then(|parent| ideal.inventory.get(parent))
-                        .is_some_and(|parent| {
-                            let loc = &parent.location;
-                            !parent.bundles(&node.name)
-                                && node.edges_in.iter().all(|(from, _)| from == loc)
-                                && !ideal.in_dependency_bundle(parent)
-                        });
-                    if unbundled {
-                        &mut result.added
-                    } else {
+            let transfer = match old {
+                Some(node) => transferred_parent(actual, ideal, node, dir, &blocked)?,
+                None => None,
+            };
+            let bucket = match (old, new, transfer) {
+                (None, None, _) => continue,
+                (Some(node), _, Some((owner, parent))) => {
+                    // diffNode transfers the actual child before applying
+                    // shouldOmit. An omitted transferred node no longer has
+                    // an actual counterpart to remove, nor children to visit.
+                    let skip = flags.is_some() && {
+                        let all = actual_flags
+                            .get_or_insert_with(|| actual.calc_dep_flags(Flags::default()));
+                        actual.should_omit_at(loc, all[loc], omit)
+                    };
+                    if node.inert() || skip {
+                        omitted_transfers.insert(loc);
+                        continue;
+                    }
+                    if desired.is_some()
+                        && node.in_node_modules() == Some(owner.location.as_str())
+                    {
+                        replaced.insert(loc);
+                    }
+                    if bundled_after_transfer(actual, ideal, owner, parent, loc, &mut projections) {
                         &mut result.unchanged
+                    } else {
+                        &mut result.added
                     }
                 }
-                (Some(_), None) => &mut result.removed,
-                (None, Some(node)) if ideal.in_dependency_bundle(node) => &mut result.unchanged,
-                (None, Some(_)) => &mut result.added,
-                (Some(a), Some(b)) if changed(actual, ideal, a, b, dir)? => &mut result.changed,
-                (Some(_), Some(_)) => &mut result.unchanged,
+                (Some(_), None, _) => &mut result.removed,
+                (None, Some(node), _) if ideal.in_dependency_bundle(node) => &mut result.unchanged,
+                (None, Some(_), _) => &mut result.added,
+                (Some(a), Some(b), _) if changed(actual, ideal, a, b, dir)? => &mut result.changed,
+                (Some(_), Some(_), _) => &mut result.unchanged,
             };
             bucket.push(loc.to_owned());
         }

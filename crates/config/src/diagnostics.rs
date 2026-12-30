@@ -288,6 +288,7 @@ pub fn normalize_cli_flag(arg: &mut String) -> Result<(), String> {
     }
     if LONG_SHORTHANDS.contains(&key) {
         let expanded = match key {
+            "desc" => "--description",
             "ws" => "--workspaces",
             "iwr" => "--include-workspace-root",
             "reg" => "--registry",

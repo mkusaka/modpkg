@@ -27,7 +27,9 @@ fn ci_token(runtime: Runtime<'_>, env: &Env) -> String {
         let runner = env
             .get("RUNNER_ENVIRONMENT")
             .map(|s| s.trim_matches(js_space));
-        let subtype = match host {
+        // URL normalizes special schemes, but npm explicitly lowercases
+        // hostname even for custom schemes with an opaque host.
+        let subtype = match host.to_ascii_lowercase().as_str() {
             "github.com" => match runner {
                 Some("github-hosted") => "dotcom-hosted",
                 Some("self-hosted") => "dotcom-selfhosted",
@@ -79,8 +81,8 @@ impl Config {
         let Some(template) = flat.get("userAgent").and_then(Value::as_str) else {
             return flat;
         };
-        let workspaces = self.get("workspaces") == Some("true")
-            || self.get_all("workspace").iter().any(|s| !s.is_empty());
+        let filters = self.get_all("workspace");
+        let workspaces = self.get("workspaces") == Some("true") || !filters.is_empty();
         let result = render(template, workspaces, runtime, child);
         child.insert("npm_config_user_agent".into(), result.clone());
         flat.insert("userAgent".into(), result.into());
@@ -160,6 +162,45 @@ mod tests {
         env.insert("RUNNER_ENVIRONMENT".into(), "self-hosted\u{feff}".into());
         let expected = "ci/github-actions/dotcom-selfhosted";
         assert_eq!(render("{ci}", false, node, &env), expected);
+    }
+
+    // npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+    // "user-agent github actions ci variants", extended to opaque hosts.
+    #[test]
+    fn ci_host_matching_lowercases_custom_scheme_hosts() {
+        let mut env = Env::new();
+        let mut node = runtime();
+        node.ci_name = Some("GitHub Actions");
+        for (url, expected) in [
+            ("ssh://GitHub.COM", "ci/github-actions/dotcom"),
+            ("ssh://Org.GHE.COM", "ci/github-actions/ghecom"),
+            ("ssh://GHE.COM", "ci/github-actions/ghecom"),
+            ("ssh://github.example.com", "ci/github-actions/ghes"),
+        ] {
+            env.insert("GITHUB_SERVER_URL".into(), url.into());
+            assert_eq!(render("{ci}", false, node, &env), expected);
+        }
+    }
+
+    // npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+    // "user-agent" uses the workspace list length, including an empty value.
+    #[test]
+    fn workspace_flag_counts_elements_without_filtering_their_text() {
+        let mut config = Config::default();
+        let mut child = Env::new();
+        for (values, expected) in [
+            (vec![], "scope/false"),
+            (vec!["foo".to_owned()], "scope/true"),
+            (vec![String::new()], "scope/true"),
+        ] {
+            let layer = config.layers.entry(crate::Source::Cli).or_default();
+            layer.insert("user-agent".into(), vec!["scope/{workspaces}".into()]);
+            layer.insert("workspace".into(), values);
+            let flat = config.flat_with_runtime(0, runtime(), &mut child);
+            assert_eq!(flat["userAgent"], expected);
+            assert_eq!(child["npm_config_user_agent"], expected);
+            assert_eq!(config.get("user-agent"), Some("scope/{workspaces}"));
+        }
     }
 
     // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js

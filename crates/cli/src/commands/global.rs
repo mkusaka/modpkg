@@ -1129,6 +1129,7 @@ fn plan_removal(
     name: &str,
     local: Option<&Path>,
     paths: &mut Vec<PathBuf>,
+    dangling: &mut Vec<(usize, PathBuf)>,
     details: &mut crate::utils::reify_output::diff::Details,
 ) -> Result<usize, String> {
     use crate::utils::reify_output::diff::Package;
@@ -1150,6 +1151,18 @@ fn plan_removal(
         }
     }
     if !path.try_exists().map_err(io_error)? {
+        // A broken explicit link still belongs to the actual tree. Its
+        // version and bins are unknown; retire only the named link.
+        if local.is_none() && path.is_symlink() {
+            dangling.push((paths.len(), fs::read_link(&path).map_err(io_error)?));
+            details.remove(Package {
+                name,
+                version: None,
+                path: &report::native_path(&path),
+            });
+            paths.push(path);
+            return Ok(1);
+        }
         return Ok(0);
     }
     let pkg = PackageJson::load(&path)?.content;
@@ -2056,40 +2069,82 @@ pub(super) fn run_with_config(
     if !prefix.is_absolute() || prefix.is_symlink() || base.is_symlink() {
         return Err("Expected an absolute global prefix without symlinks".into());
     }
+    // Arborist reify creates the global root even when an update or
+    // removal selects no packages. Never manufacture node_modules here.
+    if matches!(cmd, "update" | "uninstall")
+        && cfg.get("dry-run") != Some("true")
+        && !base.try_exists().map_err(io_error)?
+    {
+        if base.ancestors().any(Path::is_symlink) {
+            return Err("Expected an absolute global prefix without symlinks".into());
+        }
+        fs::create_dir_all(&base).map_err(io_error)?;
+    }
     let mut report = Report::new(&cfg);
     if cmd == "update" {
+        let mut links = Vec::new();
+        let mut retained = std::collections::HashSet::new();
         if specs.is_empty() {
-            let mut links = Vec::new();
             let names = {
                 let _preparing = modpkg_arborist::timing::start_user_requests();
                 scan_installed_names(&base.join("node_modules"), true, Some(&mut links))?
             };
             // Finish scanning before any link replacement changes the directory.
-            for (path, name) in links {
-                report_dangling_link(
-                    &path,
-                    &name,
-                    &mut report,
-                    cfg.get("dry-run") == Some("true"),
-                )?;
+            let dry = cfg.get("dry-run") == Some("true");
+            for (path, name) in &links {
+                report_dangling_link(path, name, &mut report, dry)?;
             }
             for name in names {
-                update_one(&cfg, &base, &name, true, &mut report)?;
+                let changed = update_one(&cfg, &base, &name, true, &mut report)?;
+                if !changed && report.counts_funding() {
+                    retained.insert(name);
+                }
             }
         } else {
+            // Unlike add/rm, an update does not restrict the actual tree
+            // to explicit requests. Include other roots without updating them.
+            if report.counts_funding() {
+                let modules = base.join("node_modules");
+                retained.extend(scan_installed_names(&modules, false, Some(&mut links))?);
+            }
             // npm marks each requested package once. Keep first-seen
             // order without cloning names or repeating a staged update.
             let deduplicate = specs.len() > 1;
             let mut seen = std::collections::HashSet::new();
             for name in specs {
-                if !deduplicate || seen.insert(name) {
-                    update_one(&cfg, &base, name, false, &mut report)?;
+                if (!deduplicate || seen.insert(name))
+                    && update_one(&cfg, &base, name, false, &mut report)?
+                {
+                    retained.remove(name);
+                }
+            }
+        }
+        // Staged releases already contributed their projected tree.
+        // An unreadable unrelated branch must not fail a completed edit.
+        if !retained.is_empty()
+            && let Ok(tree) = Arborist::new_global(&base, &[])
+                .and_then(|arb| arb.load_global_actual(|name| retained.contains(name)))
+        {
+            report.retained_funding(&tree);
+        }
+        if report.counts_funding() {
+            for (path, name) in links {
+                // Read only the package's regular manifest. Never follow
+                // bins or traverse the target's dependency directories.
+                let manifest = path.join("package.json");
+                if path.is_symlink()
+                    && manifest.symlink_metadata().is_ok_and(|m| m.is_file())
+                    && let Ok(pkg) = PackageJson::load(&path)
+                    && pkg.content["name"] == name
+                {
+                    report.funding(&name, pkg.content["version"].as_str(), &pkg.content);
                 }
             }
         }
     } else if cmd == "uninstall" {
         let dry = cfg.get("dry-run") == Some("true");
         let mut paths = Vec::new();
+        let mut dangling = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for name in specs {
             if seen.insert(name) {
@@ -2098,6 +2153,7 @@ pub(super) fn run_with_config(
                     name,
                     local.as_deref(),
                     &mut paths,
+                    &mut dangling,
                     &mut report.details,
                 )?;
                 report.removal(count);
@@ -2105,7 +2161,17 @@ pub(super) fn run_with_config(
         }
         // Validate all selected packages before retiring any package or bin.
         if !dry && !paths.is_empty() {
-            replace(&base, &paths, |_| Ok(()))?;
+            replace(&base, &paths, |retired| {
+                // Check the moved entry itself. A replaced directory or
+                // changed link must roll back the entire removal batch.
+                for (index, target) in dangling {
+                    let raw = fs::read_link(retired.join(index.to_string())).map_err(io_error)?;
+                    if raw.as_os_str() != target.as_os_str() {
+                        return Err("EINVALIDLOCATION: global link changed".into());
+                    }
+                }
+                Ok(())
+            })?;
         }
     } else {
         let dry = cfg.get("dry-run") == Some("true");

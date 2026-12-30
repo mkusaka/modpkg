@@ -23,6 +23,32 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/cli 7acc3775 ignore-walk uses minimatch with matchBase and
+// extglob enabled. A leading optional prefix preserves the bare filename.
+#[test]
+fn ignore_rules_match_optional_prefixes_at_component_boundaries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", "index.js":"", "test-index.js":"", "other.js":"",
+            "lib":{"index.js":"", "test-index.js":"", "other.js":""}
+        }),
+    );
+    let files = |rule: &str| {
+        fs::write(root.join(".npmignore"), rule).unwrap();
+        modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap()
+    };
+    for pattern in ["?(test-)index.js", "{,test-}index.js"] {
+        let root_files = files(pattern);
+        assert_eq!(root_files, ["lib/other.js", "other.js", "package.json"]);
+        let selected = files(&format!("*.js\n!lib/{pattern}"));
+        let expected = ["lib/index.js", "lib/test-index.js", "package.json"];
+        assert_eq!(selected, expected);
+    }
+}
+
 // npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
 // passes rules to Minimatch with nocase and extglob enabled.
 #[test]
@@ -343,6 +369,57 @@ fn file_ranges_select_and_exclude_in_both_directions() {
         let pkg = serde_json::json!({"files":[pattern,"!i{3..2}.js","i{a..b}.js"]});
         let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
         assert_eq!(files, ["i1.js", "ia.js", "ib.js", "package.json"]);
+    }
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js processPackage expands files
+// via globSync before applying positive and negative directory rules.
+#[test]
+fn files_wildcards_use_utf16_widths_for_unicode_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for tag in ["α", "漢", "𐐨"] {
+        fs::write(root.join(format!("pkg-{tag}.js")), "").unwrap();
+        let dir = root.join(format!("dir-{tag}"));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("a.js"), "").unwrap();
+    }
+    for (files, expected) in [
+        (vec!["pkg-?.js"], vec!["pkg-α.js", "pkg-漢.js"]),
+        (vec!["pkg-??.js"], vec!["pkg-𐐨.js"]),
+        (vec!["pkg-[!z]?.js"], vec!["pkg-𐐨.js"]),
+        (vec!["pkg-*.js", "!pkg-?.js"], vec!["pkg-𐐨.js"]),
+        (vec!["dir-?"], vec!["dir-α/a.js", "dir-漢/a.js"]),
+        (vec!["dir-??/*"], vec!["dir-𐐨/a.js"]),
+    ] {
+        let pkg = serde_json::json!({"files":files});
+        let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths.pop().as_deref(), Some("package.json"));
+        paths.sort_unstable();
+        assert_eq!(paths, expected);
+    }
+}
+
+// npm/npm-packlist v11.3.0 processPackage and ignore-walk apply
+// minimatch to files and .npmignore respectively. Neither expands {a}.
+#[test]
+fn singleton_braces_are_literal_beside_file_alternatives() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let named = ["pkg{a}1.js", "pkg{a}2.js", "package.json"];
+    let plain = ["pkga1.js", "pkga2.js", "package.json"];
+    for name in named.into_iter().chain(plain) {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    let list = |pkg| modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    for rule in ["pkg{a}{1,2}.js", "{pkg,one}{a}[12].js", "pkg{a}[12].js"] {
+        let pkg = serde_json::json!({"files":[rule]});
+        assert_eq!(list(pkg), named);
+        let pkg = serde_json::json!({"files":["pkg*.js", format!("!{rule}")]});
+        assert_eq!(list(pkg), plain);
+        fs::write(root.join(".npmignore"), rule).unwrap();
+        assert_eq!(list(serde_json::json!({})), plain);
     }
 }
 

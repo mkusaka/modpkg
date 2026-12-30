@@ -868,7 +868,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
     let mut it = std::mem::take(args).into_iter().peekable();
     let mut ignore = false;
     let mut exported = std::collections::BTreeMap::new();
-    let mut release = std::collections::BTreeMap::new();
+    let mut strings = std::collections::BTreeMap::new();
     while let Some(arg) = it.next() {
         if arg.len() >= 2 && arg.bytes().all(|b| b == b'-') {
             args.extend(it);
@@ -878,20 +878,30 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
         // Only the implicit start is another CLI invocation. Consume its
-        // exec and version operands before the inner argument separator.
+        // config operands before the inner argument separator.
         let next = it.peek().map(String::as_str);
-        let version = crate::utils::cmd_list::version_value(flag, inline, next);
-        if let Some((key, value, width)) = version {
-            let value = value.to_owned();
+        let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
+        let string = match key {
+            Some("init-type") => Some(("npm_config_init_type", "commonjs")),
+            Some("init-license") => Some(("npm_config_init_license", "")),
+            Some("tag") => Some(("npm_config_tag", "latest")),
+            Some("scope") => Some(("npm_config_scope", "")),
+            Some("save-prefix") => Some(("npm_config_save_prefix", "^")),
+            Some("preid") => Some(("npm_config_preid", "")),
+            Some("tag-version-prefix") => Some(("npm_config_tag_version_prefix", "v")),
+            _ => None,
+        };
+        // A version commit message is consumed, but not exported.
+        let message = key == Some("message") || flag == "-m";
+        if (string.is_some() || message)
+            && let Some((value, width)) = crate::utils::cmd_list::string_value(flag, inline, next)
+        {
+            if let Some((key, default)) = string {
+                strings.insert(key, (default, value.to_owned()));
+            }
             if width == 2 {
                 let _ = it.next();
             }
-            let (key, default) = match key {
-                "--preid" => ("npm_config_preid", ""),
-                "--tag-version-prefix" => ("npm_config_tag_version_prefix", "v"),
-                _ => continue,
-            };
-            release.insert(key, (default, value));
             continue;
         }
         if matches!(flag, "--package" | "--call" | "-c") {
@@ -944,7 +954,6 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             };
             continue;
         }
-        let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
         // npm's yes option defaults to null. An explicit false is exported
         // as an empty string, while null resets earlier nested answers.
         let yes = matches!(flag, "--yes" | "--no-yes" | "-y" | "--no" | "-n");
@@ -988,6 +997,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             _ if flag == "-D" => Some("npm_config_save_dev"),
             _ if flag == "-P" => Some("npm_config_save_prod"),
             _ if flag == "-O" => Some("npm_config_save_optional"),
+            _ if flag == "--desc" => Some("npm_config_description"),
             Some("description") => Some("npm_config_description"),
             Some("diff-ignore-all-space") => Some("npm_config_diff_ignore_all_space"),
             Some("diff-name-only") => Some("npm_config_diff_name_only"),
@@ -1057,7 +1067,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
         super::install::validate_save_types(flags.config, save_type)?;
     }
     restart_kinds(flags, &kinds);
-    for (key, (default, value)) in release {
+    for (key, (default, value)) in strings {
         if value != default || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
             flags.env.insert(key.into(), value);
         }

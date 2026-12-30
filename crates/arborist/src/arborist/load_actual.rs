@@ -586,6 +586,7 @@ impl Arborist {
             // recalculates flags even for a project with no outgoing edges.
             // Preserve the snapshot for provenance, not cached reachability.
             tree.supplied_virtual_root = true;
+            tree.inventory.installed_from_hidden = true;
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
             decorate_actual(&root, &mut tree, force_actual, reference);
@@ -978,6 +979,18 @@ impl Tree {
         self.original.as_deref()
     }
 
+    // npm loadActual passes the scanned root to loadVirtual when the
+    // hidden lock is valid. #loadNode reads patched from that snapshot,
+    // not the package manifest. Do not expose it as an install request.
+    pub(crate) fn diff_metadata<'a>(&'a self, node: &'a Node) -> &'a Value {
+        if !self.inventory.installed_from_hidden {
+            return &node.package;
+        }
+        self.loaded_lock_snapshot()
+            .and_then(|lock| lock.packages.get(&node.location))
+            .unwrap_or(&node.package)
+    }
+
     /// Inspection commands treat workspace directories as root links before
     /// installation. Keep these synthetic nodes out of filesystem diffs.
     pub fn synthesize_workspace_links(&mut self) -> Result<(), Error> {
@@ -992,15 +1005,7 @@ impl Tree {
         {
             // Only undeclared workspaces may be intentionally absent. An
             // explicitly declared dependency still needs its installed link.
-            if [
-                "dependencies",
-                "devDependencies",
-                "optionalDependencies",
-                "peerDependencies",
-            ]
-            .iter()
-            .any(|key| root.package[*key].get(&edge.name).is_some())
-            {
+            if root.declares_isolated_dependency(&edge.name, crate::Flags::default()) {
                 continue;
             }
             let Some(target) = edge
@@ -1042,6 +1047,26 @@ impl Tree {
 #[cfg(test)]
 mod manifest_reads {
     use super::*;
+
+    // A supplied root also marks dependency flags suspect in loadVirtual.
+    // That does not make its original public lock a hidden installation
+    // snapshot. Diff must still observe subsequent patch edits.
+    #[test]
+    fn virtual_root_refresh_does_not_freeze_patch_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let arb = Arborist::new(tmp.path());
+        let slot = "node_modules/dep";
+        let lock = json!({"lockfileVersion":3,"packages":{
+            "":{"name":"root","dependencies":{"dep":"1"}},
+            (slot):{"version":"1.0.0","patched":{"integrity":"sha512-a"}}
+        }});
+        fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
+        let mut tree = arb.load_virtual().unwrap();
+        arb.load_virtual_into(&mut tree, None).unwrap();
+        tree.inventory.nodes[slot].package["patched"]["integrity"] = json!("sha512-b");
+        let node = tree.inventory.get(slot).unwrap();
+        assert_eq!(tree.diff_metadata(node)["patched"]["integrity"], "sha512-b");
+    }
 
     // npm/cli 7acc3775 lib/arborist/load-actual.js passes legacyPeerDeps
     // into Node before _loadDeps reads peer declarations.

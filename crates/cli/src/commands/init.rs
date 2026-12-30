@@ -453,7 +453,8 @@ pub fn init(
                         // nopt's [String, Array] workspace option keeps a
                         // missing operand as "true" and releases the separator.
                         let missing = iter.peek().is_none_or(|next| *next == "--");
-                        if missing && matches!(flag, "-w" | "--workspace") {
+                        let separator = scalar && iter.peek().is_some_and(|next| *next == "--");
+                        if separator || (missing && matches!(flag, "-w" | "--workspace")) {
                             Some("true")
                         } else if missing && flag == "--depth" {
                             Some("1")

@@ -45,9 +45,89 @@ fn expanded_year(s: &str) -> Option<i64> {
     (ms.unsigned_abs() <= 8_640_000_000_000_000).then_some(ms)
 }
 
+// V8 also accepts a calendar date and clock separated by a space.
+// Only translate explicit time zones, keeping host-local dates out of
+// registry cutoffs. A T-separated ISO clock cannot use these zone names.
+fn spaced_clock(date: &str, time: &str) -> Option<i64> {
+    let time = time.trim_start_matches(' ');
+    let end = time.find(|c: char| !c.is_ascii_digit() && !matches!(c, ':' | '.'))?;
+    let (clock, suffix) = time.split_at(end);
+    // A named zone alone means midnight. A bare numeric offset still
+    // requires a clock (2024/05/01 +0400 is not a JavaScript date).
+    let clock = if clock.is_empty() {
+        if suffix.starts_with(['+', '-']) {
+            return None;
+        }
+        "00:00"
+    } else {
+        clock
+    };
+    let mut zone = suffix.trim_start_matches(' ');
+    if (end == 0 || suffix.starts_with(' '))
+        && let Some((name, offset)) = zone.split_at_checked(3)
+        && (name.eq_ignore_ascii_case("GMT") || name.eq_ignore_ascii_case("UTC"))
+    {
+        zone = if offset.is_empty() { "Z" } else { offset };
+        if !offset.is_empty() && !offset.starts_with(['+', '-']) {
+            return None;
+        }
+    }
+    if !zone.starts_with(['+', '-', 'Z', 'z']) {
+        return None;
+    }
+    timestamp(&format!("{date}T{clock}{zone}"))
+}
+
+// Date.toString writes a numeric GMT offset followed by an optional
+// local zone label. The offset fixes the instant even if the weekday
+// label is stale. Match only the four-digit form of this representation.
+fn date_string(s: &str) -> Option<i64> {
+    let (weekday, rest) = s.split_once(' ')?;
+    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    if !days.iter().any(|day| weekday.eq_ignore_ascii_case(day)) {
+        return None;
+    }
+    let (day, tail) = rest.split_at_checked(11)?;
+    if day.get(7..)?.starts_with("00") {
+        return None;
+    }
+    let day = NaiveDate::parse_from_str(day, "%b %d %Y").ok()?;
+    let time = tail.strip_prefix(' ')?;
+    let time = if let Some((time, label)) = time.split_once(" (") {
+        if label.strip_suffix(')')?.contains(['(', ')']) {
+            return None;
+        }
+        time
+    } else {
+        time
+    };
+    spaced_clock(&day.to_string(), time)
+}
+
 pub fn timestamp(s: &str) -> Option<i64> {
+    if s.as_bytes().get(3) == Some(&b' ')
+        && let Some(ms) = date_string(s)
+    {
+        return Some(ms);
+    }
     if s.starts_with(['+', '-']) {
         return expanded_year(s);
+    }
+    // V8 accepts legacy YYYY/MM/DD with a space or an explicit Z.
+    // Keep T for ISO dates only, as in packument time selection.
+    if s.as_bytes().get(4) == Some(&b'/')
+        && s.as_bytes().get(7) == Some(&b'/')
+        && matches!(s.as_bytes().get(10), Some(b' ' | b'Z' | b'z'))
+        && !s.starts_with("00")
+    {
+        return timestamp(&s.replacen('/', "-", 2));
+    }
+    if let Some((date, time)) = s.split_at_checked(10)
+        && time.starts_with(' ')
+        && iso_calendar(date)
+        && !date.starts_with("00")
+    {
+        return spaced_clock(date, time);
     }
     // V8 treats a trailing Z on a date without a clock as UTC.
     // Avoid the legacy two-digit year rules for 0000 through 0099.
@@ -154,6 +234,55 @@ fn before_accepts_date_only_utc_and_short_month_rollovers() {
     for raw in ["2024-04-32T10:02Z", "2024-13-31", "2024-02-31T12:01:60Z"] {
         assert_eq!(timestamp(raw), None, "{raw}");
     }
+}
+
+// npm/cli 7acc3775 workspaces/config/test/parse-field.js "date is parsed",
+// extended to explicitly zoned, space-separated before values.
+#[test]
+fn before_accepts_spaced_clocks_with_explicit_zones() {
+    for (raw, expected) in [
+        ("2024-05-01 01:02Z", "2024-05-01T01:02Z"),
+        ("2024-05-01 01:02+0900", "2024-04-30T16:02Z"),
+        ("2024-05-01 01:02:03.456 -0330", "2024-05-01T04:32:03.456Z"),
+        ("2024-05-01 01:02 utc", "2024-05-01T01:02Z"),
+        ("2024-05-01 01:02 GMT+0300", "2024-04-30T22:02Z"),
+        ("2024-02-30 24:00+01:00", "2024-03-01T23:00Z"),
+        ("2024/05/01 01:02+0900", "2024-04-30T16:02Z"),
+        ("2024/05/01Z", "2024-05-01"),
+        ("2024/02/30 UTC", "2024-03-01"),
+        ("2024-05-01 GMT+0300", "2024-04-30T21:00Z"),
+        ("2024-05-01 UTC-03:30", "2024-05-01T03:30Z"),
+    ] {
+        assert_eq!(timestamp(raw), Some(timestamp(expected).unwrap()), "{raw}");
+    }
+    for raw in [
+        "2024-05-01 01:02GMT",
+        "2024-05-01 01:02 UTCZ",
+        "2024-05-01 24:00:01Z",
+        "2024-02-30T24:00 +01:00",
+        "2024/05/01T01:02:03Z",
+        "2024/05/01 +0400",
+        "2024/13/01 UTC",
+    ] {
+        assert_eq!(timestamp(raw), None, "{raw}");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/parse-field.js uses new Date;
+// Date.toString round trips must not depend on the host's local zone.
+#[test]
+fn before_reads_the_numeric_offset_from_date_strings() {
+    let ms = timestamp("2024-01-01T01:02:03Z").unwrap();
+    for raw in [
+        "Mon Jan 01 2024 10:02:03 GMT+0900 (Japan Standard Time)",
+        "Sun Dec 31 2023 17:02:03 GMT-0800 (Pacific Standard Time)",
+        "Tue Jan 01 2024 01:02:03 GMT+0000 (Coordinated Universal Time)",
+        "Sun Jan 01 2024 10:02:03 GMT+0900",
+    ] {
+        assert_eq!(timestamp(raw), Some(ms), "{raw}");
+    }
+    assert_eq!(timestamp("Mon Jan 01 2024 25:00:00 GMT+0900"), None);
+    assert_eq!(timestamp("Mon Jan 32 2024 10:02:03 GMT-0800"), None);
 }
 
 // npm/cli 7acc3775 workspaces/config/lib/parse-field.js uses new Date

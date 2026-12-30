@@ -42,6 +42,21 @@ fn compile(pattern: &str) -> Result<GlobMatcher, Error> {
         .map_err(|e| error("EWORKSPACESCONFIG", e.to_string()))
 }
 
+// globset consumes one byte per ? or class. For ASCII patterns all
+// non-ASCII units are equivalent, so represent each UTF-16 code unit by
+// one byte as in minimatch's ordinary JavaScript regular expressions.
+fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
+    let pat = matcher.glob().glob();
+    if key.is_ascii() || !pat.contains(['?', '[']) || !pat.is_ascii() || pat.contains('\0') {
+        return matcher.is_match(key);
+    }
+    let units: String = key
+        .encode_utf16()
+        .map(|unit| if unit < 128 { unit as u8 as char } else { '\0' })
+        .collect();
+    matcher.is_match(units)
+}
+
 // A wildcard cannot stand in for a leading dot. Filter each alternative
 // independently, so {*,.hidden} cannot also select .cache.
 enum Segment {
@@ -121,9 +136,9 @@ impl Segment {
             Self::Star | Self::Globstar => !name.starts_with('.'),
             Self::Pattern { matcher, dotted } => {
                 if name.starts_with('.') && !explicit_dot(matcher.glob().glob()) {
-                    return dotted.iter().any(|p| p.is_match(name));
+                    return dotted.iter().any(|p| glob_match(p, name));
                 }
-                matcher.is_match(name)
+                glob_match(matcher, name)
             }
         }
     }
@@ -157,13 +172,22 @@ fn extglob_segment(mut segment: &str, result: &mut String) -> Option<()> {
         let optional = before.ends_with('?');
         let prefix = before.strip_suffix(['@', '?'])?;
         let (body, suffix) = rest.split_once(')')?;
-        if !simple(prefix)
-            || body.contains(['(', ')', '[', ']', '{', '}', ','])
-            || body.split('|').any(str::is_empty)
-        {
+        if !simple(prefix) || body.contains(['(', ')', '[', ']', '{', '}', ',']) {
             return None;
         }
         result.push_str(prefix);
+        if body.trim_matches('|').is_empty() {
+            // Inline empty groups contribute no characters. Do not
+            // collapse a full path segment or create a new globstar.
+            if result.is_empty()
+                || result.ends_with('/')
+                || result.ends_with('*') && suffix.starts_with('*')
+            {
+                return None;
+            }
+            segment = suffix;
+            continue;
+        }
         if optional || body.contains('|') {
             result.push('{');
             if optional {
@@ -210,13 +234,14 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
 // minimatch expands brace ranges in either direction. When only the
 // last digit or ASCII letter changes, one class covers the entire range.
 fn brace_range(pattern: &str) -> Option<String> {
-    if !pattern.contains('{') || !pattern.contains("..") {
+    if !pattern.contains('{') {
         return None;
     }
     // Keep independent alternatives in glob syntax. Bound the product
     // of generated alternatives without constructing their Cartesian list.
     let mut rest = pattern;
     let mut result = String::with_capacity(pattern.len());
+    let sequences = pattern.contains("..");
     let mut remaining = 128usize;
     let mut changed = false;
     while let Some((prefix, body)) = rest.split_once('{') {
@@ -229,6 +254,13 @@ fn brace_range(pattern: &str) -> Option<String> {
             result.push('{');
             result.push_str(range);
             result.push('}');
+        } else if !sequences {
+            // A neighboring comma group or character class does not
+            // turn singleton braces into a one-item alternation.
+            result.push_str("[{]");
+            result.push_str(range);
+            result.push_str("[}]");
+            changed = true;
         } else {
             let replacement = sequence(range)?;
             remaining /= 1 + replacement.matches(',').count();
@@ -375,7 +407,7 @@ impl Pattern {
         if key.is_empty() {
             return matches!(self.full.glob().glob(), "" | "**");
         }
-        !self.directory_only && self.full.is_match(key) && self.visible(key, true)
+        !self.directory_only && glob_match(&self.full, key) && self.visible(key, true)
     }
 
     fn directory_match(&self, key: &str) -> bool {
@@ -385,10 +417,10 @@ impl Pattern {
     // glob's Ignore class always matches dot directories on disk. The
     // virtual implementation uses minimatch's ordinary dot rules instead.
     fn ignore_match(&self, key: &str) -> bool {
-        self.full.is_match(key)
+        glob_match(&self.full, key)
             || self.parent.as_ref().map_or_else(
                 || self.full.glob().glob().strip_suffix("/**") == Some(key),
-                |p| p.is_match(key),
+                |p| glob_match(p, key),
             )
     }
 
@@ -508,7 +540,7 @@ impl PathPattern {
 
     pub fn is_match(&self, key: &str) -> bool {
         if !self.extended {
-            return self.compiled.full.is_match(key) && self.compiled.visible(key, true);
+            return glob_match(&self.compiled.full, key) && self.compiled.visible(key, true);
         }
         // With no globstar each segment consumes exactly one component.
         // Reject a mismatched prefix without constructing the DP rows.
@@ -1102,6 +1134,13 @@ mod tests {
         let names = ["pkg", "pkg-dev", "pkg-extra", "pre-pkg"];
         let mut lock = workspace_fixture(root, &names);
         for (patterns, expected) in [
+            // npm/cli 7acc3775 passes empty extglob branches to both
+            // glob (disk) and minimatch (virtual lockfiles).
+            (json!(["pkg@()"]), vec!["pkg"]),
+            (json!(["pkg@(-dev|)"]), vec!["pkg", "pkg-dev"]),
+            (json!(["pkg@(|-dev)"]), vec!["pkg", "pkg-dev"]),
+            (json!(["pkg?(-dev|)"]), vec!["pkg", "pkg-dev"]),
+            (json!(["pkg*", "!pkg@(-dev|)"]), vec!["pkg-extra"]),
             (json!(["pkg{,-dev}"]), vec!["pkg", "pkg-dev"]),
             (json!(["pkg*", "!pkg{,-dev}"]), vec!["pkg-extra"]),
             (json!(["pkg?(-dev)"]), vec!["pkg", "pkg-dev"]),
@@ -1294,6 +1333,24 @@ mod tests {
         }
     }
 
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js: glob and
+    // minimatch preserve singleton braces next to other alternatives.
+    #[test]
+    fn singleton_braces_stay_literal_beside_alternatives() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["pkg{a}1", "pkg{a}2", "pkga1", "pkga2"];
+        let mut lock = workspace_fixture(root, &names);
+        for pattern in ["pkg{a}{1,2}", "{pkg,one}{a}[12]", "pkg{a}[12]"] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), ["pkg{a}1", "pkg{a}2"]);
+            }
+        }
+    }
+
     // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js applies
     // minimatch's leading-dot rule after brace expansion.
     #[test]
@@ -1476,6 +1533,31 @@ mod tests {
             let cached = map_virtual(&lock, root).unwrap();
             for result in [disk, cached] {
                 assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js: both glob
+    // and minimatch count UTF-16 units in ordinary wildcard patterns.
+    #[test]
+    fn workspace_wildcards_count_utf16_units() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["pkg-α", "pkg-漢", "pkg-𐐨"]);
+        for (patterns, expected) in [
+            (json!(["pkg-?"]), vec!["pkg-α", "pkg-漢"]),
+            (json!(["pkg-??"]), vec!["pkg-𐐨"]),
+            (json!(["pkg-[!z]?"]), vec!["pkg-𐐨"]),
+            (json!(["pkg-*", "!pkg-??"]), vec!["pkg-α", "pkg-漢"]),
+            (json!(["pkg-???"]), vec![]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                let mut keys = result.into_keys().collect::<Vec<_>>();
+                keys.sort_unstable();
+                assert_eq!(keys, expected);
             }
         }
     }

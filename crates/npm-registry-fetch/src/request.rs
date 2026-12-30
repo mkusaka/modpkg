@@ -32,6 +32,15 @@ pub fn request_url_with_query_string(
 ) -> Result<Url, String> {
     use std::borrow::Cow;
 
+    // A single field cannot repeat. Bypass the position table and let
+    // request_url handle replacement if the URI already has a query.
+    if !query.contains('&') {
+        let Some((key, value)) = url::form_urlencoded::parse(query.as_bytes()).next() else {
+            return request_url(uri, spec, config, &[]);
+        };
+        return request_url(uri, spec, config, &[(&key, Some(&value))]);
+    }
+
     // Plain query fields can borrow the caller's input until URL encoding.
     // Only repeated values need a mutable comma-separated buffer.
     let mut params = Vec::<(Cow<'_, str>, Cow<'_, str>)>::new();
@@ -48,6 +57,18 @@ pub fn request_url_with_query_string(
         } else {
             params.push((key, value));
         }
+    }
+    // Parsed keys are already unique. Without existing URI parameters
+    // there is no need for a second key map or a temporary fields vector.
+    if !uri.contains('?') {
+        let mut url = request_url(uri, spec, config, &[])?;
+        if !params.is_empty() {
+            if !params.is_sorted_by_key(|(key, _)| query_index(key)) {
+                params.sort_by_key(|(key, _)| query_index(key));
+            }
+            url.query_pairs_mut().extend_pairs(params);
+        }
+        return Ok(url);
     }
     let fields: Vec<_> = params
         .iter()

@@ -77,6 +77,29 @@ fn defaults(name: &str) -> Value {
     json!({"name":name,"version":"1.0.0","description":"","main":"index.js","keywords":[],"scripts":{"test":"echo \"Error: no test specified\" && exit 1"},"type":"commonjs"})
 }
 
+fn interactive_defaults(name: &str) -> Value {
+    let mut pkg = defaults(name);
+    pkg.as_object_mut().unwrap().shift_remove("keywords");
+    pkg
+}
+
+// npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js
+// and init-package-json.js: a nullish prompt answer skips assignment.
+#[test]
+fn blank_keywords_differ_from_noninteractive_defaults() {
+    let f = Fixture::new("demo");
+    assert!(f.interactive(&[], &[]).get("keywords").is_none());
+    assert_eq!(f.yes(&[])["keywords"], json!([]));
+    for value in [Value::Null, json!(false), json!(0)] {
+        f.existing(json!({"keywords":value}));
+        let pkg = f.interactive(&[], &[]);
+        assert_eq!(pkg.get("keywords"), Some(&value));
+        assert_eq!(f.yes(&[])["keywords"], json!([]));
+    }
+    f.existing(json!({"keywords":""}));
+    assert_eq!(f.interactive(&[], &[])["keywords"], json!([]));
+}
+
 #[test]
 fn yes_defaults() {
     let name = "tap-testdir-yes-defaults---yes-defaults";
@@ -136,7 +159,7 @@ fn retry_invalid_names() {
     ] {
         assert_eq!(
             f.interactive(&[], &[("package name", invalid), ("package name", name)]),
-            defaults(name)
+            interactive_defaults(name)
         );
     }
 }
@@ -238,7 +261,7 @@ fn author() {
 #[test]
 fn license() {
     let f = Fixture::new("test-project");
-    let mut expected = defaults("the-name");
+    let mut expected = interactive_defaults("the-name");
     expected["license"] = "Apache-2.0".into();
     assert_eq!(
         f.interactive(
@@ -324,7 +347,7 @@ fn init_normalizes_the_first_legacy_repository() {
 fn repository() {
     let f = Fixture::new("test-project");
     let repository = json!({"type":"git","url":"git+https://github.com/npm/cli.git"});
-    let mut expected = defaults("the-name");
+    let mut expected = interactive_defaults("the-name");
     expected["repository"] = repository.clone();
     expected["bugs"] = json!({"url":"https://github.com/npm/cli/issues"});
     expected["homepage"] = "https://github.com/npm/cli#readme".into();
@@ -632,4 +655,31 @@ fn automatic_init_validates_existing_names_after_applying_the_template() {
     }
     f.existing(json!({"name":"node-extra.js"}));
     assert_eq!(f.yes(&[])["name"], "extra");
+}
+
+// npm/cli 7acc3775 node_modules/promzard/lib/index.js #makePrompt and
+// init-package-json/lib/default-input.js pass license and type as defaults.
+#[test]
+fn non_string_prompt_defaults_are_distinct_from_yes_mode() {
+    let f = Fixture::new("demo");
+    for value in [
+        json!(true),
+        json!(4),
+        json!([]),
+        json!(["MIT"]),
+        json!({"type":"MIT"}),
+    ] {
+        f.existing(json!({"license":value,"type":value}));
+        let pkg = f.interactive(&[], &[]);
+        assert!(pkg.get("license").is_none());
+        assert_eq!(pkg["type"], "");
+        let yes = f.yes(&[]);
+        assert_eq!(yes["license"], value);
+        assert_eq!(yes["type"], value);
+    }
+    let defaults = json!({"license":{"default":"MIT"},"type":{"default":"module"}});
+    f.existing(defaults);
+    let prompted = f.interactive(&[], &[]);
+    assert_eq!(prompted["license"], "MIT");
+    assert_eq!(prompted["type"], "module");
 }

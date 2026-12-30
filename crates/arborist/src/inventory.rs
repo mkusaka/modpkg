@@ -128,6 +128,8 @@ pub struct Inventory {
     pub(crate) global_root: Option<Arc<PathBuf>>,
     /// A virtual inspection has no filesystem scan to synthesize missing store parents.
     pub(crate) virtual_inspection: bool,
+    /// Diff reads installed patch state only from a validated hidden snapshot.
+    pub(crate) installed_from_hidden: bool,
     /// Physical context for read-only selectors. Does not identify an install slot.
     pub(crate) actual_root_in_store: bool,
     /// Display scans can resolve through unlisted ancestor directories.
@@ -435,6 +437,7 @@ impl Inventory {
             owner: self.owner.clone(),
             global_root: self.global_root.clone(),
             virtual_inspection: self.virtual_inspection,
+            installed_from_hidden: self.installed_from_hidden,
             actual_root_in_store: self.actual_root_in_store,
             display_ancestors: self.display_ancestors,
             ..Self::default()

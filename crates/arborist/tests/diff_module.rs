@@ -62,6 +62,11 @@ fn graph(ideal: bool, change_bundle: bool) -> Tree {
     Arborist::load_from_shrinkwrap(lock, None).unwrap()
 }
 
+fn tree(packages: Value) -> Tree {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+    Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap()
+}
+
 fn path(location: &str) -> String {
     if location.is_empty() {
         "/path/to/root".into()
@@ -230,10 +235,6 @@ fn omitted_nodes_are_removed_only_under_the_project_and_workspaces() {
 // children only for nonempty normalized declarations on unchanged owners.
 #[test]
 fn retain_bundles_after_boolean_and_object_normalization() {
-    let tree = |packages: Value| {
-        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
-        Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap()
-    };
     let dir = tempfile::tempdir().unwrap();
     let host = "node_modules/host";
     let child = "node_modules/host/node_modules/a";
@@ -300,4 +301,244 @@ fn unchanged_bundler_transfers_children_before_their_slot_comparison() {
         assert_eq!(actual.inventory.get(child).unwrap().version(), "1.0.0");
         assert_eq!(ideal.inventory.get(child).unwrap().version(), "2.0.0");
     }
+}
+
+// npm/cli 7acc3775 test/diff.js "diff two trees", extended with
+// PackageJson.syncNormalize's boolean expansion over numeric names.
+// npm 11.21.3 transfers the bundled child before comparing its slot.
+#[test]
+fn boolean_bundler_retains_numeric_children_for_nonempty_arrays() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = "node_modules/wrapper";
+    let child = "node_modules/wrapper/node_modules/0";
+    let mut packages = json!({
+        "":{"name":"root","dependencies":{"wrapper":"1"}},
+        (host):{"version":"1.0.0","dependencies":{"0":"1"},"bundleDependencies":true},
+        (child):{"version":"1.0.0"}
+    });
+    let actual = tree(packages.clone());
+    packages.as_object_mut().unwrap().shift_remove(child);
+    for (deps, keep) in [
+        (json!(["1"]), true),
+        (json!([]), false),
+        (json!({"0":"1"}), true),
+    ] {
+        packages[host]["dependencies"] = deps;
+        let ideal = tree(packages.clone());
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], dir.path()).unwrap();
+        assert_eq!(diff.unchanged.iter().any(|loc| loc == child), keep);
+        assert_eq!(diff.removed.iter().any(|loc| loc == child), !keep);
+    }
+}
+
+// npm/cli 7acc3775 lib/diff.js diffNode and test/diff.js "diff two
+// trees". npm 11.21.3 moves every bundled child before rechecking
+// membership, even if the ideal declaration now names another package.
+#[test]
+fn transferred_bundle_rechecks_nested_and_hoisted_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/child";
+    for nested in [false, true] {
+        let parent = if nested { child } else { host };
+        let dep = format!("{parent}/node_modules/dep");
+        let mut ideal = json!({
+            "":{"name":"r","dependencies":{"host":"1"}},
+            (host):{"version":"1.0.0","dependencies":{"child":"1"},"bundleDependencies":["child"]}
+        });
+        let mut packages = ideal.clone();
+        packages[child] = json!({"version":"1.0.0","dependencies":{"dep":"1"}});
+        packages[dep.as_str()] = json!({"version":"1.0.0"});
+        let actual = tree(packages);
+        for bundle in ["child", "other", "dep"] {
+            ideal[host]["bundleDependencies"] = json!([bundle]);
+            let next = tree(ideal.clone());
+            let diff = FilteredDiff::calculate(&actual, &next, &[], dir.path()).unwrap();
+            let keep_dep = bundle == "child" || bundle == "dep" && !nested;
+            assert_eq!(diff.added.iter().any(|p| p == child), bundle != "child");
+            assert_eq!(diff.added.contains(&dep), !keep_dep);
+            assert_eq!(diff.unchanged.contains(&dep), keep_dep);
+            assert!(diff.removed.is_empty() && diff.changed.is_empty());
+        }
+    }
+}
+
+// Moving a bundled sibling disconnects the old consumers. Resolve
+// references from the new bundle before classifying the shared child.
+#[test]
+fn transferred_siblings_use_ideal_consumers() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/child";
+    let other = "node_modules/host/node_modules/other";
+    let dep = "node_modules/host/node_modules/dep";
+    let consumer = json!({"version":"1.0.0","dependencies":{"dep":"1"}});
+    let actual = tree(json!({
+        "":{"name":"r","dependencies":{"host":"1"}},
+        (host):{"version":"1.0.0","dependencies":{"child":"1"},"bundleDependencies":["child"]},
+        (child):consumer,(other):consumer,(dep):{"version":"1.0.0"}
+    }));
+    for retain in [false, true] {
+        let mut packages = json!({
+            "":{"name":"r","dependencies":{"host":"1"}},
+            (host):{"version":"1.0.0","dependencies":{"child":"1"},"bundleDependencies":["other"]}
+        });
+        if retain {
+            packages[other] = consumer.clone();
+        }
+        let ideal = tree(packages);
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], dir.path()).unwrap();
+        assert_eq!(diff.added.iter().any(|p| p == dep), !retain);
+        assert_eq!(diff.unchanged.iter().any(|p| p == dep), retain);
+    }
+}
+
+// npm 11.21.3 Diff.calculate swaps complete child trees. Descendants of
+// the replaced ideal slot must not appear in any action or unchanged list.
+#[test]
+fn transferred_children_detach_ideal_only_descendants() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/child";
+    let old = "node_modules/host/node_modules/child/node_modules/old";
+    let fresh = "node_modules/host/node_modules/child/node_modules/fresh";
+    let actual = tree(json!({
+        "":{"name":"r","dependencies":{"host":"1"}},
+        (host):{"version":"1.0.0","dependencies":{"child":"1"},"bundleDependencies":["child"]},
+        (child):{"version":"1.0.0","dependencies":{"old":"1"}},
+        (old):{"version":"1.0.0"}
+    }));
+    for bundles in [json!(["child"]), json!(["other"]), json!([])] {
+        let ideal = tree(json!({
+            "":{"name":"r","dependencies":{"host":"1"}},
+            (host):{"version":"1.0.0","dependencies":{"child":"1"},"bundleDependencies":bundles},
+            (child):{"version":"2.0.0","dependencies":{"fresh":"1"}},
+            (fresh):{"version":"1.0.0"}
+        }));
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], dir.path()).unwrap();
+        if bundles == json!([]) {
+            assert_eq!(diff.added, [fresh]);
+            assert_eq!(diff.removed, [old]);
+            assert_eq!(diff.changed, [child]);
+        } else {
+            assert!(diff.removed.is_empty() && diff.changed.is_empty());
+            if bundles == json!(["child"]) {
+                assert!(diff.added.is_empty());
+                assert_eq!(diff.unchanged, [host, child, old]);
+            } else {
+                assert_eq!(diff.added, [child, old]);
+                assert_eq!(diff.unchanged, [host]);
+            }
+        }
+        assert!(ideal.inventory.get(fresh).is_some());
+    }
+}
+
+// npm 11.21.3 Diff.calculate: the transferred child retains its old
+// optional flag. Omitting it prunes the traversal, not the installation.
+#[test]
+fn omitted_bundle_transfers_use_the_installed_child_flags() {
+    use modpkg_arborist::Flags;
+
+    let dir = tempfile::tempdir().unwrap();
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/child";
+    let leaf = "node_modules/host/node_modules/child/node_modules/leaf";
+    let make = |optional, present| {
+        let field = if optional {
+            "optionalDependencies"
+        } else {
+            "dependencies"
+        };
+        let mut packages = json!({
+            "":{"name":"r","dependencies":{"host":"1"}},
+            (host):{"version":"1.0.0",(field):{"child":"1"},"bundleDependencies":["child"]}
+        });
+        if present {
+            packages[child] = json!({"version":"1.0.0","dependencies":{"leaf":"1"}});
+            packages[leaf] = json!({"version":"1.0.0"});
+        }
+        tree(packages)
+    };
+    let omit = Flags {
+        optional: true,
+        ..Default::default()
+    };
+    for original in [true, false] {
+        let actual = make(original, true);
+        for mask in 0..4 {
+            let ideal = make(mask & 1 != 0, mask & 2 != 0);
+            let diff = FilteredDiff::calculate_with_omit(&actual, &ideal, &[], dir.path(), omit);
+            let diff = diff.unwrap();
+            assert!(diff.added.is_empty() && diff.removed.is_empty() && diff.changed.is_empty());
+            if original {
+                assert_eq!(diff.unchanged, [host]);
+            } else {
+                assert_eq!(diff.unchanged, [host, child, leaf]);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/diff.js diffNode swaps children using inBundle,
+// then getAction inspects inDepBundle. npm 11.21.3 Diff.calculate.
+#[test]
+fn root_bundle_changes_the_action_after_a_nested_transfer() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/child";
+    let leaf = "node_modules/host/node_modules/child/node_modules/leaf";
+    let make = |bundled, installed| {
+        let names = if bundled { json!(["host"]) } else { json!([]) };
+        let mut packages = json!({
+            "":{"name":"r","dependencies":{"host":"1"},"bundleDependencies":names},
+            (host):{"version":"1.0.0","dependencies":{"child":"1"},"bundleDependencies":["child"]}
+        });
+        if installed {
+            packages[child] = json!({"version":"1.0.0","dependencies":{"leaf":"1"}});
+            packages[leaf] = json!({"version":"1.0.0"});
+        }
+        tree(packages)
+    };
+    for old in [true, false] {
+        let actual = make(old, true);
+        for new in [true, false] {
+            let ideal = make(new, false);
+            let diff = FilteredDiff::calculate(&actual, &ideal, &[], dir.path()).unwrap();
+            assert!(diff.removed.is_empty() && diff.changed.is_empty());
+            if new {
+                assert_eq!(diff.added, [child, leaf]);
+                assert_eq!(diff.unchanged, [host]);
+            } else {
+                assert!(diff.added.is_empty());
+                assert_eq!(diff.unchanged, [host, child, leaf]);
+            }
+        }
+    }
+}
+
+// npm 11.21.3 Diff.calculate flattens allChildren(root) and never
+// calls diffNode on the workspace directory itself.
+#[test]
+fn workspace_containers_do_not_transfer_missing_bundled_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = "node_modules/host";
+    let child = "packages/host/node_modules/child";
+    let make = |installed| {
+        let mut packages = json!({
+            "":{"name":"r","workspaces":["packages/*"]},
+            (host):{"link":true,"resolved":"packages/host"},
+            "packages/host":{
+                "name":"host","version":"1.0.0","dependencies":{"child":"1"},
+                "bundleDependencies":["child"]
+            }
+        });
+        if installed {
+            packages[child] = json!({"version":"1.0.0"});
+        }
+        tree(packages)
+    };
+    let diff = FilteredDiff::calculate(&make(true), &make(false), &[], dir.path()).unwrap();
+    assert_eq!(diff.removed, [child]);
+    assert_eq!(diff.unchanged, [host]);
 }

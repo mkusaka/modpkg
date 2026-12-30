@@ -40,11 +40,28 @@ fn same_integrity(left: &str, right: &str) -> bool {
 
 // Diff compares Node.integrity and Node.resolved after construction.
 // Keep the raw archive reuse checks in same_source independent.
-fn same_diff_source(actual: &crate::Node, ideal: &crate::Node) -> bool {
+fn same_diff_source(actual: &crate::Node, ideal: &crate::Node, dir: &Path) -> bool {
     let old = actual.package_integrity().filter(|s| !s.is_empty());
     let new = ideal.package_integrity().filter(|s| !s.is_empty());
     match (old, new) {
-        (None, None) => actual.identity_resolution() == ideal.identity_resolution(),
+        (None, None) => {
+            if actual.identity_resolution() == ideal.identity_resolution() {
+                return true;
+            }
+            // loadVirtual normalizes each lock resolution from the
+            // project path. Only parse differing values, and leave
+            // manifest _resolved fallback and archive reuse unchanged.
+            let resolve = |node: &crate::Node| {
+                crate::consistent_resolve::consistent_resolve(
+                    node.package.get("resolved"),
+                    dir,
+                    None,
+                    false,
+                )
+                .or_else(|| node.resolved_from(Path::new(".")))
+            };
+            resolve(actual) == resolve(ideal)
+        }
         (Some(left), Some(right)) => same_integrity(right, left),
         _ => false,
     }
@@ -73,38 +90,72 @@ impl Arborist {
         let actual = incremental
             .then(|| self.load_actual_for_diff())
             .transpose()?;
-        if actual.as_ref().is_some_and(|old| {
-            old.inventory.iter().any(|(loc, node)| {
-                selected(old, node)
-                    && tree
-                        .inventory
-                        .get(loc)
-                        .is_none_or(|next| !selected(tree, next))
-            })
-        }) {
-            return Ok(true);
+        let mut replaced = HashSet::new();
+        if let Some(old) = &actual {
+            use filtered::bundled_after_transfer;
+            let mut projections = std::collections::HashMap::new();
+            let blocked = |node: &crate::Node| self.outside_selection(&node.location);
+            for (loc, node) in old.inventory.iter() {
+                if !selected(old, node) {
+                    continue;
+                }
+                let matched = tree
+                    .inventory
+                    .get(loc)
+                    .is_some_and(|next| selected(tree, next));
+                if matched && !loc.contains("/node_modules/") {
+                    continue;
+                }
+                // Absence from the ideal lock is normal for an archive
+                // child transferred by Diff. Do not fire lifecycle scripts
+                // unless the transfer itself would produce an action.
+                let Some((owner, parent)) =
+                    filtered::transferred_parent(old, tree, node, &self.path, &blocked)?
+                else {
+                    if matched {
+                        continue;
+                    }
+                    return Ok(true);
+                };
+                if matched && node.in_node_modules() == Some(owner.location.as_str()) {
+                    replaced.insert(loc);
+                }
+                if !bundled_after_transfer(old, tree, owner, parent, loc, &mut projections) {
+                    return Ok(true);
+                }
+            }
         }
         for (loc, node) in tree.inventory.iter() {
-            if !selected(tree, node) || tree.is_archive_member(node) {
+            if !selected(tree, node) {
                 continue;
             }
-            let Some(actual) = actual.as_ref() else {
-                return Ok(true);
-            };
-            let Some(old) = actual.inventory.get(loc) else {
-                return Ok(true);
-            };
-            if !selected(actual, old) {
-                return Ok(true);
+            // The actual subtree replaces the entire ideal slot, not just
+            // its top manifest. No detached descendant can trigger hooks.
+            if !replaced.is_empty()
+                && (replaced.contains(loc)
+                    || loc
+                        .match_indices("/node_modules/")
+                        .any(|(i, _)| replaced.contains(&loc[..i])))
+            {
+                continue;
             }
-            // Patch state lives in the installation cache. All other
-            // decisions, including missing bin shims, follow Diff.getAction.
-            let metadata = actual
-                .original
-                .as_ref()
-                .and_then(|lock| lock.packages.get(loc))
-                .unwrap_or(&old.package);
-            if filtered::changed_with_metadata(actual, tree, old, node, &self.path, metadata)? {
+            let previous = actual.as_ref().and_then(|owner| {
+                owner
+                    .inventory
+                    .get(loc)
+                    .filter(|old| selected(owner, old))
+                    .map(|old| (owner, old))
+            });
+            let Some((actual, old)) = previous else {
+                // getAction ignores absent bundled children. A package
+                // already installed in the slot still needs comparison,
+                // even if the new lock marks it as inBundle.
+                if tree.in_dependency_bundle(node) {
+                    continue;
+                }
+                return Ok(true);
+            };
+            if filtered::changed(actual, tree, old, node, &self.path)? {
                 return Ok(true);
             }
         }
@@ -688,6 +739,91 @@ fn dependency_lifecycle_uses_the_same_slot_actions_as_diff() {
     assert!(!changed(&next));
     next["patchRemoved"] = true.into();
     assert!(changed(&next));
+}
+
+// npm/cli 7acc3775 reify.js gates dependencies events on diff.children.
+// An unchanged bundler supplies children missing from the ideal lock.
+#[cfg(test)]
+#[test]
+fn dependency_lifecycle_ignores_unchanged_archive_children() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/child";
+    let dep = "node_modules/host/node_modules/dep";
+    let mut packages = json!({
+        "":{"name":"r","dependencies":{"host":"1"}},
+        (host):{
+            "name":"host","version":"1.0.0",
+            "dependencies":{"child":"1"},"bundleDependencies":["child"]
+        },
+        (child):{"name":"child","version":"1.0.0","dependencies":{"dep":"1"}},
+        (dep):{"name":"dep","version":"1.0.0"}
+    });
+    for (loc, pkg) in packages.as_object().unwrap() {
+        let path = tmp.path().join(loc);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+    }
+    for loc in [child, dep] {
+        packages.as_object_mut().unwrap().shift_remove(loc);
+    }
+    for present in [false, true] {
+        if present {
+            packages[child] = json!({"name":"child","version":"1.0.0"});
+            packages[dep] = json!({"name":"dep","version":"1.0.0"});
+        }
+        for bundle in ["child", "other"] {
+            packages[host]["bundleDependencies"] = json!([bundle]);
+            let data = json!({"lockfileVersion":3,"packages":packages});
+            let lock = crate::Shrinkwrap::from_json(data).unwrap();
+            let ideal = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let changed = arb.dependencies_changed(&ideal, true).unwrap();
+            assert_eq!(changed, bundle != "child", "{present} {bundle}");
+            assert!(arb.dependencies_changed(&ideal, false).unwrap());
+        }
+    }
+}
+
+// npm 11.21.3 Diff.getAction checks inDepBundle only for additions.
+// A changed pre-existing child remains a lifecycle-triggering action.
+#[cfg(test)]
+#[test]
+fn dependency_lifecycle_checks_existing_slots_in_new_bundles() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/child";
+    let mut packages = json!({
+        "":{"name":"r","dependencies":{"host":"1"}},
+        (host):{"name":"host","version":"1.0.0","dependencies":{"child":"1"}}
+    });
+    for (loc, pkg) in packages.as_object().unwrap() {
+        let path = tmp.path().join(loc);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+    }
+    packages[host]["bundleDependencies"] = json!(["child"]);
+    let dir = tmp.path().join(child);
+    for version in [None, Some("1.0.0"), Some("2.0.0")] {
+        if let Some(v) = version {
+            fs::create_dir_all(&dir).unwrap();
+            let pkg = json!({"name":"child","version":v});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        }
+        for marked in [true, false] {
+            packages[child] = json!({"name":"child","version":"1.0.0","inBundle":marked});
+            let data = json!({"lockfileVersion":3,"packages":packages});
+            let lock = crate::Shrinkwrap::from_json(data).unwrap();
+            let ideal = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let changed = arb.dependencies_changed(&ideal, true).unwrap();
+            assert_eq!(changed, version == Some("2.0.0"));
+        }
+    }
 }
 
 // npm/cli 7acc3775 lib/diff.js allChildren flattens one fsChildren

@@ -415,11 +415,18 @@ pub(crate) fn template_operand(arg: &str) -> bool {
     matches!(arg, "--init-license" | "--init-type" | "--init-version")
 }
 
-// Never consume a following switch or a literal separator as data.
-fn bare_script_string(arg: &str, next: Option<&String>) -> bool {
+// nopt leaves a switch or separator in argv. A separator supplies
+// true for a String option, unlike the empty value before another flag.
+fn bare_script_string(arg: &str, next: Option<&String>) -> Option<&'static str> {
     let string = matches!(arg, "--tag" | "--scope" | "--user-agent" | "--save-prefix");
-    (string || template_operand(arg))
-        && next.is_none_or(|value| value.starts_with('-') && value != "-")
+    if !string && !template_operand(arg) {
+        return None;
+    }
+    match next.map(String::as_str) {
+        Some("--") if arg != "--init-version" => Some("=true"),
+        Some(value) if value == "-" || !value.starts_with('-') => None,
+        _ => Some("="),
+    }
 }
 
 // A literal null resets a nullable dependency option even in negated form.
@@ -480,8 +487,8 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, S
             let _ = tail.nth(width - 1);
             continue;
         }
-        if bare_script_string(arg, tail.as_slice().get(1)) {
-            args.push(format!("{arg}="));
+        if let Some(suffix) = bare_script_string(arg, tail.as_slice().get(1)) {
+            args.push(format!("{arg}{suffix}"));
             tail.next();
             continue;
         }
@@ -790,17 +797,24 @@ pub(crate) fn version_value<'a>(
         "--tag-version-prefix" | "--no-tag-version-prefix" => "--tag-version-prefix",
         _ => return None,
     };
-    let (value, width) = if flag.starts_with("--no-") {
-        negated_value(inline, next)?
-    } else {
-        match (inline, next) {
-            (Some(value), _) => (value, 1),
-            (None, Some("--")) => ("true", 1),
-            (None, Some(value)) if value == "-" || !value.starts_with('-') => (value, 2),
-            _ => ("", 1),
-        }
-    };
+    let (value, width) = string_value(flag, inline, next)?;
     Some((key, value, width))
+}
+
+pub(crate) fn string_value<'a>(
+    flag: &str,
+    inline: Option<&'a str>,
+    next: Option<&'a str>,
+) -> Option<(&'a str, usize)> {
+    if flag.starts_with("--no-") {
+        return negated_value(inline, next);
+    }
+    Some(match (inline, next) {
+        (Some(value), _) => (value, 1),
+        (None, Some("--")) => ("true", 1),
+        (None, Some(value)) if value == "-" || !value.starts_with('-') => (value, 2),
+        _ => ("", 1),
+    })
 }
 
 pub(crate) fn release_operand(arg: &str) -> bool {
@@ -2155,9 +2169,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             // A bare String option releases the next flag before scanning
             // operands. In particular, never take --ignore-scripts as a tag.
             if (run || install || matches!(command.as_str(), "exec" | "init"))
-                && bare_script_string(&args[end], args.get(end + 1))
+                && let Some(suffix) = bare_script_string(&args[end], args.get(end + 1))
             {
-                args[end].push('=');
+                args[end].push_str(suffix);
             }
             if args[end] == "--save-prefix" {
                 expand_prefix(&mut args[end..]);

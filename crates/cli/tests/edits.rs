@@ -3371,3 +3371,158 @@ fn relative_global_prefix_cannot_traverse_a_directory_link() {
     assert!(err.contains("global prefix without symlinks"), "{err}");
     assert!(!outside.join("store").exists());
 }
+
+// npm/cli 7acc3775 test/lib/commands/update.js "update --global" and
+// workspaces/arborist/lib/arborist/reify.js mkdir before loading trees.
+#[test]
+fn empty_global_edits_create_only_the_reify_root_outside_dry_runs() {
+    let actions: [&[&str]; 3] = [&["update"], &["update", "missing"], &["rm", "missing"]];
+    for action in actions {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("store");
+        let modules = global_modules(&prefix);
+        let mut args = action.to_vec();
+        args.extend(["-g", "--prefix", "./store", "--json", "--dry-run"]);
+        run(root, &args, true);
+        assert!(!prefix.exists(), "{action:?}");
+        args.pop();
+        let out = run(root, &args, true);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for count in ["added", "changed", "removed"] {
+            assert_eq!(report[count], 0, "{action:?}: {report}");
+        }
+        assert!(modules.parent().unwrap().is_dir(), "{action:?}");
+        assert!(!modules.exists(), "{action:?}");
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn empty_global_edits_do_not_create_roots_through_redirected_ancestors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let outside = root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
+    let prefix = root.join("alias/store");
+    let args = ["update", "-g", "--prefix", prefix.to_str().unwrap()];
+    let out = run(root, &args, false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("global prefix without symlinks"), "{err}");
+    assert!(!outside.join("store").exists());
+}
+
+// npm/cli 7acc3775 lib/commands/uninstall.js and lib/utils/reify-output.js
+// REMOVE: the actual link has a name and path but no package version.
+#[cfg(unix)]
+#[test]
+fn global_remove_reports_and_retires_an_explicit_dangling_link_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("store");
+    let modules = global_modules(&prefix);
+    let link = modules.join("@demo/missing");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    let target = root.join("gone");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let bin = prefix.join("bin/missing");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "keep").unwrap();
+    let mut args = vec!["rm", "-g", "--prefix", "./store", "--json", "@demo/missing"];
+    manifest(&modules.join("other"), json!({"name":"mismatch"}));
+    args.push("other");
+    run(root, &args, false);
+    assert_eq!(fs::read_link(&link).unwrap(), target);
+    args.pop();
+    args.push("@demo/missing");
+    let parent = link.parent().unwrap().canonicalize().unwrap();
+    let item = json!({"name":"@demo/missing","path":parent.join("missing")});
+    for dry in [true, false] {
+        if dry {
+            args.push("--dry-run");
+        }
+        let out = run(root, &args, true);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["removed"], 1);
+        assert_eq!(report["remove"], json!([item]));
+        assert_eq!(link.is_symlink(), dry);
+        assert!(!target.exists());
+        assert_eq!(fs::read_to_string(&bin).unwrap(), "keep");
+        if dry {
+            args.pop();
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/reify-output.js and the global actualOpt
+// filter in workspaces/arborist/lib/arborist/reify.js. An update does not
+// restrict the funding count to the link named on the command line.
+#[cfg(unix)]
+#[test]
+fn global_updates_count_direct_funded_links_without_reinstalling_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("store");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    for name in ["alpha", "beta"] {
+        let package = json!({
+            "name":name, "version":"1.0.0", "funding":"https://example.invalid/fund"
+        });
+        manifest(&root.join(name), package);
+        let target = format!("../../../{name}");
+        std::os::unix::fs::symlink(target, modules.join(name)).unwrap();
+    }
+    for (options, count) in [
+        (&["--fund"][..], 2),
+        (&["alpha", "--fund", "--dry-run"], 2),
+        (&["missing", "--fund"], 2),
+        (&["beta", "--no-fund"], 0),
+    ] {
+        let mut args = vec!["update", "-g", "--prefix", "./store", "--json"];
+        args.extend_from_slice(options);
+        let out = run(root, &args, true);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["funding"], count, "{report}");
+        assert_eq!(report["changed"], 0, "{report}");
+        for name in ["alpha", "beta"] {
+            let target = fs::read_link(modules.join(name)).unwrap();
+            assert_eq!(target, Path::new(&format!("../../../{name}")));
+            assert!(!root.join(name).join("node_modules").exists());
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js actualOpt
+// and lib/utils/reify-output.js countOnly for retained global packages.
+#[test]
+fn global_named_update_includes_retained_funding_without_resolving_missing_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("store");
+    let modules = global_modules(&prefix);
+    let app = modules.join("app");
+    let leaf = app.join("node_modules/leaf");
+    let funding = "https://example.invalid/funding";
+    manifest(
+        &app,
+        json!({"name":"app","version":"1.0.0","funding":funding,"dependencies":{"leaf":"*"}}),
+    );
+    let child = json!({"name":"leaf","version":"1.0.0","funding":funding});
+    manifest(&leaf, child);
+    for flags in [&["--fund", "--dry-run"][..], &["--fund"], &["--no-fund"]] {
+        let mut args = vec!["update", "-g", "--prefix", "./store", "missing", "--json"];
+        args.extend_from_slice(flags);
+        let out = run(root, &args, true);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let expected = if flags[0] == "--fund" { 2 } else { 0 };
+        assert_eq!(report["funding"], expected, "{report}");
+        assert_eq!(report["changed"], 0);
+        assert_eq!(report["added"], 0);
+        assert_eq!(report["removed"], 0);
+        assert!(leaf.join("package.json").is_file());
+        assert!(!modules.join("missing").exists());
+    }
+}

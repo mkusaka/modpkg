@@ -388,3 +388,36 @@ fn install_order_visits_project_children_before_filesystem_groups() {
         assert_eq!(branches[0].leaves.len(), 3);
     }
 }
+
+// npm 11.21.3 loadVirtual #loadNode followed by Diff.calculate.
+// Lexically different file and hosted Git requests can identify the
+// same source, while an actual path or ref edit remains a change.
+#[test]
+fn diff_compares_virtual_resolutions_from_the_project_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let archive = dir.join("vendor/foo.tgz");
+    let absolute = format!("file:{}", archive.display());
+    let git = "git+ssh://git@github.com/owner/project.git#main";
+    let local = "file:vendor/foo.tgz";
+    let make = |source: &str| {
+        tree(json!({
+            "":{"name":"r","dependencies":{"host":"1"}},
+            "node_modules/host":{"version":"1.0.0","resolved":source}
+        }))
+    };
+    for (left, right, changed) in [
+        (local, "file:./vendor/foo.tgz", false),
+        ("./vendor/foo.tgz", local, false),
+        (local, absolute.as_str(), false),
+        (local, "file:vendor/bar.tgz", true),
+        ("github:owner/project#main", git, false),
+        ("github:owner/project#next", git, true),
+    ] {
+        let actual = make(left);
+        let ideal = make(right);
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], dir).unwrap();
+        assert_eq!(!diff.changed.is_empty(), changed, "{left} {right}");
+        assert_eq!(diff.unchanged.is_empty(), changed);
+    }
+}
