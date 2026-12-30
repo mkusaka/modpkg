@@ -305,3 +305,31 @@ fn directory_selectors_resolve_relative_to_the_root_for_links_only() {
         assert!(!link.satisfies(request), "{request}");
     }
 }
+
+// npm/cli 7acc3775 lib/node.js satisfies and lib/dep-valid.js linkValid.
+// The synthetic root resolves positional directory requests lexically,
+// independently of whether these paths are permitted for installation.
+#[test]
+fn positional_directory_selectors_use_the_parsed_fetch_path() {
+    let mut link = Node::new("node_modules/dep", json!({"name":"dep"})).unwrap();
+    link.target = Some("foo/bar".into());
+    let base = std::path::Path::new("project");
+    for (request, valid) in [
+        ("dep@foo/bar/", true),
+        ("dep@foo/bar", false),
+        ("dep@./foo/bar", true),
+        ("dep@./xx/../foo/bar", true),
+        ("dep@file:foo/bar", true),
+        ("dep@foo/./bar", true),
+        ("foo/./bar", true),
+        ("./foo/bar", true),
+        ("dep@foo/bar/baz", false),
+        ("dep@file:./foo/bar", true),
+        ("dep@file:FOO/bar", cfg!(windows)),
+        ("dep@file:./foo/../bar", false),
+    ] {
+        let parsed = modpkg_npm_package_arg::npa(request, base).unwrap();
+        assert_eq!(link.satisfies(request), valid, "{request}");
+        assert_eq!(link.satisfies_spec(&parsed), valid, "{request}");
+    }
+}

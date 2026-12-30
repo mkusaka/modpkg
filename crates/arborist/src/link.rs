@@ -20,9 +20,10 @@ impl<'a> Link<'a> {
     }
 
     pub fn package(&self) -> &'a serde_json::Value {
-        // #resolveLinks assigns the package before refreshing the
-        // physical target. Only Link.version reads through that refresh.
-        if self.snapshot {
+        // Link.target captures the package object upon assignment. Replacing
+        // the target manifest (including during #resolveLinks) leaves that
+        // object in place. Only Link.version follows the replacement.
+        if self.snapshot || self.node.package != self.target.package {
             &self.node.package
         } else {
             &self.target.package
@@ -42,8 +43,8 @@ impl<'a> Link<'a> {
 }
 
 fn resolved_link(path: Option<&Path>, target: &Path) -> Option<String> {
-    let rel = modpkg_npm_package_arg::relative(path?.parent()?, target);
-    Some(format!("file:{}", rel.to_string_lossy().replace('\\', "/")))
+    let relative = crate::relpath::relpath(path?.parent()?, target);
+    Some(format!("file:{relative}"))
 }
 
 impl Tree {
@@ -126,9 +127,7 @@ impl PendingLink {
     /// Resolve the provisional target relative to its proposed install path.
     /// A pathless link cannot yet supply a relative file spec.
     pub fn resolved_at(&self, path: Option<&Path>) -> Option<String> {
-        let parent = path?.parent()?;
-        let relative = crate::relpath::relpath(parent, Path::new(&self.realpath));
-        Some(format!("file:{relative}"))
+        resolved_link(path, Path::new(&self.realpath))
     }
 
     pub fn realpath(&self) -> &str {

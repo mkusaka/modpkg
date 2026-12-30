@@ -59,7 +59,7 @@ impl Node {
 impl Tree {
     /// Use trusted dependency names, never a tarball's self-reported package name.
     pub fn registry_package_names(&self, node: &Node) -> Vec<String> {
-        self.names_with_bundle_status(node, || self.is_archive_member(node))
+        self.names_with_bundle_status(node, || self.override_bundle_member(node))
     }
 
     fn names_with_bundle_status(&self, node: &Node, bundled: impl FnOnce() -> bool) -> Vec<String> {
@@ -228,7 +228,7 @@ fn bundle_lookup_once() {
     for expected in 1..=2 {
         let names = tree.names_with_bundle_status(node, || {
             lookups += 1;
-            tree.is_archive_member(node)
+            tree.override_bundle_member(node)
         });
         assert_eq!(names, ["example"]);
         assert_eq!(lookups, expected);

@@ -591,3 +591,176 @@ fn accepted_link_placement_uses_the_requesting_directory() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/edge.js "overrides and bundled deps in
+// satisfiedBy" and lib/registry-package-name.js. The pinned revision
+// distinguishes project bundles from archives even with inBundle set.
+#[test]
+fn stored_bundle_hints_cannot_override_the_live_bundle_owner() {
+    let slot = "node_modules/a/node_modules/child";
+    for project in [true, false] {
+        let root = if project { json!(["a"]) } else { json!([]) };
+        for declared in ["child", "other"] {
+            let bundled = !project && declared == "child";
+            for (version, name) in [("1.0.0", "@org/original"), ("2.0.0", "@org/new")] {
+                let tree = graph(json!({
+                    "":{
+                        "name":"root","dependencies":{"a":"1"},"bundleDependencies":root,
+                        "overrides":{"child":"npm:@org/new@2"}
+                    },
+                    "node_modules/a":{
+                        "name":"a","version":"1.0.0","bundleDependencies":[declared],
+                        "dependencies":{"child":"npm:@org/original@1"}
+                    },
+                    (slot):{"name":name,"version":version,"inBundle":true}
+                }));
+                let owner = tree.inventory.get("node_modules/a").unwrap();
+                let child = tree.inventory.get(slot).unwrap();
+                let edge = &owner.edges_out["child"];
+                let valid = bundled == (version == "1.0.0");
+                assert_eq!(tree.satisfied_by(edge, child), valid);
+                assert_eq!(tree.edge_valid(edge), valid);
+                let names = tree.registry_package_names(child);
+                if valid {
+                    assert_eq!(names, [name]);
+                } else {
+                    assert!(names.is_empty());
+                }
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 dep-valid.js lockedGitCommittish. The recorded
+// request may come from an array. Only the canonical index represents
+// the named ref, and acceptDependencies can still select the old ref.
+#[test]
+fn numeric_git_requests_detect_changed_locked_refs() {
+    let old = "github:owner/repo#old";
+    let new = "github:owner/repo#new";
+    let url = format!("git+ssh://git@github.com/owner/repo.git#{}", "a".repeat(40));
+    for section in [
+        "dependencies",
+        "optionalDependencies",
+        "devDependencies",
+        "peerDependencies",
+    ] {
+        for name in ["0", "00"] {
+            let slot = format!("node_modules/{name}");
+            for (spec, accepted) in [(old, false), (new, false), (new, true)] {
+                let lock = Shrinkwrap::from_json(json!({
+                    "lockfileVersion":3,"packages":{
+                        "":{"name":"root",(section):[old]},
+                        (slot.as_str()):{"version":"1.0.0","resolved":url}
+                    }
+                }))
+                .unwrap();
+                let mut manifest = json!({"name":"root","dependencies":{(name):spec}});
+                if accepted {
+                    manifest["acceptDependencies"] = json!([old]);
+                }
+                let tree = Arborist::load_from_shrinkwrap(lock, Some(manifest)).unwrap();
+                let edge = &tree.root().unwrap().edges_out[name];
+                let valid = name != "0" || spec == old || accepted;
+                assert_eq!(tree.edge_valid(edge), valid, "{section} {name} {spec}");
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/link.js "link gets version from target", extended
+// to multiple incoming links and a peer consumer after a manifest edit.
+#[test]
+fn reloading_edges_refreshes_all_link_versions_without_changing_their_packages() {
+    let mut tree = graph(json!({
+        "":{},
+        "packages/a":{"name":"a","version":"1.0.0"},
+        "node_modules/a":{"link":true,"resolved":"packages/a"},
+        "node_modules/alias":{"link":true,"resolved":"packages/a"},
+        "node_modules/plugin":{"version":"1.0.0","peerDependencies":{"a":"2","alias":"2"}}
+    }));
+    for version in ["2.0.0", "", "1.0.0"] {
+        let mut pkg = json!({"name":"a","description":"new"});
+        if !version.is_empty() {
+            pkg["version"] = json!(version);
+        }
+        tree.inventory.add(Node::new("packages/a", pkg).unwrap());
+        tree.reload_edges().unwrap();
+        let incoming = tree.links_in("packages/a");
+        assert_eq!(incoming.len(), 2);
+        for link in incoming {
+            assert_eq!(link.version(), version);
+            assert_eq!(link.target().package["description"], "new");
+            assert_eq!(link.package()["version"], "1.0.0");
+            assert!(link.package().get("description").is_none());
+        }
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        for name in ["a", "alias"] {
+            let link = tree.inventory.get(&format!("node_modules/{name}")).unwrap();
+            assert_eq!(link.version(), version);
+            assert_eq!(link.package["version"], "1.0.0");
+            let edge = &plugin.edges_out[name];
+            assert_eq!(tree.satisfied_by(edge, link), version == "2.0.0");
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/link.js "link resolved is relpath to realpath"
+// combined with lib/dep-valid.js remote, tag, git and alias branches.
+#[test]
+fn link_validation_does_not_borrow_the_targets_download_url() {
+    let commit = format!("git+https://github.com/foo/a.git#{}", "a".repeat(40));
+    for url in ["https://example.org/a.tgz", commit.as_str()] {
+        for (request, valid) in [
+            ("1", true),
+            ("npm:a@1", true),
+            ("latest", false),
+            ("npm:a@latest", false),
+            ("github:foo/a#semver:1", false),
+            (url, false),
+        ] {
+            let tree = graph(json!({
+                "":{"name":"r","dependencies":{"alias":request}},
+                "packages/a":{"name":"a","version":"1.0.0","resolved":url,"_resolved":url},
+                "node_modules/alias":{"link":true,"resolved":"packages/a"}
+            }));
+            let edge = &tree.root().unwrap().edges_out["alias"];
+            let link = tree.link("node_modules/alias").unwrap();
+            assert!(link.target().dep_valid(url));
+            assert_eq!(link.node().dep_valid(request), valid, "{request}");
+            assert_eq!(tree.edge_valid(edge), valid, "{request}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/dep-valid.js linkValid and accept fallback,
+// exercised against npm 11.21.3 Node({ installLinks: true }).
+#[test]
+fn install_links_checks_directory_and_registry_alternatives_separately() {
+    for linked in [false, true] {
+        for (request, alternate, physical, link) in [
+            ("file:lib", "1", true, true),
+            ("file:lib", "2", true, false),
+            ("lib/", "2", true, false),
+            ("1", "file:lib", true, true),
+            ("2", "file:lib", true, false),
+            ("2", "lib/", true, false),
+            ("2", "owner/repo", false, false),
+        ] {
+            let pkg = json!({"name":"a","version":"1.0.0"});
+            let mut packages = json!({
+                "":{"name":"r","dependencies":{"a":request},"acceptDependencies":{"a":alternate}},
+                "node_modules/a":pkg
+            });
+            if linked {
+                packages["lib"] = pkg;
+                packages["node_modules/a"] = json!({"link":true,"resolved":"lib"});
+            }
+            let tree = graph(packages);
+            let edge = &tree.root().unwrap().edges_out["a"];
+            let valid = tree.edge_valid_with_install_links(edge, true);
+            let expected = if linked { link } else { physical };
+            assert_eq!(valid, expected, "{request} {alternate} {linked}");
+        }
+    }
+}

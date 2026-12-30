@@ -366,18 +366,16 @@ impl Tree {
 }
 
 impl Node {
-    /// Reconstruct the map from workspace edges without storing a second
-    /// copy on every node. A missing map differs from an explicit empty map.
+    /// Keep every requested spelling and insertion order, even when two
+    /// workspace names resolve through one case-insensitive dependency edge.
     pub fn workspaces(&self, base: &Path) -> Option<modpkg_map_workspaces::Workspaces> {
-        self.workspace_map_set.then(|| {
-            self.edges_out
-                .values()
-                .filter(|e| e.workspace())
-                .filter_map(|e| {
-                    Some((e.name.clone(), base.join(e.raw_spec.strip_prefix("file:")?)))
-                })
-                .collect()
-        })
+        let members = self.workspace_map()?;
+        Some(
+            members
+                .iter()
+                .map(|(name, path)| (name.clone(), base.join(path)))
+                .collect(),
+        )
     }
 }
 
@@ -404,7 +402,7 @@ impl Tree {
             .root()
             .ok_or_else(|| crate::Error::new("EUSAGE", "Missing root"))?
             .clone();
-        next.load_workspaces(members, base)?;
+        next.set_resolved_workspaces(members, base)?;
         self.inventory.nodes[""] = next;
         self.reload_edges()
     }

@@ -3206,3 +3206,181 @@ fn ordinary_dependencies_follow_the_competing_consumer() {
         }
     }
 }
+
+// npm/cli 7acc3775 #fixDepFlags and calc-dep-flags.js after replacing
+// either endpoint. Immediately after lock replay the ancestor keeps
+// its dev flag. A new optional peer edge also counts the other path,
+// even when that peer is invalid.
+#[test]
+fn replacing_a_pruned_peer_endpoint_recomputes_the_ancestor_flags() {
+    use modpkg_arborist::{Flags, Node, Shrinkwrap};
+
+    let root = json!({"name":"root","dependencies":{"a":"1"},"devDependencies":{"k":"2"}});
+    let consumer = "node_modules/a/node_modules/j";
+    let private = "node_modules/a/node_modules/k";
+    let top = "node_modules/k";
+    let plugin = |version: &str, request: &str| {
+        json!({
+            "name":"j","version":version,"peerDependencies":{"k":request},
+            "peerDependenciesMeta":{"k":{"optional":true}}
+        })
+    };
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"requires":true,"packages":{
+            "":root,
+            "node_modules/a":{"version":"1.0.0","dependencies":{"j":"1"}},
+            (consumer):plugin("1.0.0","1"),
+            (private):{"version":"1.0.0","extraneous":true,"optional":true,"peer":true},
+            (top):{"version":"2.0.0","dev":true}
+        }
+    }))
+    .unwrap();
+    let prior = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let replay = || {
+        let tree = Arborist::build_ideal_tree_with_lock(root.clone(), Some(&prior), |edge| {
+            panic!("unexpected fetch {edge:?}")
+        })
+        .unwrap();
+        assert!(tree.inventory.get(private).is_none());
+        let before = tree.calc_dep_flags(Flags::default())[top];
+        assert!(before.dev && !before.dev_optional);
+        tree
+    };
+    for replace_consumer in [true, false] {
+        let mut tree = replay();
+        let replacement = if replace_consumer {
+            Node::new(consumer, plugin("1.1.0", "2"))
+        } else {
+            Node::new(top, json!({"name":"k","version":"2.1.0"}))
+        };
+        tree.inventory.add(replacement.unwrap());
+        tree.reload_edges().unwrap();
+        let peer = &tree.inventory.get(consumer).unwrap().edges_out["k"];
+        assert_eq!(tree.edge_valid(peer), replace_consumer);
+        let flags = tree.calc_dep_flags(Flags::default())[top];
+        assert!(flags.dev_optional && !flags.dev && !flags.optional && !flags.peer);
+        let mut omit = Flags {
+            dev: true,
+            ..Default::default()
+        };
+        assert!(!tree.should_omit_at(top, flags, omit));
+        omit.optional = true;
+        assert!(tree.should_omit_at(top, flags, omit));
+    }
+
+    // npm 11.21.3 after resetting flags on a new project manifest.
+    // Without the direct pin only the optional peer remains, keeping
+    // the provider extraneous but clearing its obsolete dev flags.
+    for (field, optional, peer, extraneous) in [
+        (None, true, true, true),
+        (Some("dependencies"), false, false, false),
+        (Some("optionalDependencies"), true, false, false),
+        (Some("peerDependencies"), false, true, false),
+    ] {
+        let mut tree = replay();
+        let mut pkg = json!({"name":"root","dependencies":{"a":"1"}});
+        if let Some(key) = field {
+            pkg[key]["k"] = json!("2");
+        }
+        tree.inventory.add(Node::new("", pkg).unwrap());
+        tree.reload_edges().unwrap();
+        let flags = tree.calc_dep_flags(Flags::default())[top];
+        assert!(!flags.dev && !flags.dev_optional);
+        assert_eq!(flags.peer, peer);
+        assert_eq!(flags.optional, optional);
+        assert_eq!(flags.extraneous, extraneous);
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode, calc-dep-flags.js and reify.js.
+// npm 11.21.3 reify({omit}) with a locked alias and local extraction:
+// a production plugin's optional peer supplies a second path through
+// a dev-only owner, but cannot remove the peer flag of a peer owner.
+#[test]
+fn promoted_peer_alias_and_its_leaf_follow_both_paths_during_reify() {
+    use modpkg_arborist::{Flags, ReifyOptions, Shrinkwrap};
+    use std::fs;
+
+    let slot = "node_modules/util";
+    let prior = "node_modules/b/node_modules/util";
+    let leaf = "node_modules/leaf";
+    for field in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
+        let mut root = json!({"name":"root","dependencies":{"plugin":"1"}});
+        root[field]["b"] = json!("1");
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"requires":true,"packages":{
+                "":root,
+                "node_modules/b":{
+                    "name":"b","version":"1.0.0","dependencies":{"util":"npm:@org/real@2"}
+                },
+                "node_modules/plugin":{
+                    "name":"plugin","version":"1.0.0",
+                    "peerDependencies":{"util":"npm:@org/real@2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                (slot):{"name":"retired","version":"1.0.0"},
+                (prior):{"name":"@org/real","version":"2.0.0","dependencies":{"leaf":"1"}},
+                (leaf):{"name":"leaf","version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for (dev, optional, peer) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path();
+            fs::write(path.join("package.json"), root.to_string()).unwrap();
+            let arb = Arborist::new(path);
+            let tree = arb
+                .build_ideal_tree_at(root.clone(), Some(&current), &[], |edge| {
+                    panic!("unexpected request for {edge:?}")
+                })
+                .unwrap();
+            let public = tree.lockfile_v3().unwrap();
+            let rows = &public["packages"];
+            assert!(rows.get(prior).is_none());
+            assert_eq!(rows[slot]["name"], "@org/real");
+            let options = ReifyOptions {
+                omit: Flags {
+                    dev,
+                    optional,
+                    peer,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            arb.reify_tree(tree, options, |node, dest| {
+                fs::write(dest.join("package.json"), node.package.to_string()).unwrap();
+                Ok(())
+            })
+            .unwrap();
+            let bytes = fs::read(path.join("node_modules/.package-lock.json")).unwrap();
+            let hidden: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            for loc in ["node_modules/b", slot, leaf] {
+                let shared = field == "devDependencies" && loc != "node_modules/b";
+                let omit = match field {
+                    "devDependencies" => dev && (!shared || optional),
+                    "optionalDependencies" => optional,
+                    "peerDependencies" => peer,
+                    _ => false,
+                };
+                assert_eq!(rows[loc]["devOptional"] == true, shared);
+                assert_eq!(rows[loc]["peer"] == true, field == "peerDependencies");
+                assert_eq!(rows[loc]["optional"] == true, field == "optionalDependencies");
+                let entry = hidden["packages"].get(loc);
+                assert_eq!(entry, (!omit).then_some(&rows[loc]), "{field} {loc}");
+                assert_eq!(path.join(loc).join("package.json").is_file(), !omit);
+            }
+        }
+    }
+}

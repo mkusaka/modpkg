@@ -384,3 +384,226 @@ fn supplied_metadata_defers_the_direct_override_assertion() {
     assert_eq!(err.code, "EOVERRIDE");
     assert_eq!(arb.load_virtual().unwrap_err().code, "EOVERRIDE");
 }
+
+// npm/cli 7acc3775 from-path.js and dep-valid.js tarballValid. npm
+// 11.21.3 resolves both ordinary and accepted requests relative to the
+// containing archive. This virtual comparison reads no archive bytes.
+#[test]
+fn inspected_tarballs_use_the_requesting_archives_directory() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let root = json!({"name":"root","dependencies":{"host":"file:packs/host.tgz"}});
+    let host = "node_modules/host";
+    let direct = "file:dep.tgz";
+    for alternate in [true, false] {
+        for request in [direct, "./dep.tgz", "../dep.tgz"] {
+            for resolved in ["file:packs/dep.tgz", "file:./packs/dep.tgz", direct] {
+                let mut packages = json!({
+                    "":root,
+                    (host):{
+                        "version":"1.0.0","resolved":"file:packs/host.tgz",
+                        "dependencies":{"dep":request}
+                    },
+                    "node_modules/dep":{"version":"1.0.0","resolved":resolved}
+                });
+                if alternate {
+                    packages[host]["dependencies"]["dep"] = json!("2");
+                    packages[host]["acceptDependencies"] = json!({"dep":request});
+                }
+                let data = json!({"lockfileVersion":3,"requires":true,"packages":packages});
+                let lock = Shrinkwrap::from_json(data).unwrap();
+                let tree = arb.load_inspection_tree(lock, Some(root.clone())).unwrap();
+                let edge = &tree.inventory.get(host).unwrap().edges_out["dep"];
+                let valid = request.starts_with("../") == (resolved == direct);
+                assert_eq!(tree.edge_valid(edge), valid, "{alternate} {request} {resolved}");
+            }
+        }
+    }
+}
+
+// npm 11.21.3 loadVirtual, lib/from-path.js. A file override uses
+// the project directory even when its consumer came from a tarball.
+#[test]
+fn virtual_archive_bases_follow_normalized_sources_and_root_overrides() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let host = "node_modules/host";
+    for source in ["file:./packs/host.tgz", "./packs/host.tgz"] {
+        for overridden in [true, false] {
+            for resolved in ["./packs/dep.tgz", "file:dep.tgz"] {
+                let mut packages = json!({
+                    "":{"name":"root","dependencies":{"host":"file:packs/host.tgz"}},
+                    (host):{
+                        "version":"1.0.0","resolved":source,"dependencies":{"dep":"file:dep.tgz"}
+                    },
+                    "node_modules/dep":{"version":"1.0.0","resolved":resolved}
+                });
+                let mut root = packages[""].clone();
+                if overridden {
+                    packages[host]["dependencies"]["dep"] = json!("2");
+                    root["overrides"] = json!({"dep":"file:dep.tgz"});
+                }
+                let data = json!({"lockfileVersion":3,"requires":true,"packages":packages});
+                let lock = Shrinkwrap::from_json(data).unwrap();
+                let tree = arb.load_inspection_tree(lock, Some(root)).unwrap();
+                let edge = &tree.inventory.get(host).unwrap().edges_out["dep"];
+                let valid = overridden == (resolved == "file:dep.tgz");
+                assert_eq!(tree.edge_valid(edge), valid, "{source} {resolved}");
+            }
+        }
+    }
+}
+
+// npm 11.21.3 loadVirtual and dep-valid.js. An unprefixed tarball
+// filename is relative to the workspace's real directory. A hosted
+// Git shorthand ending in .tgz is still a different kind of request.
+#[test]
+fn virtual_workspace_tarballs_use_the_members_real_path() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let dir = tmp.path().join("packs/a");
+    fs::create_dir_all(&dir).unwrap();
+    let root = json!({"name":"r","workspaces":["packs/*"]});
+    let member = "packs/a";
+    for alternate in [true, false] {
+        for (request, expected) in [
+            ("dep.tgz", "file:./packs/a/dep.tgz"),
+            ("file:./sub/../dep.tgz", "file:./packs/a/dep.tgz"),
+            ("../dep.tgz", "file:packs/dep.tgz"),
+            ("file:./assets/dep.tgz", "file:packs/a/assets/dep.tgz"),
+            ("assets/dep.tgz", ""),
+        ] {
+            let mut pkg = json!({"name":"a","version":"1.0.0","dependencies":{"dep":request}});
+            if alternate {
+                pkg["dependencies"]["dep"] = json!("2");
+                pkg["acceptDependencies"] = json!({"dep":request});
+            }
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+            let paths = [
+                "file:./packs/a/dep.tgz",
+                "file:./packs/a/DEP.tgz",
+                "file:packs/dep.tgz",
+                "file:packs/a/assets/dep.tgz",
+                "file:dep.tgz",
+            ];
+            for resolved in paths {
+                let lock = Shrinkwrap::from_json(json!({
+                    "lockfileVersion":3,"requires":true,"packages":{
+                        "":root,(member):pkg,
+                        "node_modules/a":{"link":true,"resolved":member},
+                        "node_modules/dep":{"version":"1.0.0","resolved":resolved}
+                    }
+                }))
+                .unwrap();
+                let tree = arb.load_inspection_tree(lock, Some(root.clone())).unwrap();
+                let edge = &tree.inventory.get(member).unwrap().edges_out["dep"];
+                let valid = resolved == expected;
+                assert_eq!(tree.edge_valid(edge), valid, "{request} {resolved}");
+            }
+        }
+    }
+}
+
+// npm 11.21.3 loadVirtual, lib/from-path.js and dep-valid.js linkValid.
+// Cancelled directory components need not exist during virtual inspection.
+#[test]
+fn virtual_directory_edges_normalize_intermediate_parent_segments() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let dir = tmp.path().join("packs/a");
+    fs::create_dir_all(&dir).unwrap();
+    let root = json!({"name":"r","workspaces":["packs/*"]});
+    for alternate in [true, false] {
+        for (request, expected) in [
+            ("file:./sub/../dep", "packs/a/dep"),
+            ("file:./sub/../../dep", "packs/dep"),
+            ("./tmp/../dep", "packs/a/dep"),
+            ("dep/", "packs/a/dep"),
+            ("foo/bar", ""),
+            ("foo/./bar", "packs/a/foo/bar"),
+            ("foo/bar/baz", "packs/a/foo/bar/baz"),
+        ] {
+            let mut pkg = json!({"name":"a","version":"1.0.0","dependencies":{"dep":request}});
+            if alternate {
+                pkg["dependencies"]["dep"] = json!("2");
+                pkg["acceptDependencies"] = json!({"dep":request});
+            }
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+            for resolved in [
+                "packs/a/dep",
+                "packs/a/DEP",
+                "packs/dep",
+                "dep",
+                "packs/a/foo/bar",
+                "packs/a/foo/bar/baz",
+            ] {
+                let lock = Shrinkwrap::from_json(json!({
+                    "lockfileVersion":3,"requires":true,"packages":{
+                        "":root,"packs/a":pkg,
+                        "node_modules/a":{"link":true,"resolved":"packs/a"},
+                        "node_modules/dep":{"link":true,"resolved":resolved},
+                        (resolved):{"name":"dep","version":"1.0.0"}
+                    }
+                }))
+                .unwrap();
+                let tree = arb.load_inspection_tree(lock, Some(root.clone())).unwrap();
+                let edge = &tree.inventory.get("packs/a").unwrap().edges_out["dep"];
+                let valid = if cfg!(windows) {
+                    resolved.eq_ignore_ascii_case(expected)
+                } else {
+                    resolved == expected
+                };
+                assert_eq!(tree.edge_valid(edge), valid, "{request} {resolved}");
+            }
+        }
+    }
+}
+
+// npm 11.21.3 loadVirtual and npm/cli 7acc3775 lib/dep-valid.js.
+// A nested consumer can accept the directory via either request. With
+// installLinks a physical copy is required except for workspace members.
+#[test]
+fn nested_directory_acceptance_preserves_the_workspace_link_exception() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let dir = tmp.path().join("lib");
+    fs::create_dir(&dir).unwrap();
+    let pkg = json!({"name":"a","version":"1.0.0"});
+    fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    for (linked, workspace) in [(false, false), (true, false), (true, true)] {
+        let mut root = json!({"name":"root","dependencies":{"p":"1"}});
+        if workspace {
+            root["workspaces"] = json!(["lib"]);
+        }
+        for (request, alternate, accepts_version) in [
+            ("file:../../lib", "1", true),
+            ("file:../../lib", "2", false),
+            ("../../lib/", "2", false),
+            ("1", "file:../../lib", true),
+            ("2", "file:../../lib", false),
+            ("2", "../../lib/", false),
+        ] {
+            let mut packages = json!({
+                "":root,
+                "node_modules/p":{"version":"1.0.0","dependencies":{"a":request},
+                    "acceptDependencies":{"a":alternate}},
+                "node_modules/a":pkg
+            });
+            if linked {
+                packages["lib"] = pkg.clone();
+                packages["node_modules/a"] = json!({"link":true,"resolved":"lib"});
+            }
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"requires":true,"packages":packages
+            }))
+            .unwrap();
+            let tree = arb.load_inspection_tree(lock, Some(root.clone())).unwrap();
+            let edge = &tree.inventory.get("node_modules/p").unwrap().edges_out["a"];
+            for install_links in [false, true] {
+                let valid = tree.edge_valid_with_install_links(edge, install_links);
+                let expected = accepts_version || workspace || linked != install_links;
+                assert_eq!(valid, expected, "{request} {alternate} {linked} {workspace}");
+            }
+        }
+    }
+}

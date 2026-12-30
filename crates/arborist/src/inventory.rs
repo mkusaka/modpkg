@@ -323,6 +323,20 @@ impl Inventory {
 
     pub fn delete(&mut self, location: &str) -> Option<Node> {
         let node = self.nodes.shift_remove(location)?;
+        // #fixDepFlags preserves an advisory fallback only for the
+        // original edge. A replacement at either endpoint may occupy
+        // the same path, but its dependencies must be walked again.
+        if location.is_empty() {
+            // Replacing the project can remove the only independent
+            // request for a provider without changing either endpoint.
+            self.pruned_peer_fallbacks.clear();
+        } else if !self.pruned_peer_fallbacks.is_empty() {
+            self.pruned_peer_fallbacks.remove(location);
+            self.pruned_peer_fallbacks.retain(|_, targets| {
+                targets.retain(|target| target != location);
+                !targets.is_empty()
+            });
+        }
         if let Some(key) = Self::spelling_key(&node) {
             if self
                 .spellings

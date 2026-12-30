@@ -63,7 +63,11 @@ pub(crate) fn locked_request<'a>(
         "peerDependencies",
     ]
     .iter()
-    .find_map(|section| old[section][name].as_str().filter(|s| !s.is_empty()))
+    .find_map(|section| {
+        crate::node::dependency_metadata(&old[*section], name)?
+            .as_str()
+            .filter(|s| !s.is_empty())
+    })
 }
 
 fn satisfies(version: &str, spec: &str) -> bool {
@@ -92,9 +96,12 @@ impl Node {
         // Only positional queries have this base. Installed dependencies
         // use their own requestor and directory permissions separately.
         if spec.kind == Kind::Directory {
-            if let Some(dir) = crate::arborist::local::directory_request("", &spec.raw_spec) {
-                return self.directory_valid(&dir, false, false);
-            }
+            let (Some(target), Some(fetch)) = (&self.target, &spec.fetch_spec) else {
+                return false;
+            };
+            let base = spec.base.as_deref().unwrap_or_else(|| Path::new("."));
+            return modpkg_npm_package_arg::node_relative(&base.join(target), Path::new(fetch))
+                .is_ok_and(|path| path.as_os_str().is_empty());
         }
         self.valid_spec(spec)
     }
@@ -200,7 +207,13 @@ impl Node {
     fn valid_spec(&self, spec: &PackageSpec) -> bool {
         // Use the same effective resolution as Node.matches. Resolve legacy
         // metadata lazily so ordinary semver checks need no URL parsing.
-        let resolved = || self.identity_resolution();
+        // Link.resolved is always a relative file: URL, even when its
+        // target carries a registry tarball or a git origin. Such URLs
+        // cannot satisfy remote, tag or git requests through the link.
+        let resolved = || match &self.target {
+            Some(_) => None,
+            None => self.identity_resolution(),
+        };
         let fetch = spec.fetch_spec.as_deref();
         match spec.kind {
             Kind::Version | Kind::Range => {
@@ -430,16 +443,14 @@ impl Tree {
                         })
                 });
         }
+        if install_links && !edge.workspace() && !self.is_workspace(target) {
+            return self.satisfied_by_mode(edge, target, true);
+        }
         if !crate::arborist::local::is_tarball(&edge.spec)
             && (edge.spec.starts_with("file:")
                 || edge.spec.starts_with("./")
                 || edge.spec.starts_with("../"))
         {
-            // lib/dep-valid.js linkValid: packed directories must be
-            // physical packages, except for workspaces which remain links.
-            if install_links && !edge.workspace() && !self.is_workspace(target) {
-                return target.target.is_none();
-            }
             // Virtual inspection applies dep-valid.js to both requests.
             // A copied directory's resolved field alone does not make it
             // a link. Install-time directory grants are checked separately.
@@ -493,6 +504,10 @@ impl Tree {
     /// Only dependency bundles are immutable archive payloads. A root's own
     /// bundle declaration must not suppress its project overrides.
     pub fn satisfied_by(&self, edge: &Edge, target: &Node) -> bool {
+        self.satisfied_by_mode(edge, target, false)
+    }
+
+    fn satisfied_by_mode(&self, edge: &Edge, target: &Node, install_links: bool) -> bool {
         if target.name != edge.name {
             return false;
         }
@@ -501,23 +516,45 @@ impl Tree {
         };
         let accept = edge.accept(source);
         let satisfies = |spec: &str| {
+            if install_links {
+                use crate::arborist::local::inspected_directory;
+
+                // linkValid checks each request separately. A directory
+                // accepts only a physical copy, but the same link may still
+                // satisfy a registry range supplied as an alternative.
+                if target.target.is_some() {
+                    let matches = |s: &str| !inspected_directory(s) && target.dep_valid(s);
+                    return matches(spec) || accept.is_some_and(matches);
+                }
+                if inspected_directory(spec) || accept.is_some_and(inspected_directory) {
+                    return true;
+                }
+            }
             // npm resolves directory requests from the requesting package.
             // The candidate can belong to a virtual placement group, so it
             // need not occupy the edge's currently installed location.
             if let (true, Some(location)) = (self.inventory.virtual_inspection, &target.target) {
                 let matches = |request: &str| {
-                    use crate::arborist::local::{inspected_directory_matches, is_tarball};
+                    use crate::arborist::local;
 
-                    if !is_tarball(request)
-                        && (request.starts_with("file:")
-                            || request.starts_with("./")
-                            || request.starts_with("../"))
-                    {
-                        return inspected_directory_matches(source, edge, request, location);
+                    if local::inspected_directory(request) {
+                        return local::inspected_directory_matches(source, edge, request, location);
                     }
                     target.dep_valid(request)
                 };
                 return matches(spec) || accept.is_some_and(matches);
+            }
+            if self.inventory.virtual_inspection {
+                use crate::arborist::local::{inspected_tarball, inspected_tarball_matches};
+
+                let resolution = target.package["resolved"].as_str();
+                if let Some(url) = resolution.filter(|s| inspected_tarball(s)) {
+                    let matches = |request: &str| {
+                        inspected_tarball_matches(source, edge, request, url)
+                            .unwrap_or_else(|| target.dep_valid(request))
+                    };
+                    return matches(spec) || accept.is_some_and(matches);
+                }
             }
             if source.is_top() && target.target.is_some() {
                 let base = if edge.override_key.is_some() && spec == edge.spec {
@@ -547,21 +584,28 @@ impl Tree {
         let Some(key) = edge.override_key.as_deref() else {
             return satisfies(&edge.spec);
         };
-        // A virtual tree can describe an archive's bundle dependencies
-        // before inBundle metadata is available. Only consult this graph
-        // for its own nodes. A proposed replacement can share a location
-        // without sharing the installed package's incoming edges.
-        let bundled = target.location.contains("/node_modules/")
-            && self
-                .inventory
-                .get(&target.location)
-                .is_some_and(|node| std::ptr::eq(node, target))
-            && self
-                .bundler(&target.location)
-                .is_some_and(|owner| !owner.location.is_empty());
-        if self.is_archive_member(target) || bundled {
+        if self.override_bundle_member(target) {
             return satisfies(&edge.raw_spec);
         }
         satisfies(&edge.spec) || (satisfies(&edge.raw_spec) && !satisfies(key))
+    }
+
+    // Edge.satisfiedBy and registry-package-name.js both use the live
+    // inDepBundle getter. A lock hint cannot turn a project bundle into
+    // a dependency bundle or restore a removed declaration. Detached
+    // placement candidates have no graph here, only archive metadata.
+    pub(crate) fn override_bundle_member(&self, node: &Node) -> bool {
+        if !node.location.contains("/node_modules/") {
+            return false;
+        }
+        if self
+            .inventory
+            .get(&node.location)
+            .is_some_and(|entry| std::ptr::eq(entry, node))
+        {
+            self.in_dependency_bundle(node)
+        } else {
+            self.is_archive_member(node)
+        }
     }
 }

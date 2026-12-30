@@ -736,3 +736,86 @@ fn inspected_bin_paths_follow_each_links_manifest_snapshot() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/node.js "replace workspaces" and lib/node.js
+// set workspaces. An explicit map replaces even a literal "." selection.
+#[test]
+fn resolved_workspace_replacements_do_not_replay_the_root_glob() {
+    let base = Path::new("/home/user/projects/root");
+    for glob in [".", "packages/*"] {
+        let mut tree = graph(json!({
+            "":{"name":"r","workspaces":[glob],"dependencies":{"foo":"1"}}
+        }));
+        for name in ["r", "alias", "foo"] {
+            let mut members = modpkg_map_workspaces::Workspaces::new();
+            members.insert(name.to_owned(), base.to_owned());
+            tree.set_workspaces(members.clone(), base).unwrap();
+            let root = tree.root().unwrap();
+            assert_eq!(root.workspaces(base), Some(members));
+            assert!(root.edges_out[name].workspace());
+            assert_eq!(root.edges_out["foo"].workspace(), name == "foo");
+        }
+        tree.set_workspaces(Default::default(), base).unwrap();
+        let root = tree.root().unwrap();
+        assert_eq!(root.workspaces(base), Some(Default::default()));
+        assert_eq!(root.edges_out.len(), 1);
+        assert_eq!(root.edges_out["foo"].spec, "1");
+        assert_eq!(root.package["workspaces"], json!([glob]));
+    }
+}
+
+// npm/cli 7acc3775 test/node.js "get workspaces", lib/arborist/index.js
+// workspaceNodes and lib/node.js set workspaces. Map and edgesOut use
+// different key semantics.
+#[test]
+fn workspace_filters_keep_both_spellings_of_a_shared_edge() {
+    let mut tree = graph(json!({
+        "":{"name":"r","dependencies":{"foo":"1"}},
+        "packages/a":{"name":"foo"},
+        "packages/b":{"name":"FOO"}
+    }));
+    let base = Path::new("/project");
+    for names in [["foo", "FOO"], ["FOO", "foo"]] {
+        let mut members = modpkg_map_workspaces::Workspaces::new();
+        for name in names {
+            let folder = if name == "foo" { "a" } else { "b" };
+            members.insert(name.to_owned(), base.join("packages").join(folder));
+        }
+        tree.set_workspaces(members.clone(), base).unwrap();
+        let root = tree.root().unwrap();
+        assert_eq!(root.workspaces(base), Some(members));
+        assert_eq!(root.edges_out.len(), 1);
+        assert!(root.edges_out[names[1]].workspace());
+        let filters = ["foo", "FOO", "foo"];
+        let selected = tree.workspace_nodes(root, &filters, |_, msg| panic!("{msg}"));
+        let locations: Vec<_> = selected.iter().map(|n| n.location.as_str()).collect();
+        assert_eq!(locations, ["packages/a", "packages/b", "packages/a"]);
+    }
+    tree.set_workspaces(Default::default(), base).unwrap();
+    assert_eq!(tree.root().unwrap().edges_out["foo"].spec, "1");
+}
+
+// npm/cli 7acc3775 test/node.js "set workspaces" and lib/edge.js
+// workspace constructor validation. The final component determines type.
+#[test]
+fn workspace_map_rejects_archive_specs_without_replacing_existing_members() {
+    let mut tree = graph(json!({"":{"name":"r"}}));
+    let base = Path::new("/project");
+    let original = member_map(base, &["member"]);
+    tree.set_workspaces(original.clone(), base).unwrap();
+    for path in ["a.tgz", "a.tar.gz", "a.tar", "a.TGZ"] {
+        let mut members = original.clone();
+        members.insert("other".to_owned(), base.join(path));
+        let error = tree.set_workspaces(members, base).unwrap_err();
+        assert_eq!(error.code, "EINVALIDEDGE");
+        let root = tree.root().unwrap();
+        assert_eq!(root.workspaces(base).as_ref(), Some(&original));
+        assert!(!root.edges_out.contains_key("other"));
+    }
+    for path in ["a.tgz/child", "a.tgz.org", "a"] {
+        let mut members = original.clone();
+        members.insert("other".to_owned(), base.join(path));
+        tree.set_workspaces(members, base).unwrap();
+        assert!(tree.root().unwrap().edges_out["other"].workspace());
+    }
+}

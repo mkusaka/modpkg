@@ -1,6 +1,6 @@
 //! Selected assertions from the actual graph snapshots in npm/cli
 //! workspaces/arborist/test/{printable,node}.js. No paths are read from disk.
-use modpkg_arborist::{printable::Printable, Arborist, Error, Flags, Shrinkwrap, Tree};
+use modpkg_arborist::{printable::Printable, Arborist, Error, Flags, Node, Shrinkwrap, Tree};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -90,8 +90,10 @@ fn extraneous_tree() {
 #[test]
 fn variations() {
     let mut tree = graph(json!({
-        "":{"name":"variations","version":"1.0.0","dependencies":{"a":"^1.0.0","b":"^1.0.0"}},
-        "node_modules/a":{"version":"1.1.1","inBundle":true},
+        // Upstream stubs a.getBundler(). Use the root as its bundler.
+        "":{"name":"variations","version":"1.0.0","bundleDependencies":["a"],
+            "dependencies":{"a":"^1.0.0","b":"^1.0.0"}},
+        "node_modules/a":{"version":"1.1.1"},
         "node_modules/b":{"link":true,"resolved":"c"},
         "c":{"version":"1.0.0"},
         "node_modules/d":{"link":true,"resolved":"c"}
@@ -320,4 +322,67 @@ fn lone_root_with_overrides() {
             "overrides":{"foo":"1"}
         })
     );
+}
+
+// npm/cli 7acc3775 lib/printable.js ArboristNode and test/link.js
+// "link gets version from target", extended to an edited package name.
+#[test]
+fn printable_links_keep_the_assigned_name_and_follow_the_live_version() {
+    let mut tree = graph(json!({
+        "":{},
+        "packages/a":{"name":"a","version":"1.0.0"},
+        "node_modules/a":{"link":true,"resolved":"packages/a"},
+        "node_modules/alias":{"link":true,"resolved":"packages/a"}
+    }));
+    let edited = json!({"name":"new","version":"2.0.0"});
+    tree.inventory.add(Node::new("packages/a", edited).unwrap());
+    tree.reload_edges().unwrap();
+    let view = Printable::new(&tree, Path::new(ROOT));
+    let direct = view.render("node_modules/a");
+    let alias = view.render("node_modules/alias");
+    assert!(direct.get("packageName").is_none());
+    assert_eq!(alias["packageName"], "a");
+    for link in [direct, alias] {
+        assert_eq!(link["version"], "2.0.0");
+        assert_eq!(link["target"]["packageName"], "new");
+    }
+}
+
+// npm/cli 7acc3775 test/link.js "link resolved is relpath to realpath"
+// and lib/relpath.js, using Node's native path.relative case rules.
+#[test]
+fn printable_and_attached_links_use_the_same_native_relative_path() {
+    let tree = graph(json!({
+        "":{},
+        "Apps/node_modules/alias":{"link":true,"resolved":"apps/real"},
+        "apps/real":{"name":"real","version":"1.0.0"}
+    }));
+    let path = "Apps/node_modules/alias";
+    let expected = if cfg!(windows) {
+        "file:../real"
+    } else {
+        "file:../../apps/real"
+    };
+    let resolved = tree.link(path).unwrap().resolved();
+    assert_eq!(resolved.as_deref(), Some(expected));
+    let view = Printable::new(&tree, Path::new(ROOT));
+    assert_eq!(view.render(path)["resolved"], expected);
+}
+
+// npm/cli 7acc3775 test/printable.js "variations" and lib/node.js
+// getBundler. A lockfile's inBundle value is not a live declaration.
+#[test]
+fn printable_uses_the_current_bundle_owner_over_cached_metadata() {
+    for declared in [false, true] {
+        for cached in [false, true] {
+            let bundles = if declared { json!(["a"]) } else { json!([]) };
+            let tree = graph(json!({
+                "":{"name":"r","dependencies":{"a":"1"},"bundleDependencies":bundles},
+                "node_modules/a":{"version":"1.0.0","inBundle":cached}
+            }));
+            let out = Printable::new(&tree, Path::new(ROOT)).render("node_modules/a");
+            assert_eq!(out.get("bundled").is_some(), declared);
+            assert!(out.get("bundler").is_none());
+        }
+    }
 }

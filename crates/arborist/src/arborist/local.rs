@@ -889,6 +889,32 @@ pub(crate) fn directory_request(from: &str, spec: &str) -> Option<String> {
     })
 }
 
+// npm-package-arg also recognizes unprefixed filenames. Check its
+// classification before treating paths like owner/repo.tgz as files.
+// This predicate is for virtual comparisons only, never extraction.
+pub(crate) fn inspected_tarball(spec: &str) -> bool {
+    use modpkg_npm_package_arg::{resolve, Kind};
+
+    is_tarball(spec)
+        || !spec.contains(':')
+            && modpkg_pacote::file::archive_suffix(spec)
+            && resolve(None, spec, Path::new(".")).is_ok_and(|arg| arg.kind == Kind::File)
+}
+
+// A slash can introduce either a directory or a hosted Git shorthand.
+// Keep npm-package-arg classification separate from directory grants.
+pub(crate) fn inspected_directory(spec: &str) -> bool {
+    use modpkg_npm_package_arg::{resolve, Kind};
+
+    if spec.starts_with("file:") || spec.starts_with("./") || spec.starts_with("../") {
+        return !modpkg_pacote::file::archive_suffix(spec);
+    }
+    !spec.contains(':')
+        && !spec.starts_with("~/")
+        && (spec.starts_with('.') || spec.contains('/'))
+        && resolve(None, spec, Path::new(".")).is_ok_and(|arg| arg.kind == Kind::Directory)
+}
+
 // lib/from-path.js and dep-valid.js linkValid. This is only a comparison
 // of inventory identities. Never return a path that could authorize I/O.
 pub(crate) fn inspected_directory_matches(
@@ -897,17 +923,76 @@ pub(crate) fn inspected_directory_matches(
     request: &str,
     target: &str,
 ) -> bool {
-    let archive = source.package["resolved"]
-        .as_str()
-        .filter(|spec| is_tarball(spec))
-        .and_then(|spec| spec.strip_prefix("file:"))
-        .and_then(|file| Path::new(file).parent());
+    inspected_request(source, edge, request).is_some_and(|location| {
+        location == target || cfg!(windows) && location.eq_ignore_ascii_case(target)
+    })
+}
+
+// npm-package-arg resolves dot components lexically. This helper is
+// confined to comparisons on virtual trees. Physical paths still go
+// through relative_request, which rejects cancellation across symlinks.
+fn inspected_location(base: &Path, raw: &str) -> Option<String> {
+    if !base.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let relative = raw.strip_prefix("file:").unwrap_or(raw);
+    if relative.contains([':', '\\']) {
+        return None;
+    }
+    let mut path = base.to_owned();
+    for component in Path::new(relative).components() {
+        match component {
+            Component::CurDir => (),
+            Component::ParentDir if path.pop() => (),
+            Component::Normal(name) => path.push(name),
+            _ => return None,
+        }
+    }
+    Some(path.to_str()?.replace('\\', "/"))
+}
+
+fn inspected_request(source: &Node, edge: &crate::Edge, request: &str) -> Option<String> {
     let base = if edge.override_key.is_some() {
         Path::new("")
     } else {
-        archive.unwrap_or_else(|| Path::new(&source.location))
+        Path::new(&source.location)
     };
-    relative_request(base, request).as_deref() == Some(target)
+    let archive = source.package["resolved"]
+        .as_str()
+        .filter(|spec| edge.override_key.is_none() && inspected_tarball(spec));
+    if let Some(file) = archive {
+        // loadVirtual normalizes the lock resolution before fromPath
+        // takes its parent, including ./ and file:./ spellings.
+        inspected_location(Path::new(""), file).and_then(|path| {
+            let parent = Path::new(&path).parent()?;
+            inspected_location(parent, request)
+        })
+    } else {
+        inspected_location(base, request)
+    }
+}
+
+// lib/dep-valid.js tarballValid compares the normalized file locations.
+// Edge.spec may already be rebased for installation, while its alternate
+// is still relative to the declaring package. Compare their declarations
+// without producing a filename that can be used to open the archive.
+pub(crate) fn inspected_tarball_matches(
+    source: &Node,
+    edge: &crate::Edge,
+    request: &str,
+    resolved: &str,
+) -> Option<bool> {
+    if !inspected_tarball(request) {
+        return None;
+    }
+    let location = inspected_location(Path::new(""), resolved)?;
+    let raw = if edge.override_key.is_none() && request == edge.spec {
+        &edge.raw_spec
+    } else {
+        request
+    };
+    let expected = inspected_request(source, edge, raw);
+    Some(expected.as_ref() == Some(&location))
 }
 
 fn relative_request(base: &Path, raw: &str) -> Option<String> {

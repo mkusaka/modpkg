@@ -115,6 +115,9 @@ pub(crate) fn dependency_entries(
 struct Sources {
     directories: Option<Arc<crate::arborist::local::Directories>>,
     workspace: Option<Arc<String>>,
+    // The workspace map is case sensitive, unlike edgesOut. Retain its
+    // relative paths only on workspace owners and share them across clones.
+    members: Option<Arc<modpkg_map_workspaces::Workspaces>>,
     // Diagnostics only. These refs do not authorize a download or a path.
     git_requests: std::collections::BTreeMap<String, String>,
 }
@@ -156,7 +159,6 @@ pub struct Node {
     /// A named update selected this provider for an optional peer.
     pub(crate) requested_optional_peer: bool,
     pub(crate) failed_optional: bool,
-    workspace_map_set: bool,
     pub(crate) legacy_peer_deps: bool,
     pub(crate) override_context: Option<crate::override_set::Context>,
     /// The manifest on disk (not the abbreviated lock entry) has no name.
@@ -200,7 +202,11 @@ impl Node {
         &mut self,
         grant: Option<Arc<crate::arborist::local::Directories>>,
     ) {
-        if grant.is_none() && self.workspace_source().is_none() && !self.locked_git {
+        if grant.is_none()
+            && self.workspace_source().is_none()
+            && self.workspace_map().is_none()
+            && !self.locked_git
+        {
             self.sources = None;
         } else {
             self.sources
@@ -218,7 +224,11 @@ impl Node {
     }
 
     pub(crate) fn set_workspace_source(&mut self, request: Option<Arc<String>>) {
-        if request.is_none() && self.directories().is_none() && !self.locked_git {
+        if request.is_none()
+            && self.directories().is_none()
+            && self.workspace_map().is_none()
+            && !self.locked_git
+        {
             self.sources = None;
         } else {
             self.sources.get_or_insert_with(Default::default).workspace = request;
@@ -354,7 +364,6 @@ impl Node {
             locked_git: false,
             requested_optional_peer: false,
             failed_optional: false,
-            workspace_map_set: false,
             legacy_peer_deps,
             override_context: None,
             unnamed_local: false,
@@ -501,33 +510,48 @@ impl Node {
             }
             workspaces.insert(name.to_owned(), base.to_owned());
         }
-        if self.workspace_map_set {
+        workspaces.retain(|name, path| {
+            path.as_path() != base || (include_root && name == self.package_name())
+        });
+        self.set_resolved_workspaces(workspaces, base)
+    }
+
+    fn workspace_map(&self) -> Option<&modpkg_map_workspaces::Workspaces> {
+        self.sources.as_ref()?.members.as_deref()
+    }
+
+    // The Node.workspaces setter receives a complete map. Only discovery
+    // above should add or remove the project root based on manifest globs.
+    fn set_resolved_workspaces(
+        &mut self,
+        mut workspaces: modpkg_map_workspaces::Workspaces,
+        base: &std::path::Path,
+    ) -> Result<(), Error> {
+        if self.workspace_map().is_some() {
             // Restore any ordinary dependency previously shadowed by a
             // workspace and remove links absent from the replacement.
             self.edges_out.clear();
             self.load_deps()?;
         }
-        self.workspace_map_set = true;
         // npm creates workspace edges before replaying the declaration
         // groups. A declaration cannot displace a workspace, even under
         // another spelling in the case-insensitive edge map.
         let mut members = IndexMap::with_capacity(workspaces.len());
         let mut spellings = crate::case_insensitive_map::Spellings::default();
-        for (name, path) in workspaces {
-            if path == base && (!include_root || name != self.package_name()) {
-                continue;
-            }
+        for (name, path) in &mut workspaces {
             let relative = path
                 .strip_prefix(base)
                 .map_err(|_| Error::new("EINVALIDLOCATION", path.display().to_string()))?;
             let spec = format!("file:{}", relative.to_string_lossy().replace('\\', "/"));
-            spellings.replace_variant(&mut members, &name);
+            Edge::validate_workspace_spec(&spec)?;
+            *path = relative.to_owned();
+            spellings.replace_variant(&mut members, name);
             members.insert(
                 name.clone(),
                 Edge {
                     from: self.location.clone(),
                     to: None,
-                    name,
+                    name: name.clone(),
                     raw_spec: spec.clone(),
                     override_key: None,
                     spec,
@@ -535,6 +559,7 @@ impl Node {
                 },
             );
         }
+        self.sources.get_or_insert_with(Default::default).members = Some(Arc::new(workspaces));
         if !members.is_empty() {
             use crate::case_insensitive_map::normalize;
             let keys: std::collections::HashSet<_> =

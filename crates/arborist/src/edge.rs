@@ -40,13 +40,7 @@ impl Edge {
             "peer" => Peer,
             "peerOptional" => PeerOptional,
             "workspace" => {
-                use modpkg_npm_package_arg::{npa, Kind};
-                // Parse the full request before interpreting slashes as paths.
-                if !npa(spec, std::path::Path::new("."))
-                    .is_ok_and(|request| request.kind == Kind::Directory)
-                {
-                    return Err(invalid("workspace edges must be a symlink"));
-                }
+                Self::validate_workspace_spec(spec)?;
                 Workspace
             }
             _ => return Err(crate::Error::new(
@@ -57,6 +51,21 @@ impl Edge {
         let name = name.ok_or_else(|| invalid("must provide dependency name"))?;
         let source = source.ok_or_else(|| invalid("must provide \"from\" node"))?;
         Self::from_declaration(source, kind, name, spec)
+    }
+
+    pub(crate) fn validate_workspace_spec(spec: &str) -> Result<(), crate::Error> {
+        use modpkg_npm_package_arg::{npa, Kind};
+
+        // Parse the full request before interpreting slashes as paths.
+        let parsed = npa(spec, std::path::Path::new("."));
+        if parsed.is_ok_and(|arg| arg.kind == Kind::Directory) {
+            Ok(())
+        } else {
+            Err(crate::Error::new(
+                "EINVALIDEDGE",
+                "workspace edges must be a symlink",
+            ))
+        }
     }
 
     pub(crate) fn validate_accept(source: &crate::Node, name: &str) -> Result<(), crate::Error> {

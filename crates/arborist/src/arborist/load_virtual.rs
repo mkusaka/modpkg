@@ -459,7 +459,18 @@ impl Tree {
     /// Recompute outgoing and incoming edges after a batch of direct inventory
     /// edits. Resolve the graph before propagating root override rules.
     pub fn reload_edges(&mut self) -> Result<(), Error> {
-        for node in self.inventory.nodes.values_mut() {
+        for index in 0..self.inventory.nodes.len() {
+            // Link.version follows the live target, while package and pkgid
+            // keep their snapshots when the target manifest changes.
+            let link = &self.inventory.nodes[index];
+            let target = link.target.as_deref().and_then(|loc| self.inventory.get(loc));
+            if let Some(target) = target {
+                let version = target.package["version"].as_str();
+                if link.version.as_deref() != version {
+                    self.inventory.nodes[index].version = version.map(str::to_owned);
+                }
+            }
+            let node = &mut self.inventory.nodes[index];
             node.override_context = None;
             for edge in node.edges_out.values_mut() {
                 if edge.override_key.is_some() {

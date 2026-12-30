@@ -294,8 +294,6 @@ impl<'a> Printable<'a> {
             if !owner.location.is_empty() {
                 out["bundler"] = json!(owner.location);
             }
-        } else if node.package["inBundle"] == true {
-            out["bundled"] = true.into();
         }
         if self.tree.is_project_root(node) {
             out["isProjectRoot"] = true.into();
@@ -340,14 +338,16 @@ impl<'a> Printable<'a> {
         };
         let mut out = json!({"name":name});
         let target = node.target.as_deref();
-        let source = target.and_then(|path| self.tree.inventory.get(path));
-        let package = source.unwrap_or(node);
-        let package_name = package.package_name();
+        // Link keeps its original packageName when the target manifest
+        // changes. Only the version getter reads the new target.
+        let package_name = node.package_name();
         if !package_name.is_empty() && package_name != name {
             out["packageName"] = package_name.into();
         }
-        if !package.version().is_empty() {
-            out["version"] = package.version().into();
+        let source = target.and_then(|path| self.tree.inventory.get(path));
+        let version = source.unwrap_or(node).version();
+        if !version.is_empty() {
+            out["version"] = version.into();
         }
         out["location"] = loc.into();
         let node_path = display_location(self.base, loc);
@@ -357,13 +357,13 @@ impl<'a> Printable<'a> {
             let realpath = display_location(self.base, path);
             let link_path = Path::new(&node_path);
             let parent = link_path.parent().unwrap_or(link_path);
-            let rel = modpkg_npm_package_arg::relative(parent, Path::new(&realpath));
+            let rel = crate::relpath::relpath(parent, Path::new(&realpath));
             (realpath, rel)
         });
         out["path"] = node_path.into();
         if let Some((realpath, rel)) = link {
             out["realpath"] = realpath.into();
-            out["resolved"] = format!("file:{}", display(&rel)).into();
+            out["resolved"] = format!("file:{rel}").into();
         } else if let Some(resolved) = node.package["resolved"].as_str() {
             out["resolved"] = resolved.into();
         }
