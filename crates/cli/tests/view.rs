@@ -286,6 +286,19 @@ fn outdated() {
         d.file_name().unwrap().to_str().unwrap()
     );
     assert_eq!(data.as_object().unwrap().len(), 1);
+    // npm/cli 7acc3775 test/lib/commands/outdated.js "outdated --long"
+    // and "outdated --parseable --long" with controls in the homepage.
+    for mode in ["--parseable", "--no-parseable"] {
+        let out = invoke(d, &["outdated", "--offline", "--long", mode]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let suffix = if mode == "--parseable" {
+            ":dependencies:https://example.test/a^?b^Etail:\n"
+        } else {
+            "dependencies  https://example.test/a^?b^Etail\n"
+        };
+        assert!(text.ends_with(suffix), "{text:?}");
+    }
     let out = invoke(
         d,
         &[
@@ -1212,4 +1225,41 @@ fn view_escapes_control_characters_after_projecting_a_string_field() {
             assert_eq!(out.stdout, b"before^Cx^[[2J^?^Q\nafter^E\n");
         }
     }
+}
+
+// npm/cli 7acc3775 lib/commands/outdated.js buffers one object. When it
+// owns index zero, lib/utils/display.js merges into an array.
+#[test]
+fn outdated_json_preserves_the_index_zero_buffer_shape() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("package.json"),
+        r#"{"name":"app","dependencies":{"0":"*"}}"#,
+    )
+    .unwrap();
+    let package = d.join("node_modules/0");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"0","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let body = json!({
+        "name": "0",
+        "dist-tags": {"latest":"2.0.0"},
+        "versions": {
+            "1.0.0": {"name":"0","version":"1.0.0"},
+            "2.0.0": {"name":"0","version":"2.0.0"}
+        }
+    });
+    let worker = local_registry(d, "GET /prefix/0 ", body);
+    let out = invoke(d, &["outdated", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    worker.join().unwrap();
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data.as_array().unwrap().len(), 1);
+    assert_eq!(data[0]["current"], "1.0.0");
+    assert_eq!(data[0]["wanted"], "2.0.0");
 }

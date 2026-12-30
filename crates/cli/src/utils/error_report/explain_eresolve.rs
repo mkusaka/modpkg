@@ -26,15 +26,21 @@ fn style(value: &str, kind: &str, color: bool) -> String {
     format!("\x1b[{open}m{value}\x1b[{close}m")
 }
 
-fn print_node(node: &Value, color: bool) -> String {
+fn node_id(node: &Value) -> String {
+    use std::borrow::Cow;
+
     // npm interpolates these fields directly. Only explainFrom substitutes
     // "the root project" when rendering a dependency's origin.
     let part = |key: &str| match node.get(key) {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(value) => value.as_str().unwrap_or_default(),
+        None => Cow::Borrowed("undefined"),
+        Some(Value::Null) => Cow::Borrowed("null"),
+        Some(value) => modpkg_package_json::field_label(value).unwrap_or_default(),
     };
-    let mut out = format!("{}@{}", part("name"), part("version"));
+    format!("{}@{}", part("name"), part("version"))
+}
+
+fn print_node(node: &Value, color: bool) -> String {
+    let mut out = node_id(node);
     if node["isWorkspace"] == true {
         out = style(&out, "workspace", color);
     }
@@ -120,12 +126,14 @@ impl Renderer {
     }
 
     fn origin(&mut self, node: &Value, depth: usize) -> String {
-        let name = field(node, "name");
-        let version = field(node, "version");
-        if name.is_empty() && version.is_empty() {
+        // explainFrom tests truthiness before interpolating either field.
+        fn truthy(v: &Value) -> bool {
+            !v.is_null() && v != false && v.as_f64() != Some(0.0) && v != ""
+        }
+        if !truthy(&node["name"]) && !truthy(&node["version"]) {
             return "the root project".into();
         }
-        let id = format!("{name}@{version}:{}", field(node, "location"));
+        let id = format!("{}:{}", node_id(node), field(node, "location"));
         if !self.active.insert(id.clone()) {
             return print_node(node, self.color);
         }
@@ -189,7 +197,7 @@ pub fn explain_node(node: &Value, color: bool, depth: usize) -> String {
         full: depth == usize::MAX,
     };
     let rendered = renderer.node(node, depth.min(128));
-    crate::error_message::terminal(&rendered).into_owned()
+    crate::error_message::terminal_lines(&rendered).into_owned()
 }
 
 /// Limit recursion independently of the maximum number of edges displayed.
@@ -256,6 +264,26 @@ pub fn report(error: &Value, color: bool, file_color: bool) -> (String, String) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cli 7acc3775 test/lib/utils/explain-dep.js:334, extended to
+    // exercise explainFrom with non-string versions and no name.
+    #[test]
+    fn unnamed_edge_origin_uses_raw_version_truthiness() {
+        let mut renderer = Renderer {
+            color: false,
+            active: HashSet::new(),
+            full: false,
+        };
+        for (version, expected) in [
+            (serde_json::json!(0), "the root project"),
+            (serde_json::json!(42), "undefined@42"),
+            (serde_json::json!([]), "undefined@"),
+        ] {
+            let from = serde_json::json!({ "version": version });
+            assert_eq!(renderer.origin(&from, 2), expected);
+            assert!(renderer.active.is_empty());
+        }
+    }
 
     // npm/cli test/lib/utils/explain-dep.js:334.
     #[test]

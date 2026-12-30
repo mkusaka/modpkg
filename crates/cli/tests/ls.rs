@@ -1078,3 +1078,105 @@ fn long_tree_json_renders_description_controls_after_serialization() {
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(body["description"], "a^?b^Etail\u{1}");
 }
+
+fn ls_long_text(root: &Path, mode: &str) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["ls", "--offline", "--long", "--no-color", mode])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+// npm/cli 7acc3775 lib/commands/ls.js parseableOutput trims the final
+// block. The human tree retains internal whitespace before format.js.
+#[test]
+fn listing_escapes_metadata_and_trims_only_the_parseable_tail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({
+        "name":"a\u{7f}b\u{85}tail", "version":"1.2.3   ", "description":"first\r\nnext\u{1}"
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let paths = ls_long_text(root, "--parseable");
+    assert!(paths.ends_with(":a^?b^Etail@1.2.3\n"), "{paths:?}");
+    let tree = ls_long_text(root, "--no-parseable");
+    assert!(tree.starts_with("a^?b^Etail@1.2.3   \n"), "{tree:?}");
+    assert!(tree.contains("first\n"), "{tree:?}");
+    assert!(tree.contains("next^A\n"), "{tree:?}");
+}
+
+// npm/cli 7acc3775 lib/commands/ls.js getJsonOutputItem and Arborist
+// lib/node.js get version. The long projection copies packageInfo last.
+#[test]
+fn ls_version_projection_keeps_truthy_values_and_long_manifest_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dep = root.join("node_modules/empty");
+    fs::create_dir_all(&dep).unwrap();
+    let manifest = r#"{"name":"empty","version":""}"#;
+    fs::write(dep.join("package.json"), manifest).unwrap();
+    let run = |version: Value, mode| {
+        let pkg = serde_json::json!({
+            "name":"app", "version":version, "dependencies":{"empty":"*"}
+        });
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["ls", "--offline", "--json", mode])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let short = run("".into(), "--no-long");
+    assert!(short.get("version").is_none());
+    assert!(short["dependencies"]["empty"].get("version").is_none());
+    let long = run("".into(), "--long");
+    assert_eq!(long["version"], "");
+    assert_eq!(long["dependencies"]["empty"]["version"], "");
+    let numeric = run(42.into(), "--no-long");
+    assert_eq!(numeric["version"], 42);
+}
+
+// npm/cli 7acc3775 lib/commands/ls.js human and parseable views both
+// use Arborist Node.pkgid, which interpolates the raw manifest version.
+#[test]
+fn ls_text_uses_raw_package_versions_for_root_and_installed_nodes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dep = root.join("node_modules/empty");
+    fs::create_dir_all(&dep).unwrap();
+    let manifest = r#"{"name":"empty","version":false}"#;
+    fs::write(dep.join("package.json"), manifest).unwrap();
+    let pkg = serde_json::json!({"name":"app","version":42,"dependencies":{"empty":"*"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let paths = ls_long_text(root, "--parseable");
+    assert!(paths.contains(":app@42\n"), "{paths:?}");
+    assert!(paths.ends_with(":empty@false\n"), "{paths:?}");
+    let tree = ls_long_text(root, "--no-parseable");
+    assert!(tree.starts_with("app@42\n"), "{tree:?}");
+    assert!(tree.contains("empty@false\n"), "{tree:?}");
+}
+
+// npm/cli 7acc3775 lib/commands/ls.js interpolates description || '' in
+// the human tree. getJsonOutputItem keeps the original manifest values.
+#[test]
+fn long_tree_interpolates_non_string_descriptions_only_for_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dep = root.join("node_modules/dep");
+    fs::create_dir_all(&dep).unwrap();
+    let pkg = r#"{"name":"root","description":123,"dependencies":{"dep":"*"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    let child = r#"{"name":"dep","version":"1.0.0","description":["a","b"]}"#;
+    fs::write(dep.join("package.json"), child).unwrap();
+    let tree = ls_long_text(root, "--no-parseable");
+    assert!(tree.contains(" 123\n"), "{tree:?}");
+    assert!(tree.contains("    a,b\n"), "{tree:?}");
+    let json: serde_json::Value = serde_json::from_str(&ls_long_text(root, "--json")).unwrap();
+    assert_eq!(json["description"], 123);
+    let description = &json["dependencies"]["dep"]["description"];
+    assert_eq!(description, &serde_json::json!(["a", "b"]));
+}

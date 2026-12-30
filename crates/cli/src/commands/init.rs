@@ -375,9 +375,7 @@ pub fn init(
         }
         match flag {
             flag if crate::utils::cmd_list::install_choice(flag) => {
-                let kind = value
-                    .or_else(|| iter.next_if(|next| *next != "--").map(String::as_str))
-                    .map(str::trim);
+                let kind = value.or_else(|| iter.next_if(|next| *next != "--").map(String::as_str));
                 typed.record(&flag[2..], kind);
             }
             _ if crate::utils::cmd_list::reset_install_choice(arg) => {
@@ -477,7 +475,7 @@ pub fn init(
                 if flag == "--script-shell" && value == "false" {
                     values.insert("script-shell".into(), "null".into());
                 } else if matches!(flag, "--min-release-age-exclude" | "--allow-scripts") {
-                    super::script_env::push_kind(&mut values, key, value.trim());
+                    super::script_env::push_kind(&mut values, key, value.trim_matches(js_space));
                 } else if matches!(flag, "-w" | "--workspace") {
                     workspaces.push(value.trim_matches(js_space))
                 } else {
@@ -493,7 +491,7 @@ pub fn init(
                             | "depth"
                             | "min-release-age"
                     ) {
-                        typed.record(key, Some(value.trim()));
+                        typed.record(key, Some(value));
                     } else {
                         values.insert(key.into(), value.into());
                     }

@@ -273,24 +273,13 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
             } else {
                 n.inspection_manifest(&root, frozen)?
             };
-            let id = format!(
-                "{}@{}",
-                n.package_name(),
-                n.version.as_deref().unwrap_or_default()
-            );
             if n.errors.iter().any(|e| e.code == "ENOENT") {
                 item.as_object_mut().unwrap().shift_remove("name");
             }
             item["pkgid"] = if real.is_empty() && !result.missing {
-                json!(format!(
-                    "{}@{}",
-                    n.project_name(&root),
-                    n.version.as_deref().unwrap_or_default()
-                ))
-            } else if !real.is_empty() && n.name != n.package_name() {
-                json!(format!("{}@npm:{id}", n.name))
+                json!(super::ls::root_id(n, &root))
             } else {
-                json!(id)
+                json!(n.pkgid())
             };
             if !result.missing {
                 let logical = if n.is_in_store() {

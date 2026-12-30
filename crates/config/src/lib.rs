@@ -357,7 +357,11 @@ impl Config {
                     } else if from_env && !typed_field::npm_array(key) {
                         vec![parse(key, raw)]
                     } else {
-                        let value = if from_env { raw.trim() } else { raw.as_str() };
+                        let value = if from_env {
+                            raw.trim_matches(typed_field::js_space)
+                        } else {
+                            raw.as_str()
+                        };
                         value.split("\n\n").map(|v| parse(key, v)).collect()
                     };
                     (key.clone(), fields)
@@ -675,12 +679,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = Env::from([
             ("npm_config_message".into(), "  subject\n\nbody  ".into()),
-            ("npm_config_omit".into(), "\n\ndev\n\noptional\n\n".into()),
+            (
+                "npm_config_omit".into(),
+                "\u{feff}\n\ndev\n\noptional\n\n\u{feff}".into(),
+            ),
+            ("npm_config_diff".into(), "\u{85}one\n\ntwo\u{85}".into()),
             ("npm_config_ca".into(), "one\nline\n\ntwo\nlines".into()),
         ]);
         let cfg = Config::load_from(dir.path(), &env, &Env::new(), None).unwrap();
         assert_eq!(cfg.get_all("message"), ["subject\n\nbody"]);
         assert_eq!(cfg.get_all("omit"), ["dev", "optional"]);
+        assert_eq!(cfg.get_all("diff"), ["\u{85}one", "two\u{85}"]);
         assert_eq!(cfg.get_all("ca"), ["one\nline", "two\nlines"]);
     }
 

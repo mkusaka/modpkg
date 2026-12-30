@@ -10,7 +10,9 @@ pub(crate) fn parse_field(
     home: &Path,
     cwd: &Path,
 ) -> String {
-    let value = env_replace(value.trim(), env);
+    // parse-field.js trims the raw string before expanding variables.
+    // Keep the text layer consistent with typed_field::Field.
+    let value = env_replace(value.trim_matches(crate::typed_field::js_space), env);
     match key {
         "cafile" if value.is_empty() => value,
         _ if crate::typed_field::npm_path(key) => crate::type_defs::resolve_path(&value, home, cwd)
@@ -84,4 +86,15 @@ pub(crate) fn unquote(s: &str) -> String {
         }
     }
     out.trim().into()
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/parse-field.js parseField.
+#[test]
+fn scalar_whitespace_is_trimmed_before_expansion_only() {
+    let root = Path::new(".");
+    let env = BTreeMap::from([("KIND".to_owned(), " module ".to_owned())]);
+    let parse = |raw| parse_field("init-type", raw, &env, root, root);
+    assert_eq!(parse("\u{feff}module\u{feff}"), "module");
+    assert_eq!(parse("\u{85}module\u{85}"), "\u{85}module\u{85}");
+    assert_eq!(parse("\u{feff}${KIND} "), " module ");
 }

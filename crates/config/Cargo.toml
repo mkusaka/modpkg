@@ -10,6 +10,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 modpkg-map-workspaces = { path = "../map-workspaces" }
 modpkg-node-semver = { path = "../node-semver" }
+ryu-js = "1"
 tempfile = "3"
 serde_json = "1"
 url = "2"

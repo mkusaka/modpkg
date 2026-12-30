@@ -305,6 +305,8 @@ require('node:fs').appendFileSync('events', [e.npm_lifecycle_event, e.NODE_ENV, 
         "development",
     );
     check(&["run", "build", "--omit=optional"], "development");
+    check(&["run", "build", "--omit=\u{feff}dev"], "production");
+    check(&["run", "build", "--omit=\u{85}dev"], "development");
     check(&["--production", "run", "build"], "production");
     check(&["run", "build", "--only=prod"], "production");
     check(&["run", "build", "--omit=dev", "--dev"], "development");
@@ -534,12 +536,14 @@ fn unmatched_workspace_filter_can_select_only_the_configured_script_root() {
     );
 }
 
+// npm/cli 7acc3775 lib/commands/run.js #list and lib/utils/format.js
+// normalize CRLF after joining the script entries into one block.
 #[test]
 fn parseable_script_listing_preserves_inner_spacing_and_trims_the_block() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(
         tmp.path().join("package.json"),
-        r#"{"name":"demo","scripts":{"  build":"first  ","test":"  last \t"}}"#,
+        r#"{"name":"demo","scripts":{"  build":"first  \r","test":"  last\r\nline \t"}}"#,
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
@@ -548,7 +552,7 @@ fn parseable_script_listing_preserves_inner_spacing_and_trims_the_block() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(out.stdout.as_slice(), b"build:first  \ntest:  last\n");
+    assert_eq!(out.stdout.as_slice(), b"build:first  \ntest:  last\nline\n");
 }
 
 #[test]
@@ -1011,6 +1015,7 @@ console.log(JSON.stringify([e.npm_config_maxsockets, e.npm_config_fetch_retries,
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(dir.path())
+            .env_remove("npm_config_fetch_retries")
             .args(args)
             .output()
             .unwrap()
@@ -1032,6 +1037,14 @@ console.log(JSON.stringify([e.npm_config_maxsockets, e.npm_config_fetch_retries,
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
         serde_json::json!(["4", "0", "--fetch-retries", "3"])
+    );
+    // npm/cli 7acc3775 workspaces/config/lib/set-envs.js envVal and
+    // sameConfigValue stringify numbers and compare the parsed defaults.
+    let out = invoke(&["t", "-s", "--maxsockets=12e2", "--fetch-retries=2e0"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!(["1200", null])
     );
 }
 
@@ -2371,6 +2384,21 @@ fn unnamed_workspace_root_lists_scripts_without_an_undefined_key() {
     named["name"] = "undefined".into();
     let expected = serde_json::json!({"undefined":app["scripts"],"leaf":member});
     assert_eq!(listing(named), expected);
+    // npm/cli 7acc3775 run.js #list checks the original Map key before
+    // string coercion. Even an array that stringifies to "" is truthy.
+    for (name, key) in [
+        (serde_json::json!(123), "123"),
+        (serde_json::json!([]), ""),
+        (serde_json::json!(["one", "two"]), "one,two"),
+    ] {
+        let mut named = app.clone();
+        named["name"] = name;
+        let result = listing(named.clone());
+        assert_eq!(result[key], app["scripts"]);
+        assert_eq!(result["leaf"], *member);
+        let lines = run(named, "--parseable");
+        assert_eq!(lines, format!("{key}:ok:echo root\nleaf:ok:echo leaf\n"));
+    }
     let mut array = app;
     array["scripts"] = serde_json::json!(["echo one"]);
     assert_eq!(listing(array), serde_json::json!(["echo one"]));
@@ -2890,6 +2918,7 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
 
 // npm/cli 7acc3775 workspaces/config/lib/set-envs.js exports non-default
 // init fields before run.js, exec.js, install.js and ci.js start children.
+// parse-field.js trims BOM, but NEL must not enable production mode.
 #[test]
 fn lifecycle_commands_bind_template_operands_before_dispatch() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2900,6 +2929,7 @@ fn lifecycle_commands_bind_template_operands_before_dispatch() {
     fs::write(root.join("package.json"), app.to_string()).unwrap();
     let script = r#"const e = process.env
 const row = [e.npm_config_init_license, e.npm_config_init_type, e.npm_config_init_version]
+row.push(e.npm_config_include, e.NODE_ENV)
 require('fs').writeFileSync('observed', JSON.stringify(row))"#;
     fs::write(root.join("probe.cjs"), script).unwrap();
     for action in ["install", "ci", "run", "exec"] {
@@ -2908,7 +2938,9 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
             "--offline",
             "--init-license",
             "MIT",
-            "--init-version=2.3.4",
+            "--init-version=\u{feff}2.3.4\u{feff}",
+            "--include=\u{feff}peer\u{feff}",
+            "--omit=\u{85}dev\u{85}",
             "--init-type",
             "module",
         ];
@@ -2921,6 +2953,9 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
             .env("HOME", root)
+            .env("NODE_ENV", "development")
+            .env_remove("npm_config_omit")
+            .env_remove("npm_config_include")
             .env("USERPROFILE", root)
             .args(&args)
             .output()
@@ -2929,7 +2964,8 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
         let observed = root.join("observed");
         let actual = fs::read_to_string(&observed).unwrap();
         fs::remove_file(observed).unwrap();
-        assert_eq!(actual, r#"["MIT","module","2.3.4"]"#, "{args:?}");
+        let expected = r#"["MIT","module","2.3.4","peer","development"]"#;
+        assert_eq!(actual, expected, "{args:?}");
         assert!(!root.join("node_modules").exists());
     }
 }
@@ -3128,6 +3164,10 @@ console.log(JSON.stringify([...row, ...process.argv.slice(2)]))"#;
             "after",
         ],
         r#"["start","beta","next-","--preid","after"]"#,
+    );
+    check(
+        &["--package", "--preid", "plain", "--call", "-", "--", "-c"],
+        r#"["start",null,null,"plain","-c"]"#,
     );
     check(
         &["--preid=rc", "--preid=", "--tag-version-prefix=v"],
@@ -3340,11 +3380,19 @@ fn restart_applies_template_and_dependency_strings_to_implicit_start() {
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     let script = r#"const e = process.env
 console.log(JSON.stringify([e.npm_config_init_type, e.npm_config_init_license,
-  e.npm_config_tag, e.npm_config_scope, e.npm_config_save_prefix, ...process.argv.slice(2)]))"#;
+  e.npm_config_tag, e.npm_config_scope, e.npm_config_save_prefix, e.npm_config_init_version,
+  ...process.argv.slice(2)]))"#;
     fs::write(root.join("probe.cjs"), script).unwrap();
     let check = |args: &[&str], expected: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
-        for name in ["init_type", "init_license", "tag", "scope", "save_prefix"] {
+        for name in [
+            "init_type",
+            "init_license",
+            "init_version",
+            "tag",
+            "scope",
+            "save_prefix",
+        ] {
             let key = format!("npm_config_{name}");
             cmd.env_remove(&key).env_remove(key.to_ascii_uppercase());
         }
@@ -3364,11 +3412,11 @@ console.log(JSON.stringify([e.npm_config_init_type, e.npm_config_init_license,
     // command leaves the nested boundary untouched for start to interpret.
     check(
         &["--save-prefix", "---", "--tag", "alpha", "----"],
-        r#"[null,null,null,null,"true","--tag","alpha","----"]"#,
+        r#"[null,null,null,null,"true",null,"--tag","alpha","----"]"#,
     );
     check(
         &["--omit", "----", "--tag", "alpha", "---"],
-        r#"[null,null,null,null,null,"--tag","alpha","---"]"#,
+        r#"[null,null,null,null,null,null,"--tag","alpha","---"]"#,
     );
     check(
         &[
@@ -3382,11 +3430,11 @@ console.log(JSON.stringify([e.npm_config_init_type, e.npm_config_init_license,
             "--",
             "--tail",
         ],
-        r#"["module","MIT","next","demo","~","--tail"]"#,
+        r#"["module","MIT","next","demo","~",null,"--tail"]"#,
     );
     check(
         &["--init-type", "--", "--tail"],
-        r#"["true",null,null,null,null,"--tail"]"#,
+        r#"["true",null,null,null,null,null,"--tail"]"#,
     );
     check(
         &[
@@ -3395,7 +3443,28 @@ console.log(JSON.stringify([e.npm_config_init_type, e.npm_config_init_license,
             "--no-scope",
             "--no-save-prefix",
         ],
-        r#"["false",null,"false","false","false"]"#,
+        r#"["false",null,"false","false","false",null]"#,
+    );
+    // npm/cli 7acc3775 definitions.js init-version is a Semver operand,
+    // unlike the plain String template options. Only options get trimmed.
+    check(
+        &[
+            "--init-type=\u{feff}module\u{feff}",
+            "--init-license= MIT ",
+            "--init-version",
+            "v2.3.4+build",
+            "--",
+            " tail ",
+        ],
+        r#"["module","MIT",null,null,null,"2.3.4"," tail "]"#,
+    );
+    check(
+        &["--init-version", "--init-type", "module", "here"],
+        r#"[null,null,null,null,null,null,"module","here"]"#,
+    );
+    check(
+        &["--init-version=1.0.0", "here"],
+        r#"[null,null,null,null,null,null,"here"]"#,
     );
 }
 
@@ -3715,4 +3784,180 @@ fn workspace_json_keeps_buffered_scripts_on_a_later_listing_error() {
             assert!(primary < warn, "{log}");
         }
     }
+}
+
+fn restart_option_probe(keys: [&'static str; 3]) -> impl Fn(&[&str], &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({"scripts":{
+        "stop":"node args.cjs","start":"node args.cjs","postrestart":"node args.cjs"
+    }});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let script = r#"const e = process.env
+const row = [e.npm_lifecycle_event, ...e.PROBE_KEYS.split(',').map(k => e[k])]
+console.log(JSON.stringify([...row, ...process.argv.slice(2)]))"#;
+    fs::write(root.join("args.cjs"), script).unwrap();
+    move |args: &[&str], start: &str| {
+        let root = tmp.path();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for key in keys {
+            cmd.env_remove(key).env_remove(key.to_ascii_uppercase());
+        }
+        let out = cmd
+            .current_dir(root)
+            .env("PROBE_KEYS", keys.join(","))
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["restart", "--silent", "--"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let lines = text.lines().collect::<Vec<_>>();
+        let stop = r#"["stop",null,null,null]"#;
+        let post = r#"["postrestart",null,null,null]"#;
+        assert_eq!(lines, [stop, start, post]);
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/run.js starts another CLI for implicit
+// restart. The platform options are nullable strings in definitions.js.
+#[test]
+fn implicit_restart_binds_platform_overrides_only_for_start() {
+    let check = restart_option_probe(["npm_config_cpu", "npm_config_os", "npm_config_libc"]);
+    check(
+        &[
+            "--cpu",
+            "x64",
+            "--os=linux",
+            "--libc",
+            "musl",
+            "here",
+            "--",
+            "--cpu",
+            "there",
+        ],
+        r#"["start","x64","linux","musl","here","--cpu","there"]"#,
+    );
+    check(
+        &["--cpu", "--os", "linux", "--libc", "--", "tail"],
+        r#"["start","--os",null,"true","linux","tail"]"#,
+    );
+    check(
+        &["--cpu=arm64", "--cpu=false", "--os=", "--libc=null"],
+        r#"["start",null,"",null]"#,
+    );
+}
+
+// npm/cli 7acc3775 definitions.js and nopt/lib/nopt-lib.js: only the
+// package list consumes --json as an operand, including before the verb.
+#[test]
+fn run_distinguishes_package_list_and_call_string_operands() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("package.json"),
+        r#"{"name":"example","scripts":{"test":"node test.js"}}"#,
+    )
+    .unwrap();
+    for (args, json) in [
+        (["--package", "--json", "run"], false),
+        (["run", "--package", "--json"], false),
+        (["run", "--call", "--json"], true),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.starts_with('{'), json, "{args:?}: {text:?}");
+        assert!(text.contains("node test.js"));
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/run.js and workspaces/config definitions.
+// A nested start receives the validated choices, not the outer hooks.
+#[test]
+fn implicit_restart_validates_install_choices_before_the_nested_separator() {
+    let check = restart_option_probe([
+        "npm_config_install_strategy",
+        "npm_config_lockfile_version",
+        "npm_config_audit_level",
+    ]);
+    check(
+        &[
+            "--install-strategy",
+            "nested",
+            "--lockfile-version=2",
+            "--audit-level",
+            "moderate",
+            "--",
+            "--audit-level",
+            "high",
+        ],
+        r#"["start","nested","2","moderate","--audit-level","high"]"#,
+    );
+    check(
+        &[
+            "--install-strategy=hoisted",
+            "--no-lockfile-version",
+            "3",
+            "--no-audit-level=high",
+        ],
+        r#"["start",null,"3","high"]"#,
+    );
+    check(
+        &[
+            "--install-strategy",
+            "invalid",
+            "--audit-level=bad",
+            "--lockfile-version=null",
+            "plain",
+        ],
+        r#"["start",null,null,null,"plain"]"#,
+    );
+}
+
+// npm/cli 7acc3775 workspaces/config definitions.js and nopt-lib.js.
+// Nullable depth and plain numeric fetch options differ under negation.
+#[test]
+fn implicit_restart_normalizes_numeric_start_options_without_changing_tail() {
+    let check = restart_option_probe([
+        "npm_config_depth",
+        "npm_config_fetch_retries",
+        "npm_config_fetch_timeout",
+    ]);
+    check(
+        &[
+            "--depth=2.5",
+            "--fetch-retries=0x10",
+            "--fetch-timeout=12e2",
+            "here",
+        ],
+        r#"["start","2.5","16","1200","here"]"#,
+    );
+    check(
+        &[
+            "--depth=0",
+            "--fetch-retries=2",
+            "--fetch-timeout=300000",
+            "--",
+            "--fetch-retries",
+        ],
+        r#"["start","0",null,null,"--fetch-retries"]"#,
+    );
+    check(
+        &[
+            "--no-depth",
+            "4",
+            "--no-fetch-retries",
+            "3",
+            "--fetch-timeout",
+            "--",
+            "tail",
+        ],
+        r#"["start","4","0","1","3","tail"]"#,
+    );
 }

@@ -6,6 +6,76 @@ use modpkg_cli::update_notifier::Notification;
 use serde_json::{Value, json};
 use std::sync::mpsc::Receiver;
 
+// display.js merges a single object into an array if it owns index zero.
+// The caller supplies JavaScript property order. Stream holes in sparse arrays.
+pub fn print_json_object(fields: serde_json::Map<String, Value>) -> Result<(), String> {
+    use super::error_message::terminal_json;
+    use modpkg_cli::display::array_index;
+    use std::io::{BufWriter, Write};
+    if !fields.contains_key("0") {
+        let text = modpkg_cli::display::pretty_json(&fields).map_err(|e| e.to_string())?;
+        println!("{}", terminal_json(&text));
+        return Ok(());
+    }
+    let invalid = || "Invalid array length".to_owned();
+    let length = if let Some(value) = fields.get("length") {
+        // Object.assign([], fields) assigns length after the index keys.
+        // ArraySetLength accepts any numeric spelling equal to its uint32.
+        value
+            .as_str()
+            .and_then(crate::utils::queryable::numeric_key)
+            .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= f64::from(u32::MAX))
+            .map(|n| n as u32)
+            .ok_or_else(invalid)?
+    } else {
+        fields
+            .keys()
+            .filter_map(|key| array_index(key))
+            .max()
+            .unwrap_or(0)
+            + 1
+    };
+    // Each hole adds at least "null," to the compact intermediate string
+    // in npm. Reject impossible lengths before emitting any partial output.
+    if u64::from(length).saturating_sub(fields.len() as u64) * 5 > (1 << 29) - 24 {
+        return Err("Invalid string length".into());
+    }
+    let mut values = fields
+        .iter()
+        .filter_map(|(key, value)| array_index(key).map(|i| (i, value)))
+        .peekable();
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    let mut render = || -> std::io::Result<()> {
+        write!(out, "[")?;
+        for i in 0..length {
+            if i != 0 {
+                write!(out, ",")?;
+            }
+            let value = values
+                .next_if(|(key, _)| *key == i)
+                .map_or(&Value::Null, |(_, value)| value);
+            if value.is_null() {
+                write!(out, "\n  null")?;
+            } else if value.is_object() || value.is_array() {
+                // Numeric workspace names can make a nested script map an
+                // array item alongside an unnamed root's index keys.
+                let nested = modpkg_cli::display::pretty_json(value)
+                    .map_err(std::io::Error::other)?
+                    .replace('\n', "\n  ");
+                write!(out, "\n  {}", terminal_json(&nested))?;
+            } else {
+                write!(out, "\n  {}", terminal_json(&value.to_string()))?;
+            }
+        }
+        if length != 0 {
+            writeln!(out)?;
+        }
+        writeln!(out, "]")?;
+        out.flush()
+    };
+    render().map_err(|e| e.to_string())
+}
+
 // libuv uses UV_ENOENT on Windows and the negated system errno on Unix.
 pub(crate) fn missing_errno() -> i32 {
     if cfg!(windows) { -4058 } else { -2 }

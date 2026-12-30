@@ -7,6 +7,7 @@ mod interrupt;
 mod interrupt;
 use crate::utils::validate_lockfile::extension_state;
 use modpkg_arborist::{Arborist, Error};
+use modpkg_config::typed_field::js_space;
 use std::{collections::BTreeMap, path::Path};
 // Split separate operands before collecting package specifications. Both
 // install strategies and ci must agree about which flags consume a value.
@@ -70,7 +71,7 @@ pub(super) fn lockfile_version(cfg: &modpkg_config::Config) -> Result<Option<u64
     let Some(value) = cfg.get("lockfile-version").filter(|v| *v != "null") else {
         return Ok(None);
     };
-    let raw = value.trim();
+    let raw = value.trim_matches(js_space);
     let digits = raw.trim_start_matches(['+', '-']);
     let end = digits.bytes().take_while(u8::is_ascii_digit).count();
     let prefix = &raw[..raw.len() - digits.len() + end];
@@ -183,7 +184,7 @@ fn load_flags(
         }
         if key == "--depth" {
             let raw = value.or_else(|| iter.next().map(String::as_str));
-            let depth = match raw.map(str::trim) {
+            let depth = match raw.map(|v| v.trim_matches(js_space)) {
                 None => "1",
                 Some("") => "0",
                 Some("false") => "null",
@@ -197,9 +198,7 @@ fn load_flags(
             continue;
         }
         if crate::utils::cmd_list::install_choice(key) {
-            let choice = value
-                .or_else(|| iter.next().map(String::as_str))
-                .map(str::trim);
+            let choice = value.or_else(|| iter.next().map(String::as_str));
             typed.record(&key[2..], choice);
             continue;
         }
@@ -319,7 +318,7 @@ fn load_flags(
             flag if crate::utils::cmd_list::template_operand(flag) => value
                 .or_else(|| iter.next().map(String::as_str))
                 .unwrap_or_default()
-                .trim(),
+                .trim_matches(js_space),
             "--save-prefix" | "--scope" | "--tag" | "--user-agent" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,

@@ -375,10 +375,6 @@ pub fn prepare_with_feedback(
         {
             return Err("Invalid package name".into());
         }
-    } else {
-        // normalizeData also validates a name inferred from the directory
-        // after getName transforms it, even when --yes skips the prompt.
-        pkg.normalize_steps(&["fixNameField"], None)?;
     }
     finalize(dir, pkg)
 }
@@ -435,7 +431,17 @@ pub fn prepare_with_input(
                 .shift_remove(field);
         }
     }
-    finalize(dir, pkg)
+    let mut pkg = finalize(dir, pkg)?;
+    // init-package-json restores pzData.description after normalization
+    // only if neither the manifest nor the README supplied a description.
+    if missing_default(&pkg.content["description"]) {
+        if let Some(answer) = answers.get("description") {
+            pkg.content["description"] = answer.clone();
+        } else if let Some(fields) = pkg.content.as_object_mut() {
+            fields.shift_remove("description");
+        }
+    }
+    Ok(pkg)
 }
 
 // init-package-json's extras run normalizeData before optional dependency
@@ -476,16 +482,13 @@ fn normalize_metadata(dir: &Path, data: &mut Value) -> Result<(), String> {
 }
 
 fn finalize(dir: &Path, mut pkg: PackageJson) -> Result<PackageJson, String> {
+    // normalizeData also cleans names and loose versions returned by
+    // custom input providers. Prompt validation remains strict.
+    pkg.normalize_steps(&["fixNameField", "fixVersionField"], None)?;
     pkg.normalize_steps(&["bundleDependencies", "scriptpath", "bin"], None)?;
     pkg.infer_init_metadata(dir)?;
     let data = &mut pkg.content;
     stringify_author(data)?;
-    // normalizeData writes the canonical version after the prompt.
-    let version = data["version"]
-        .as_str()
-        .and_then(modpkg_node_semver::valid)
-        .ok_or("Invalid version")?;
-    data["version"] = version.into();
     normalize_metadata(dir, data)?;
     let obj = data.as_object_mut().unwrap();
     for field in ["_id", "gitHead", "readme", "readmeFilename"] {

@@ -2783,3 +2783,80 @@ fn init_yes_validates_inferred_names_before_writing_the_manifest() {
         assert_eq!(read(&root)["name"], "valid");
     }
 }
+
+// npm/init-package-json v9.0.0 lib/init-package-json.js applies normalizeData
+// to custom input as well as to the built-in default-input.js answers.
+#[test]
+fn custom_init_answers_share_name_and_version_normalization() {
+    use modpkg_init_package_json::prepare_with_input;
+    use serde_json::json;
+
+    let tmp = unnamed_project();
+    let root = tmp.path();
+    let prepare = |answers| prepare_with_input(root, |_, _| Ok(answers));
+    let empty = prepare(json!({})).unwrap();
+    assert_eq!(empty.content["name"], "");
+    assert_eq!(empty.content["version"], "");
+
+    let pkg = prepare(json!({"name":" Hello ","version":"01.02.03"})).unwrap();
+    assert_eq!(pkg.content["name"], "Hello");
+    assert_eq!(pkg.content["version"], "1.2.3");
+    for (answers, expected) in [
+        (json!({"name":".bad"}), r#"Invalid name: ".bad""#),
+        (json!({"name":1}), "name field must be a string."),
+        (json!({"version":"no"}), r#"Invalid version: "no""#),
+    ] {
+        let error = prepare(answers).unwrap_err();
+        assert_eq!(error, expected);
+    }
+    assert!(!root.join("package.json").exists());
+}
+
+// npm/init-package-json v9.0.0 lib/init-package-json.js restores the
+// provider's description, preserving null separately from an absent field.
+#[test]
+fn custom_init_description_follows_manifest_and_readme_inference() {
+    use modpkg_init_package_json::prepare_with_input;
+    use serde_json::json;
+
+    let tmp = unnamed_project();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let prepare = |answers| prepare_with_input(root, |_, _| Ok(answers)).unwrap().content;
+    fs::write(&path, r#"{"description":""}"#).unwrap();
+    assert!(prepare(json!({})).get("description").is_none());
+    for answer in [json!(null), json!(false), json!(123), json!("")] {
+        let pkg = prepare(json!({"description":answer}));
+        assert_eq!(pkg.get("description"), Some(&answer));
+    }
+    fs::write(&path, r#"{"description":"before"}"#).unwrap();
+    let existing = prepare(json!({"description":null}));
+    assert_eq!(existing["description"], "before");
+
+    fs::write(&path, "{}").unwrap();
+    fs::write(root.join("README.md"), "# app\n\nRead me!").unwrap();
+    let pkg = prepare(json!({"description":""}));
+    assert_eq!(pkg["description"], "Read me!");
+    assert_eq!(fs::read_to_string(path).unwrap(), "{}");
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/parse-field.js and
+// init-package-json/lib/default-input.js preserve NEL in template values.
+#[test]
+fn init_template_strings_follow_ecmascript_whitespace() {
+    let tmp = unnamed_project();
+    let root = tmp.path();
+    init(
+        root,
+        &[
+            "-y",
+            "--offline",
+            "--init-type=\u{85}module\u{85}",
+            "--init-license=\u{feff}MIT\u{feff}",
+        ],
+        true,
+    );
+    let pkg = read(root);
+    assert_eq!(pkg["type"], "\u{85}module\u{85}");
+    assert_eq!(pkg["license"], "MIT");
+}

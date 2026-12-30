@@ -273,7 +273,7 @@ pub fn exec(
                     rest = tail;
                     (&s[2..], value.as_str())
                 };
-                typed.record(key, Some(kind.trim()));
+                typed.record(key, Some(kind));
             }
             "--save-prefix" => {
                 let (prefix, tail) = rest.split_first().ok_or("EUSAGE: missing save prefix")?;
@@ -300,7 +300,7 @@ pub fn exec(
                 if matches!(key, "os" | "cpu" | "libc") && value == "false" {
                     cli.insert(key.into(), "null".into());
                 } else if key == "min-release-age-exclude" {
-                    super::script_env::push_kind(&mut cli, key, value.trim());
+                    super::script_env::push_kind(&mut cli, key, value.trim_matches(js_space));
                 } else if modpkg_config::Config::script_number(key)
                     || matches!(
                         key,
@@ -312,7 +312,7 @@ pub fn exec(
                             | "min-release-age"
                     )
                 {
-                    typed.record(key, Some(value.trim()));
+                    typed.record(key, Some(value));
                 } else {
                     cli.insert(key.into(), value.into());
                 }

@@ -1,13 +1,14 @@
 //! Breadth-first listing from npm/cli lib/commands/ls.js.
 use modpkg_arborist::{Arborist, EdgeType, Flags, Node};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::io::IsTerminal;
 
 mod display;
 mod metadata;
 use super::prefix::node_path;
-use display::{Display, id};
+use display::Display;
 
 struct Item<'a> {
     node: Option<&'a Node>,
@@ -15,10 +16,22 @@ struct Item<'a> {
     name: String,
     label: String,
     invalid_at: Option<(usize, usize)>,
-    description: &'a str,
+    description: Cow<'a, str>,
     output: Value,
     include: bool,
     children: Vec<usize>,
+}
+
+// Only the human long form interpolates package.description. Keep
+// the manifest value intact for JSON and skip coercion for other modes.
+fn description(node: Option<&Node>, enabled: bool) -> Result<Cow<'_, str>, String> {
+    if enabled
+        && let Some(node) = node
+        && truthy(&node.package["description"])
+    {
+        return modpkg_package_json::field_label(&node.package["description"]);
+    }
+    Ok(Cow::Borrowed(""))
 }
 
 // Arborist Link.resolved is relative to the link's containing directory.
@@ -438,6 +451,36 @@ fn matches_operand(
         .is_ok_and(|path| path.as_os_str().is_empty())
 }
 
+// Arborist's pkgid interpolates the raw manifest version, including
+// null and booleans. An unnamed root uses the project folder.
+pub(super) fn root_id(root: &Node, cwd: &std::path::Path) -> String {
+    let id = root.pkgid();
+    if root.name.is_empty() && root.package_name().is_empty() {
+        format!("{}{id}", root.project_name(cwd))
+    } else {
+        id
+    }
+}
+
+fn truthy(value: &Value) -> bool {
+    !value.is_null() && value != false && value.as_f64() != Some(0.0) && value != ""
+}
+
+// ls.js getJsonOutputItem checks Node.version before assigning packageInfo.
+// Long listings can therefore restore a falsy version from the manifest.
+fn project_version(output: &mut Value, node: &Node) {
+    if let Some(version) = node.version.as_deref() {
+        if !version.is_empty() {
+            output["version"] = json!(version);
+        }
+    } else if let Some(raw) = node.package.get("version")
+        && !raw.is_string()
+        && truthy(raw)
+    {
+        output["version"] = raw.clone();
+    }
+}
+
 fn details(
     output: &mut Value,
     node: &Node,
@@ -473,8 +516,7 @@ fn details(
     for field in ["devDependencies", "peerDependencies"] {
         // npm's long projection uses package[field] || {}. Keep truthy
         // values (including arrays) and leave the source manifest alone.
-        let value = &output[field];
-        if value.is_null() || value == false || value.as_f64() == Some(0.0) || value == "" {
+        if !truthy(&output[field]) {
             output[field] = json!({});
         }
     }
@@ -641,9 +683,7 @@ pub fn ls(
         }
     }
     let mut output = json!({});
-    if let Some(version) = &root.version {
-        output["version"] = json!(version);
-    }
+    project_version(&mut output, root);
     // loadActual preserves the logical path for a global root Link.
     // Its children belong to the physical target, even for parseable output.
     let global_target = if cfg!(unix) && global && !lock_only {
@@ -668,13 +708,14 @@ pub fn ls(
             output["_dependencies"] = json!({});
         }
     }
+    let describe = long && !parseable && !json;
     let mut items = vec![Item {
         node: Some(root),
         depth: 0,
         name: root.name.clone(),
-        label: id(root),
+        label: root.pkgid(),
         invalid_at: None,
-        description: root.package["description"].as_str().unwrap_or_default(),
+        description: description(Some(root), describe)?,
         output,
         // initTree marks only unfiltered roots. Descendants can include
         // their ancestors later, but the project is never its own match.
@@ -720,7 +761,7 @@ pub fn ls(
                 pending
                     .entry(parent_idx)
                     .or_default()
-                    .insert(0, format!("invalid: {} {}", id(parent), path.display()));
+                    .insert(0, format!("invalid: {} {}", parent.pkgid(), path.display()));
             }
         }
         let parent = parent
@@ -777,7 +818,7 @@ pub fn ls(
                             edge.map(|e| e.display_spec(&cwd)).unwrap_or_default()
                         )
                     },
-                    id,
+                    Node::pkgid,
                 );
                 (label, name, node, edge)
             })
@@ -830,9 +871,7 @@ pub fn ls(
                 if include && !filters.is_empty() {
                     label = display.paint(33, &label);
                 }
-                if let Some(version) = &n.version {
-                    output["version"] = json!(version);
-                }
+                project_version(&mut output, n);
                 if deduped {
                     label.push_str(&format!(" {}", display.paint(2, "deduped")));
                 } else {
@@ -875,7 +914,7 @@ pub fn ls(
                         display.paint(31, &format!("invalid: {invalid}"))
                     ));
                     output["invalid"] = json!(invalid);
-                    issues.push(format!("invalid: {} {}", id(n), path.display()));
+                    issues.push(format!("invalid: {} {}", n.pkgid(), path.display()));
                 }
                 // Human labels place invalid before extraneous, while the
                 // JSON field is added after the extraneous flag.
@@ -883,7 +922,7 @@ pub fn ls(
                 if !global && flags[n.location.as_str()].extraneous && !deduped && !n.is_top() {
                     label.push_str(&format!(" {}", display.paint(31, "extraneous")));
                     output["extraneous"] = json!(true);
-                    issues.push(format!("extraneous: {} {}", id(n), path.display()));
+                    issues.push(format!("extraneous: {} {}", n.pkgid(), path.display()));
                 }
                 if !deduped {
                     invalid_at = Some((
@@ -934,7 +973,7 @@ pub fn ls(
             } else if let Some(e) = edge {
                 // ls.js getHumanOutputItem reads the missing node's package
                 // before positional filtering, including optional edges.
-                if long && !parseable && !json {
+                if describe {
                     return Err(
                         "Cannot read properties of undefined (reading 'description')".into(),
                     );
@@ -962,7 +1001,7 @@ pub fn ls(
                         "missing: {}@{}, required by {}",
                         name,
                         required,
-                        id(parent)
+                        parent.pkgid()
                     ));
                 }
             }
@@ -984,9 +1023,7 @@ pub fn ls(
                 name: name.clone(),
                 label,
                 invalid_at,
-                description: node
-                    .and_then(|n| n.package["description"].as_str())
-                    .unwrap_or_default(),
+                description: description(node, describe)?,
                 output,
                 include,
                 children: vec![],
@@ -1059,25 +1096,29 @@ pub fn ls(
         println!("{}", crate::utils::error_message::terminal_json(&text));
         exit.written = true;
     } else if parseable {
-        let mut printed = false;
-        for item in items.iter().filter(|i| i.include) {
-            let Some(n) = item.node else {
-                continue;
-            };
+        let mut included = items
+            .iter()
+            .filter(|item| item.include)
+            .filter_map(|item| item.node.map(|node| (item, node)))
+            .peekable();
+        if included.peek().is_none() {
+            // output.standard('') terminates even an empty path listing.
+            println!();
+        }
+        while let Some((item, n)) = included.next() {
             let mut line = if n.location.is_empty() {
                 cwd.display().to_string()
             } else {
                 node_path(modules_root, &n.location).display().to_string()
             };
             if long {
-                if n.location.is_empty() {
-                    line.push_str(&format!(
-                        ":{root_name}@{}",
-                        n.version.as_deref().unwrap_or_default()
-                    ));
+                let id = if n.location.is_empty() {
+                    root_id(root, &cwd)
                 } else {
-                    line.push_str(&format!(":{}", id(n)));
-                }
+                    n.pkgid()
+                };
+                line.push(':');
+                line.push_str(&id);
                 if n.location.is_empty()
                     && let Some(target) = &global_target
                 {
@@ -1096,12 +1137,13 @@ pub fn ls(
                     line.push_str(":OVERRIDDEN");
                 }
             }
-            println!("{line}");
-            printed = true;
-        }
-        if !printed {
-            // output.standard('') terminates even an empty path listing.
-            println!();
+            // parseableOutput trims the joined block, not each path.
+            let line = if included.peek().is_none() {
+                line.trim_end_matches(modpkg_config::typed_field::js_space)
+            } else {
+                line.strip_suffix('\r').unwrap_or(&line)
+            };
+            println!("{}", crate::utils::error_message::terminal_lines(line));
         }
     } else {
         let bar = if display.ascii { "|" } else { "│" };
@@ -1110,11 +1152,7 @@ pub fn ls(
         } else if !display_name || root_name.is_empty() || global {
             display.line(&cwd.display().to_string());
         } else {
-            let id = format!(
-                "{}@{}",
-                root_name,
-                root.version.as_deref().unwrap_or_default()
-            );
+            let id = root_id(root, &cwd);
             if long {
                 display.line(&id);
                 display.line(&format!("{bar} {}", cwd.display()));

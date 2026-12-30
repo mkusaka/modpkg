@@ -418,6 +418,16 @@ pub(crate) fn string_operand(value: &str) -> bool {
         || value.starts_with("---") && !value.trim_start_matches('-').is_empty()
 }
 
+// nopt consumes a switch as a [String, Array] package value. A plain
+// String call uses the narrower string lookahead. Neither consumes --.
+pub(crate) fn run_exec_operand(flag: &str, value: &str) -> bool {
+    if flag == "--package" {
+        !is_separator(value)
+    } else {
+        string_operand(value)
+    }
+}
+
 pub(crate) fn is_separator(value: &str) -> bool {
     value.starts_with("--") && value.bytes().all(|b| b == b'-')
 }
@@ -2229,7 +2239,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 }
             }
             if (install || run) && exec_value {
-                let value = if args.get(end + 1).is_some_and(|arg| !arg.starts_with('-')) {
+                let consume = args.get(end + 1).is_some_and(|arg| {
+                    if run {
+                        run_exec_operand(&args[end], arg)
+                    } else {
+                        !arg.starts_with('-')
+                    }
+                });
+                let value = if consume {
                     args.remove(end + 1)
                 } else if args[end] == "--package" {
                     "true".into()

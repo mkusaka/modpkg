@@ -109,6 +109,9 @@ impl<'a> TypedOptions<'a> {
     }
 
     pub(super) fn record(&mut self, key: &'a str, value: Option<&'a str>) {
+        // @npmcli/config parseField trims ECMAScript whitespace before
+        // validating choices: BOM is whitespace but NEXT LINE is not.
+        let value = value.map(|v| v.trim_matches(modpkg_config::typed_field::js_space));
         // nopt maps false to null for nullable choices, cutoffs and depth.
         // Other numbers and lists still validate the literal input.
         let value = if value == Some("false")

@@ -221,3 +221,54 @@ fn inspection_json_formats_controls_without_changing_the_installed_manifest() {
         assert_eq!(fs::read_to_string(dep.join("package.json")).unwrap(), pkg);
     }
 }
+
+// npm/cli 7acc3775 lib/commands/query.js QuerySelectorItem uses
+// node.target.pkgid, including the alias and the raw version value.
+#[test]
+fn query_interpolates_root_and_alias_versions_in_package_ids() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dep = root.join("node_modules/other");
+    fs::create_dir_all(&dep).unwrap();
+    let owner = json!({"name":"app","version":42,"dependencies":{"other":"*"}});
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    let package = json!({"name":"alias","version":true});
+    fs::write(dep.join("package.json"), package.to_string()).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .args(["query", "*", "--offline"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let items: Vec<Value> = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(items.iter().any(|item| item["pkgid"] == "app@42"));
+    let alias = "other@npm:alias@true";
+    assert!(items.iter().any(|item| item["pkgid"] == alias));
+}
+
+// npm/cli 7acc3775 lib/utils/explain-dep.js printNode interpolates
+// node.version, even when that value makes the manifest invalid.
+#[test]
+fn explain_keeps_boolean_versions_in_json_and_interpolates_them_in_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let dep = root.join("node_modules/empty");
+    fs::create_dir_all(&dep).unwrap();
+    let package = json!({"name":"empty","version":false});
+    fs::write(dep.join("package.json"), package.to_string()).unwrap();
+    let run = |mode| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["explain", "empty", "--offline", "--no-color", mode])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let rows: Value = serde_json::from_slice(&run("--json")).unwrap();
+    assert_eq!(rows[0]["version"], false);
+    assert_eq!(rows[0]["package"], package);
+    let text = String::from_utf8(run("--no-json")).unwrap();
+    assert!(text.starts_with("empty@false extraneous\n"), "{text:?}");
+}

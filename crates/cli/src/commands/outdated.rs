@@ -1,4 +1,5 @@
 //! Port of npm/cli lib/commands/outdated.js for local registry dependencies.
+use crate::utils::error_message::terminal_lines;
 use modpkg_arborist::{Arborist, EdgeType, printable::compare_english};
 use modpkg_npm_package_arg::resolve;
 use modpkg_npm_pick_manifest::pick_manifest;
@@ -60,12 +61,8 @@ fn table(rows: &[Entry], long: bool, color: bool) {
         }
         lines.push(line);
     }
-    let width = |s: &str| {
-        s.chars()
-            .filter(|c| !c.is_control())
-            .map(char::len_utf16)
-            .sum::<usize>()
-    };
+    // npm measures UTF-16 column widths before display escapes controls.
+    let width = |s: &str| s.encode_utf16().count();
     let mut widths = vec![0; lines[0].len()];
     for row in &lines {
         for (w, (s, _)) in widths.iter_mut().zip(row) {
@@ -80,7 +77,7 @@ fn table(rows: &[Entry], long: bool, color: bool) {
             if right {
                 line.push_str(&pad);
             }
-            let safe = s.chars().filter(|c| !c.is_control()).collect::<String>();
+            let safe = terminal_lines(s);
             match style {
                 1 if color => line.push_str(&format!("\x1b[1m\x1b[4m{safe}\x1b[24m\x1b[22m")),
                 0 => line.push_str(&safe),
@@ -98,7 +95,13 @@ fn table(rows: &[Entry], long: bool, color: bool) {
     }
 }
 
-fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool) {
+fn output(
+    rows: Vec<Entry>,
+    json: bool,
+    long: bool,
+    parseable: bool,
+    color: bool,
+) -> Result<(), String> {
     if json {
         let mut result = Map::new();
         for row in rows {
@@ -112,15 +115,14 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool
             }
         }
         super::pkg::order_properties(&mut result);
-        let text = modpkg_cli::display::pretty_json(&result).unwrap();
-        println!("{}", crate::utils::error_message::terminal_json(&text));
-        return;
+        return crate::utils::exit_handler::print_json_object(result);
     }
     if rows.is_empty() {
-        return;
+        return Ok(());
     }
     if !parseable {
-        return table(&rows, long, color);
+        table(&rows, long, color);
+        return Ok(());
     }
     for row in rows {
         let d = &row.data;
@@ -134,17 +136,19 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool
         } else {
             format!("{name}@{current}")
         };
-        print!(
+        let mut line = format!(
             "{}:{name}@{wanted}:{current}:{name}@{latest}:{dependent}",
             text(d, "location")
         );
         if long {
             for k in ["type", "homepage", "dependedByLocation"] {
-                print!(":{}", text(d, k));
+                line.push(':');
+                line.push_str(text(d, k));
             }
         }
-        println!();
+        println!("{}", terminal_lines(&line));
     }
+    Ok(())
 }
 
 pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
@@ -257,7 +261,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
         // Its children are empty. Only --all and named selectors consult
         // the inventory, which also contains the link target's children.
         if !all && names.is_empty() && real != cwd {
-            output(Vec::new(), json, long, parseable, color);
+            output(Vec::new(), json, long, parseable, color)?;
             return Ok(());
         }
         real
@@ -449,7 +453,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             .then_with(|| compare_english(text(&a.data, "dependent"), text(&b.data, "dependent")))
     });
     let has_updates = !rows.is_empty();
-    output(rows, json, long, parseable, color);
+    output(rows, json, long, parseable, color)?;
     if has_updates {
         std::process::exit(1)
     }

@@ -1339,6 +1339,7 @@ dependencies = [
  "chrono",
  "modpkg-map-workspaces",
  "modpkg-node-semver",
+ "ryu-js",
  "serde_json",
  "tempfile",
  "url",

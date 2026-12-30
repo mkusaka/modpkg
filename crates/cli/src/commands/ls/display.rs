@@ -1,5 +1,5 @@
 //! Human and parseable labels from npm/cli lib/commands/ls.js.
-use super::{Item, Node};
+use super::Item;
 use serde_json::Value;
 
 #[derive(Clone, Copy, Default)]
@@ -27,10 +27,11 @@ impl Display {
         }
     }
     pub fn line(self, text: &str) {
+        let text = crate::utils::error_message::terminal_lines(text);
         if self.color {
             println!("\x1b[0m{text}\x1b[0m");
         } else {
-            println!("{text}");
+            println!("{}", text.strip_suffix('\r').unwrap_or(&text));
         }
     }
 
@@ -92,13 +93,4 @@ pub(super) fn extension(value: &Value) -> String {
         }
     }
     parts.join(", ")
-}
-
-pub(super) fn id(node: &Node) -> String {
-    let name = if node.package_name() != node.name {
-        format!("{}@npm:{}", node.name, node.package_name())
-    } else {
-        node.name.clone()
-    };
-    format!("{name}@{}", node.version.as_deref().unwrap_or_default())
 }

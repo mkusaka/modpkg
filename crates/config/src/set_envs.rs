@@ -11,10 +11,22 @@ pub struct Executables<'a> {
     pub node_gyp: &'a str,
 }
 
+// set-envs.js sameConfigValue uses strict equality. JavaScript numbers
+// have just one representation, even if the config was written as 2e0.
+fn same_value(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        _ => left == right,
+    }
+}
+
 fn text(value: &Value) -> Option<String> {
     match value {
         Value::Null | Value::Bool(false) => Some(String::new()),
-        Value::Bool(true) | Value::Number(_) => Some(value.to_string()),
+        Value::Bool(true) => Some(value.to_string()),
+        Value::Number(n) => n
+            .as_f64()
+            .map(|v| ryu_js::Buffer::new().format_finite(v).to_owned()),
         Value::String(s) => Some(s.clone()),
         Value::Array(items) => Some(
             items
@@ -260,12 +272,12 @@ impl Config {
             // npm's envConf inherits project, user and global configuration.
             // A CLI reset must be exported even when the caller did not set
             // a matching process variable directly.
-            if Some(value) == defaults.get(key)
+            if defaults.get(key).is_some_and(|d| same_value(d, value))
                 && layers
                     .range(..=Source::Environment)
                     .rev()
                     .find_map(|(_, layer)| layer.get(key))
-                    .is_none_or(|inherited| inherited == value)
+                    .is_none_or(|inherited| same_value(inherited, value))
             {
                 continue;
             }

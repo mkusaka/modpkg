@@ -4,6 +4,7 @@ mod diagnostic;
 pub(super) mod did_you_mean;
 pub(super) mod engines;
 use crate::utils::error_message::{terminal_json, terminal_lines};
+use modpkg_config::typed_field::js_space;
 use modpkg_run_script::{RunOptions, run_foreground_pkg, script_banner};
 use serde_json::Value;
 use std::{
@@ -256,9 +257,9 @@ pub fn run(
                 // Release selectors affect package resolution, not the child argv.
                 let (key, value) = flag[2..].split_once('=').ok_or("EUSAGE: missing value")?;
                 if key == "min-release-age-exclude" {
-                    super::script_env::push_kind(&mut cli, key, value.trim());
+                    super::script_env::push_kind(&mut cli, key, value.trim_matches(js_space));
                 } else {
-                    typed.record(key, Some(value.trim()));
+                    typed.record(key, Some(value));
                 }
             }
             flag if crate::utils::cmd_list::install_choice(flag.split('=').next().unwrap()) => {
@@ -269,7 +270,7 @@ pub fn run(
                         it.next_if(|next| *next != "--").map(String::as_str),
                     ),
                 };
-                typed.record(key, kind.map(str::trim));
+                typed.record(key, kind);
             }
             flag if crate::utils::cmd_list::template_operand(flag.split('=').next().unwrap()) => {
                 let (key, value) = match flag[2..].split_once('=') {
@@ -277,9 +278,9 @@ pub fn run(
                     None => (&flag[2..], it.next().map_or("", String::as_str)),
                 };
                 if key == "init-version" {
-                    typed.record(key, Some(value.trim()));
+                    typed.record(key, Some(value));
                 } else {
-                    cli.insert(key.into(), value.trim().into());
+                    cli.insert(key.into(), value.trim_matches(js_space).into());
                 }
             }
             "--tag" | "--scope" | "--user-agent" | "--save-prefix" => {
@@ -357,9 +358,7 @@ pub fn run(
                     let value = if flag != key {
                         Some("null")
                     } else {
-                        inline
-                            .or_else(|| it.next_if(|next| *next != "--").map(String::as_str))
-                            .map(str::trim)
+                        inline.or_else(|| it.next_if(|next| *next != "--").map(String::as_str))
                     };
                     typed.record(key, value);
                     continue;
@@ -484,7 +483,7 @@ pub(super) fn run_selected(
         check(&pkg.content)?;
     }
     let count = selection.targets.len();
-    for (index, (workspace, root)) in selection.targets.into_iter().enumerate() {
+    for (index, (mut workspace, root)) in selection.targets.into_iter().enumerate() {
         let last = index + 1 == count;
         let mut manifest = super::pkg::load_manifest(&root, false)?;
         if workspace.is_none() && !global {
@@ -492,10 +491,21 @@ pub(super) fn run_selected(
         }
         manifest.normalize()?;
         let mut pkg = manifest.content;
-        // get-workspaces.js keys an included root by pkg.name, even if
-        // absent. run.js lists it without a wrapper or parseable prefix.
-        let unkeyed = selection.workspace_prefix.as_ref() == Some(&root)
-            && pkg["name"].as_str().is_none_or(str::is_empty);
+        // get-workspaces.js stores the raw root name as a Map key. run.js
+        // tests its truthiness before converting it to a JSON or text key.
+        let name = &pkg["name"];
+        let is_root = selection.workspace_prefix.as_ref() == Some(&root);
+        let unkeyed = is_root
+            && (name.is_null() || name == false || name == "" || name.as_f64() == Some(0.0));
+        if is_root
+            && pos.is_empty()
+            && (json || parseable)
+            && !flags.silent
+            && !unkeyed
+            && !name.is_string()
+        {
+            workspace = Some(modpkg_package_json::field_label(name)?.into_owned());
+        }
         if let Some(Value::Array(items)) = pkg.get_mut("scripts") {
             // normalize.js deletes non-string entries without shifting later
             // keys. JSON preserves the holes, Object.entries skips them.
@@ -549,7 +559,7 @@ pub(super) fn run_selected(
                 } else if let Some(name) = workspace {
                     aggregate.push((name, Value::Object(scripts)));
                 } else {
-                    print_scripts(scripts)?;
+                    crate::utils::exit_handler::print_json_object(scripts)?;
                     return Ok(status);
                 }
                 continue;
@@ -563,29 +573,20 @@ pub(super) fn run_selected(
                     .filter(|_| !unkeyed)
                     .map(|s| format!("{s}:"))
                     .unwrap_or_default();
-                // npm trims the joined block once per package, not each line.
-                // ECMAScript trim includes BOM but excludes NEXT LINE.
-                let whitespace = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
-                for (index, (name, cmd)) in scripts.iter().enumerate() {
-                    let prefix = if index == 0 {
-                        prefix.trim_start_matches(whitespace)
-                    } else {
-                        &prefix
-                    };
-                    let name = if index == 0 && prefix.is_empty() {
-                        name.trim_start_matches(whitespace)
-                    } else {
-                        name
-                    };
-                    let command = cmd.as_str().unwrap_or_default();
-                    let command = if index + 1 == scripts.len() {
-                        command.trim_end_matches(whitespace)
-                    } else {
-                        command
-                    };
-                    let prefix = terminal_lines(prefix);
-                    println!("{prefix}{}:{}", terminal_lines(name), terminal_lines(command));
+                // run.js trims once per package. A command's trailing CR
+                // and the next entry's separator also form a display CRLF.
+                let mut block = String::new();
+                for (name, cmd) in &scripts {
+                    if !block.is_empty() {
+                        block.push('\n');
+                    }
+                    block.push_str(&prefix);
+                    block.push_str(name);
+                    block.push(':');
+                    block.push_str(cmd.as_str().unwrap_or_default());
                 }
+                let block = block.trim_matches(js_space);
+                println!("{}", terminal_lines(block));
             } else {
                 let color = cfg.color_for_tty(std::io::stdout().is_terminal());
                 list(&package_id(&pkg)?, &scripts, color);
@@ -645,7 +646,7 @@ fn print_workspace_scripts(
             scripts.extend(aggregate);
             super::pkg::order_properties(&mut scripts);
             if indexed && scripts.contains_key("0") {
-                print_scripts(scripts)?;
+                crate::utils::exit_handler::print_json_object(scripts)?;
                 return Ok(false);
             }
             Value::Object(scripts)
@@ -661,75 +662,6 @@ fn print_workspace_scripts(
     }
     println!("{}", terminal_json(&format!("{output:#}")));
     Ok(overwritten)
-}
-
-// display.js merges a single object into an array if it owns index zero.
-// Serialize holes without allocating a Value for each absent script.
-fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> {
-    use modpkg_cli::display::array_index;
-    use std::io::{BufWriter, Write};
-    if !scripts.contains_key("0") {
-        println!(
-            "{}",
-            terminal_json(&format!("{:#}", Value::Object(scripts)))
-        );
-        return Ok(());
-    }
-    let invalid = || "Invalid array length".to_owned();
-    let length = if let Some(value) = scripts.get("length") {
-        // Object.assign([], scripts) assigns length after the index keys.
-        // ArraySetLength accepts any numeric spelling equal to its uint32.
-        value
-            .as_str()
-            .and_then(crate::utils::queryable::numeric_key)
-            .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= f64::from(u32::MAX))
-            .map(|n| n as u32)
-            .ok_or_else(invalid)?
-    } else {
-        scripts
-            .keys()
-            .filter_map(|key| array_index(key))
-            .max()
-            .unwrap_or(0)
-            + 1
-    };
-    // Each hole adds at least "null," to the compact intermediate string
-    // in npm. Reject impossible lengths before emitting any partial output.
-    if u64::from(length).saturating_sub(scripts.len() as u64) * 5 > (1 << 29) - 24 {
-        return Err("Invalid string length".into());
-    }
-    let mut values = scripts
-        .iter()
-        .filter_map(|(key, value)| array_index(key).map(|i| (i, value)))
-        .peekable();
-    let mut out = BufWriter::new(std::io::stdout().lock());
-    let mut render = || -> std::io::Result<()> {
-        write!(out, "[")?;
-        for i in 0..length {
-            if i != 0 {
-                write!(out, ",")?;
-            }
-            let value = values
-                .next_if(|(key, _)| *key == i)
-                .map_or(&Value::Null, |(_, value)| value);
-            if value.is_null() {
-                write!(out, "\n  null")?;
-            } else if value.is_object() || value.is_array() {
-                // Numeric workspace names can make a nested script map an
-                // array item alongside an unnamed root's index keys.
-                let nested = format!("{value:#}").replace('\n', "\n  ");
-                write!(out, "\n  {}", terminal_json(&nested))?;
-            } else {
-                write!(out, "\n  {}", terminal_json(&value.to_string()))?;
-            }
-        }
-        if length != 0 {
-            writeln!(out)?;
-        }
-        writeln!(out, "]")?;
-        out.flush()
-    };
-    render().map_err(|e| e.to_string())
 }
 
 fn workspace_failure(
@@ -854,13 +786,13 @@ fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
 // Preserve nopt's repeated dependency filters in the nested child's
 // environment. Including dev cancels a new production default, but never
 // clears NODE_ENV inherited from the outer invocation.
-fn restart_kinds(flags: &mut Flags<'_>, options: &[(&str, Option<String>)]) {
+fn restart_options(flags: &mut Flags<'_>, options: &[(String, Option<String>)]) {
     if options.is_empty() {
         return;
     }
     let mut typed = super::script_env::TypedOptions::default();
     for (key, value) in options {
-        typed.record(key, value.as_deref().map(str::trim));
+        typed.record(key, value.as_deref());
     }
     let mut cli = std::collections::BTreeMap::new();
     let invalid = typed.apply(&mut cli);
@@ -868,9 +800,46 @@ fn restart_kinds(flags: &mut Flags<'_>, options: &[(&str, Option<String>)]) {
     if !flags.silent && level.or_else(|| flags.config.get("loglevel")) != Some("error") {
         super::script_env::report_invalid(invalid);
     }
-    for (key, value) in cli {
-        if !value.is_empty() {
-            flags.env.insert(format!("npm_config_{key}"), value);
+    let mut layers = None;
+    for (key, mut value) in cli {
+        let name = format!("npm_config_{}", key.replace('-', "_"));
+        // Normalize typed values before set-envs.js compares defaults.
+        let changed = match key.as_str() {
+            key if modpkg_config::typed_field::npm_number(key) => {
+                let layers = layers.get_or_insert_with(|| flags.config.display_layers());
+                let defaults = &layers[&modpkg_config::Source::Default];
+                let default = defaults[key].as_i64().map(|n| n.to_string());
+                if value == "null" {
+                    value.clear();
+                } else if let Some(number) = modpkg_config::typed_field::number(&value) {
+                    let number = Value::Number(number);
+                    value = modpkg_package_json::field_label(&number)
+                        .unwrap_or_default()
+                        .into_owned();
+                } else if value == "+Infinity" {
+                    value = "Infinity".into();
+                }
+                value != default.as_deref().unwrap_or_default()
+            }
+            "init-version" => {
+                let Some(version) = modpkg_node_semver::valid(&value) else {
+                    continue;
+                };
+                value = version;
+                value != "1.0.0"
+            }
+            "install-strategy" => value != "hoisted",
+            "lockfile-version" | "audit-level" => {
+                if value == "null" {
+                    value.clear();
+                }
+                !value.is_empty()
+            }
+            _ if value.is_empty() => continue,
+            _ => true,
+        };
+        if changed || flags.env.contains_key(&name) || std::env::var_os(&name).is_some() {
+            flags.env.insert(name, value);
         }
     }
     let has_dev = |key: &str| {
@@ -889,7 +858,7 @@ fn restart_kinds(flags: &mut Flags<'_>, options: &[(&str, Option<String>)]) {
 fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<bool, String> {
     let mut color = None;
     let mut save_type = None;
-    let mut kinds = Vec::new();
+    let mut options = Vec::new();
     let mut it = std::mem::take(args).into_iter().peekable();
     let mut ignore = false;
     let mut exported = std::collections::BTreeMap::new();
@@ -906,6 +875,36 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
         // config operands before the inner argument separator.
         let next = it.peek().map(String::as_str);
         let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
+        // nopt's [null, String] platform overrides accept option-shaped
+        // operands. Keep the nested separator available to start.
+        let platform = match key {
+            Some("cpu") => Some("npm_config_cpu"),
+            Some("os") => Some("npm_config_os"),
+            Some("libc") => Some("npm_config_libc"),
+            _ => None,
+        };
+        if let Some(name) = platform {
+            let negated = flag.starts_with("--no-");
+            let operand = inline
+                .map(str::to_owned)
+                .or_else(|| it.next_if(|value| !crate::utils::cmd_list::is_separator(value)));
+            let value = match operand.as_deref() {
+                None | Some("true") => !negated,
+                Some("false") => negated,
+                Some(raw) => {
+                    let value = raw.trim_matches(js_space);
+                    if value == "null" {
+                        strings.insert(name, ("", String::new()));
+                    } else {
+                        strings.insert(name, ("null", value.to_owned()));
+                    }
+                    continue;
+                }
+            };
+            let value = if value { "true" } else { "" };
+            strings.insert(name, ("", value.to_owned()));
+            continue;
+        }
         let string = match key {
             Some("init-type") => Some(("npm_config_init_type", "commonjs")),
             Some("init-license") => Some(("npm_config_init_license", "")),
@@ -922,7 +921,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             && let Some((value, width)) = crate::utils::cmd_list::string_value(flag, inline, next)
         {
             if let Some((key, default)) = string {
-                strings.insert(key, (default, value.to_owned()));
+                strings.insert(key, (default, value.trim_matches(js_space).to_owned()));
             }
             if width == 2 {
                 let _ = it.next();
@@ -931,16 +930,55 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
         }
         if matches!(flag, "--package" | "--call" | "-c") {
             if inline.is_none() {
-                let _ = it.next_if(|arg| !arg.starts_with('-'));
+                let _ = it.next_if(|arg| crate::utils::cmd_list::run_exec_operand(flag, arg));
             }
             continue;
         }
-        if matches!(flag, "--omit" | "--include") {
+        if let Some(key) = key
+            && (matches!(
+                key,
+                "depth" | "logs-max" | "install-strategy" | "lockfile-version" | "audit-level"
+            ) || crate::utils::cmd_list::registry_fetch_key(key))
+        {
+            // Positive options consume even a flag-shaped operand. A
+            // negated choice or nullable depth can still bind a matching
+            // literal. A negated plain Number binds only a Boolean.
+            let negated = flag.starts_with("--no-");
+            let numeric = modpkg_config::typed_field::npm_number(key);
+            let accepts = |v: &str| {
+                !negated
+                    || matches!(v, "true" | "false")
+                    || (!numeric || key == "depth")
+                        && super::config::invalid_requirement(key, v).is_none()
+            };
+            let value = match inline {
+                Some(v) if accepts(v) => Some(v.to_owned()),
+                Some(v) => {
+                    args.push(v.to_owned());
+                    None
+                }
+                None => it.next_if(|v| !crate::utils::cmd_list::is_separator(v) && accepts(v)),
+            };
+            let value = match (negated, value.as_deref()) {
+                (true, None | Some("true")) if numeric && key != "depth" => Some("0".to_owned()),
+                (true, None | Some("true")) => Some("false".to_owned()),
+                (true, Some("false")) | (false, None) if numeric => Some("1".to_owned()),
+                (true, Some("false")) => Some("true".to_owned()),
+                _ => value,
+            };
+            options.push((key.to_owned(), value));
+            continue;
+        }
+        if matches!(flag, "--omit" | "--include" | "--init-version") {
             let value = inline
                 .map(str::to_owned)
                 .or_else(|| it.next_if(|arg| !crate::utils::cmd_list::is_separator(arg)));
-            let key = if flag == "--omit" { "omit" } else { "include" };
-            kinds.push((key, value));
+            let key = match flag {
+                "--omit" => "omit",
+                "--include" => "include",
+                _ => "init-version",
+            };
+            options.push((key.to_owned(), value));
             continue;
         }
         let valid = |level: &str| {
@@ -1094,7 +1132,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
     if save_type.is_some() {
         super::install::validate_save_types(flags.config, save_type)?;
     }
-    restart_kinds(flags, &kinds);
+    restart_options(flags, &options);
     for (key, (default, value)) in strings {
         if value != default || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
             flags.env.insert(key.into(), value);
