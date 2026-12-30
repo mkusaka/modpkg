@@ -524,13 +524,13 @@ impl FileFetcher {
 pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
     // pacote/lib/fetcher.js defaults an empty defaultTag to latest.
     let tag = if tag.is_empty() { "latest" } else { tag };
-    let mut version = package.clone();
     // FileFetcher.packument constructs a computed property even when
     // version is absent. JSON.stringify omits undefined object values.
     let number = modpkg_package_json::PackageJson::version_key(package)?;
     let path = package["_resolved"]
         .as_str()
         .ok_or("invalid tarball path")?;
+    let mut version = package.clone();
     version["dist"] = serde_json::json!({
         "tarball":format!("file:{path}"), "integrity":package["_integrity"]
     });
@@ -542,13 +542,37 @@ pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
     if let Some(value) = package.get("version") {
         result["dist-tags"][tag] = value.clone();
     }
-    result["versions"] = serde_json::json!({(number.into_owned()):version});
+    // The manifest spread above already owns all nested package data.
+    // Move it into versions instead of serializing it a second time.
+    let mut versions = serde_json::Map::with_capacity(1);
+    versions.insert(number.into_owned(), version);
+    result["versions"] = versions.into();
     Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    // npm/pacote v22.0.1 lib/file.js FileFetcher.packument and
+    // test/file.js "basic": replace the entire dist of the spread copy.
+    #[test]
+    fn local_packument_replaces_dist_without_mutating_the_cached_manifest() {
+        let package = serde_json::json!({
+            "name":"demo", "version":"1.2.3", "_resolved":"demo.tgz", "_integrity":null,
+            "dist":{"tarball":"old","extra":true}, "dependencies":{"a":"1"}
+        });
+        let mut result = packument(&package, "").unwrap();
+        assert_eq!(result["dist-tags"]["latest"], "1.2.3");
+        let version = &mut result["versions"]["1.2.3"];
+        let expected = serde_json::json!({"tarball":"file:demo.tgz","integrity":null});
+        assert_eq!(version["dist"], expected);
+        assert_eq!(version["dependencies"]["a"], "1");
+        version["dependencies"]["a"] = "2".into();
+        assert_eq!(package["dependencies"]["a"], "1");
+        assert_eq!(package["dist"]["extra"], true);
+        assert_eq!(package["dist"]["tarball"], "old");
+    }
+
     #[test]
     fn plain_in_project_tar_manifest_and_extraction() {
         let tmp = tempfile::tempdir().unwrap();

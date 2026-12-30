@@ -4,7 +4,7 @@ pub use dev_engines::{DevEngineIssue, check_dev_engines};
 pub mod current_env;
 pub use current_env::Environment;
 use modpkg_node_semver::{Options, satisfies_with};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Error {
@@ -19,6 +19,33 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+
+/// npm/cli lib/utils/error-message.js uses the running npm and Node
+/// versions even when checking a prospective global npm upgrade.
+pub fn engine_detail(id: &str, required: &str, node: &str, npm: &str) -> (String, String) {
+    let reason = format!("Not compatible with your version of node/npm: {id}");
+    let actual = json!({"node":node, "npm":npm});
+    let info = format!("{reason}\nRequired: {required}\nActual:   {actual}");
+    (reason, info)
+}
+
+impl Error {
+    /// Match the normalized package id in npm-install-checks. Node's
+    /// process.version has a leading v even if the resolver stripped it.
+    pub fn engine_message(&self, name: &str, version: &str, node: &str, npm: &str) -> String {
+        let id = if name.is_empty()
+            || version.is_empty()
+            || name.chars().chain(version.chars()).any(char::is_control)
+        {
+            "undefined".to_owned()
+        } else {
+            format!("{name}@{version}")
+        };
+        let runtime = format!("v{}", node.strip_prefix('v').unwrap_or(node));
+        let (_, detail) = engine_detail(&id, &self.required.to_string(), &runtime, npm);
+        format!("{}\n{detail}", self.message)
+    }
+}
 
 // npm-install-checks 510a6fff lib/index.js uses fallback values for empty
 // overrides. None already represents an undetected libc on a supplied host.

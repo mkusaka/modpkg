@@ -1208,12 +1208,18 @@ pub(super) fn reify_selected(
             eprintln!("mod warn {warning}");
         }
     }
-    // Quiet and lock-only previews bypass the diff. Surface linked metadata
-    // errors that would prevent the corresponding physical installation.
-    let skip_diff = dry && (lock_only || quiet);
-    if skip_diff && install_strategy == modpkg_arborist::InstallStrategy::Linked {
-        let inert = tree.inert(options).map_err(|e| e.to_string())?;
-        tree.isolated_tree_with_options(&arb.path, options, &inert)
+    // npm/cli Arborist checks engines and platforms before ci owner
+    // scripts, even when packageLockOnly skips the diff. Reuse this
+    // result for the preview so each warning is emitted only once.
+    let inert = dry
+        .then(|| tree.inert(options))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    if (lock_only || quiet)
+        && install_strategy == modpkg_arborist::InstallStrategy::Linked
+        && let Some(excluded) = &inert
+    {
+        tree.isolated_tree_with_options(&arb.path, options, excluded)
             .map_err(|e| e.to_string())?;
     }
     if dry && matches!(command, "install" | "ci") {
@@ -1260,10 +1266,6 @@ pub(super) fn reify_selected(
     let mut removed = 0;
     if !unchanged && !lock_only {
         let _diff = dry.then(modpkg_arborist::timing::start_diff_trees);
-        let inert = dry
-            .then(|| tree.inert(options))
-            .transpose()
-            .map_err(|e| e.to_string())?;
         let omitted = |loc: &str| {
             arb.outside_selection(loc)
                 || inert

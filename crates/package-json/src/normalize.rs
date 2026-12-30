@@ -319,55 +319,52 @@ fn bundles(
     delete_false: bool,
     mut changes: Option<&mut Vec<String>>,
 ) {
-    let Some(bundle) = data.get("bundleDependencies") else {
+    let Some(bundle) = data.get_mut("bundleDependencies") else {
         return;
     };
-    match bundle {
+    let mut deps: Vec<String> = match bundle {
         Value::Bool(false) if !delete_false => {
             change!(
                 changes,
                 r#""bundleDependencies" was changed from "false" to "[]""#
             );
+            vec![]
         }
         Value::Bool(true) => {
             change!(
                 changes,
                 r#""bundleDependencies" was auto-populated from "dependencies""#
             );
+            // Object.keys also enumerates the UTF-16 indices of a legacy string.
+            match data.get("dependencies") {
+                Some(Value::String(raw)) => raw
+                    .encode_utf16()
+                    .enumerate()
+                    .map(|(index, _)| index.to_string())
+                    .collect(),
+                Some(other) => dependency_keys(other).unwrap_or_default(),
+                None => vec![],
+            }
         }
-        Value::Object(_) => {
+        Value::Object(map) => {
             change!(
                 changes,
                 r#""bundleDependencies" was changed from an object to an array"#
             );
+            std::mem::take(map).into_iter().map(|(key, _)| key).collect()
         }
         Value::Array(_) => return,
         _ => {
             change!(changes, r#""bundleDependencies" was removed"#);
-        }
-    }
-    let mut deps: Vec<String> = match bundle {
-        Value::Bool(false) if !delete_false => vec![],
-        // Object.keys also enumerates the UTF-16 indices of a legacy string.
-        // optionalDedupe, unlike bundleDependencies, requires an object.
-        Value::Bool(true) => match data.get("dependencies") {
-            Some(Value::String(raw)) => raw
-                .encode_utf16()
-                .enumerate()
-                .map(|(index, _)| index.to_string())
-                .collect(),
-            Some(other) => dependency_keys(other).unwrap_or_default(),
-            None => vec![],
-        },
-        Value::Object(m) => m.keys().cloned().collect(),
-        Value::Array(_) => return,
-        _ => {
             data.shift_remove("bundleDependencies");
             return;
         }
     };
-    deps.sort_by_key(|name| object_key_index(name));
-    data.insert("bundleDependencies".into(), json!(deps));
+    if !deps.iter().is_sorted_by_key(|name| object_key_index(name)) {
+        deps.sort_by_key(|name| object_key_index(name));
+    }
+    let values = deps.into_iter().map(Value::String).collect();
+    data.insert("bundleDependencies".into(), Value::Array(values));
 }
 
 fn clean_string_fields(
@@ -444,10 +441,8 @@ fn valid_name(name: &str) -> bool {
     }
     !name.starts_with('.')
         && encoded(name)
-        && !matches!(
-            name.to_ascii_lowercase().as_str(),
-            "node_modules" | "favicon.ico"
-        )
+        && !name.eq_ignore_ascii_case("node_modules")
+        && !name.eq_ignore_ascii_case("favicon.ico")
 }
 
 fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) -> Result<(), String> {
@@ -509,18 +504,38 @@ pub(super) fn js_space(c: char) -> bool {
     }
 }
 
+fn legacy_dependency(out: &mut Map<String, Value>, raw: &str) {
+    let s = raw.trim_matches(js_space);
+    let split = s
+        .char_indices()
+        .find(|&(i, c)| js_space(c) || matches!(c, '<' | '>' | '=') || (i > 0 && c == '@'))
+        // normalize.js captures an optional colon with the
+        // separator, so it belongs to the version text.
+        .map_or(s.len(), |(i, _)| i - usize::from(s[..i].ends_with(':')));
+    let (name, spec) = s.split_at(split);
+    // Assignment of a string to {}.__proto__ adds no own key.
+    if name == "__proto__" {
+        return;
+    }
+    let spec = spec.strip_prefix('@').unwrap_or(spec);
+    out.insert(name.into(), spec.trim_matches(js_space).into());
+}
+
 fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<String>>) {
     for kind in ["dependencies", "devDependencies", "optionalDependencies"] {
         let Some(deps) = data.get_mut(kind) else {
             continue;
         };
-        if deps.is_array() {
+        let mut out = Map::new();
+        if let Some(a) = deps.as_array() {
             change!(
                 changes,
                 r#""{kind}" was converted from an array into an object"#
             );
-        }
-        if let Some(s) = deps.as_str().filter(|s| !s.is_empty()) {
+            for raw in a.iter().filter_map(Value::as_str) {
+                legacy_dependency(&mut out, raw);
+            }
+        } else if let Some(s) = deps.as_str().filter(|s| !s.is_empty()) {
             change!(
                 changes,
                 r#""{kind}" was converted from a string into an object"#
@@ -529,36 +544,15 @@ fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<Stri
             // A run between two names counts as only one separator.
             let separator = |c| c == ',' || js_space(c);
             let mut rest = s.trim_matches(js_space);
-            let mut tokens = Vec::new();
             while let Some((name, tail)) = rest.split_once(separator) {
-                tokens.push(Value::from(name));
+                legacy_dependency(&mut out, name);
                 rest = tail.trim_start_matches(separator);
             }
-            tokens.push(Value::from(rest));
-            *deps = Value::Array(tokens);
+            legacy_dependency(&mut out, rest);
+        } else {
+            continue;
         }
-        if let Some(a) = deps.as_array() {
-            let mut out = Map::new();
-            for raw in a.iter().filter_map(Value::as_str) {
-                let s = raw.trim_matches(js_space);
-                let split = s
-                    .char_indices()
-                    .find(|&(i, c)| {
-                        js_space(c) || matches!(c, '<' | '>' | '=') || (i > 0 && c == '@')
-                    })
-                    // normalize.js captures an optional colon with the
-                    // separator, so it belongs to the version text.
-                    .map_or(s.len(), |(i, _)| i - usize::from(s[..i].ends_with(':')));
-                let (name, spec) = s.split_at(split);
-                // Assignment of a string to {}.__proto__ adds no own key.
-                if name == "__proto__" {
-                    continue;
-                }
-                let spec = spec.strip_prefix('@').unwrap_or(spec);
-                out.insert(name.into(), spec.trim_matches(js_space).into());
-            }
-            *deps = out.into()
-        }
+        *deps = out.into();
     }
     for kind in ["dependencies", "devDependencies"] {
         let Some(deps) = data.get_mut(kind) else {
@@ -574,11 +568,13 @@ fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<Stri
                 change!(changes, r#"Removed invalid "{kind}.{key}""#);
                 return false;
             };
-            if let Some(host) = from_url(raw)
-                && host.to_string() != raw
-            {
+            let Some(host) = from_url(raw) else {
+                return true;
+            };
+            let rendered = host.to_string();
+            if !rendered.is_empty() && rendered != raw {
                 change!(changes, r#"Normalized git reference to "{kind}.{key}""#);
-                *v = host.to_string().into();
+                *v = rendered.into();
             }
             true
         });
@@ -611,23 +607,47 @@ fn fix_name(
         Value::Number(n) if !strict && n.as_f64() == Some(0.0) => "",
         _ => return Err("name field must be a string.".into()),
     };
-    let bad_case = strict && !allow_legacy_case && name != name.to_lowercase();
+    // valid_name already rejects every non-ASCII character.
+    let bad_case = strict && !allow_legacy_case && name.bytes().any(|c| c.is_ascii_uppercase());
     let invalid = !valid_name(name) || bad_case;
+    let changed = next["name"] != name;
     if !strict && next["name"].as_str().is_none_or(str::is_empty) {
         change!(
             changes,
             r#"Missing "name" field was set to an empty string"#
         );
-    } else if next["name"] != name {
+    } else if changed {
         change!(changes, r#"Whitespace was trimmed from "name""#);
     }
     // syncSteps records and applies whitespace trimming before reporting
     // a validation error, quoting the resulting name with JSON.stringify.
-    next["name"] = name.into();
+    if changed {
+        next["name"] = name.into();
+    }
     if invalid {
         return Err(format!("Invalid name: {}", next["name"]));
     }
     Ok(())
+}
+
+// npm/package-json v8.0.0 lib/normalize.js fixNameField, strict
+// allowLegacyCase never bypasses the reserved-name or encoding checks.
+#[test]
+fn unchanged_package_names_retain_their_buffer_in_both_modes() {
+    for (name, strict, legacy) in [
+        ("@org/tool", true, false),
+        ("@org/Tool", true, true),
+        ("Tool", false, false),
+    ] {
+        let mut data = json!({"name":name});
+        let original = data["name"].as_str().unwrap().as_ptr();
+        fix_name(&mut data, strict, legacy, None).unwrap();
+        assert_eq!(data["name"].as_str().unwrap().as_ptr(), original);
+    }
+    for name in ["NODE_MODULES", "Favicon.ICO", "Kit", "@org/É"] {
+        let mut data = json!({"name":name});
+        assert!(fix_name(&mut data, true, true, None).is_err());
+    }
 }
 
 // Both normalization passes interpolate pkgId even when _id is not
@@ -648,6 +668,23 @@ pub(super) fn package_id(data: &Value) -> Result<String, String> {
     Ok(format!("{name}@{version}"))
 }
 
+// Array.prototype.join emits separators even for null and empty arrays.
+fn append_array_label(items: &[Value], out: &mut String) -> Result<(), String> {
+    for (index, item) in items.iter().enumerate() {
+        if index != 0 {
+            out.push(',');
+        }
+        match item {
+            Value::Array(nested) => append_array_label(nested, out)?,
+            Value::Number(n) => {
+                out.push_str(ryu_js::Buffer::new().format_finite(n.as_f64().unwrap()));
+            }
+            _ => out.push_str(&field_label(item)?),
+        }
+    }
+    Ok(())
+}
+
 // JavaScript template interpolation for pkgId and the invalid version error.
 // Nullish fields and null elements of arrays contribute empty strings.
 pub(super) fn field_label(value: &Value) -> Result<std::borrow::Cow<'_, str>, String> {
@@ -656,19 +693,19 @@ pub(super) fn field_label(value: &Value) -> Result<std::borrow::Cow<'_, str>, St
             return Err("Cannot convert object to primitive value".into());
         }
         Value::Object(_) => "[object Object]".into(),
-        Value::Array(items) => items
-            .iter()
-            .map(field_label)
-            .collect::<Result<Vec<_>, _>>()?
-            .join(",")
-            .into(),
+        Value::Array(items) => {
+            let mut text = String::new();
+            append_array_label(items, &mut text)?;
+            text.into()
+        }
         Value::Null => "".into(),
         Value::String(text) => text.as_str().into(),
         Value::Number(n) => {
             let v = n.as_f64().unwrap();
             ryu_js::Buffer::new().format_finite(v).to_owned().into()
         }
-        Value::Bool(b) => b.to_string().into(),
+        Value::Bool(true) => "true".into(),
+        Value::Bool(false) => "false".into(),
     })
 }
 
@@ -1078,6 +1115,7 @@ fn id_step_stringifies_truthy_fields_without_fixing_versions() {
         (json!(2), "a@2"),
         (json!(true), "a@true"),
         (json!(["1", null, "2"]), "a@1,,2"),
+        (json!([[true,null],[],[false,2]]), "a@true,,,false,2"),
         (json!({}), "a@[object Object]"),
         (json!([1e21, 1e-7, -0.0]), "a@1e+21,1e-7,0"),
     ] {
@@ -1129,6 +1167,19 @@ fn id_conversion_errors_precede_selected_steps_and_bin_changes() {
             assert!(changes.is_empty());
         }
     }
+}
+
+// npm/package-json v8.0.0 lib/normalize.js, Object.keys(bd).
+#[test]
+fn object_bundle_dependencies_reuse_keys_in_javascript_order() {
+    let mut data = json!({"bundleDependencies": {"z": 0, "10": false, "2": null, "a": 1}});
+    let fields = data.as_object_mut().unwrap();
+    let map = fields["bundleDependencies"].as_object().unwrap();
+    let first = map.keys().next().unwrap().as_ptr();
+    bundles(fields, false, None);
+    let names = &fields["bundleDependencies"];
+    assert_eq!(names, &json!(["2", "10", "z", "a"]));
+    assert_eq!(names[2].as_str().unwrap().as_ptr(), first);
 }
 
 // Extend npm/package-json v8.0.0 test/normalize.js, "handle bundleDependencies: true".
@@ -1258,6 +1309,23 @@ fn legacy_dependency_colons_and_ordinary_object_keys() {
     assert_eq!(pkg.content["optionalDependencies"], json!({"left":": >=4"}));
 }
 
+// npm/package-json v8.0.0 test/fix.js, "string dependencies" and "array dependencies".
+#[test]
+fn duplicate_legacy_dependency_names_keep_the_first_position_and_last_value() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": "x@1,, y@2, x@3",
+        "devDependencies": ["x@1", null, "y@2", "x@3"]
+    }))
+    .unwrap();
+    pkg.normalize_steps(&["fixDependencies"], None).unwrap();
+    for key in ["dependencies", "devDependencies"] {
+        let deps = pkg.content[key].as_object().unwrap();
+        assert_eq!(deps["x"], "3");
+        assert_eq!(deps["y"], "2");
+        assert!(deps.keys().map(String::as_str).eq(["x", "y"]));
+    }
+}
+
 // npm/package-json v8.0.0 test/fix.js "string dependencies", extended
 // to runs of separators and a nonempty input that trims to nothing.
 #[test]
@@ -1334,6 +1402,31 @@ fn script_changes_follow_javascript_property_order() {
             r#"Invalid scripts."10" was removed"#,
             r#"Invalid scripts."z" was removed"#,
             r#"Invalid scripts."01" was removed"#,
+        ]
+    );
+}
+
+// npm/package-json v8.0.0 lib/normalize.js, fixDependencies hosted references.
+#[test]
+fn git_dependency_changes_only_report_modified_references() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": {"cli": "npm/cli"},
+        "devDependencies": {"cli": "github:npm/cli", "npm": "github/npm"},
+        "optionalDependencies": {"cli": "npm/cli"}
+    }))
+    .unwrap();
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["fixDependencies"], Some(&mut changes))
+        .unwrap();
+    assert_eq!(pkg.content["dependencies"]["cli"], "github:npm/cli");
+    assert_eq!(pkg.content["devDependencies"]["cli"], "github:npm/cli");
+    assert_eq!(pkg.content["devDependencies"]["npm"], "github:github/npm");
+    assert_eq!(pkg.content["optionalDependencies"]["cli"], "npm/cli");
+    assert_eq!(
+        changes,
+        [
+            r#"Normalized git reference to "dependencies.cli""#,
+            r#"Normalized git reference to "devDependencies.npm""#,
         ]
     );
 }

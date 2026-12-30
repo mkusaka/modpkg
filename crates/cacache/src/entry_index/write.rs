@@ -1,5 +1,5 @@
 //! The npm-compatible append log and create-only public metadata entries.
-use super::{bucket_entries, bucket_path};
+use super::bucket_path;
 use modpkg_ssri::from_data;
 use serde_json::{Value, json};
 use std::{
@@ -17,9 +17,20 @@ pub struct EntryOptions {
 }
 
 pub(crate) fn line(item: &Value) -> Result<String> {
-    let body = item.to_string();
-    let hash = from_data(body.as_bytes(), "sha1")?.hex_digest();
-    Ok(format!("\n{hash}\t{body}"))
+    use std::fmt::Write as _;
+
+    // Reserve the fixed-width SHA-1 field, then serialize into the final
+    // append buffer. The digest covers just the UTF-8 JSON body.
+    const HEX_LEN: usize = 40;
+    let mut record = String::with_capacity(128);
+    record.push('\n');
+    record.extend(std::iter::repeat_n('0', HEX_LEN));
+    record.push('\t');
+    let start = record.len();
+    write!(record, "{item}").expect("writing to String cannot fail");
+    let hash = from_data(&record.as_bytes()[start..], "sha1")?.hex_digest();
+    record.replace_range(1..1 + HEX_LEN, &hash);
+    Ok(record)
 }
 
 fn append(cache: &Path, key: &str, entry: &Value) -> Result<()> {
@@ -58,10 +69,10 @@ pub fn seed(
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let item = json!({
-        "key": key, "integrity": integrity.to_string(), "time": time,
-        "size": size, "metadata": metadata
+    let mut item = json!({
+        "key": key, "integrity": integrity.to_string(), "time": time, "size": size
     });
+    item["metadata"] = metadata;
     let mut tmp = tempfile::NamedTempFile::new_in(crate::util::staging(cache)?)?;
     tmp.write_all(line(&item)?.as_bytes())?;
     match tmp.into_temp_path().persist_noclobber(&path) {
@@ -139,7 +150,11 @@ pub fn compact(
 ) -> Result<Vec<Value>> {
     let path = bucket_path(cache, key)?;
     let mut kept = vec![];
-    for entry in bucket_entries(&path)?.into_iter().rev() {
+    // Decode newest first so a deletion can stop the scan without
+    // retaining every superseded version and its metadata.
+    let bytes = fs::read(&path)?;
+    for record in super::records(&bytes).rev() {
+        let entry = record?;
         if let Some(valid) = validate {
             if !valid(&entry) {
                 continue;
@@ -152,12 +167,19 @@ pub fn compact(
             kept.push(entry);
         }
     }
+    drop(bytes);
     let mut file = tempfile::NamedTempFile::new_in(crate::util::staging(cache)?)?;
-    if kept.is_empty() {
-        file.write_all(b"\n")?;
-    }
-    for item in kept.iter().rev() {
-        file.write_all(line(item)?.as_bytes())?;
+    // npm replaces the bucket with one ordered log. Coalesce the small
+    // records and propagate flush failures before publishing the file.
+    {
+        let mut writer = std::io::BufWriter::new(&mut file);
+        if kept.is_empty() {
+            writer.write_all(b"\n")?;
+        }
+        for item in kept.iter().rev() {
+            writer.write_all(line(item)?.as_bytes())?;
+        }
+        writer.flush()?;
     }
     crate::util::check_parent(cache, &path, true)?;
     file.persist(path)?;
@@ -170,6 +192,70 @@ pub fn compact(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entry_index::bucket_entries;
+
+    // npm/cacache v21.0.1 lib/entry-index.js compact: validateEntry
+    // replaces the default null-integrity barrier, even if it rejects it.
+    #[test]
+    fn compaction_honors_the_tombstone_unless_validation_is_explicit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let pin = from_data(b"data", "sha512").unwrap().to_string();
+        for key in ["default", "custom"] {
+            for time in 1..=3 {
+                let options = EntryOptions {
+                    time: Some(time),
+                    ..Default::default()
+                };
+                let sri = (time != 2).then_some(pin.as_str());
+                insert(cache, key, sri, options).unwrap();
+            }
+            let valid = |entry: &Value| entry["integrity"].is_string();
+            let validate: Option<&dyn Fn(&Value) -> bool> = match key {
+                "custom" => Some(&valid),
+                _ => None,
+            };
+            let kept = compact(cache, key, |_, _| false, validate).unwrap();
+            let disk = bucket_entries(&bucket_path(cache, key).unwrap()).unwrap();
+            let expected = if key == "custom" { 2 } else { 1 };
+            assert_eq!(kept.len(), expected);
+            assert_eq!(disk.len(), expected);
+            assert_eq!(kept[0]["time"], 3);
+            assert_eq!(disk[expected - 1]["time"], 3);
+            if key == "custom" {
+                assert_eq!(kept[1]["time"], 1);
+                assert_eq!(disk[0]["time"], 1);
+            }
+        }
+    }
+
+    // npm/cacache v21.0.1 lib/entry-index.js compact writes a leading
+    // newline even when all records were removed.
+    #[test]
+    fn compacted_log_preserves_large_records_and_empty_bucket_framing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let key = "buffered";
+        let pin = from_data(b"data", "sha512").unwrap().to_string();
+        let large = "x".repeat(32 * 1024);
+        for text in ["before", large.as_str(), "after"] {
+            let options = EntryOptions {
+                metadata: Some(json!({"text":text})),
+                ..Default::default()
+            };
+            insert(cache, key, Some(&pin), options).unwrap();
+        }
+        let path = bucket_path(cache, key).unwrap();
+        let original = fs::read(&path).unwrap();
+        let kept = compact(cache, key, |_, _| false, None).unwrap();
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept[1]["metadata"]["text"], large);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let empty = compact(cache, key, |_, _| false, Some(&|_| false)).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(fs::read(path).unwrap(), b"\n");
+    }
+
     // Extend npm/cacache v21.0.1 test/entry-index.js:42-61.
     #[test]
     fn compact_compares_retained_entries_oldest_first() {
@@ -205,6 +291,18 @@ mod tests {
         assert_eq!(disk[1]["time"], 4);
     }
 
+    // npm/cacache v21.0.1 lib/entry-index.js hashEntry(JSON.stringify(entry))
+    // hashes escaped control characters and unescaped UTF-8 in insertion order.
+    #[test]
+    fn append_frame_matches_the_npm_utf8_record() {
+        let entry = json!({"key":"倉庫","metadata":"first\nsecond\tend"});
+        let expected = concat!(
+            "\n2bc70ba5976a539e5d64da5f530676d8e27e21c9\t",
+            r#"{"key":"倉庫","metadata":"first\nsecond\tend"}"#
+        );
+        assert_eq!(line(&entry).unwrap(), expected);
+    }
+
     // npm/cacache v21.0.1 lib/entry-index.js insert: the serialized
     // bucket puts time before size, unlike the public formatEntry view.
     #[test]
@@ -214,7 +312,7 @@ mod tests {
         let key = "demo";
         let sri = from_data(b"example", "sha512").unwrap().to_string();
         let pin = modpkg_ssri::Integrity::parse(&sri).unwrap();
-        let meta = json!({"test":true});
+        let meta = json!({"test":true,"headers":{"z":"value","a":[null,42]}});
         assert!(seed(a.path(), key, &pin, 7, 1234, meta.clone()).unwrap());
         let options = EntryOptions {
             time: Some(1234),
@@ -226,6 +324,8 @@ mod tests {
         let expected = bucket_path(b.path(), key).unwrap();
         assert_eq!(fs::read(&bucket).unwrap(), fs::read(expected).unwrap());
         let records = bucket_entries(&bucket).unwrap();
+        let headers = &records[0]["metadata"]["headers"];
+        assert_eq!(headers.to_string(), r#"{"z":"value","a":[null,42]}"#);
         let keys = records[0].as_object().unwrap().keys().map(String::as_str);
         let order = ["key", "integrity", "time", "size", "metadata"];
         assert_eq!(keys.collect::<Vec<_>>(), order);

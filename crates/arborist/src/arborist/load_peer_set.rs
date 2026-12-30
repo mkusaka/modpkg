@@ -12,9 +12,33 @@ pub(super) struct PeerSet {
     manifests: HashMap<(String, String), Value>,
     displaced: HashMap<String, String>,
     after_provider: HashMap<String, BTreeMap<String, String>>,
+    outer_entries: HashSet<String>,
 }
 
 impl PeerSet {
+    // #loadPeerSet resolves a peer's own constraints recursively. Carry
+    // priority down the outer branch until all its providers are placed.
+    pub(super) fn advance_outer(
+        &mut self,
+        from: &str,
+        queue: &VecDeque<String>,
+        start: usize,
+    ) -> bool {
+        if !self.outer_entries.remove(from) {
+            return false;
+        }
+        if start > 0 {
+            self.outer_entries.extend(
+                queue
+                    .iter()
+                    .skip(start)
+                    .filter(|slot| !slot.contains("/node_modules/"))
+                    .cloned(),
+            );
+        }
+        true
+    }
+
     // An optional peer that conflicted with a real sibling must
     // still be resolved after moving that sibling out of its way.
     pub(super) fn take_displaced(&mut self, edge: &Edge) -> bool {
@@ -77,6 +101,7 @@ impl PeerSet {
                 if peer.optional()
                     && (tree.original.is_some()
                         || tree.trust_optional_peers
+                            && Self::project_request(tree, owner, entry, peer).is_none()
                         || owner.edges_out.contains_key(&peer.name)
                         || existing.is_none_or(|node| request.satisfied_by(node)))
                 {
@@ -745,6 +770,52 @@ fn private_plugin(tree: &Tree, old: &Node, new: &Node) -> Option<indexmap::Index
 }
 
 impl PeerSet {
+    // #loadPeerSet can narrow a fresh project request before hoisting
+    // a transitive consumer. Only ordinary consumers of the same leaf
+    // are eligible. refine_group checks each against the actual version.
+    fn project_request<'a>(
+        tree: &'a Tree,
+        owner: &Node,
+        dep: &Node,
+        peer: &Edge,
+    ) -> Option<&'a Edge> {
+        let root = tree.root()?;
+        let parent = root.edges_out.get(&owner.name)?;
+        let request = owner.edges_out.get(&dep.name)?;
+        let pin = root.edges_out.get(&peer.name)?;
+        let current = tree.inventory.get(pin.to.as_deref()?)?;
+        if tree.original.is_some()
+            || owner.target.is_some()
+            || parent.kind != crate::EdgeType::Prod
+            || parent.to.as_deref() != Some(&owner.location)
+            || !tree.edge_valid(parent)
+            || request.kind != crate::EdgeType::Prod
+            || request.to.is_some()
+            || dep.name != dep.package_name()
+            || dep.edges_out.len() != 1
+            || !dep.edges_out.contains_key(&peer.name)
+            || root.edges_out.contains_key(&dep.name)
+            || owner.edges_out.contains_key(&peer.name)
+            || pin.kind != crate::EdgeType::Prod
+            || !tree.edge_valid(pin)
+            || current.edges_in.iter().any(|(from, name)| {
+                let source = &tree.inventory.nodes[from];
+                source.target.is_some()
+                    || source.edges_out[name].kind != crate::EdgeType::Prod
+                    || !from.is_empty() && source.in_node_modules() != Some("")
+            })
+            || !current.edges_out.is_empty()
+            || current.target.is_some()
+            || current.name != current.package_name()
+            || !tree.links_in(&current.location).is_empty()
+            || !modpkg_node_semver::subset_with(&peer.spec, &pin.spec, Default::default())
+                .unwrap_or(false)
+        {
+            return None;
+        }
+        Some(pin)
+    }
+
     // #3933: a child can narrow peers that its parent already requested.
     // Consider the candidate versions together: replacing one at a time
     // can reject a compatible set because the outgoing providers still
@@ -755,6 +826,7 @@ impl PeerSet {
         from: &str,
         dep: &Node,
         strict: bool,
+        policy: crate::CanPlaceDep,
         pending: &mut super::deps_queue::DepsQueue,
     ) -> Result<bool, Error> {
         if from.is_empty()
@@ -767,8 +839,14 @@ impl PeerSet {
         let owner = &tree.inventory.nodes[from];
         let workspace = !strict && tree.workspace_entry(owner);
         let mut replacements = BTreeMap::new();
-        for edge in dep.edges_out.values().filter(|e| e.peer() && !e.optional()) {
-            let Some(parent) = owner.edges_out.get(&edge.name).filter(|e| e.peer()) else {
+        let mut project_slot = None;
+        for edge in dep.edges_out.values().filter(|e| e.peer()) {
+            let Some(parent) = owner
+                .edges_out
+                .get(&edge.name)
+                .filter(|e| e.peer() && !edge.optional())
+                .or_else(|| Self::project_request(tree, owner, dep, edge))
+            else {
                 continue;
             };
             let Some(location) = parent.to.as_deref() else {
@@ -793,6 +871,9 @@ impl PeerSet {
                 || !super::bundles::names(pkg)?.is_empty()
             {
                 return Ok(false);
+            }
+            if parent.from.is_empty() {
+                project_slot = Some(location.to_owned());
             }
             replacements.insert(location.to_owned(), candidate);
         }
@@ -865,6 +946,12 @@ impl PeerSet {
         }
         tree.peer_replacements.extend(warnings);
         tree.resolve_edges();
+        // An earlier sibling may have nested a private copy before
+        // this plugin narrowed the root request. Reapply PlaceDep's
+        // normal source, range and branch checks after replacement.
+        if let Some(slot) = project_slot {
+            tree.prune_placed_branches(&slot, from, policy);
+        }
         Ok(true)
     }
 }

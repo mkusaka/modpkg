@@ -197,7 +197,7 @@ impl Tree {
     }
 
     // place-dep.js can keep a transitive peer conflict at the last
-    // eligible slot. Defer strict/force to the real edge. A fresh leaf
+    // eligible slot. Defer strict/force to the real edge. A fresh pin
     // can still be narrowed to a shared version by #loadPeerSet.
     fn defer_private_peer(
         &self,
@@ -229,7 +229,7 @@ impl Tree {
         modpkg_node_semver::intersects(&pin.spec, &peer.spec).is_ok_and(|overlap| {
             !overlap
                 || self.original.is_none()
-                    && provider.edges_out.is_empty()
+                    && provider.has_only_pending_dependencies()
                     && (!peer.optional()
                         || modpkg_node_semver::subset_with(
                             &peer.spec,
@@ -377,7 +377,12 @@ impl Tree {
 
     // PlaceDep.pruneDedupable also visits filesystem children. Only try
     // copies of this name whose next provider is the chosen root package.
-    fn prune_placed_branches(&mut self, location: &str, from: &str, policy: CanPlaceDep) -> bool {
+    pub(crate) fn prune_placed_branches(
+        &mut self,
+        location: &str,
+        from: &str,
+        policy: CanPlaceDep,
+    ) -> bool {
         let provider = &self.inventory.nodes[location];
         let by_name = || self.inventory.query("name", Some(&provider.name));
         if provider.in_node_modules() != Some("")

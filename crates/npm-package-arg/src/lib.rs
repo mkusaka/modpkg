@@ -285,7 +285,7 @@ fn parse(
     } else {
         (None, arg)
     };
-    resolve_inner(name, spec, base, arg, in_alias, warn)
+    resolve_inner(name, spec, base, arg.to_owned(), in_alias, warn)
 }
 
 pub fn resolve(name: Option<&str>, spec: &str, base: &Path) -> Result<PackageSpec, Error> {
@@ -302,14 +302,14 @@ pub fn resolve_with_warnings(
     // before both constructing raw and calling setName.
     let name = name.filter(|n| !n.is_empty());
     let raw = name.map_or_else(|| spec.to_owned(), |n| format!("{n}@{spec}"));
-    resolve_inner(name, spec, base, &raw, false, &mut warn)
+    resolve_inner(name, spec, base, raw, false, &mut warn)
 }
 
 fn resolve_inner(
     name: Option<&str>,
     spec: &str,
     base: &Path,
-    raw: &str,
+    raw: String,
     in_alias: bool,
     warn: &mut dyn FnMut(&str),
 ) -> Result<PackageSpec, Error> {
@@ -320,7 +320,7 @@ fn resolve_inner(
         name: None,
         scope: None,
         escaped_name: None,
-        raw: raw.into(),
+        raw,
         raw_spec: spec.into(),
         save_spec: None,
         fetch_spec: None,
@@ -685,6 +685,23 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/npm-package-arg e63b9418 lib/npa.js Result synthesizes raw
+    // only for resolve(), before trimming a registry selector.
+    #[test]
+    fn resolve_keeps_the_full_request_in_results_and_errors() {
+        let base = Path::new(".");
+        let raw = String::from("@scope/demo@  ^1 ");
+        let buffer = raw.as_ptr();
+        let name = Some("@scope/demo");
+        let spec = resolve_inner(name, "  ^1 ", base, raw, false, &mut |_| {}).unwrap();
+        assert_eq!(spec.raw.as_ptr(), buffer);
+        assert_eq!(spec, resolve(name, "  ^1 ", base).unwrap());
+        assert_eq!(spec.raw, "@scope/demo@  ^1 ");
+        assert_eq!(spec.fetch_spec.as_deref(), Some("^1"));
+        let err = resolve(name, " bad tag ", base).unwrap_err();
+        assert!(err.message.contains(r#"of package "@scope/demo@ bad tag ""#));
+    }
 
     // npm/npm-package-arg e63b9418 lib/npa.js isFileType plus the
     // local zstd extensions. A suffix may start inside a UTF-8 character.

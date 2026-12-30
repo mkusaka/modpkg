@@ -821,9 +821,6 @@ pub(super) fn install_with_config(
             .unwrap_or_else(|| super::pkg::load_manifest(&project, false))?
             .content
     };
-    if missing.is_some() || project_manifest.get("devEngines").is_none() {
-        super::run_script::engines::check(&project_manifest, &cfg, true, false)?;
-    }
     if let Some(configured) = selection.configured_targets(args, &cfg)? {
         let owner = configured
             .workspace_prefix
@@ -848,16 +845,10 @@ pub(super) fn install_with_config(
             scripts
                 .run_root_preinstall(options)
                 .map_err(|e| e.to_string())?;
-            // A bootstrap can create the dependency and declare it. Only
-            // reuse the earlier manifest if no owner preinstall ran.
-            let refreshed = modpkg_package_json::PackageJson::load(&project)?.content;
-            if refreshed.get("devEngines") != project_manifest.get("devEngines")
-                || (refreshed.get("devEngines").is_none()
-                    && refreshed.get("engines") != project_manifest.get("engines"))
-            {
-                super::run_script::engines::check(&refreshed, &cfg, true, false)?;
-            }
-            project_manifest = refreshed;
+            // npm.js checks devEngines once before dispatch. Arborist
+            // sees the refreshed manifest, but developer requirements
+            // introduced by the bootstrap apply on the next invocation.
+            project_manifest = modpkg_package_json::PackageJson::load(&project)?.content;
         }
         Some((scripts, options))
     } else {
@@ -1461,13 +1452,37 @@ pub(super) fn install_with_config(
         )
         .map_err(|e| e.to_string())?;
     drop(loading);
+    // npm/cli build-ideal-tree.js checks ordinary engines after buildDeps.
+    // devEngines is still enforced before any root lifecycle runs.
+    if bundle_root.get("devEngines").is_none() {
+        super::run_script::engines::check(&bundle_root, &cfg, true, false)?;
+    }
     if warn {
         super::ci::warn_peer_overrides(&ideal);
         for warning in ideal.workspace_extension_warnings(&arb.path) {
             eprintln!("mod warn {warning}");
         }
     }
-    if cfg.get("dry-run") == Some("true") {
+    let dry = cfg.get("dry-run") == Some("true");
+    // npm/cli install.js and update.js preflight the ideal tree before
+    // reify, including previews that never enter the physical installer.
+    if (lock_only || dry)
+        && matches!(cmd, "install" | "update")
+        && cfg.get("strict-allow-scripts") == Some("true")
+        && cfg.get("ignore-scripts") != Some("true")
+    {
+        let reviewer = super::ci::script_arborist_with_history(&cfg, script_command, history)?
+            .with_install_strategy(super::ci::strategy(&cfg)?);
+        let mut options = super::ci::options(&cfg, false);
+        // The regular engine check owns any non-fatal diagnostic.
+        if let Some(policy) = &mut options.dependency_engines {
+            policy.warn = None;
+        }
+        ideal
+            .preflight_scripts(&reviewer, options)
+            .map_err(|e| e.to_string())?;
+    }
+    if dry {
         reify(&cfg, Some(ideal))?;
         finish_owner_hooks(report)?;
         return Ok(cfg);

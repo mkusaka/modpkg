@@ -221,6 +221,24 @@ impl ExitHandler {
             }
             return;
         }
+        if let Some(detail) = message.strip_prefix("EBADENGINE: Unsupported engine\n")
+            && let Some((reason, _)) = detail.split_once("\nRequired: ")
+        {
+            let summary = format!("Unsupported engine\n{reason}");
+            if self.json && !self.written {
+                let error = merge_error([], Some("EBADENGINE"), &summary, detail);
+                println!("{error:#}");
+            }
+            if !self.silent {
+                eprintln!("mod error code EBADENGINE");
+                for (label, text) in [("engine", summary.as_str()), ("notsup", detail)] {
+                    for line in error_message::terminal(text).lines() {
+                        eprintln!("mod error {label} {line}");
+                    }
+                }
+            }
+            return;
+        }
         if let Some(report) = modpkg_cli::error_report::labeled_report(message) {
             if self.json && !self.written {
                 let error = merge_error([], Some(report.code), report.summary, &report.detail);

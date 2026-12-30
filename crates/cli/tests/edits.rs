@@ -2089,9 +2089,33 @@ fn global_directory_platform_checks_precede_publication() {
         run(root, &flags, ok)
     };
     for dry in ["--dry-run", "--no-dry-run"] {
-        let out = install(&[dry, "./a", "./b"], false);
+        let plain = install(&[dry, "./a", "./b"], false);
+        let text = String::from_utf8_lossy(&plain.stderr);
+        assert!(text.contains("EBADPLATFORM"), "{text}");
+        assert!(!modules.join("a").exists());
+        assert!(!modules.join("b").exists());
+        // npm/cli lib/utils/error-message.js keeps notsup labels on
+        // stderr and separates the unlabelled summary and detail in JSON.
+        let out = install(&[dry, "--json", "./a", "./b"], false);
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("EBADPLATFORM"), "{err}");
+        let os = modpkg_npm_install_checks::Environment::current().os;
+        let expected = json!({"os":"impossible"});
+        let current = json!({"os":os});
+        let wanted = format!("wanted {expected} (current: {current})");
+        let summary = format!("Unsupported platform for b@1.0.0: {wanted}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = json!({
+            "code":"EBADPLATFORM",
+            "summary":summary,
+            "detail":format!("Valid os:  impossible\nActual os: {os}")
+        });
+        assert_eq!(report["error"], error);
+        assert!(err.contains("mod error code EBADPLATFORM"), "{err}");
+        let actual = format!("Actual os: {os}");
+        for line in [summary.as_str(), "Valid os:  impossible", &actual] {
+            let labeled = format!("mod error notsup {line}");
+            assert!(err.contains(&labeled), "{err}");
+        }
         assert!(!modules.join("a").exists());
         assert!(!modules.join("b").exists());
         let out = install(&[dry, "./b", "./missing"], false);
@@ -2334,5 +2358,328 @@ fn update_save_preserves_the_archive_digest_when_normalizing_its_path() {
         assert_eq!(lock["packages"]["node_modules/lib"]["integrity"], digest);
         assert_eq!(fs::read(&archive).unwrap(), bytes);
         assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js "preinstall runs before
+// reify, post-reify scripts run after". Ordinary engines belong to reify.
+#[test]
+fn install_checks_engines_on_the_manifest_after_preinstall() {
+    for mode in ["clear", "retain", "add", "ignore", "developer"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut pkg = json!({
+            "name":"owner","version":"1.0.0","mode":mode,
+            "scripts":{"preinstall":"node bootstrap.cjs","postinstall":"node post.cjs"}
+        });
+        if mode != "add" {
+            pkg["engines"] = json!({"npm":"<1"});
+        }
+        if mode == "developer" {
+            pkg["devEngines"] = json!({"runtime":{"name":"node","version":"0.0.1"}});
+        }
+        manifest(root, pkg);
+        fs::write(
+            root.join("bootstrap.cjs"),
+            r#"const fs = require('fs')
+const pkg = require('./package.json')
+fs.writeFileSync('before', 'ok')
+if (pkg.mode === 'clear') delete pkg.engines
+if (pkg.mode === 'add') pkg.engines = {npm: '<1'}
+fs.writeFileSync('package.json', JSON.stringify(pkg))"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("post.cjs"),
+            "require('fs').writeFileSync('after','ok')",
+        )
+        .unwrap();
+        let mut args = vec!["install", "--engine-strict", "--package-lock-only"];
+        if mode == "ignore" {
+            args.push("--ignore-scripts");
+        }
+        let success = mode == "clear";
+        let out = run(root, &args, success);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let skipped = matches!(mode, "ignore" | "developer");
+        assert_eq!(root.join("before").is_file(), !skipped, "{mode}: {out:?}");
+        assert_eq!(root.join("after").is_file(), success);
+        assert_eq!(root.join("package-lock.json").is_file(), success);
+        assert_eq!(stderr.contains("EBADDEVENGINES"), mode == "developer");
+        assert_eq!(stderr.contains("EBADENGINE"), !success && mode != "developer");
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #buildDeps runs before
+// #checkEngineAndPlatform. Preserve the archive error through the CLI.
+#[test]
+fn bad_dependency_archive_precedes_the_root_engine_check() {
+    for command in ["install", "update", "uninstall"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({
+            "name":"root","version":"1.0.0","engines":{"npm":"<1"},
+            "dependencies":{"lib":"file:broken.tgz"}
+        });
+        manifest(root, app.clone());
+        fs::write(root.join("broken.tgz"), "invalid").unwrap();
+        let mut args = vec![
+            command,
+            "--engine-strict",
+            "--ignore-scripts",
+            "--package-lock-only",
+            "--json",
+        ];
+        if command == "uninstall" {
+            args.push("other");
+        }
+        let out = run(root, &args, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let expected = json!({
+            "code":"TAR_BAD_ARCHIVE",
+            "summary":"TAR_BAD_ARCHIVE: Unrecognized archive format",
+            "detail":""
+        });
+        assert_eq!(report["error"], expected, "{command}: {out:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"));
+        assert_eq!(read(root, "package.json"), app);
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 install.js and update.js call
+// strict-allow-scripts-preflight.js even when no physical diff is planned.
+#[test]
+fn previews_check_install_scripts_before_writing_project_files() {
+    for action in ["install", "update"] {
+        for mode in ["--dry-run", "--package-lock-only"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let owner = json!({"name":"root","dependencies":{"lib":"file:lib"}});
+            let lib = json!({
+                "name":"lib","version":"1.0.0",
+                "scripts":{"install":"echo fixture"}
+            });
+            manifest(root, owner.clone());
+            manifest(&root.join("lib"), lib.clone());
+            let mut args = vec![action, mode, "--strict-allow-scripts", "--json"];
+            let out = run(root, &args, false);
+            let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(body["error"]["code"], "ESTRICTALLOWSCRIPTS");
+            let summary = body["error"]["summary"].as_str().unwrap();
+            assert!(summary.contains("lib@1.0.0 (install: echo fixture)"), "{out:?}");
+            assert_eq!(read(root, "package.json"), owner);
+            assert!(!root.join("package-lock.json").exists());
+            assert!(!root.join("node_modules").exists());
+            args.push("--ignore-scripts");
+            run(root, &args, true);
+            let saved = mode == "--package-lock-only";
+            assert_eq!(root.join("package-lock.json").exists(), saved);
+            assert_eq!(read(root, "lib/package.json"), lib);
+            assert!(!root.join("node_modules").exists());
+        }
+    }
+}
+
+// npm/cli 7acc3775 node-tar parse.js MAYBEEND reports the padded body
+// length and the buffered bytes even when package.json cannot be read.
+#[test]
+fn truncated_local_archive_keeps_the_tar_diagnostic_in_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"dependencies":{"lib":"file:broken.tgz"}}));
+    // A V7 header declaring 1025 bytes, followed by just 16 of them.
+    let mut bytes = [0u8; 512 + 16];
+    bytes[..20].copy_from_slice(b"package/package.json");
+    bytes[100..107].copy_from_slice(b"0000644");
+    bytes[124..135].copy_from_slice(b"00000002001");
+    bytes[148..156].fill(b' ');
+    bytes[156] = b'0';
+    let sum: u32 = bytes[..512].iter().copied().map(u32::from).sum();
+    bytes[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    fs::write(root.join("broken.tgz"), bytes).unwrap();
+    let args = ["install", "--package-lock-only", "--ignore-scripts", "--json"];
+    let out = run(root, &args, false);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let reason = "Truncated input (needed 1536 more bytes, only 16 available)";
+    let expected = json!({
+        "code":"TAR_BAD_ARCHIVE",
+        "summary":format!("TAR_BAD_ARCHIVE: {reason}"),
+        "detail":""
+    });
+    assert_eq!(report["error"], expected, "{out:?}");
+    assert_eq!(fs::read(root.join("broken.tgz")).unwrap(), bytes);
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 lib/utils/strict-allow-scripts-preflight.js uses
+// global remediation and honors explicit policy even on a dry run.
+#[test]
+fn global_preview_checks_script_policy_without_installing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    registry(root, "canvas");
+    let args = [
+        "install",
+        "-g",
+        "--prefix",
+        prefix.to_str().unwrap(),
+        "--dry-run",
+        "--strict-allow-scripts",
+        "--json",
+        "canvas",
+    ];
+    let out = run(root, &args, false);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "ESTRICTALLOWSCRIPTS");
+    let summary = report["error"]["summary"].as_str().unwrap();
+    assert!(summary.contains("canvas@1.1.0 (postinstall: node hook.js)"));
+    assert!(summary.contains("Allow them with `--allow-scripts`"));
+    assert!(!modules.join("canvas").exists());
+    for option in ["--ignore-scripts", "--allow-scripts=canvas"] {
+        let mut approved = args.to_vec();
+        approved.push(option);
+        let out = run(root, &approved, true);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], 1);
+        assert!(!modules.join("canvas").exists());
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #checkEngineAndPlatform runs
+// before ci.js starts the owner preinstall and independently of diffTrees.
+#[test]
+fn lock_only_previews_validate_dependencies_before_ci_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({
+        "name":"app","dependencies":{"lib":"file:lib"},
+        "scripts":{"preinstall":"node marker.js"}
+    });
+    let lib = json!({"name":"lib","version":"1.0.0","engines":{"npm":"<1"}});
+    manifest(root, app);
+    manifest(&root.join("lib"), lib);
+    let marker = "require('fs').writeFileSync('ran','yes')";
+    fs::write(root.join("marker.js"), marker).unwrap();
+    let prepare = ["install", "--package-lock-only", "--ignore-scripts"];
+    run(root, &prepare, true);
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    for action in ["ci", "install", "update"] {
+        let mut args = vec![
+            action,
+            "--engine-strict",
+            "--dry-run",
+            "--package-lock-only",
+        ];
+        // Bare install runs preinstall before dependency resolution.
+        if action != "ci" {
+            args.push("--ignore-scripts");
+        }
+        let out = run(root, &args, false);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("EBADENGINE"), "{out:?}");
+        assert!(!root.join("ran").exists());
+        assert!(!root.join("node_modules").exists());
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    }
+}
+
+fn assert_engine_failure(root: &Path, id: &str, required: &str) {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("npm_config_cache", root.join("cache"))
+        .env("npm_config_registry", "https://registry.invalid/")
+        .env("MODPKG_LAUNCHER_NODE_VERSION", "v22.1.0")
+        .args(["install", "--engine-strict", "--ignore-scripts"])
+        .args(["--offline", "--json", "--package-lock-only"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let reason = format!("Not compatible with your version of node/npm: {id}");
+    let actual = r#"Actual:   {"node":"v22.1.0","npm":"12.2.3"}"#;
+    let expected = json!({
+        "code":"EBADENGINE",
+        "summary":format!("Unsupported engine\n{reason}"),
+        "detail":format!("{reason}\n{required}\n{actual}")
+    });
+    assert_eq!(report["error"], expected);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("mod error code EBADENGINE"));
+    assert!(stderr.contains(&format!("mod error engine {reason}")));
+    assert!(stderr.contains(&format!("mod error notsup {actual}")));
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 lib/utils/error-message.js EBADENGINE. The package
+// identifier is undefined when normalization cannot form name@version.
+#[test]
+fn strict_owner_engines_report_required_and_running_versions() {
+    for (version, id) in [(Some("1.0.0"), "app@1.0.0"), (None, "undefined")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut app = json!({"name":"app","engines":{"npm":"<1"}});
+        if let Some(version) = version {
+            app["version"] = json!(version);
+        }
+        manifest(root, app);
+        assert_engine_failure(root, id, r#"Required: {"npm":"<1"}"#);
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/error-message.js retains the dependency
+// identity on errors returned by Arborist's #checkEngineAndPlatform.
+#[test]
+fn strict_dependency_engine_error_names_the_provider_in_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"app","dependencies":{"alpha":"1.1.0"}}));
+    seed_registry(root, "alpha", json!({"engines":{"node":"<1"}}));
+    assert_engine_failure(root, "alpha@1.1.0", r#"Required: {"node":"<1"}"#);
+}
+
+// npm/cli 7acc3775 npm.js checkDevEngines precedes install.js preinstall.
+// build-ideal-tree.js sees the new devEngines and skips ordinary engines.
+#[test]
+fn developer_requirements_generated_by_preinstall_apply_on_the_next_command() {
+    for action in ["warn", "error"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({
+            "name":"app","version":"1.0.0","engines":{"npm":"<1"},"action":action,
+            "scripts":{"preinstall":"node bootstrap.cjs"}
+        });
+        manifest(root, app);
+        fs::write(
+            root.join("bootstrap.cjs"),
+            r#"const fs = require('fs')
+const pkg = require('./package.json')
+fs.appendFileSync('runs', 'x')
+pkg.devEngines = {runtime: {name: 'node', version: '0.0.1', onFail: pkg.action}}
+fs.writeFileSync('package.json', JSON.stringify(pkg))"#,
+        )
+        .unwrap();
+        let args = ["install", "--engine-strict", "--package-lock-only"];
+        let first = run(root, &args, true);
+        let stderr = String::from_utf8_lossy(&first.stderr);
+        assert!(!stderr.contains("EBADDEVENGINES"), "{stderr}");
+        assert!(!stderr.contains("EBADENGINE"), "{stderr}");
+        assert_eq!(fs::read(root.join("runs")).unwrap(), b"x");
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let warn = action == "warn";
+        let second = run(root, &args, warn);
+        let stderr = String::from_utf8_lossy(&second.stderr);
+        assert!(stderr.contains("EBADDEVENGINES"), "{stderr}");
+        let expected = if warn { "xx" } else { "x" };
+        assert_eq!(fs::read_to_string(root.join("runs")).unwrap(), expected);
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
     }
 }

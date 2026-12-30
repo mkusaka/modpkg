@@ -5,7 +5,7 @@ use super::{Config, request_with};
 use serde::de::{
     Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{fmt, io};
 
 /// Parser failures remain distinguishable from transport and HTTP errors.
@@ -171,9 +171,16 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
         Ok(())
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        use std::fmt::Write;
+
+        // Reuse the string key across siblings, even when the selector
+        // skips most of a large array. Nested arrays have their own key.
+        let mut name = String::new();
         for index in 0.. {
+            name.clear();
+            write!(name, "{index}").expect("writing to String cannot fail");
             self.keys.indices.push((self.keys.names.len(), index));
-            self.keys.names.push(index.to_string());
+            self.keys.names.push(name);
             let next = seq.next_element_seed(Item {
                 index: Some(index),
                 selection: Selection {
@@ -183,7 +190,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                     emit_key: self.emit_key,
                 },
             })?;
-            self.keys.names.pop();
+            name = self.keys.names.pop().expect("array key just pushed");
             self.keys.indices.pop();
             if next.is_none() {
                 break;
@@ -436,7 +443,12 @@ fn map_reader<R: io::Read>(
                         return;
                     }
                     if let Some(key) = key {
-                        mapped = json!({"value":mapped,"key":key});
+                        // JSONStream wraps the result of mapJSON directly.
+                        // Keep the emitted subtree and its field order intact.
+                        let mut entry = serde_json::Map::with_capacity(2);
+                        entry.insert("value".into(), mapped);
+                        entry.insert("key".into(), key);
+                        mapped = Value::Object(entry);
                     }
                     emit(&keys.names, mapped);
                 },

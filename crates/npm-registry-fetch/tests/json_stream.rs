@@ -68,6 +68,51 @@ fn function_selectors_distinguish_indices_from_string_keys() {
     }
 }
 
+// npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onValue inserts
+// value before key and keeps the mapped subtree as supplied by the caller.
+#[test]
+fn emit_key_moves_the_mapped_result_without_reserializing_it() {
+    use modpkg_npm_registry_fetch::json_stream::map_json_reader;
+
+    let mapped = json!({"nested":["package description"]});
+    let buffer = mapped["nested"][0].as_str().unwrap().as_ptr();
+    let mut pending = Some(mapped);
+    let mut results = Vec::new();
+    map_json_reader(
+        &b"[null,1]"[..],
+        &[Selector::EmitKey],
+        |_, _| pending.take().unwrap(),
+        |v| results.push(v),
+    )
+    .unwrap();
+    assert_eq!(results.len(), 1);
+    let item = &results[0];
+    let actual = item["value"]["nested"][0].as_str().unwrap();
+    assert_eq!(actual.as_ptr(), buffer);
+    assert_eq!(
+        item.to_string(),
+        r#"{"value":{"nested":["package description"]},"key":1}"#
+    );
+}
+
+// npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onValue:
+// array keys advance across skipped nulls and restart for each array.
+#[test]
+fn nested_array_positions_survive_decimal_boundaries_and_stream_chunks() {
+    let input = b"[[0,1,2,3,4,null,6,7,8,9,10,11],[],[12]]";
+    let chunks = input.chunks(3).map(Chunk::Buffer);
+    let mut selected = Vec::new();
+    let path = [Selector::Any, Selector::EmitKey];
+    select_chunks(chunks, &path, |keys, item| {
+        selected.push((keys.join("."), item));
+    })
+    .unwrap();
+    assert_eq!(selected.len(), 12);
+    assert_eq!(selected[5], ("0.6".to_owned(), json!({"value":6,"key":6})));
+    assert_eq!(selected[9], ("0.10".to_owned(), json!({"value":10,"key":10})));
+    assert_eq!(selected[11], ("2.0".to_owned(), json!({"value":12,"key":0})));
+}
+
 // npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onValue constructs
 // actualPath from the parser stack before mapJSON and emitKey.
 #[test]

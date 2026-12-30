@@ -237,13 +237,14 @@ fn matches(path: &str, matcher: &GlobMatcher) -> bool {
 fn ignore_path(dir: &Path) -> io::Result<Option<PathBuf>> {
     for filename in [".npmignore", ".gitignore"] {
         let path = dir.join(filename);
-        if path.is_symlink() {
-            return Err(io::Error::other("refusing symlinked ignore file"));
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_symlink() => {
+                return Err(io::Error::other("refusing symlinked ignore file"));
+            }
+            Ok(_) => return Ok(Some(path)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
         }
-        if !path.try_exists()? {
-            continue;
-        }
-        return Ok(Some(path));
     }
     Ok(None)
 }
@@ -280,14 +281,21 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
             escaped = format!("\\{line}");
             line = &escaped;
         }
-        // ignore-walk compiles each rule with Minimatch. Leave escaped
-        // braces alone and translate ranges before mirroring directories.
-        let range;
-        if !line.contains('\\')
-            && let Some(expanded) = brace_range(line)
-        {
-            range = expanded;
-            line = &range;
+        // ignore-walk compiles each rule with Minimatch. GitignoreBuilder
+        // drops empty alternatives, so only translate non-optional groups.
+        // Keep escaped literals and leading comment/negation markers intact.
+        let translated;
+        if !line.contains('\\') {
+            translated = brace_range(line).or_else(|| {
+                let pattern = line.strip_prefix('!').unwrap_or(line);
+                if pattern.contains("?(") || pattern.contains(['!', '#']) {
+                    return None;
+                }
+                file_extglobs(line)
+            });
+            if let Some(rule) = translated.as_deref() {
+                line = rule;
+            }
         }
         builder.add_line(None, line).map_err(io::Error::other)?;
         let (negate, pattern) = line.strip_prefix('!').map_or(("", line), |p| ("!", p));
@@ -300,15 +308,6 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
         }
     }
     Ok(())
-}
-
-fn ignore_for(dir: &Path) -> io::Result<Option<Gitignore>> {
-    if let Some(path) = ignore_path(dir)? {
-        let mut builder = GitignoreBuilder::new(dir);
-        add_ignore_file(&mut builder, &path)?;
-        return builder.build().map(Some).map_err(io::Error::other);
-    }
-    Ok(None)
 }
 
 pub fn packlist(root: &Path, pkg: &Value) -> io::Result<Vec<String>> {
@@ -434,6 +433,16 @@ pub fn packlist_report(
     })
 }
 
+// globSync's relativePosix only needs a new buffer for a native
+// separator that differs from '/'. Delay owning other paths until pack.
+fn relative_key(raw: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) && raw.contains('\\') {
+        raw.replace('\\', "/").into()
+    } else {
+        raw.into()
+    }
+}
+
 fn walk(
     root: &Path,
     pkg: &Value,
@@ -513,12 +522,6 @@ fn walk(
         Value::Number(n) if n.as_f64() == Some(0.0) => None,
         _ => return Err(io::Error::other("files is not iterable")),
     };
-    if kind == Kind::Root
-        && whitelist.is_none()
-        && ignore_path(root)?.is_some_and(|p| p.ends_with(".gitignore"))
-    {
-        warnings.push(("gitignore-fallback","No .npmignore file found, using .gitignore for file exclusion. Consider creating a .npmignore file to explicitly control published files.".into()));
-    }
     let mut rules = vec![];
     if let Some(files) = whitelist {
         for entry in files {
@@ -590,8 +593,23 @@ fn walk(
                 *named = selected(dir);
             }
             if (entry.depth() > 0 || whitelist.is_none() && matches!(kind, Kind::Root | Kind::Link))
-                && let Some(rules) = ignore_for(path)?
+                && let Some(file) = ignore_path(path)?
             {
+                // Report the file actually used. Do not probe both root
+                // ignore files again solely for the fallback warning.
+                if entry.depth() == 0 && kind == Kind::Root && file.ends_with(".gitignore") {
+                    warnings.push((
+                        "gitignore-fallback",
+                        concat!(
+                            "No .npmignore file found, using .gitignore for file exclusion. ",
+                            "Consider creating a .npmignore file to explicitly control published files."
+                        )
+                        .into(),
+                    ));
+                }
+                let mut builder = GitignoreBuilder::new(path);
+                add_ignore_file(&mut builder, &file)?;
+                let rules = builder.build().map_err(io::Error::other)?;
                 // In a workspace tree npm-packlist gives a nested package.json
                 // precedence over sibling ignore files. A negation there cannot
                 // restore a file excluded by the parent. We still honor explicit
@@ -610,11 +628,11 @@ fn walk(
             continue;
         }
         let relative = path.strip_prefix(root).map_err(io::Error::other)?;
-        let key = relative
+        let raw = relative
             .to_str()
-            .ok_or_else(|| io::Error::other("invalid UTF-8 path"))?
-            .replace(std::path::MAIN_SEPARATOR, "/");
-        if let Some(named) = explicit.get_mut(key.as_str()) {
+            .ok_or_else(|| io::Error::other("invalid UTF-8 path"))?;
+        let key = relative_key(raw);
+        if let Some(named) = explicit.get_mut(key.as_ref()) {
             // Even a default ignore like *.orig participates in globSync.
             *named = selected(relative);
             continue;
@@ -624,7 +642,7 @@ fn walk(
             lowercase = key.to_ascii_lowercase();
             lowercase.as_str()
         } else {
-            key.as_str()
+            key.as_ref()
         };
         let required_doc = mandatory(&key);
         if excluded(lower, kind, required_doc) {
@@ -686,7 +704,7 @@ fn walk(
                 .binary_search_by(|name| name.as_str().cmp(lower))
                 .is_ok()
         {
-            result.push(key);
+            result.push(key.into_owned());
         }
     }
     // Emit one warning per declaration in manifest order, independent
@@ -780,6 +798,20 @@ mod tests {
         let mut paths = files.map(str::to_owned);
         super::sort_paths(&mut paths);
         assert_eq!(paths, expected);
+    }
+
+    // npm/npm-packlist v11.3.0 processPackage, match.relativePosix().
+    #[test]
+    fn relative_keys_only_convert_native_separators() {
+        use std::borrow::Cow;
+
+        for raw in ["package.json", "dist/倉庫.js"] {
+            assert!(matches!(super::relative_key(raw), Cow::Borrowed(_)));
+        }
+        let native = std::path::Path::new("lib").join("index.js");
+        assert_eq!(super::relative_key(native.to_str().unwrap()), "lib/index.js");
+        #[cfg(unix)]
+        assert_eq!(super::relative_key(r"a\b"), r"a\b");
     }
 
     #[test]

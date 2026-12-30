@@ -111,7 +111,21 @@ impl Tree {
                         && (outer.is_none() || !edge.optional())
                         && anchored(target));
         }
+        // When two advisory versions were requested alongside a
+        // required peer, the first private consumer fixes the remaining
+        // slot. Its optional status does not free a third placement.
         anchored(target)
+            || outer.is_some_and(|top| top.requested_optional_peer)
+                && target.edges_in.iter().any(|(from, name)| {
+                    let other = &self.inventory.nodes[from];
+                    let request = &other.edges_out[name];
+                    sibling(other)
+                        && other.in_node_modules() == target.in_node_modules()
+                        && request.peer()
+                        && request.optional() != edge.optional()
+                        && self.edge_valid(request)
+                        && modpkg_node_semver::intersects(&request.spec, &edge.spec) == Ok(false)
+                })
     }
 
     // A direct project dependency takes precedence over the peer request
@@ -190,6 +204,21 @@ fn pending_child(edge: &Edge) -> bool {
         && Range::parse(&edge.spec).is_ok()
 }
 
+impl Node {
+    // Before the ordinary queue runs, replacing a fresh provider can
+    // change its declared dependencies. Never discard a bound child,
+    // a bundled dependency or a nested shrinkwrap.
+    pub(crate) fn has_only_pending_dependencies(&self) -> bool {
+        self.pending_manifest() && self.edges_out.values().all(pending_child)
+    }
+
+    fn pending_manifest(&self) -> bool {
+        self.package["hasShrinkwrap"] != true
+            && self.package["bundleDependencies"].is_null()
+            && self.package["bundledDependencies"].is_null()
+    }
+}
+
 // Compare the normalized comparator sets without changing the raw
 // spec used for manifest requests or the lock. Invalid specs cannot
 // compare equal just because both failed to parse.
@@ -219,6 +248,45 @@ struct SiblingPlacement {
 }
 
 impl Tree {
+    // #loadPeerSet has already looked ahead through the new provider.
+    // A new peer may be missing or already provided by a compatible
+    // parent or project pin visible from the replacement's final slot.
+    // A private replacement can shadow a project-only pin without
+    // displacing existing consumers. This also applies to an advisory
+    // peer when the normal queue rechecks the conflicting provider.
+    fn pending_replacement(&self, owner: &Node, candidate: &Node) -> bool {
+        let root = &self.inventory.nodes[""];
+        candidate.pending_manifest()
+            && candidate.edges_out.values().all(|edge| {
+                if !edge.peer() {
+                    return pending_child(edge);
+                }
+                if edge.to.is_some() || Range::parse(&edge.spec).is_err() {
+                    return false;
+                }
+                let pin = owner
+                    .edges_out
+                    .get(&edge.name)
+                    .or_else(|| root.edges_out.get(&edge.name));
+                let Some(slot) = self.resolve(&candidate.location, &edge.name) else {
+                    return pin.is_none();
+                };
+                pin.is_some_and(|request| {
+                    request.kind == EdgeType::Prod
+                        && request.to.as_deref() == Some(slot.as_str())
+                        && self.edge_valid(request)
+                        && self.inventory.get(&slot).is_some_and(|node| {
+                            let shadow = request.from.is_empty()
+                                && node.edges_in.len() == 1
+                                && candidate.in_node_modules() == Some(owner.location.as_str());
+                            node.target.is_none()
+                                && node.name == node.package_name()
+                                && (node.dep_valid(&edge.spec) || shadow)
+                        })
+                })
+            })
+    }
+
     // A dependency providing a conflicting peer may itself be the entry
     // to a peer group. Nest that entry while it still has a single owner
     // and leave the root free to satisfy the other consumer's peer range.
@@ -233,34 +301,50 @@ impl Tree {
         let consumer = self.inventory.get(outer)?;
         let peer = consumer.edges_out.get(&provider.name)?;
         let root = &self.inventory.nodes[""];
+        let pin = owner.edges_out.get(&provider.name)?;
+        let destination = child_location("", &consumer.name);
         if inner != child_location("", &provider.name)
-            || outer != child_location(&owner.location, &consumer.name)
+            || outer != destination && outer != child_location(&owner.location, &consumer.name)
+            || provider.target.is_some()
+            || consumer.target.is_some()
+            || !self.links_in(inner).is_empty()
+            || !self.links_in(outer).is_empty()
             || root.edges_out.contains_key(&consumer.name)
             || root.edges_out.contains_key(&provider.name)
-            || owner.edges_out.get(&provider.name)?.kind != crate::EdgeType::Prod
-            || consumer.edges_in.len() != 1
-            || consumer.edges_out.len() != 1
+            || owner.bundles(&provider.name)
+            || owner.bundles(&consumer.name)
+            || pin.kind != EdgeType::Prod
+            || pin.to.as_deref() != Some(inner)
+            || !self.edge_valid(pin)
+            || self.sole_owner(consumer)?.location != owner.location
+            || peer.kind != EdgeType::Peer
             || peer.to.as_deref() != Some(inner)
-            || !self.overridden_peer(peer)
+            || self.edge_valid(peer)
+            || modpkg_node_semver::intersects(&pin.spec, &peer.spec) != Ok(false)
+            || !consumer
+                .edges_out
+                .values()
+                .all(|edge| edge.name == peer.name || pending_child(edge))
             || provider
                 .edges_in
                 .iter()
                 .any(|(from, _)| from != &owner.location && from != outer)
-            || provider.edges_out.is_empty()
-            || provider
-                .edges_out
-                .values()
-                .any(|e| e.kind != crate::EdgeType::Peer || e.to.is_some())
+            || !provider.edges_out.values().any(Edge::peer)
+            || provider.edges_out.values().any(|edge| {
+                !(edge.kind == EdgeType::Peer && edge.to.is_none() || pending_child(edge))
+            })
         {
             return None;
         }
-        Some(BTreeMap::from([
-            (
-                inner.to_owned(),
-                child_location(&owner.location, &provider.name),
-            ),
-            (outer.to_owned(), child_location("", &consumer.name)),
-        ]))
+        let mut moves = BTreeMap::new();
+        moves.insert(
+            inner.to_owned(),
+            child_location(&owner.location, &provider.name),
+        );
+        if outer != destination {
+            moves.insert(outer.to_owned(), destination);
+        }
+        Some(moves)
     }
 
     // #loadPeerSet checks the parent's conflicting request even
@@ -359,10 +443,11 @@ impl Tree {
         }
         // #loadPeerSet can refine a broad parent request to the
         // manifest already selected for the peer. Only retire a fresh
-        // leaf whose complete set of consumers accepts the new pin.
+        // provider whose children are still pending and whose consumers
+        // accept the new pin.
         let mut retired = None;
         if modpkg_node_semver::intersects(&request.spec, &peer.spec).ok()? {
-            if !provider.edges_out.is_empty()
+            if !provider.has_only_pending_dependencies()
                 || self.inventory.iter().any(|(loc, _)| {
                     loc.strip_prefix(&provider.location)
                         .is_some_and(|suffix| suffix.starts_with("/node_modules/"))
@@ -385,7 +470,7 @@ impl Tree {
                 let pkg = group.manifests.get(&key)?;
                 let candidate = Node::new(&provider.location, pkg.clone()).ok()?;
                 if !ordinary(&candidate)
-                    || !candidate.edges_out.is_empty()
+                    || !self.pending_replacement(owner, &candidate)
                     || !candidate.dep_valid(&peer.spec)
                 {
                     return None;
@@ -427,20 +512,21 @@ impl Tree {
         if self.original.is_some() || self.trust_optional_peers || peers.len() - start < 2 {
             return None;
         }
-        let (outer, optional) = peers.iter().enumerate().skip(start).find_map(|(i, loc)| {
+        let name = peers.iter().skip(start).find_map(|loc| {
             let node = self.inventory.get(loc)?;
             let edge = node.edges_out.values().next()?;
-            (edge.kind == EdgeType::PeerOptional).then_some((i, edge))
+            (edge.kind == EdgeType::PeerOptional).then_some(&edge.name)
         })?;
-        if owner.edges_out.contains_key(&optional.name)
-            || self.inventory.nodes[""].edges_out.contains_key(&optional.name)
+        if owner.edges_out.contains_key(name)
+            || self.inventory.nodes[""].edges_out.contains_key(name)
         {
             return None;
         }
         let mut required = Vec::new();
+        let mut advisory = Vec::new();
         for (index, location) in peers.iter().enumerate().skip(start) {
             let node = self.inventory.get(location)?;
-            let edge = node.edges_out.get(&optional.name)?;
+            let edge = node.edges_out.get(name)?;
             if node.in_node_modules() != Some("")
                 || node.target.is_some()
                 || node.edges_out.len() != 1
@@ -453,13 +539,18 @@ impl Tree {
                 return None;
             }
             if edge.optional() {
-                if !same_range(&edge.spec, &optional.spec) {
-                    return None;
-                }
+                advisory.push((index, edge));
             } else {
                 required.push((index, edge));
             }
         }
+        // Only a conflicting optional peer can displace the required
+        // provider. Matching advisory consumers follow that provider.
+        let initial = required.first()?.1;
+        let (outer, optional) = advisory
+            .iter()
+            .copied()
+            .find(|(_, edge)| !same_range(&edge.spec, &initial.spec))?;
         // A flexible sibling accepting both disjoint peer versions can
         // stay with the advisory consumer. Its required edge then keeps
         // the outer version in the lock on subsequent installs.
@@ -481,7 +572,7 @@ impl Tree {
         // #325: a second disjoint required group can take the private
         // slot unless it requests the version already claimed by the
         // optional peer. Later consumers have no third slot.
-        let (anchor, inner) = required
+        let (mut anchor, inner) = required
             .iter()
             .copied()
             .find(|(_, edge)| !same_range(&edge.spec, &request.spec))
@@ -492,6 +583,26 @@ impl Tree {
         }
         let mut moves = BTreeMap::new();
         let mut deferred = BTreeMap::new();
+        for (index, edge) in advisory {
+            if same_range(&edge.spec, &optional.spec) {
+                continue;
+            }
+            if !same_range(&edge.spec, &inner.spec) {
+                if required.len() != 1
+                    || peers.len() - start != 3
+                    || modpkg_node_semver::intersects(&edge.spec, &inner.spec) != Ok(false)
+                    || modpkg_node_semver::intersects(&edge.spec, &optional.spec) != Ok(false)
+                {
+                    return None;
+                }
+                // With a single required peer, the first remaining
+                // sibling gets the private provider in queue order.
+                anchor = anchor.min(index);
+            }
+            let node = self.inventory.get(&edge.from)?;
+            let dest = crate::can_place_dep::child_location(&owner.location, &node.name);
+            moves.insert(edge.from.clone(), dest);
+        }
         for (_, edge) in required {
             if !same_range(&edge.spec, &inner.spec)
                 && modpkg_node_semver::intersects(&edge.spec, &inner.spec) != Ok(false)
@@ -715,7 +826,7 @@ impl Tree {
     // In a depth-limited install these peers have only one eligible slot.
     // #loadPeerSet narrows a broad parent request to the first peer before
     // a later consumer can anchor the initially selected version.
-    pub(in crate::arborist) fn private_peer_leaf(
+    pub(in crate::arborist) fn private_peer_selection(
         &self,
         parent: &str,
         start: usize,
@@ -724,14 +835,14 @@ impl Tree {
     ) -> Option<Node> {
         let owner = self.inventory.get(parent)?;
         let first = self.inventory.get(peers.get(start)?)?;
-        let peer = first.edges_out.values().next()?;
+        let peer = first.edges_out.values().find(|edge| edge.peer())?;
         let pin = owner.edges_out.get(&peer.name)?;
         let host = self.inventory.get(pin.to.as_deref()?)?;
         if self.original.is_some()
             || !parent.starts_with("node_modules/")
             || self.inventory.nodes[""].has_overrides()
             || self.edge_valid(peer)
-            || pin.kind != EdgeType::Prod
+            || !matches!(pin.kind, EdgeType::Prod | EdgeType::Optional)
             || !self.edge_valid(pin)
             || owner.target.is_some()
             || owner.bundles(&peer.name)
@@ -739,7 +850,7 @@ impl Tree {
             || host.package["inBundle"] == true
             || host.in_node_modules() != Some(parent)
             || host.target.is_some()
-            || !host.edges_out.is_empty()
+            || !host.has_only_pending_dependencies()
             || host.name != host.package_name()
             || !self.links_in(&host.location).is_empty()
             || host.edges_in.len() != peers.len() - start + 1
@@ -751,24 +862,38 @@ impl Tree {
             return None;
         }
         let mut seen = HashSet::new();
+        let mut shared_range = true;
+        let mut optional = pin.optional();
         for location in peers.iter().skip(start) {
             let node = self.inventory.get(location)?;
             let request = node.edges_out.get(&peer.name)?;
+            let sibling = owner.edges_out.get(&node.name)?;
+            let same = same_range(&request.spec, &peer.spec);
             if !seen.insert(location)
                 || node.in_node_modules() != Some(parent)
-                || node.edges_out.len() != 1
-                || self.sole_owner(node)?.location != parent
+                || !node
+                    .edges_out
+                    .values()
+                    .all(|edge| edge.name == peer.name || pending_child(edge))
+                || node.edges_in.len() != 1
+                || sibling.to.as_deref() != Some(location.as_str())
+                || !matches!(sibling.kind, EdgeType::Prod | EdgeType::Optional)
+                || !self.edge_valid(sibling)
                 || request.kind != EdgeType::Peer
                 || request.to != pin.to
-                || !same_range(&request.spec, &peer.spec)
-                    && modpkg_node_semver::intersects(&request.spec, &peer.spec) != Ok(false)
+                || !same && modpkg_node_semver::intersects(&request.spec, &peer.spec) != Ok(false)
             {
                 return None;
             }
+            optional |= sibling.optional();
+            shared_range &= same;
+        }
+        if optional && !shared_range {
+            return None;
         }
         let key = (peer.name.clone(), peer.spec.clone());
         let next = Node::new(&host.location, group.manifests.get(&key)?.clone()).ok()?;
-        (next.edges_out.is_empty()
+        (self.pending_replacement(owner, &next)
             && next.package_name() == host.package_name()
             && next.dep_valid(&pin.spec)
             && next.dep_valid(&peer.spec))
@@ -854,12 +979,16 @@ impl Tree {
         if peers.len() - start == 2 {
             for (inner, outer) in [(start, start + 1), (start + 1, start)] {
                 if let Some(moves) = self.split_provider(source, &peers[inner], &peers[outer]) {
+                    if strict && self.original.is_none() {
+                        return Err(Error::new("ERESOLVE", "could not resolve"));
+                    }
                     if !self.relocate_peer_set(moves, peers, pending) {
                         return Ok(false);
                     }
                     // Place the outer provider first, so its peers constrain
                     // the remaining group while resolving its dependencies.
                     peers.swap(start, outer);
+                    group.outer_entries.insert(peers[start].clone());
                     return Ok(true);
                 }
             }

@@ -179,6 +179,29 @@ fn policy_restrictions() {
         assert_eq!(pick_manifest(&p, w, &d).unwrap_err().code, "E403");
     }
 }
+// npm/npm-pick-manifest 32e5062c lib/index.js defaultVer shortcut
+// accepts a prerelease only for the wildcard or a matching explicit range.
+#[test]
+fn default_shortcut_checks_avoid_and_reuses_the_range_on_fallback() {
+    let mut p = versions(&["1.0.0", "2.0.0", "2.0.0-beta.1"]);
+    for (tag, other, range) in [
+        ("2.0.0-beta.1", "2.0.0", "2.0.0"),
+        ("1.0.0", "2.0.0", "1.0.0"),
+        ("2.0.0", "1.0.0", "2.0.0"),
+    ] {
+        p["dist-tags"] = json!({"latest":tag});
+        let defaults = Options::default();
+        assert_eq!(version(&p, "*", &defaults), tag);
+        assert_eq!(version(&p, ">=1", &defaults), range);
+        assert_eq!(version(&p, "1.x", &defaults), "1.0.0");
+        let skip = Options {
+            avoid: Some(tag.into()),
+            ..defaults
+        };
+        assert_eq!(version(&p, "*", &skip), other);
+    }
+}
+
 #[test]
 fn default_tag_for_prereleases() {
     let mut p = versions(&["1.0.0-pre.0", "1.0.0-pre.1", "2.0.0-beta.0", "2.0.0-beta.1"]);
@@ -531,6 +554,21 @@ fn absent_tag_and_null_manifest_cannot_create_a_successful_pick() {
     p["versions"]["1.0.0"] = Value::Null;
     for w in ["*", "latest", "1.0.0"] {
         assert_eq!(pick_manifest(&p, w, &d).unwrap_err().code, "ETARGET");
+    }
+}
+
+// npm/npm-pick-manifest 32e5062c lib/index.js uses semver.rcompare
+// after the policy and freshness checks, keeping the first tied entry.
+#[test]
+fn rounded_prerelease_ties_keep_listing_order_after_deprecation_checks() {
+    let a = "1.0.0-9007199254740992.a";
+    let b = "1.0.0-9007199254740993.b";
+    let opts = Options::default();
+    for [first, second] in [[a, b], [b, a]] {
+        let mut p = versions(&[first, second]);
+        assert_eq!(version(&p, ">=1.0.0-0", &opts), first);
+        p["versions"][first]["deprecated"] = "old".into();
+        assert_eq!(version(&p, ">=1.0.0-0", &opts), second);
     }
 }
 

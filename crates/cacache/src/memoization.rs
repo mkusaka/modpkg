@@ -101,10 +101,15 @@ impl Memo {
         entry: Option<Value>,
         data: Arc<[u8]>,
     ) {
-        self.take(cache, name, entry.is_none());
+        // A write replaces the cached data and renews its age. The literal
+        // cache path and key checked by position() can be reused unchanged.
+        let (cache, name) = match self.take(cache, name, entry.is_none()) {
+            Some(item) => (item.cache, item.name),
+            None => (cache.to_owned(), name.to_owned()),
+        };
         self.push(Item {
-            cache: cache.to_owned(),
-            name: name.to_owned(),
+            cache,
+            name,
             entry,
             data,
             created: Instant::now(),
@@ -198,6 +203,25 @@ mod tests {
         assert!(memo.cached(cache, "same").is_none());
         assert!(memo.lookup(cache, "same", true).is_some());
         assert_eq!(memo.bytes, 2);
+    }
+
+    // npm/cacache v21.0.1 lib/memoization.js put.byDigest uses LRU.set.
+    // Unlike a cache hit, a replacement starts a fresh TTL and size.
+    #[test]
+    fn replacement_keeps_key_storage_but_renews_size_and_age() {
+        let cache = Path::new("mycache");
+        let mut memo = Memo::default();
+        memo.store(cache, "sum", None, Arc::from([1u8]));
+        let previous = memo.items.back_mut().unwrap();
+        previous.created -= TTL;
+        let key = previous.name.as_ptr();
+        memo.store(cache, "other", None, Arc::from([2u8]));
+        memo.store(cache, "sum", None, Arc::from([3u8, 4, 5]));
+        assert_eq!(memo.items.len(), 2);
+        assert_eq!(memo.bytes, 4);
+        assert_eq!(memo.items.back().unwrap().name.as_ptr(), key);
+        let current = memo.lookup(cache, "sum", true).unwrap();
+        assert_eq!(&*current.data, &[3, 4, 5]);
     }
 
     #[test]

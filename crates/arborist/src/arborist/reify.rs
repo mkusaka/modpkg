@@ -489,6 +489,15 @@ impl Tree {
                         // check_engine already applies force to engines.node.
                         // A remaining engines.npm mismatch still obeys strict.
                         if policy.strict {
+                            if let Some(runtime) = version.or_else(policy.node_version) {
+                                let message = err.engine_message(
+                                    node.package_name(),
+                                    node.version.as_deref().unwrap_or_default(),
+                                    runtime,
+                                    policy.npm_version,
+                                );
+                                return Err(Error::new(err.code, message));
+                            }
                             return Err(error);
                         }
                         if let Some(warn) = policy.warn {

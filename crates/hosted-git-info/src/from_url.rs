@@ -6,6 +6,9 @@ use crate::{
 use percent_encoding::percent_decode_str;
 
 fn decode(input: &str) -> Option<String> {
+    if !input.contains('%') {
+        return Some(input.to_owned());
+    }
     for (i, _) in input.match_indices('%') {
         if !input
             .as_bytes()
@@ -189,12 +192,15 @@ fn shortcut_host(
         Some((u, p)) => (Some(decode(u)?).filter(|s| !s.is_empty()), p),
         None => (None, path),
     };
-    let project = decode(project)?;
+    let mut project = decode(project)?;
+    if project.ends_with(".git") {
+        project.truncate(project.len() - ".git".len());
+    }
     Some(GitHost {
         provider,
         domain,
         user,
-        project: project.strip_suffix(".git").unwrap_or(&project).into(),
+        project,
         committish: Some(decode(fragment)?).filter(|s| !s.is_empty()),
         auth: None,
         representation: "shortcut",
@@ -218,6 +224,24 @@ fn registry_selectors_skip_host_parsing_but_keep_shorthand_and_ssh() {
         let host = from_url(input).unwrap();
         assert_eq!(host.user.as_deref(), Some("org"));
         assert_eq!(host.project, "pkg");
+    }
+}
+
+// npm/hosted-git-info v10.1.1 lib/from-url.js, decodeURIComponent
+// runs before stripping exactly one case-sensitive shortcut suffix.
+#[test]
+fn shortcuts_decode_before_removing_the_git_suffix() {
+    for (input, project) in [
+        ("github:org/p%2Egit", "p"),
+        ("org/p.git.git", "p.git"),
+        ("org/p.GIT", "p.GIT"),
+        ("org/p%25", "p%"),
+        ("org/倉庫.git", "倉庫"),
+    ] {
+        assert_eq!(from_url(input).unwrap().project, project);
+    }
+    for input in ["org/p%FF", "org/p%G0", "org/p%"] {
+        assert!(from_url(input).is_none());
     }
 }
 

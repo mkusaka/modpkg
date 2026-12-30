@@ -15,18 +15,35 @@ pub const HTTP_KEY: &str = "make-fetch-happen:request-cache:";
 
 fn bucket(cache: &Path, index: &str, key: &str) -> Result<PathBuf> {
     let hex = from_data(key.as_bytes(), "sha256")?.hex_digest();
-    Ok(cache
-        .join(index)
-        .join(&hex[..2])
-        .join(&hex[2..4])
-        .join(&hex[4..]))
+    Ok(index_path(cache, index, &hex))
 }
+
+fn index_path(cache: &Path, index: &str, hex: &str) -> PathBuf {
+    let capacity = cache.as_os_str().len() + index.len() + hex.len() + 4;
+    let mut path = PathBuf::with_capacity(capacity);
+    path.push(cache);
+    path.push(index);
+    path.push(&hex[..2]);
+    path.push(&hex[2..4]);
+    path.push(&hex[4..]);
+    path
+}
+
+// Both indexes use npm's bucket layout. Hash the lookup key only once,
+// and construct the fallback pathname only when the first lookup misses.
+fn paths_for<'a>(cache: &'a Path, key: &str) -> Result<impl Iterator<Item = PathBuf> + use<'a>> {
+    let hex = from_data(key.as_bytes(), "sha256")?.hex_digest();
+    Ok(["mod-index-v1", "index-v5"]
+        .into_iter()
+        .map(move |index| index_path(cache, index, &hex)))
+}
+
 pub fn bucket_path(cache: &Path, key: &str) -> Result<PathBuf> {
     bucket(cache, "index-v5", key)
 }
 
-fn existing_entries(path: &Path) -> Result<Vec<Value>> {
-    match bucket_entries(path) {
+fn existing_bucket(path: &Path) -> Result<Vec<u8>> {
+    match fs::read(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
         result => result,
     }
@@ -50,25 +67,24 @@ fn parse_record(line: &[u8]) -> Result<Option<Value>> {
         .filter(|entry| entry["key"].is_string()))
 }
 
-pub fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
-    fs::read(path)?
-        .split(|b| *b == b'\n')
+// Listing only needs the live entry per key. Decode one record at a
+// time instead of retaining every historical JSON object in the bucket.
+fn records(data: &[u8]) -> impl DoubleEndedIterator<Item = Result<Value>> + '_ {
+    data.split(|b| *b == b'\n')
         .filter_map(|line| parse_record(line).transpose())
-        .collect()
 }
 
-fn latest(cache: &Path, index: &str, key: &str) -> Result<Option<Value>> {
-    let path = bucket(cache, index, key)?;
-    let data = match fs::read(path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        result => result?,
-    };
+pub fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
+    records(&fs::read(path)?).collect()
+}
+
+fn latest(path: &Path, key: &str) -> Result<Option<Value>> {
+    let data = existing_bucket(path)?;
     // find() only needs the last valid matching record, including a
     // tombstone. Avoid decoding superseded versions of the same entry.
-    for line in data.rsplit(|b| *b == b'\n') {
-        if let Some(entry) = parse_record(line)?
-            && entry["key"] == key
-        {
+    for record in records(&data).rev() {
+        let entry = record?;
+        if entry["key"] == key {
             return Ok(Some(entry));
         }
     }
@@ -82,8 +98,8 @@ fn has_integrity(entry: &Value) -> bool {
 }
 
 pub fn find(cache: &Path, key: &str) -> Result<Option<Value>> {
-    for index in ["mod-index-v1", "index-v5"] {
-        if let Some(item) = latest(cache, index, key)? {
+    for path in paths_for(cache, key)? {
+        if let Some(item) = latest(&path, key)? {
             return Ok(has_integrity(&item).then_some(item));
         }
     }
@@ -95,8 +111,8 @@ pub fn find(cache: &Path, key: &str) -> Result<Option<Value>> {
 /// A tombstone, rejected metadata, or corrupt content is authoritative.
 pub fn read_http(cache: &Path, url: &str, accept: impl Fn(&Value) -> bool) -> Result<Vec<u8>> {
     let key = format!("{HTTP_KEY}{url}");
-    for index in ["mod-index-v1", "index-v5"] {
-        let Some(item) = latest(cache, index, &key)? else {
+    for path in paths_for(cache, &key)? {
+        let Some(item) = latest(&path, &key)? else {
             continue;
         };
         if !has_integrity(&item) || !accept(&item["metadata"]) {
@@ -168,7 +184,9 @@ fn scan(dir: &Path, depth: usize, items: &mut BTreeMap<String, Value>) -> Result
         if depth != 2 || !kind.is_file() {
             continue;
         }
-        for item in existing_entries(&entry.path())? {
+        let data = existing_bucket(&entry.path())?;
+        for record in records(&data) {
+            let item = record?;
             let key = item["key"].as_str().unwrap();
             if has_integrity(&item) {
                 items.insert(key.to_owned(), item);
@@ -332,6 +350,10 @@ mod test {
         fs::write(&path, &log).unwrap();
         assert_eq!(find(cache, "k").unwrap().unwrap()["time"], 99);
         assert_eq!(bucket_entries(&path).unwrap().len(), 101);
+        let all = ls(cache).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all["k"]["time"], 99);
+        assert_eq!(all["another"]["integrity"], pin);
 
         log.push_str(&line(&json!({"key":"k","integrity":null})).unwrap());
         log.push_str(&other);
@@ -339,6 +361,32 @@ mod test {
         fs::write(&path, log).unwrap();
         assert!(find(cache, "k").unwrap().is_none());
         assert_eq!(bucket_entries(&path).unwrap().len(), 103);
+        let remaining = ls(cache).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining["another"]["integrity"], pin);
+    }
+
+    // npm/cacache v21.0.1 lib/entry-index.js bucketPath. The local
+    // index shares the suffix, but its tombstones take precedence.
+    #[test]
+    fn both_indexes_use_one_key_and_preserve_tombstone_precedence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let key = "test-key";
+        let pin = from_data(b"value", "sha512").unwrap().to_string();
+        let saved = insert(root, key, Some(&pin), EntryOptions::default()).unwrap();
+        assert!(saved.is_some());
+        let mut paths = paths_for(root, key).unwrap();
+        let private = paths.next().unwrap();
+        let public = paths.next().unwrap();
+        assert_eq!(public, bucket_path(root, key).unwrap());
+        assert!(paths.next().is_none());
+        assert!(find(root, key).unwrap().is_some());
+        fs::create_dir_all(private.parent().unwrap()).unwrap();
+        let tombstone = line(&json!({"key":key,"integrity":null})).unwrap();
+        fs::write(private, tombstone).unwrap();
+        assert!(find(root, key).unwrap().is_none());
+        assert!(!ls(root).unwrap().contains_key(key));
     }
 
     #[test]
@@ -346,10 +394,12 @@ mod test {
         let cache = tempfile::tempdir().unwrap();
         let path = cache.path().join("bucket");
         // A bucket may disappear after the directory listing.
-        assert!(existing_entries(&path).unwrap().is_empty());
+        assert!(existing_bucket(&path).unwrap().is_empty());
+        let err = bucket_entries(&path).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
         fs::create_dir(&path).unwrap();
         assert_ne!(
-            existing_entries(&path).unwrap_err().kind(),
+            existing_bucket(&path).unwrap_err().kind(),
             ErrorKind::NotFound
         );
     }

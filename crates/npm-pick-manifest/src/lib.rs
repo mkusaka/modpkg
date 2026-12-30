@@ -462,17 +462,22 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             .filter(|_| before(&v))
             .map(|entry| (v, entry))
     } else {
-        let range = Range::parse_with(&request, LOOSE).ok();
-        let matches = |v: &str| {
-            range
-                .as_ref()
-                .is_some_and(|r| SemVer::parse_with(v, LOOSE).is_ok_and(|v| r.test(&v)))
+        // A wildcard may select even a prerelease default without a
+        // range test. Build the range only if that shortcut fails.
+        let range = std::cell::LazyCell::new(|| Range::parse_with(&request, LOOSE).ok());
+        let fits_default = |v: &str| {
+            if request == "*" {
+                return !avoided(v);
+            }
+            SemVer::parse_with(v, LOOSE).is_ok_and(|version| {
+                range.as_ref().is_some_and(|r| r.test(&version))
+                    && !avoid.as_ref().is_some_and(|r| r.test(&version))
+            })
         };
         if let Some(v) = tags[&o.default_tag].as_str()
-            && (request == "*" || matches(v))
-            && !restricted.get(v).is_some_and(truthy)
-            && !avoided(v)
             && !v.is_empty()
+            && !restricted.get(v).is_some_and(truthy)
+            && fits_default(v)
             && let Some(m) = versions.get(v)
             && m.is_object()
             && before(v)
@@ -494,12 +499,13 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
                 format!("No versions available for {label}"),
             ));
         }
+        let range = range.as_ref().ok_or_else(target_error)?;
         // npm's stable descending sort takes the first best entry. Select
         // it directly, keeping the original listing key even across ties.
         entries
             .filter_map(|(key, manifest)| {
                 let version = SemVer::parse_with(key, LOOSE).ok()?;
-                if !manifest.is_object() || !range.as_ref()?.test(&version) {
+                if !manifest.is_object() || !range.test(&version) {
                     return None;
                 }
                 let engine = engine_ok(manifest, o);
@@ -511,12 +517,17 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
                     fresh && engine,
                     engine,
                     fresh,
-                    version,
                 );
-                Some((rank, key, manifest))
+                Some((rank, version, key, manifest))
             })
-            .min_by(|a, b| b.0.cmp(&a.0))
-            .map(|(_, key, manifest)| (key.clone(), manifest))
+            .min_by(|a, b| {
+                // semver.rcompare stops at the first differently spelled
+                // prerelease number, including ties after Number conversion.
+                b.0.cmp(&a.0)
+                    .then_with(|| b.1.compare_main(&a.1))
+                    .then_with(|| b.1.compare_pre(&a.1))
+            })
+            .map(|(_, _, key, manifest)| (key.clone(), manifest))
     };
     let (listing, manifest) = selected.ok_or_else(target_error)?;
     let mut result = manifest.clone();

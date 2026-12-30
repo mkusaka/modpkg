@@ -519,6 +519,7 @@ impl Arborist {
                     && tree.trust_optional_peers
                     && edge.kind == crate::EdgeType::PeerOptional
                     && !tree.can_narrow_private_pin(&edge)
+                    && !tree.shadows_project_pin(&edge, self.install_strategy)
                 {
                     continue;
                 }
@@ -679,12 +680,20 @@ impl Arborist {
                         })
                     });
                 }
+                let policy = crate::CanPlaceDep {
+                    // A named update still fetches a newer candidate, but
+                    // keeps the old one if another consumer needs its range.
+                    explicit_request: explicit && !self.named_update,
+                    force_peer_deps: self.force_peer_deps,
+                    prefer_dedupe: self.prefer_dedupe,
+                };
                 if self.install_strategy == crate::InstallStrategy::Hoisted
                     && peers.refine_group(
                         &mut tree,
                         &from,
                         &dep,
                         self.strict_peer_conflicts(),
+                        policy,
                         &mut pending,
                     )?
                 {
@@ -704,13 +713,7 @@ impl Arborist {
                 let placement = tree.place_dep_request(
                     &edge,
                     &dep,
-                    crate::CanPlaceDep {
-                        // A named update still fetches a newer candidate, but
-                        // keeps the old one if another consumer needs its range.
-                        explicit_request: explicit && !self.named_update,
-                        force_peer_deps: self.force_peer_deps,
-                        prefer_dedupe: self.prefer_dedupe,
-                    },
+                    policy,
                     &mut requests,
                     &constraints,
                     strategy,
@@ -803,10 +806,10 @@ impl Arborist {
             {
                 tree.order_root_peers(&mut peer_queue, &mut deferred_peers);
             }
-            // Finish the first forced root group before an adjacent group
-            // claims one of its providers via a conflicting peer.
-            if self.force_peer_deps
-                && peer_only
+            // Finish the forced or newly split outer group before its
+            // private counterpart can claim a conflicting provider.
+            if peer_only
+                && (peers.advance_outer(&from, &peer_queue, first_peer) || self.force_peer_deps)
                 && first_peer > 0
                 && first_peer < peer_queue.len()
                 && !from.contains("/node_modules/")
@@ -835,8 +838,11 @@ impl Arborist {
                     &mut pending,
                 )?
             } else if let Some(next) =
-                tree.private_peer_leaf(&from, first_peer, &peers, &peer_queue)
+                tree.private_peer_selection(&from, first_peer, &peers, &peer_queue)
             {
+                if next.edges_out.values().any(Edge::peer) {
+                    peer_queue.push_back(next.location.clone());
+                }
                 tree.inventory.delete(&next.location);
                 tree.inventory.add(next);
                 tree.resolve_edges();
@@ -1162,6 +1168,36 @@ impl Tree {
                     let constraint = &self.inventory.nodes[from].edges_out[name].spec;
                     modpkg_node_semver::intersects(constraint, &edge.spec).unwrap_or(false)
                 })
+            })
+    }
+
+    // #loadPeerSet places a fresh consumer below an incompatible
+    // project pin. Even with save disabled, its empty private slot
+    // must isolate it from the project's version.
+    fn shadows_project_pin(&self, edge: &Edge, strategy: crate::InstallStrategy) -> bool {
+        let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
+            return false;
+        };
+        let Some(owner) = self.inventory.get(parent) else {
+            return false;
+        };
+        let root = &self.inventory.nodes[""];
+        let hoisted = strategy == crate::InstallStrategy::Hoisted;
+        self.original.is_none()
+            && parent.starts_with("node_modules/")
+            && owner.target.is_none()
+            && !owner.edges_out.contains_key(&edge.name)
+            && !root.has_overrides()
+            && root.edges_out.get(&edge.name).is_some_and(|pin| {
+                pin.kind == crate::EdgeType::Prod
+                    && pin.to == edge.to
+                    && self.edge_valid(pin)
+                    && !self.edge_valid(edge)
+                    // Shallow and nested cannot refine a root request.
+                    // Hoisting also fails when another consumer needs
+                    // the existing version even if the root is flexible.
+                    && modpkg_node_semver::intersects(&pin.spec, &edge.spec).is_ok()
+                    && (!hoisted || !self.can_refine_provider(edge))
             })
     }
 

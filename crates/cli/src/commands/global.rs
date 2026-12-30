@@ -156,15 +156,7 @@ fn install_tree(
         }
         Kind::File => {
             let (source, bytes) = Arborist::resolve_global_archive(Path::new("."), &arg.raw_spec)
-                .map_err(|e| {
-                // Arborist wraps this local tar error in EFETCH. Keep the
-                // same CLI diagnostic as preflight and direct extraction.
-                if e.code == "EFETCH" && e.message == "ETAR: unrecognized archive" {
-                    e.message
-                } else {
-                    e.to_string()
-                }
-            })?;
+                .map_err(|e| e.to_string())?;
             versionless = source.version.is_none();
             (source.name, "file:source.tgz".to_string(), Some(bytes))
         }
@@ -304,6 +296,18 @@ fn install_tree(
     // For real installs leave warnings to reify so each is printed once.
     if dry {
         ideal.inert(options).map_err(|e| e.to_string())?;
+        // npm/cli install.js and update.js call strictAllowScriptsPreflight
+        // before reify, including global previews. Engine warnings were
+        // already emitted by inert above.
+        if link_project.is_none() && options.strict_allow_scripts && !options.ignore_scripts {
+            let mut review = options;
+            if let Some(policy) = &mut review.dependency_engines {
+                policy.warn = None;
+            }
+            ideal
+                .preflight_scripts(&arb, review)
+                .map_err(|e| e.to_string())?;
+        }
     } else if (cfg.get("engine-strict") == Some("true") || !matches!(refresh, Refresh::None))
         && let Some(pkg) = ideal.inventory.get(&format!("node_modules/{name}"))
     {

@@ -97,6 +97,12 @@ impl Segment {
                 !name.starts_with('.') && !choices.iter().any(|choice| choice.matches(name))
             }
             Self::Repeated(choices) => {
+                // A lone literal has only one possible repetition width.
+                // Check complete byte chunks, including UTF-8 literals.
+                if let [word] = choices.as_ref() {
+                    let mut chunks = name.as_bytes().chunks(word.len());
+                    return !name.is_empty() && chunks.all(|s| s == word.as_bytes());
+                }
                 // Track all possible word boundaries instead of committing
                 // to the first arm or backtracking through overlapping arms.
                 let mut reachable = vec![false; name.len() + 1];
@@ -452,6 +458,17 @@ impl PathPattern {
         if !self.extended {
             return self.compiled.full.is_match(key) && self.compiled.visible(key, true);
         }
+        // With no globstar each segment consumes exactly one component.
+        // Reject a mismatched prefix without constructing the DP rows.
+        if !self.compiled.parts.iter().any(Segment::globstar) {
+            let mut names = key.split('/');
+            for part in &self.compiled.parts {
+                if !names.next().is_some_and(|name| part.matches(name)) {
+                    return false;
+                }
+            }
+            return names.next().is_none();
+        }
         // Globstar consumes zero or more non-dot components. Update the
         // same row backwards for ordinary one-component transitions.
         let names: Vec<_> = key.split('/').collect();
@@ -776,7 +793,10 @@ fn map_with_reader(
         let collator = LazyLock::force(&ENGLISH);
         matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| collator.compare(&a.1, &b.1)));
     }
-    let mut seen = IndexMap::<String, IndexSet<PathBuf>>::new();
+    // The first location is already the final result for a unique name.
+    // Allocate path sets only for conflicts, in first-sighting order.
+    let mut result = Workspaces::new();
+    let mut conflicts = std::collections::BTreeMap::<usize, IndexSet<PathBuf>>::new();
     for (_, _, path) in matches {
         let manifest = path.join("package.json");
         if manifest.is_symlink()
@@ -817,23 +837,26 @@ fn map_with_reader(
                 format!("{}: expected a package object", manifest.display()),
             ));
         }
-        seen.entry(get_package_name(&pkg, &path))
-            .or_default()
-            .insert(path);
+        match result.entry(get_package_name(&pkg, &path)) {
+            indexmap::map::Entry::Vacant(entry) => {
+                entry.insert(path);
+            }
+            indexmap::map::Entry::Occupied(entry) if entry.get() != &path => {
+                conflicts.entry(entry.index()).or_default().insert(path);
+            }
+            indexmap::map::Entry::Occupied(_) => {}
+        }
     }
-    let mut errors = vec!["must not have multiple workspaces with the same name".to_owned()];
-    let mut result = Workspaces::new();
-    for (name, paths) in seen {
-        if paths.len() > 1 {
+    if !conflicts.is_empty() {
+        let mut errors = vec!["must not have multiple workspaces with the same name".to_owned()];
+        for (index, paths) in conflicts {
+            let (name, first) = result.get_index(index).expect("workspace already recorded");
             errors.push(format!(
                 "package '{name}' has conflicts in the following paths:"
             ));
+            errors.push(format!("    {}", first.display()));
             errors.extend(paths.iter().map(|p| format!("    {}", p.display())));
-        } else if let Some(path) = paths.into_iter().next() {
-            result.insert(name, path);
         }
-    }
-    if errors.len() > 1 {
         return Err(error("EDUPLICATEWORKSPACE", errors.join("\n")));
     }
     Ok(result)
@@ -1272,6 +1295,34 @@ mod tests {
         }
     }
 
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js,
+    // addDuplicateErrorMessages follows the first sighting of each name.
+    #[test]
+    fn duplicate_groups_keep_first_name_order_across_overlapping_patterns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for (key, name) in [("a", "x"), ("b", "y"), ("c", "y"), ("d", "x"), ("e", "x")] {
+            let dir = root.join(key);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("package.json"), json!({"name":name}).to_string()).unwrap();
+        }
+        let pkg = json!({"workspaces":["*", "a", "c"]});
+        let err = map_workspaces(&pkg, root, &[]).unwrap_err();
+        assert_eq!(err.code, "EDUPLICATEWORKSPACE");
+        let path = |key| format!("    {}", root.join(key).display());
+        let expected = [
+            "must not have multiple workspaces with the same name".to_owned(),
+            "package 'x' has conflicts in the following paths:".to_owned(),
+            path("a"),
+            path("d"),
+            path("e"),
+            "package 'y' has conflicts in the following paths:".to_owned(),
+            path("b"),
+            path("c"),
+        ];
+        assert_eq!(err.message, expected.join("\n"));
+    }
+
     #[test]
     fn overlapping_patterns_read_each_candidate_once_including_missing_manifests() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1464,6 +1515,21 @@ mod tests {
         let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
         assert_eq!(disk.len(), 2);
         assert!(map_virtual(&lock, root).unwrap().is_empty());
+    }
+
+    // npm/cli 7acc3775 minimatch, complete repeated arms in inventory paths.
+    #[test]
+    fn fixed_depth_extglobs_require_whole_repetitions_and_all_components() {
+        let pattern = PathPattern::new("x/+(あ)/!(dev|opt)").unwrap();
+        for path in ["x/あ/prod", "x/ああ/lib"] {
+            assert!(pattern.is_match(path), "{path}");
+        }
+        for path in ["x/あ", "y/あ/p", "x/あa/l", "x/あ/dev", "x/あ/l/s"] {
+            assert!(!pattern.is_match(path), "{path}");
+        }
+        let pattern = PathPattern::new("x/+(ab)").unwrap();
+        assert!(pattern.is_match("x/abab"));
+        assert!(!pattern.is_match("x/aba"));
     }
 
     #[test]

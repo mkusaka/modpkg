@@ -103,7 +103,16 @@ pub(crate) fn check_with_precedence(
             cfg.get("engine-strict") == Some("true")
         };
         if reject {
-            return Err(message);
+            let Some(runtime) = node_runtime() else {
+                return Err(message);
+            };
+            let detail = error.engine_message(
+                pkg["name"].as_str().unwrap_or_default(),
+                pkg["version"].as_str().unwrap_or_default(),
+                runtime,
+                super::super::script_env::NPM_VERSION,
+            );
+            return Err(format!("{}: {detail}", error.code));
         }
         if updating_npm && !quiet {
             let version = npm.and_then(modpkg_node_semver::clean).unwrap_or_default();

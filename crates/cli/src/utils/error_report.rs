@@ -4,6 +4,7 @@
 #[path = "error_report/explain_eresolve.rs"]
 pub mod explain_eresolve;
 use crate::error_message::{describe, redact};
+use modpkg_npm_install_checks::engine_detail;
 use serde_json::{Value, json};
 
 pub struct Context<'a> {
@@ -41,6 +42,7 @@ pub fn labeled_report(message: &str) -> Option<LabeledReport<'_>> {
         "ENOAUDIT" => "audit",
         "ECONNRESET" | "ENOTFOUND" | "ETIMEDOUT" | "ERR_SOCKET_TIMEOUT" | "EAI_FAIL" => "network",
         "ETARGET" => "notarget",
+        "EBADPLATFORM" => "notsup",
         "E403" => "403",
         "EROFS" => "rofs",
         "ENOSPC" => "nospc",
@@ -216,12 +218,10 @@ impl Context<'_> {
             }
             "EBADENGINE" => {
                 let id = text(&error["pkgid"]);
-                let reason = format!("Not compatible with your version of node/npm: {id}");
                 let required = error
                     .get("required")
                     .map_or_else(|| "undefined".into(), ToString::to_string);
-                let actual = json!({"node":self.node, "npm":self.npm});
-                let info = format!("{reason}\nRequired: {required}\nActual:   {actual}");
+                let (reason, info) = engine_detail(&id, &required, self.node, self.npm);
                 json!({"summary":[["engine",msg],["engine",reason]],"detail":[["notsup",info]]})
             }
             "EOTP" | "E401" if code == "EOTP" || msg.contains("one-time pass") => {

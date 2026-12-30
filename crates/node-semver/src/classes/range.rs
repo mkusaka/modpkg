@@ -499,17 +499,18 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
                 }
                 continue;
             }
-            let mut token = word.to_string();
-            if word == "~" && iter.peek() == Some(&">") {
-                iter.next();
-                token.push('>');
-            }
-            if matches!(word, "~" | "~>" | "^" | "~=" | "^=") {
+            let mut token = Cow::Borrowed(word);
+            // An '=' attached to '~' or '^' only consumes a gap if
+            // trimComparatorWhitespace already found a version after it.
+            if matches!(word, "~" | "~>" | "^") {
                 while iter.peek() == Some(&"") {
                     iter.next();
                 }
                 if let Some(next) = iter.next() {
-                    token.push_str(next);
+                    // TILDETRIM replaces "~> " with "~". In "~ > bad"
+                    // only the first gap matches, leaving "bad" separate.
+                    let prefix = if word == "~>" { "~" } else { word };
+                    token = Cow::Owned(format!("{prefix}{next}"));
                 }
             }
             match expand(&token, o) {
@@ -518,7 +519,7 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
                     list.extend(group);
                 }
                 Err(_) if o.loose && !loose_bound_overflows(&token, o) => continue,
-                Err(_) => return Err(Error::InvalidComparator(token)),
+                Err(_) => return Err(Error::InvalidComparator(token.into_owned())),
             }
         }
     }
@@ -641,6 +642,47 @@ mod tests {
                 assert_eq!(Range::is_valid_with(raw, opts), expected, "{raw}");
                 assert_eq!(Range::parse_with(raw, opts).is_ok(), expected, "{raw}");
             }
+        }
+    }
+
+    // npm/node-semver 10745038 classes/range.js applies TILDETRIM
+    // after trimComparatorWhitespace, before loose token filtering.
+    #[test]
+    fn separated_tilde_and_greater_than_consume_only_one_remaining_gap() {
+        for (raw, token) in [("~> bad", "~bad"), ("~ > bad", "~>"), ("~>bad", "~>bad")] {
+            let err = Range::parse(raw).unwrap_err();
+            assert_eq!(err, Error::InvalidComparator(token.into()));
+        }
+        for raw in ["~ > 1.2.3", "~> 1.2.3"] {
+            let range = Range::parse(raw).unwrap();
+            assert_eq!(range.format(), ">=1.2.3 <1.3.0-0");
+        }
+        let loose = Options {
+            loose: true,
+            ..Options::default()
+        };
+        let range = Range::parse_with("~ > ^1.2.3", loose).unwrap();
+        assert_eq!(range.format(), ">=1.2.3 <2.0.0-0");
+        assert!(Range::parse_with("~> ^1.2.3", loose).is_err());
+    }
+
+    // npm/node-semver 10745038 internal/trim-comparator-whitespace.js
+    // and internal/re.js TILDETRIM / CARETTRIM before loose filtering.
+    #[test]
+    fn equals_suffix_only_joins_a_following_version() {
+        let loose = Options {
+            loose: true,
+            ..Options::default()
+        };
+        for (raw, token) in [("~= ^2", "~="), ("^= ~2", "^=")] {
+            let err = Range::parse(raw).unwrap_err();
+            assert_eq!(err, Error::InvalidComparator(token.into()));
+            let range = Range::parse_with(raw, loose).unwrap();
+            assert_eq!(range.format(), ">=2.0.0 <3.0.0-0");
+        }
+        for raw in ["~= 1", "^= 1", "~ = 1", "^ = 1"] {
+            let range = Range::parse(raw).unwrap();
+            assert_eq!(range.format(), ">=1.0.0 <2.0.0-0");
         }
     }
 

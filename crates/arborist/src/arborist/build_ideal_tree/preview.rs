@@ -8,9 +8,14 @@ use serde_json::json;
 
 impl Error {
     /// The manifest fetcher also extracts local and explicit remote archives.
-    /// Keep gzip failures distinct from ordinary metadata fetch failures.
+    /// Keep archive failures distinct from ordinary metadata fetch failures.
     pub fn archive_manifest(message: String) -> Self {
         match message.split_once(": ") {
+            Some(("ETAR", detail))
+                if detail == "unrecognized archive" || detail.starts_with("Truncated input (") =>
+            {
+                Self::new("ETAR", detail)
+            }
             Some(("Z_DATA_ERROR", detail)) => Self::new("Z_DATA_ERROR", detail),
             Some(("Z_BUF_ERROR", detail)) => Self::new("Z_BUF_ERROR", detail),
             _ => Self::new("EFETCH", message),

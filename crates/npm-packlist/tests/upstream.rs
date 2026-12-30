@@ -23,6 +23,27 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
+// passes rules to Minimatch with nocase and extglob enabled.
+#[test]
+fn ignore_files_allow_extglob_alternation_and_later_negation() {
+    for filename in [".npmignore", ".gitignore"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        materialize(
+            root,
+            &serde_json::json!({
+                "package.json":"{}", "demo.js":"", "demo.cjs":"", "keep.js":"",
+                "demo.txt":"", "demo.TS":"", "src.js":""
+            }),
+        );
+        fs::write(root.join(filename), "*.@(js|ts)\n!@(keep|src).js\n").unwrap();
+        let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+        let expected = ["demo.cjs", "keep.js", "src.js", "package.json", "demo.txt"];
+        assert_eq!(files, expected);
+    }
+}
+
 // npm/cli 7acc3775 npm-packlist processPackage globSync and
 // ignore-walk minimatch both accept ranges spanning multiple digits.
 #[test]
@@ -723,6 +744,31 @@ fn gitignore_fallback_warning() {
             assert_eq!(report.warnings[0].0, "gitignore-fallback");
         }
     }
+}
+
+// npm/npm-packlist v11.3.0, root .npmignore has precedence even
+// when empty. Only the active root .gitignore triggers a warning.
+#[test]
+fn fallback_warnings_track_the_selected_root_ignore_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({});
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", "a.js":"", ".gitignore":"*.js", ".npmignore":"",
+            "sub":{".gitignore":"*.js", "nested.js":""}
+        }),
+    );
+    let report = packlist_report(root, &pkg, None, None, &[]).unwrap();
+    assert_eq!(report.files, ["a.js", "package.json"]);
+    assert!(report.warnings.is_empty());
+
+    fs::remove_file(root.join(".npmignore")).unwrap();
+    let report = packlist_report(root, &pkg, None, None, &[]).unwrap();
+    assert_eq!(report.files, ["package.json"]);
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(report.warnings[0].0, "gitignore-fallback");
 }
 
 #[test]
