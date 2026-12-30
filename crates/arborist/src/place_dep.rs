@@ -196,6 +196,50 @@ impl Tree {
         Ok(placed)
     }
 
+    // place-dep.js can keep a transitive peer conflict at the last
+    // eligible slot. Defer strict/force to the real edge. A fresh leaf
+    // can still be narrowed to a shared version by #loadPeerSet.
+    fn defer_private_peer(
+        &self,
+        target: &Node,
+        edge: &Edge,
+        dep: &Node,
+        peer: &Edge,
+        provider: &Node,
+    ) -> bool {
+        use crate::EdgeType::{Optional, Prod};
+
+        let Some(pin) = target.edges_out.get(&peer.name) else {
+            return false;
+        };
+        if target.location != edge.from
+            || !target.location.starts_with("node_modules/")
+            || !matches!(edge.kind, Prod | Optional)
+            || !matches!(pin.kind, Prod | Optional)
+            || !peer.peer()
+            || peer.override_key.is_some()
+            || dep.edges_out.get(&peer.name) != Some(peer)
+            || dep.target.is_some()
+            || provider.target.is_some()
+            || pin.to.as_deref() != Some(&provider.location)
+            || !self.edge_valid(pin)
+        {
+            return false;
+        }
+        modpkg_node_semver::intersects(&pin.spec, &peer.spec).is_ok_and(|overlap| {
+            !overlap
+                || self.original.is_none()
+                    && provider.edges_out.is_empty()
+                    && (!peer.optional()
+                        || modpkg_node_semver::subset_with(
+                            &peer.spec,
+                            &pin.spec,
+                            Default::default(),
+                        )
+                        .unwrap_or(false))
+        })
+    }
+
     pub(crate) fn place_dep_request(
         &mut self,
         edge: &Edge,
@@ -214,38 +258,13 @@ impl Tree {
             let eligible = self.is_top_for_peers(target)
                 || !target.placement_edge(&edge.name).is_some_and(Edge::peer);
             if eligible {
-                // place-dep.js can retain a conflicting transitive peer at
-                // the last eligible target. Nested installs cannot hoist,
-                // and shallow installs cannot hoist into the project.
-                // Keep the explicit pin and apply strict/force to the real
-                // edge in check_peer_override.
+                // Nested installs cannot hoist. Shallow installs cannot
+                // hoist into the project. Only defer at the last slot.
                 let allow_override = |peer: &Edge, provider: &Node| {
-                    use crate::EdgeType::{Optional, Prod};
                     let last = strategy == InstallStrategy::Nested
                         || strategy == InstallStrategy::Shallow
                             && !parent.contains("/node_modules/");
-                    last && parent == edge.from
-                        && parent.starts_with("node_modules/")
-                        && matches!(edge.kind, Prod | Optional)
-                        && peer.peer()
-                        && peer.override_key.is_none()
-                        && dep.edges_out.get(&peer.name) == Some(peer)
-                        && dep.target.is_none()
-                        && provider.target.is_none()
-                        && target.edges_out.get(&peer.name).is_some_and(|pin| {
-                            matches!(pin.kind, Prod | Optional)
-                                && pin.to.as_deref() == Some(&provider.location)
-                                && self.edge_valid(pin)
-                                && modpkg_node_semver::intersects(&pin.spec, &peer.spec)
-                                    .is_ok_and(|overlap| {
-                                        !overlap
-                                            || pin.kind == Prod
-                                                && edge.kind == Prod
-                                                && !peer.optional()
-                                                && self.original.is_none()
-                                                && provider.edges_out.is_empty()
-                                    })
-                        })
+                    last && self.defer_private_peer(target, edge, dep, peer, provider)
                 };
                 let action =
                     policy.check_with_peer_override(self, target, edge, dep, allow_override);

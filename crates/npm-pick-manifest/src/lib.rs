@@ -269,13 +269,12 @@ fn zoned_time(minute: &str, seconds: &str, zone: &str) -> Option<i64> {
 }
 
 fn engine_ok(manifest: &Value, o: &Options) -> bool {
-    modpkg_npm_install_checks::check_engine(
+    modpkg_npm_install_checks::engine_compatible(
         manifest,
         o.npm_version.as_deref(),
         o.node_version.as_deref(),
         false,
     )
-    .is_ok()
 }
 fn deprecated(m: &Value) -> bool {
     truthy(&m["deprecated"])

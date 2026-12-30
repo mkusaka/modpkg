@@ -163,17 +163,20 @@ fn normalize_bin_field(
         }
         (Value::Array(paths), _) => {
             change!(changes, r#""bin" was converted to an object"#);
-            let mut map = Map::new();
-            for path in paths.iter().filter_map(Value::as_str) {
+            let mut map = Map::with_capacity(paths.len());
+            for value in paths {
+                let Value::String(path) = value else {
+                    continue;
+                };
                 let sep = |c| c == '/' || (cfg!(windows) && c == '\\');
                 // Node's win32 basename skips an initial drive letter
                 // during the array reduction, before key sanitization.
                 let source = match path.as_bytes() {
                     [d, b':', ..] if cfg!(windows) && d.is_ascii_alphabetic() => &path[2..],
-                    _ => path,
+                    _ => path.as_str(),
                 };
                 let key = source.trim_end_matches(sep).rsplit(sep).next().unwrap_or("");
-                map.insert(key.into(), path.into());
+                map.insert(key.into(), Value::String(path));
             }
             map
         }
@@ -217,6 +220,20 @@ fn normalize_bin_field(
         data["bin"] = ordered_bins(bins);
     }
     Ok(())
+}
+
+// npm/package-json v8.0.0 lib/normalize.js normalizePackageBin reduces
+// duplicate basenames to the last path, retaining the first key's place.
+#[test]
+fn bin_array_reuses_the_winning_unmodified_target() {
+    let mut data = json!({"bin":["old/tool","bin/other","bin/tool"]});
+    let storage = data["bin"][2].as_str().unwrap().as_ptr();
+    normalize_bin_field(&mut data, None).unwrap();
+    assert_eq!(data["bin"]["tool"], "bin/tool");
+    assert_eq!(data["bin"]["tool"].as_str().unwrap().as_ptr(), storage);
+    let bins = data["bin"].as_object().unwrap();
+    let keys: Vec<_> = bins.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["tool", "other"]);
 }
 
 // npm/package-json v8.0.0 lib/normalize.js normalizePackageBin uses

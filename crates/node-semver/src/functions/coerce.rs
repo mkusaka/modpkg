@@ -47,8 +47,7 @@ pub fn coerce_with(text: &str, o: Options, rtl: bool) -> Option<SemVer> {
         // Overlapping RTL candidates may end earlier inside a suffix.
         // Skip only candidates sharing the previous terminus.
         if end != prev_end {
-            result =
-                SemVer::parse_with(&format!("{}{}", core.join("."), &text[suffix..end]), o).ok();
+            result = Some((core, &text[suffix..end]));
             prev_end = end;
         }
         // COERCERTLFULL consumes one trailing non-digit UTF-16 code unit.
@@ -56,7 +55,13 @@ pub fn coerce_with(text: &str, o: Options, rtl: bool) -> Option<SemVer> {
             break;
         }
     }
-    result
+    // npm parses only the winning capture. An invalid rightmost version
+    // must not fall back to a valid earlier match. Every capture is ASCII.
+    let ([major, minor, patch], suffix) = result?;
+    if major.len() + minor.len() + patch.len() + 2 + suffix.len() > crate::MAX_LENGTH {
+        return None;
+    }
+    SemVer::parse_with(&format!("{major}.{minor}.{patch}{suffix}"), o).ok()
 }
 
 /// JavaScript inputs for coerce. Objects other than an already parsed
@@ -107,6 +112,27 @@ pub fn coerce_input(
         }
         _ => None,
     }
+}
+
+// npm/node-semver 10745038 functions/coerce.js and test/functions/coerce.js,
+// extending overlapping RTL candidates to invalid captures at either end.
+#[test]
+fn coerce_parses_only_the_selected_capture() {
+    let options = Options {
+        include_prerelease: true,
+        ..Options::default()
+    };
+    let pick = |s: &str, rtl| coerce_with(s, options, rtl).map(|v| v.to_string());
+    for text in ["1.2.3 + 02", "1.2.3 + 9007199254740992"] {
+        assert_eq!(pick(text, false).as_deref(), Some("1.2.3"));
+        assert_eq!(pick(text, true), None);
+    }
+    assert_eq!(pick("01.2.3 4.5.6", false), None);
+    assert_eq!(pick("01.2.3 4.5.6", true).as_deref(), Some("4.5.6"));
+    let text = format!("{}1.2.3.4-rc+build", "01.2.3 ".repeat(1000));
+    let last = coerce_with(&text, options, true).unwrap();
+    assert_eq!(last.to_string(), "2.3.4-rc");
+    assert_eq!(last.build, ["build"]);
 }
 
 // npm/node-semver 10745038 functions/coerce.js and internal/re.js

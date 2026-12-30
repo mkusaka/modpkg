@@ -113,11 +113,12 @@ impl Comparator {
             return false;
         }
         let increasing = self.operator.starts_with('>');
+        let (low, high) = if increasing { (a, b) } else { (b, a) };
         increasing == other.operator.starts_with('>')
             || (self.operator.ends_with('=')
                 && other.operator.ends_with('=')
                 && self.same_version(other))
-            || (if increasing { a < b } else { a > b })
+            || low.compare_npm(high).is_lt()
     }
 }
 impl fmt::Display for Comparator {
@@ -126,6 +127,27 @@ impl fmt::Display for Comparator {
             write!(f, "{}{v}", self.operator)?;
         }
         Ok(())
+    }
+}
+
+// npm/node-semver@10745038 test/ranges/intersects.js "intersect comparators".
+// Opposite inclusive bounds compare the normalized text for equality,
+// but strict inequality uses JS Number precedence.
+#[test]
+fn rounded_prerelease_ties_do_not_open_an_interval() {
+    let a = "1.0.0-9007199254740992.a";
+    let b = "1.0.0-9007199254740993.b";
+    let options = Options::default();
+    for (left, right, expected) in [
+        (">", "<", false),
+        (">=", "<=", false),
+        ("", "<=", true),
+        ("", "", true),
+    ] {
+        let l = Comparator::parse_with(&format!("{left}{a}"), options).unwrap();
+        let r = Comparator::parse_with(&format!("{right}{b}"), options).unwrap();
+        assert_eq!(l.intersects(&r, options), expected);
+        assert_eq!(r.intersects(&l, options), expected);
     }
 }
 

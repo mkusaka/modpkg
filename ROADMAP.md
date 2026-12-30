@@ -25,6 +25,16 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Real project checks on 812f4f94](https://github.com/mkusaka/modpkg/actions/runs/52784388208)
+passed 27 lowdb, 128 checkout and 130 labeler tests. Homebridge passed
+lint, build and synthetic registration for both clients. The
+[platform comparison](https://github.com/mkusaka/modpkg/actions/runs/52784388186)
+matched nine trees and nine public locks per OS, covering 82,572 entries
+on macOS and 82,974 on Windows. On each OS seven hidden locks matched and
+two were absent on both sides. The [release measurements](tools/optimization-bench.md#release-installs-on-812f4f94-perf-021)
+show lower elapsed time and peak memory but higher Windows process write
+volume for both projects in both cache states.
+
 [Linux on 124c1687](https://github.com/mkusaka/modpkg/actions/runs/52746329517)
 compared 87 pinned projects under three installation modes. All 261 trees
 and public locks matched npm 12.2.3, including 2,548,277 files, 326,645

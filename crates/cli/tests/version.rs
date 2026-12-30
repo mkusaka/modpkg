@@ -771,3 +771,247 @@ fn workspace_version_lock_format_retains_the_link_and_custom_fields() {
         }
     }
 }
+
+// npm/cli 7acc3775 update-workspaces.js passes installStrategy to
+// reify.js #saveLinkedHiddenLockfile. An undeclared workspace keeps its
+// public link, but the isolated layout does not link it at the root.
+#[test]
+fn workspace_release_uses_the_requested_layout_only_for_hidden_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let modules = root.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    fs::create_dir(root.join("member")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","version":"1.0.0","workspaces":["member"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("member/package.json"),
+        r#"{"name":"member","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for (strategy, version) in [
+        ("linked", "1.0.1"),
+        ("hoisted", "1.0.2"),
+        ("linked", "1.0.3"),
+    ] {
+        let flags = [
+            "patch",
+            "--workspaces",
+            "--save",
+            "--package-lock-only",
+            "--install-strategy",
+            strategy,
+            "--offline",
+        ];
+        run(root, &flags, true);
+        let public = read(root, "package-lock.json");
+        let hidden = read(root, "node_modules/.package-lock.json");
+        assert_eq!(public["packages"]["node_modules/member"]["link"], true);
+        assert_eq!(hidden["packages"]["member"]["version"], version);
+        let linked = strategy == "linked";
+        assert_eq!(hidden["packages"]["node_modules/member"].is_null(), linked);
+        assert_eq!(hidden.get("name").is_none(), linked);
+        assert!(!modules.join("member").exists());
+        assert!(!modules.join(".store").exists());
+    }
+}
+
+// npm/cli 7acc3775 update-workspaces.js passes update: workspaces to
+// reify.js _saveIdealTree, where hasUpdates overrides save=false.
+#[test]
+fn version_lock_only_updates_without_saving_manifest_ranges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = json!({
+        "name":"root","version":"1.0.0","workspaces":["member"],
+        "devDependencies":{"member":"*"}
+    });
+    let modules = root.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    fs::create_dir(root.join("member")).unwrap();
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    fs::write(
+        root.join("member/package.json"),
+        r#"{"name":"member","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let release = |flags: &[&str], expected: &str, visible: bool| {
+        let mut args = vec![
+            "patch",
+            "--offline",
+            "--workspaces",
+            "--package-lock-only",
+            "--install-strategy=linked",
+            "--omit=dev",
+        ];
+        args.extend_from_slice(flags);
+        run(root, &args, true);
+        let public = read(root, "package-lock.json");
+        let hidden = read(root, "node_modules/.package-lock.json");
+        assert_eq!(public["packages"]["member"]["version"], expected);
+        assert_eq!(hidden["packages"]["member"]["version"], expected);
+        assert_eq!(public["packages"]["node_modules/member"]["link"], true);
+        let link = &hidden["packages"]["node_modules/member"];
+        assert_eq!(link.is_object(), visible);
+        assert_eq!(read(root, "package.json"), owner);
+        assert!(!modules.join("member").exists());
+    };
+    release(&["--no-save"], "1.0.1", false);
+    release(&["--include", "dev"], "1.0.2", true);
+    release(&["--no-package-lock"], "1.0.3", false);
+    release(&["--no-workspaces-update"], "1.0.3", false);
+    assert_eq!(read(root, "member/package.json")["version"], "1.0.4");
+}
+
+// npm/cli 7acc3775 test/lib/commands/version.js "with one arg, all
+// workspaces, saves package.json" with the physical step disabled.
+#[test]
+fn version_saves_declared_workspace_ranges_and_restores_on_lock_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = json!({
+        "name":"root","version":"1.0.0","workspaces":["a","b"],
+        "dependencies":{"a":"^1.0.0","b":"^1.0.0"},"custom":true
+    });
+    let manifest = root.join("package.json");
+    fs::write(&manifest, owner.to_string()).unwrap();
+    for name in ["a", "b"] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(
+            root.join(name).join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+    }
+    let release = |flags: &[&str], success| {
+        let mut args = vec!["major", "--save", "--package-lock-only", "--offline"];
+        args.extend_from_slice(flags);
+        run(root, &args, success);
+    };
+    release(&["--workspaces"], true);
+    let saved = read(root, "package.json");
+    assert_eq!(saved["dependencies"], json!({"a":"^2.0.0","b":"^2.0.0"}));
+    release(&["-w", "a", "--save-prefix=~"], true);
+    release(&["-w", "b", "--save-exact"], true);
+    let lock = read(root, "package-lock.json");
+    let saved = read(root, "package.json");
+    assert_eq!(saved["dependencies"], json!({"a":"~3.0.0","b":"3.0.0"}));
+    assert_eq!(lock["packages"][""]["dependencies"], saved["dependencies"]);
+    assert_eq!(saved["custom"], true);
+    assert!(!root.join("node_modules").exists());
+
+    let original = fs::read(&manifest).unwrap();
+    let path = root.join("package-lock.json");
+    fs::write(&path, "invalid").unwrap();
+    release(&["-w", "a"], false);
+    assert_eq!(fs::read(&manifest).unwrap(), original);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "invalid");
+}
+
+// npm/cli 7acc3775 reify.js _saveIdealTree: updates persist a lock even
+// when update-workspaces.js disables saving package.json by default.
+#[test]
+fn version_refreshes_linked_workspace_records_even_without_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = json!({"name":"root","version":"1.0.0","workspaces":["a","b"]});
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    let mut lock = json!({
+        "name":"root","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{"":owner}
+    });
+    for name in ["a", "b"] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(
+            root.join(name).join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+        lock["packages"][name] = json!({"version":"1.0.0"});
+        lock["packages"][format!("node_modules/{name}")] = json!({"link":true,"resolved":name});
+    }
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    run(root, &["patch", "-w", "a", "--no-save"], true);
+    lock["packages"]["a"]["version"] = "1.0.1".into();
+    assert_eq!(read(root, "package-lock.json"), lock);
+    run(root, &["patch", "-w", "b"], true);
+    lock["packages"]["b"]["version"] = "1.0.1".into();
+    assert_eq!(read(root, "package-lock.json"), lock);
+    run(root, &["patch", "-w", "a", "--no-workspaces-update"], true);
+    assert_eq!(read(root, "package-lock.json"), lock);
+    assert_eq!(read(root, "a/package.json")["version"], "1.0.2");
+    assert_eq!(read(root, "package.json"), owner);
+}
+
+// npm/cli 7acc3775 update-workspaces.js calls reifyFinish. The member
+// names and releases precede the optional reify report even in JSON mode.
+#[test]
+fn lock_only_release_reports_funding_and_honors_silent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("member")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","version":"1.0.0","workspaces":["member"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("member/package.json"),
+        r#"{"name":"member","version":"1.0.0","funding":"https://example.invalid/m"}"#,
+    )
+    .unwrap();
+    let release = |flags: &[&str]| {
+        let mut args = vec!["patch", "--workspaces", "--package-lock-only", "--offline"];
+        args.extend_from_slice(flags);
+        run(root, &args, true).replace("\r\n", "\n")
+    };
+    let out = release(&["--json", "--fund"]);
+    let data = out.strip_prefix("member\nv1.0.1\n").unwrap();
+    let summary: Value = serde_json::from_str(data).unwrap();
+    assert_eq!(summary["funding"], 1);
+    assert_eq!(summary["added"], 0);
+    assert_eq!(summary["remove"], json!([]));
+    let text = release(&["--no-fund"]);
+    assert!(text.starts_with("member\nv1.0.2\n\nup to date in "), "{text}");
+    assert!(!text.contains("funding"));
+    assert_eq!(release(&["--silent", "--json"]), "member\nv1.0.3");
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 version.js runs libnpmversion before the Arborist
+// build-ideal-tree.js engine check. Only the member has changed on failure.
+#[test]
+fn lock_only_release_validates_engines_before_publishing_locks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("member")).unwrap();
+    for target in ["root", "member"] {
+        for name in ["root", "member"] {
+            let mut pkg = json!({"name":name,"version":"1.0.0"});
+            let dir = if name == "root" {
+                pkg["workspaces"] = json!(["member"]);
+                root.to_owned()
+            } else {
+                root.join("member")
+            };
+            if name == target {
+                pkg["engines"] = json!({"npm":"<1"});
+            }
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["version", "patch", "--workspaces", "--package-lock-only"])
+            .args(["--offline", "--engine-strict", "--no-audit", "--no-fund"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{target}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"));
+        assert_eq!(read(root, "member/package.json")["version"], "1.0.1");
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}

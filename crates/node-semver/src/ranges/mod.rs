@@ -23,11 +23,13 @@ fn select<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
         let Some(v) = parse_with(s, o) else {
             continue;
         };
-        if range.test(&v)
-            && best
-                .as_ref()
-                .is_none_or(|(b, _)| if max { v > *b } else { v < *b })
-        {
+        if !range.test(&v) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(b, _)| {
+            let order = v.compare_npm(b);
+            if max { order.is_gt() } else { order.is_lt() }
+        }) {
             best = Some((v, s));
         }
     }
@@ -129,6 +131,11 @@ fn satisfying_candidates_keep_the_original_object() {
         assert!(min_satisfying_input(&refs, "invalid", options).is_none());
         assert!(max_satisfying_input(&refs, "invalid", options).is_none());
     };
+    let a = "1.0.0-9007199254740992.a";
+    let b = "1.0.0-9007199254740993.b";
+    for pair in [[a, b], [b, a]] {
+        check(&pair, ">=1.0.0-0", false, 0, 0);
+    }
     let patch = ["1.2.3", "1.2.4", "1.2.5", "1.2.6"];
     let candidates = ["1.2.4-alpha", "1.2.3", "1.2.4-beta"];
     for pre in [false, true] {

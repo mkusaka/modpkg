@@ -164,14 +164,10 @@ fn mandatory(key: &str) -> bool {
     if key.contains('/') || key.ends_with(['~', '$']) || empty_suffix {
         return false;
     }
-    matches!(
-        key.split('.')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str(),
-        "readme" | "license" | "licence" | "copying"
-    )
+    let stem = key.split('.').next().unwrap_or_default();
+    ["readme", "license", "licence", "copying"]
+        .iter()
+        .any(|name| stem.eq_ignore_ascii_case(name))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -182,7 +178,7 @@ enum Kind {
     NoManifest,
 }
 
-fn excluded(key: &str, lower: &str, kind: Kind) -> bool {
+fn excluded(lower: &str, kind: Kind, required_doc: bool) -> bool {
     if lower
         .split('/')
         .any(|p| matches!(p, ".npmrc" | ".git" | ".svn" | ".hg" | "cvs") || p.contains('*'))
@@ -209,7 +205,7 @@ fn excluded(key: &str, lower: &str, kind: Kind) -> bool {
         return true;
     }
     // Strict root documents override default ignores such as *.orig.
-    if kind == Kind::Installed || mandatory(key) {
+    if kind == Kind::Installed || required_doc {
         return false;
     }
     // Each child PackWalker injects the default rules at its own root.
@@ -565,7 +561,9 @@ fn walk(
         }
     }
     let selected = |path: &Path| rules.iter().any(|(g, allow)| *allow && g.is_match(path));
-    let mut ignores = HashMap::<PathBuf, (Gitignore, bool)>::new();
+    // WalkDir is depth-first. Keep only active ancestors, so sibling
+    // ignore files can be released as soon as their subtrees finish.
+    let mut ignores = Vec::<(usize, Gitignore, bool)>::new();
     let mut result = Vec::new();
     let entries = WalkDir::new(root)
         .follow_links(false)
@@ -580,6 +578,9 @@ fn walk(
         });
     for entry in entries {
         let entry = entry?;
+        while ignores.last().is_some_and(|rule| rule.0 >= entry.depth()) {
+            ignores.pop();
+        }
         let path = entry.path();
         if entry.file_type().is_dir() {
             if !patch_dirs.is_empty()
@@ -601,7 +602,7 @@ fn walk(
                         .join("package.json")
                         .symlink_metadata()
                         .is_ok_and(|m| m.is_file());
-                ignores.insert(path.into(), (rules, nested_package));
+                ignores.push((entry.depth(), rules, nested_package));
             }
             continue;
         }
@@ -618,8 +619,15 @@ fn walk(
             *named = selected(relative);
             continue;
         }
-        let lower = key.to_ascii_lowercase();
-        if excluded(&key, &lower, kind) {
+        let lowercase;
+        let lower = if key.as_bytes().iter().any(u8::is_ascii_uppercase) {
+            lowercase = key.to_ascii_lowercase();
+            lowercase.as_str()
+        } else {
+            key.as_str()
+        };
+        let required_doc = mandatory(&key);
+        if excluded(lower, kind, required_doc) {
             continue;
         }
         let mut included = whitelist.is_none();
@@ -631,8 +639,15 @@ fn walk(
                 break;
             }
         }
-        if !folded.is_empty() && folded.contains(&key.to_lowercase()) {
-            continue;
+        if !folded.is_empty() {
+            let matched = if key.is_ascii() {
+                folded.contains(lower)
+            } else {
+                folded.contains(&key.to_lowercase())
+            };
+            if matched {
+                continue;
+            }
         }
         // npm-packlist injects these basenames as nocase default rules.
         // Keep the file lookup itself platform-specific in ignore_path.
@@ -646,21 +661,16 @@ fn walk(
             if whitelist.is_none()
                 && global.is_some_and(|g| g.matched_path_or_any_parents(path, false).is_ignore())
             {
-                included = false
+                included = false;
             }
-            for dir in path.ancestors().skip(1) {
-                if let Some((ignore, nested_package)) = ignores.get(dir) {
-                    let rule = ignore.matched_path_or_any_parents(path, false);
-                    if *nested_package && rule.is_whitelist() {
-                        continue;
-                    }
-                    if !rule.is_none() {
-                        included = rule.is_whitelist();
-                        ignore_file_allowed = included;
-                        break;
-                    }
+            for (_, ignore, nested_package) in ignores.iter().rev() {
+                let rule = ignore.matched_path_or_any_parents(path, false);
+                if *nested_package && rule.is_whitelist() {
+                    continue;
                 }
-                if dir == root {
+                if !rule.is_none() {
+                    included = rule.is_whitelist();
+                    ignore_file_allowed = included;
                     break;
                 }
             }
@@ -670,7 +680,12 @@ fn walk(
         }
         // main, browser and bin are strict ignore-walk rules with nocase.
         // Never change the spelling of the actual filesystem entry.
-        if included || mandatory(&key) || required.binary_search(&lower).is_ok() {
+        if included
+            || required_doc
+            || required
+                .binary_search_by(|name| name.as_str().cmp(lower))
+                .is_ok()
+        {
             result.push(key);
         }
     }
@@ -732,7 +747,13 @@ fn sort_paths(paths: &mut [String]) {
 mod tests {
     #[test]
     fn root_documents_require_a_nonempty_suffix_after_a_dot() {
-        for stem in ["README", "License", "LICENCE", "copying"] {
+        // npm-packlist v11.3.0 processPackage strict document rules
+        // ignore case, even for suffixes covered by the default ignores.
+        for stem in ["README", "License", "LICENCE", "copying", "rEaDmE"] {
+            let path = format!("{stem}.orig");
+            let lower = path.to_ascii_lowercase();
+            let required = super::mandatory(&path);
+            assert!(!super::excluded(&lower, super::Kind::Root, required));
             assert!(super::mandatory(stem));
             assert!(super::mandatory(&format!("{stem}..")));
             assert!(!super::mandatory(&format!("{stem}.")));

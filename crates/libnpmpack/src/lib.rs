@@ -341,7 +341,7 @@ impl Package {
             .and_then(|p| p.shift_remove("patchedDependencies"))
             .is_some();
         let mut tar = Builder::new(gzip::Encoder::new());
-        let mut files = Vec::new();
+        let mut files = Vec::with_capacity(list.len());
         let mut unpacked = 0usize;
         let filename = self.filename();
         let dest = options.destination.join(&filename);
@@ -379,28 +379,26 @@ impl Package {
             }
             header::append(&mut tar, &path, mode, &data)?;
             unpacked += data.len();
-            files.push(json!({"path":path,"size":data.len(),"mode":mode}));
+            files.push(inspect::listing_entry(path, data.len() as u64, Some(mode)));
         }
         let bytes = tar.into_inner()?.finish();
         let integrity = modpkg_ssri::from_data(&bytes, "sha512")?.to_string();
-        let shasum = modpkg_ssri::from_data(&bytes, "sha1")?
-            .digest
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
+        let shasum = modpkg_ssri::from_data(&bytes, "sha1")?.hex_digest();
         if !matches!(output, Output::Archive) && !options.dry_run {
             let mut temp = tempfile::NamedTempFile::new_in(&options.destination)?;
             temp.write_all(&bytes)?;
             temp.persist(&dest)?;
         }
         self.lifecycle("postpack", manifest, options, Some(&integrity), &reporter)?;
-        let bundled = inspect::bundled_names(&files);
-        crate::order::sort(&mut files);
+        let mut contents = json!({
+            "id":format!("{}@{}",self.name,self.version),"name":self.name,"version":self.version,
+            "size":bytes.len(),"unpackedSize":unpacked,"shasum":shasum,"integrity":integrity,
+            "filename":filename,
+        });
+        inspect::append_listing(&mut contents, files);
         Ok(Archive {
             manifest: current.content,
-            contents: json!({"id":format!("{}@{}",self.name,self.version),"name":self.name,"version":self.version,
-            "size":bytes.len(),"unpackedSize":unpacked,"shasum":shasum,"integrity":integrity,
-            "filename":filename,"files":files,"entryCount":files.len(),"bundled":bundled}),
+            contents,
             data: bytes,
         })
     }

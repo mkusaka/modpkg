@@ -1,5 +1,5 @@
 // npm-install-checks v9.0.0 test/check-engine.js.
-use modpkg_npm_install_checks::check_engine;
+use modpkg_npm_install_checks::{check_engine, engine_compatible};
 use serde_json::json;
 
 #[test]
@@ -61,6 +61,8 @@ fn engine_ranges_validate_every_group_and_include_prereleases() {
         let pkg = json!({"engines":{"node":range,"npm":range}});
         assert_eq!(check_engine(&pkg, None, node, false).is_ok(), node_ok);
         assert_eq!(check_engine(&pkg, npm, None, false).is_ok(), npm_ok);
+        assert_eq!(engine_compatible(&pkg, npm, node, false), node_ok && npm_ok);
+        assert_eq!(engine_compatible(&pkg, npm, node, true), npm_ok);
     }
 }
 

@@ -16,25 +16,31 @@ pub(super) fn number_text(n: &serde_json::Number) -> String {
     )
 }
 
-fn flatten(value: &Value, key: &str, env: &mut BTreeMap<String, String>) {
+// Keep one UTF-8 prefix for a traversal. Only emitted environment
+// entries need their own allocation.
+fn flatten(value: &Value, key: &mut String, env: &mut BTreeMap<String, String>) {
+    let prefix = key.len();
     match value {
         Value::Array(array) => {
             for (i, item) in array.iter().enumerate() {
-                flatten(item, &format!("{key}_{i}"), env);
+                use std::fmt::Write;
+                write!(key, "_{i}").expect("writing to String cannot fail");
+                flatten(item, key, env);
+                key.truncate(prefix);
             }
         }
         Value::Object(object) => {
             // Object.entries visits array indices before other keys. Distinct
             // indices cannot collide after flattening, so no sort is needed.
             // A later string key like "0_mode" can replace a nested "0.mode".
-            for (k, item) in object {
-                if array_index(k).is_some() {
-                    flatten(item, &format!("{key}_{k}"), env);
-                }
-            }
-            for (k, item) in object {
-                if array_index(k).is_none() {
-                    flatten(item, &format!("{key}_{k}"), env);
+            for indices in [true, false] {
+                for (k, item) in object {
+                    if array_index(k).is_some() == indices {
+                        key.push('_');
+                        key.push_str(k);
+                        flatten(item, key, env);
+                        key.truncate(prefix);
+                    }
                 }
             }
         }
@@ -46,16 +52,20 @@ fn flatten(value: &Value, key: &str, env: &mut BTreeMap<String, String>) {
                 Value::String(s) => s.clone(),
                 _ => value.to_string(),
             };
-            env.insert(key.into(), text);
+            env.insert(key.clone(), text);
         }
     }
 }
 
 pub fn package_envs(pkg: &Value) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
+    let mut key = String::new();
     for field in ["name", "version", "config", "engines", "bin"] {
         if let Some(value) = pkg.get(field) {
-            flatten(value, &format!("npm_package_{field}"), &mut env);
+            key.clear();
+            key.push_str("npm_package_");
+            key.push_str(field);
+            flatten(value, &mut key, &mut env);
         }
     }
     env
@@ -64,6 +74,25 @@ pub fn package_envs(pkg: &Value) -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cli 7acc3775 @npmcli/run-script/lib/package-envs.js:
+    // arrays and sibling objects each inherit only their parent prefix.
+    #[test]
+    fn nested_keys_keep_unicode_prefixes_and_reset_for_siblings() {
+        let pkg = serde_json::json!({
+            "config":{"日本":[{"a":true},{"b":[1,null]}],"日本_0_a":"flat","c":false},
+            "engines":{"node":">=20"},
+            "bin":["cli"]
+        });
+        let env = package_envs(&pkg);
+        assert_eq!(env.len(), 6);
+        assert_eq!(env["npm_package_config_日本_0_a"], "flat");
+        assert_eq!(env["npm_package_config_日本_1_b_0"], "1");
+        assert_eq!(env["npm_package_config_日本_1_b_1"], "");
+        assert_eq!(env["npm_package_config_c"], "");
+        assert_eq!(env["npm_package_engines_node"], ">=20");
+        assert_eq!(env["npm_package_bin_0"], "cli");
+    }
 
     #[test]
     fn flattened_collisions_follow_javascript_property_order() {

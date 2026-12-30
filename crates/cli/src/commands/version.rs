@@ -65,14 +65,21 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             .or_else(|| flag.strip_prefix("--"));
         // Workspace release updates pass these options through to Arborist.
         // Never consume another flag or the positional separator as a path.
-        if flag == "--lockfile-version" {
+        if crate::utils::cmd_list::install_choice(flag) {
             let value = inline
                 .or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str));
-            typed.record("lockfile-version", value.map(str::trim));
+            typed.record(&flag[2..], value.map(str::trim));
             continue;
         }
-        if flag == "--no-lockfile-version" {
-            typed.record("lockfile-version", Some("null"));
+        if crate::utils::cmd_list::reset_install_choice(flag) {
+            typed.record(&flag[5..], Some("null"));
+            continue;
+        }
+        if flag == "--save-prefix" {
+            let prefix = inline
+                .or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str))
+                .ok_or("EUSAGE: missing save-prefix")?;
+            cli_flags.insert("save-prefix".into(), prefix.to_owned());
             continue;
         }
         if matches!(flag, "--cache" | "--registry" | "--fetch-retries") {
@@ -83,13 +90,21 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             cli_flags.insert(flag[2..].to_owned(), value.to_owned());
             continue;
         }
+        let name = (flag == "-E").then_some("save-exact").or(name);
         let forwarded_key = name.filter(|key| {
             matches!(
                 *key,
                 "offline"
+                    | "save-exact"
                     | "legacy-peer-deps"
                     | "strict-peer-deps"
                     | "prefer-dedupe"
+                    | "fund"
+                    | "audit"
+                    | "engine-strict"
+                    | "production"
+                    | "dev"
+                    | "optional"
                     | "omit-lockfile-registry-resolved"
             )
         });
@@ -190,6 +205,9 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             .entry("loglevel".into())
             .or_insert_with(|| "silent".into());
     }
+    if json {
+        cli_flags.insert("json".into(), "true".into());
+    }
     let invalid = typed.apply(&mut cli_flags);
     let overrides;
     let diagnostics = if cli_flags.is_empty() {
@@ -203,6 +221,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     if !matches!(diagnostics.get("loglevel"), Some("silent" | "error")) {
         super::script_env::report_invalid(invalid);
     }
+    super::script_env::report_legacy(diagnostics, &selection.args);
     crate::base_cmd::warn_force(diagnostics);
     super::run_script::engines::check_developer(root, diagnostics)?;
     if let Some(requested) = requested {
@@ -218,43 +237,88 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             options.git_tag_version = false;
         }
         let mut changed = vec![];
+        let mut ranges = std::collections::BTreeMap::new();
         for (name, path) in &selection.targets {
             if let Some(name) = name {
                 println!("{name}")
             }
             let new = modpkg_libnpmversion::version(path, requested, &options)?;
             println!("{}{new}", options.tag_version_prefix);
-            if name.is_some() && path != root && save && update && (lock_only || package_lock) {
+            // reify.js saves a requested update even when save=false.
+            // A workspace release supplies update: workspaces.
+            if let Some(name) = name
+                && path != root
+                && update
+                && (lock_only || package_lock || save)
+            {
+                if save {
+                    let prefix = diagnostics.flat_save_prefix();
+                    ranges.insert(name.as_str(), format!("{prefix}{new}"));
+                }
                 let loc = path
                     .strip_prefix(root)
                     .map_err(|e| e.to_string())?
                     .to_str()
                     .ok_or("Invalid workspace path")?
                     .replace('\\', "/");
-                changed.push((loc, new));
+                changed.push((name, loc, new));
             }
         }
         if !changed.is_empty() {
-            let path = root.join("package-lock.json");
-            if path.is_symlink() {
-                return Err("Refusing to update a symlinked lockfile".into());
+            let started = std::time::Instant::now();
+            if lock_only {
+                let owner = PackageJson::load(root)?;
+                if owner.content.get("devEngines").is_none() {
+                    super::run_script::engines::check(&owner.content, diagnostics, true, false)?;
+                }
             }
-            if path.try_exists().map_err(|e| e.to_string())? {
-                let mut lock = PackageJson::load_file(&path)?;
-                let mut dirty = false;
-                for (loc, version) in changed {
-                    if lock.content["packages"][&loc].is_object() {
-                        lock.content["packages"][&loc]["version"] = version.into();
-                        dirty = true;
+            let mut report = String::new();
+            save_workspace_ranges(root, ranges, |edits| {
+                if !lock_only && !package_lock {
+                    return Ok(());
+                }
+                let path = root.join("package-lock.json");
+                if path.is_symlink() {
+                    return Err("Refusing to update a symlinked lockfile".into());
+                }
+                if path.try_exists().map_err(|e| e.to_string())? {
+                    let mut lock = PackageJson::load_file(&path)?;
+                    let mut dirty = false;
+                    for (name, loc, version) in changed {
+                        // Without explicit save, refresh only workspace
+                        // targets actually linked in the public graph.
+                        let link = &lock.content["packages"][format!("node_modules/{name}")];
+                        let linked = link["link"] == true && link["resolved"] == loc;
+                        if (save || lock_only || linked)
+                            && lock.content["packages"][&loc].is_object()
+                        {
+                            lock.content["packages"][&loc]["version"] = version.into();
+                            dirty = true;
+                        }
                     }
+                    for (field, name, spec) in edits {
+                        if lock.content["packages"][""][field][name].is_string() {
+                            lock.content["packages"][""][field][name] = spec.into();
+                            dirty = true;
+                        }
+                    }
+                    if dirty {
+                        update_lock_format(&mut lock.content, diagnostics)?;
+                        report = save_workspace_lock(
+                            root,
+                            &mut lock,
+                            lock_only,
+                            format_lock,
+                            diagnostics,
+                            started,
+                        )?;
+                    }
+                } else if lock_only {
+                    report = create_workspace_lock(root, diagnostics, format_lock, started)?;
                 }
-                if dirty {
-                    update_lock_format(&mut lock.content, diagnostics)?;
-                    save_workspace_lock(root, &mut lock, lock_only, format_lock)?;
-                }
-            } else if lock_only {
-                create_workspace_lock(root, diagnostics, format_lock)?;
-            }
+                Ok(())
+            })?;
+            print!("{report}");
         }
     } else {
         let mut result = json!({});
@@ -304,16 +368,71 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     Ok(())
 }
 
+// reify.js _saveIdealTree saves a workspace edge as the released target
+// version with savePrefix. Only update declarations owned by the root.
+fn save_workspace_ranges<'a>(
+    root: &std::path::Path,
+    ranges: std::collections::BTreeMap<&'a str, String>,
+    publish: impl FnOnce(Vec<(&'static str, &'a str, String)>) -> Result<(), String>,
+) -> Result<(), String> {
+    use modpkg_npm_package_arg::{Kind, resolve};
+
+    if ranges.is_empty() {
+        return publish(Vec::new());
+    }
+    let mut owner = PackageJson::load(root)?;
+    let mut edits = Vec::new();
+    for (name, spec) in ranges {
+        for field in [
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+        ] {
+            let Some(raw) = owner.content[field][name].as_str() else {
+                continue;
+            };
+            // Do not reinterpret explicit file, alias, or Git dependencies.
+            if let Ok(request) = resolve(Some(name), raw, root)
+                && matches!(request.kind, Kind::Version | Kind::Range | Kind::Tag)
+            {
+                owner.content[field][name] = spec.clone().into();
+                edits.push((field, name, spec.clone()));
+            }
+        }
+    }
+    if edits.is_empty() {
+        return publish(edits);
+    }
+    let text = owner.render()?;
+    let mut original = String::new();
+    owner
+        .save_with(|_, bytes| {
+            original = String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?;
+            Ok(text)
+        })
+        .map_err(|e| e.to_string())?;
+    if let Err(error) = publish(edits) {
+        // The manifest writer verifies that no intervening edit is lost.
+        owner
+            .save_with(|_, _| Ok(original))
+            .map_err(|e| format!("{error}; could not restore package.json: {e}"))?;
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn save_workspace_lock(
     root: &std::path::Path,
     lock: &mut PackageJson,
     lock_only: bool,
     format_lock: bool,
-) -> Result<(), String> {
-    // Arborist reify.js still writes a hidden ideal tree in lock-only
-    // mode when node_modules exists. Never create the directory for it.
-    let modules = root.join("node_modules");
-    let hidden = if lock_only && modules.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+    cfg: &modpkg_config::Config,
+    started: std::time::Instant,
+) -> Result<String, String> {
+    // The release summary counts the ideal tree even when node_modules
+    // is absent. The publication helper never creates that directory.
+    let hidden = if lock_only {
         let sw = Shrinkwrap::from_json(lock.content.clone()).map_err(|e| e.to_string())?;
         Some(Arborist::load_from_shrinkwrap(sw, None).map_err(|e| e.to_string())?)
     } else {
@@ -332,11 +451,15 @@ fn save_workspace_lock(
         .map_err(|e| Error::new("EIO", e.to_string()))
     };
     if let Some(tree) = hidden {
-        Arborist::new(root).save_lock_only(&tree, publish)
+        let report = super::install::lock_only_report(cfg, &tree, started)?;
+        let arb = Arborist::new(root).with_install_strategy(super::ci::strategy(cfg)?);
+        arb.save_lock_only_with_options(&tree, super::ci::options(cfg, false), publish)
+            .map_err(|e| e.to_string())?;
+        Ok(report)
     } else {
-        publish()
+        publish().map_err(|e| e.to_string())?;
+        Ok(String::new())
     }
-    .map_err(|e| e.to_string())
 }
 
 // Version 2 mirrors the package table in a legacy dependency tree. Derive
@@ -400,11 +523,13 @@ fn create_workspace_lock(
     root: &std::path::Path,
     cfg: &modpkg_config::Config,
     format_lock: bool,
-) -> Result<(), String> {
+    started: std::time::Instant,
+) -> Result<String, String> {
     use std::io::Write;
 
     let omit = cfg.get("omit-lockfile-registry-resolved") == Some("true");
     let arb = Arborist::new(root)
+        .with_install_strategy(super::ci::strategy(cfg)?)
         .with_omit_registry_resolved(omit)
         .with_prefer_dedupe(cfg.get("prefer-dedupe") == Some("true"))
         .with_strict_peer_deps(super::ci::strict_peers(cfg))
@@ -449,12 +574,14 @@ fn create_workspace_lock(
     }
     let mut temp = builder.tempfile_in(root).map_err(|e| e.to_string())?;
     temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    arb.save_lock_only(&tree, || {
+    let report = super::install::lock_only_report(cfg, &tree, started)?;
+    arb.save_lock_only_with_options(&tree, super::ci::options(cfg, false), || {
         temp.persist_noclobber(root.join("package-lock.json"))
             .map_err(|e| Error::new("EIO", e.error.to_string()))?;
         Ok(())
     })
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    Ok(report)
 }
 
 // Version.list uses the truthiness of the raw value without converting

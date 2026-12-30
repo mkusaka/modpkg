@@ -45,6 +45,27 @@ pub(super) fn bundled_names(files: &[Value]) -> Vec<String> {
     bundled
 }
 
+pub(super) fn listing_entry(path: String, size: u64, mode: Option<u32>) -> Value {
+    let mut item = serde_json::Map::with_capacity(3);
+    item.insert("path".into(), Value::String(path));
+    item.insert("size".into(), size.into());
+    if let Some(mode) = mode {
+        item.insert("mode".into(), mode.into());
+    }
+    Value::Object(item)
+}
+
+// Collect bundled names before sorting, then move the complete listing
+// into the result. Serializing it through json! duplicates every file.
+pub(super) fn append_listing(contents: &mut Value, mut files: Vec<Value>) {
+    let bundled = bundled_names(&files);
+    crate::order::sort(&mut files);
+    let count = files.len();
+    contents["files"] = Value::Array(files);
+    contents["entryCount"] = count.into();
+    contents["bundled"] = Value::Array(bundled.into_iter().map(Value::String).collect());
+}
+
 pub fn inspect(data: &[u8]) -> io::Result<Value> {
     inspect_manifest(data).map(|(contents, _)| contents)
 }
@@ -106,11 +127,8 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
             manifest = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text))?;
         }
         unpacked += entry.size();
-        let mut file = json!({"path":path,"size":entry.size()});
-        if let Some(mode) = tar_mode(entry.header())? {
-            file["mode"] = Value::from(mode);
-        }
-        files.push(file);
+        let mode = tar_mode(entry.header())?;
+        files.push(listing_entry(path, entry.size(), mode));
     }
     if invalid_header {
         // Like pacote's unpack_stream, check for a nearby zlib failure
@@ -143,14 +161,14 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
         "{}-{version}.tgz",
         name.trim_start_matches('@').replace('/', "-")
     );
-    let bundled = bundled_names(&files);
-    crate::order::sort(&mut files);
-    let shasum = modpkg_ssri::from_data(data, "sha1")?.hex_digest();
-    let integrity = modpkg_ssri::from_data(data, "sha512")?.to_string();
-    Ok((
-        json!({"name":name,"version":version,"filename":filename,"id":format!("{name}@{version}"),"size":data.len(),"unpackedSize":unpacked,"files":files,"entryCount":files.len(),"bundled":bundled,"shasum":shasum,"integrity":integrity}),
-        manifest,
-    ))
+    let mut contents = json!({
+        "name":name,"version":version,"filename":filename,"id":format!("{name}@{version}"),
+        "size":data.len(),"unpackedSize":unpacked,
+    });
+    append_listing(&mut contents, files);
+    contents["shasum"] = modpkg_ssri::from_data(data, "sha1")?.hex_digest().into();
+    contents["integrity"] = modpkg_ssri::from_data(data, "sha512")?.to_string().into();
+    Ok((contents, manifest))
 }
 
 impl crate::Archive {
@@ -323,6 +341,27 @@ fn explicit_scope_directories_are_listed_in_first_seen_order() {
     .map(|path| json!({"path":path}));
     let expected = ["@scope", "@scope/pkg", "plain", "@", "@single"];
     assert_eq!(bundled_names(&files), expected);
+    let mut contents = json!({});
+    let files = Vec::from(files);
+    let storage = files.as_ptr();
+    append_listing(&mut contents, files);
+    assert_eq!(contents["entryCount"], 7);
+    assert_eq!(contents["bundled"], json!(expected));
+    assert_eq!(contents["files"].as_array().unwrap().as_ptr(), storage);
+}
+
+// npm/cli 7acc3775 lib/utils/tar.js getContents emits mode zero
+// explicitly and JSON omits an undefined mode, while preserving the path.
+#[test]
+fn listing_entries_reuse_the_path_and_keep_optional_modes() {
+    for mode in [None, Some(0), Some(0o755)] {
+        let path = String::from("bin/cli.js");
+        let storage = path.as_ptr();
+        let file = listing_entry(path, 42, mode);
+        assert_eq!(file["path"].as_str().unwrap().as_ptr(), storage);
+        assert_eq!(file["size"], 42);
+        assert_eq!(file.get("mode").cloned(), mode.map(Value::from));
+    }
 }
 
 // npm/cli 7acc3775 lib/utils/tar.js getContents uses node-tar's

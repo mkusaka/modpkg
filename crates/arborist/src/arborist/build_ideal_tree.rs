@@ -518,6 +518,7 @@ impl Arborist {
                 if !displaced
                     && tree.trust_optional_peers
                     && edge.kind == crate::EdgeType::PeerOptional
+                    && !tree.can_narrow_private_pin(&edge)
                 {
                     continue;
                 }
@@ -1161,6 +1162,31 @@ impl Tree {
                     let constraint = &self.inventory.nodes[from].edges_out[name].spec;
                     modpkg_node_semver::intersects(constraint, &edge.spec).unwrap_or(false)
                 })
+            })
+    }
+
+    // #8726: no-save skips repairs of incompatible optional peers.
+    // A fresh private leaf is still narrowed when every incoming
+    // request accepts the entire peer range.
+    fn can_narrow_private_pin(&self, edge: &Edge) -> bool {
+        let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
+            return false;
+        };
+        let Some(host) = edge.to.as_deref().and_then(|loc| self.inventory.get(loc)) else {
+            return false;
+        };
+        self.original.is_none()
+            && parent.starts_with("node_modules/")
+            && !self.inventory.nodes[""].has_overrides()
+            && host.in_node_modules() == Some(parent)
+            && host.name == host.package_name()
+            && host.target.is_none()
+            && host.edges_out.is_empty()
+            && host.edges_in.iter().any(|(from, _)| from == parent)
+            && host.edges_in.iter().all(|(from, name)| {
+                let request = &self.inventory.nodes[from].edges_out[name];
+                modpkg_node_semver::subset_with(&edge.spec, &request.spec, Default::default())
+                    .unwrap_or(false)
             })
     }
 

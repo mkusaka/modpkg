@@ -386,7 +386,7 @@ fn from_registry(res: &mut PackageSpec, spec: &str) -> Result<(), Error> {
     };
     res.kind = if SemVer::parse_with(spec, options).is_ok() {
         Kind::Version
-    } else if Range::parse_with(spec, options).is_ok() {
+    } else if Range::is_valid_with(spec, options) {
         Kind::Range
     } else if spec
         .bytes()

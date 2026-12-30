@@ -632,6 +632,28 @@ fn no_options() {
     );
 }
 
+// npm/cli 7acc3775 npm-packlist and ignore-walk apply directory
+// rules from the nearest ancestor without leaking them into siblings.
+#[test]
+fn nested_ignore_rules_end_at_their_directory_boundary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", ".npmignore":"*.tmp\n", "z.js":"",
+            "a":{".npmignore":"*.js\n", "x.js":"", "y.tmp":"",
+                "sub":{".npmignore":"!x.js\n", "x.js":""}},
+            "b":{"x.js":"", "y.tmp":"", "sub":{"x.js":""}},
+            "c":{"y.tmp":""}
+        }),
+    );
+    let mut files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+    files.sort();
+    let expected = ["a/sub/x.js", "b/sub/x.js", "b/x.js", "package.json", "z.js"];
+    assert_eq!(files, expected);
+}
+
 #[test]
 fn global_directory_and_missing_file() {
     let tmp = tempfile::tempdir().unwrap();

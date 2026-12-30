@@ -97,24 +97,49 @@ pub fn entries<T>(
 // Use slash-separated metadata on every host. Filesystem consumers
 // supply a native path conversion with their own platform checks.
 fn portable(value: &str) -> Option<Value> {
-    let mut parts = Vec::new();
+    let mut path = String::with_capacity(value.len());
     for part in value.split(['/', '\\']) {
         match part {
             "" | "." => {}
             ".." => {
-                parts.pop();
+                path.truncate(path.rfind('/').unwrap_or(0));
             }
-            p => parts.push(p),
+            p => {
+                if !path.is_empty() {
+                    path.push('/');
+                }
+                path.push_str(p);
+            }
         }
     }
-    if parts.is_empty() {
+    if path.is_empty() {
         return None;
     }
-    let mut path = parts.join("/");
     if value.ends_with(['/', '\\']) {
         path.push('/');
     }
     Some(Value::String(path))
+}
+
+// npm/npm-normalize-package-bin v6.0.0 normalizeObject uses path.join
+// rooted at "/" and preserves a final separator on nonempty targets.
+#[test]
+fn portable_targets_keep_trailing_slashes_and_collapse_parents() {
+    for (target, expected) in [
+        ("tool", "tool"),
+        ("bin/tool", "bin/tool"),
+        ("a/../../bin///tool", "bin/tool"),
+        ("foo/bar/../", "foo/"),
+        ("/foo/bar/..", "foo"),
+        (r"bin\nested\..\tool", "bin/tool"),
+        ("日本語/a/../b/", "日本語/b/"),
+        ("a/.../b", "a/.../b"),
+    ] {
+        assert_eq!(portable(target), Some(Value::from(expected)));
+    }
+    for target in ["a/..", "./", "/", "../.."] {
+        assert_eq!(portable(target), None);
+    }
 }
 
 // npm/npm-normalize-package-bin v6.0.0 lib/index.js normalizeArray

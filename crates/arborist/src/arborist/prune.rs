@@ -194,17 +194,25 @@ impl Arborist {
         options: ReifyOptions,
         publish: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
+        let inert = ideal.inert(options)?;
+        self.save_checked_lock_only(ideal, options, &inert, publish)
+    }
+
+    /// Installation validates the ideal tree before preparing edits. Reuse
+    /// that result so linked serialization cannot repeat engine warnings.
+    pub fn save_checked_lock_only(
+        &self,
+        ideal: &Tree,
+        options: ReifyOptions,
+        inert: &indexmap::IndexSet<String>,
+        publish: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let modules = root.join("node_modules");
         if !modules.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return publish();
         }
-        let inert = if self.linked {
-            ideal.inert(options)?
-        } else {
-            indexmap::IndexSet::new()
-        };
-        let data = self.lock_only_hidden(ideal, options, &inert)?;
+        let data = self.lock_only_hidden(ideal, options, inert)?;
         publish_locks(&root, Some(data), publish)
     }
 

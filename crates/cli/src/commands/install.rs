@@ -285,6 +285,19 @@ fn save_dep_with_raw(
     root[section].as_object_mut().unwrap().sort_keys();
 }
 
+// A workspace link follows its current release. Other directory links
+// retain their explicit file: source and are not registry providers.
+fn update_provider<'a>(
+    tree: &'a modpkg_arborist::Tree,
+    node: &'a modpkg_arborist::Node,
+) -> Option<&'a modpkg_arborist::Node> {
+    match node.target.as_deref() {
+        Some(target) if tree.is_workspace(node) => tree.inventory.get(target),
+        Some(_) => None,
+        None => Some(node),
+    }
+}
+
 // npm update defaults to saving only the lock. Explicit --save also
 // narrows registry ranges on the selected root or workspace.
 // Upstream retrieveUpdatedNodes uses the entire ideal tree. Compute the
@@ -295,13 +308,18 @@ fn updated_providers(
 ) -> std::collections::HashSet<String> {
     let mut providers = std::collections::HashSet::new();
     for (loc, node) in tree.inventory.iter() {
-        if node.target.is_some()
-            || loc != format!("node_modules/{}", node.name)
+        if loc != format!("node_modules/{}", node.name)
             || names.is_some_and(|names| !names.contains(&node.name))
         {
             continue;
         }
-        let Some(version) = node.version.as_deref() else {
+        let Some(provider) = update_provider(tree, node) else {
+            continue;
+        };
+        let Some(version) = provider.version.as_deref().filter(|v| !v.is_empty()) else {
+            if node.target.is_some() {
+                providers.insert(loc.to_owned());
+            }
             continue;
         };
         let pinned = node.edges_in.iter().any(|(from, key)| {
@@ -366,33 +384,43 @@ fn save_updates(
         {
             continue;
         }
-        let section = match edge.kind {
-            EdgeType::Prod => "dependencies",
-            EdgeType::Dev => "devDependencies",
-            EdgeType::Optional => "optionalDependencies",
-            EdgeType::Peer | EdgeType::PeerOptional => "peerDependencies",
-            EdgeType::Workspace => continue,
-        };
-        let Some(spec) = pkg.content[section][&edge.name].as_str() else {
-            continue;
-        };
         let Some(child) = edge.to.as_deref().and_then(|to| tree.inventory.get(to)) else {
             continue;
         };
-        if child.version.is_none() || child.target.is_some() {
-            continue;
-        }
-        let Ok(arg) = modpkg_npm_package_arg::resolve(Some(&edge.name), spec, Path::new("."))
-        else {
+        let Some(child) = update_provider(tree, child) else {
             continue;
         };
-        // updated_providers already excludes pinned incoming edges.
-        // npm applies the save prefix to a version inside an alias and
-        // only keeps npm: when the installed name differs from its slot.
-        if !matches!(arg.kind, Kind::Tag | Kind::Range | Kind::Alias) {
-            continue;
-        }
-        let range = Arborist::saved_spec(&edge.name, &arg, &child.package, prefix);
+        let section = match edge.kind {
+            EdgeType::Prod => Some("dependencies"),
+            EdgeType::Dev => Some("devDependencies"),
+            EdgeType::Optional => Some("optionalDependencies"),
+            EdgeType::Peer | EdgeType::PeerOptional => Some("peerDependencies"),
+            EdgeType::Workspace => None,
+        };
+        let range = if let Some(section) = section {
+            let Some(spec) = pkg.content[section][&edge.name].as_str() else {
+                continue;
+            };
+            let Ok(arg) = modpkg_npm_package_arg::resolve(Some(&edge.name), spec, Path::new("."))
+            else {
+                continue;
+            };
+            // updated_providers already excludes pinned incoming edges.
+            // Retain npm: only when the installed name differs from its slot.
+            if !matches!(arg.kind, Kind::Tag | Kind::Range | Kind::Alias) {
+                continue;
+            }
+            Arborist::saved_spec(&edge.name, &arg, &child.package, prefix)
+        } else {
+            // Even an undeclared, automatic workspace edge marks its
+            // owner for normalization. Only explicit save types add keys.
+            match child.version.as_deref() {
+                Some(version) if !version.is_empty() => {
+                    format!("{}{version}", prefix.unwrap_or_default())
+                }
+                _ => "*".to_owned(),
+            }
+        };
         // reify.js updateNodes saves every existing declaration. A dev
         // dependency preserves overlapping peer and optional ranges.
         let dev = pkg.content["devDependencies"][&edge.name].is_string();
@@ -420,6 +448,7 @@ fn save_updates(
                     continue;
                 };
                 if dev
+                    && section.is_some()
                     && matches!(field, "peerDependencies" | "optionalDependencies")
                     && !matches!(modpkg_node_semver::intersects(&range, old), Ok(false))
                 {
@@ -431,7 +460,7 @@ fn save_updates(
             }
             pkg.content[field][&edge.name] = range.clone().into();
             node.package[field][&edge.name] = range.clone().into();
-            if field == section {
+            if Some(field) == section {
                 edge.raw_spec.clone_from(&range);
                 edge.spec.clone_from(&range);
             }
@@ -529,7 +558,7 @@ fn edit_target(
 
 // npm/cli lib/utils/reify-output.js reports the ideal inventory even
 // without a physical diff. Keep output buffered until owner hooks finish.
-fn lock_only_report(
+pub(super) fn lock_only_report(
     cfg: &modpkg_config::Config,
     tree: &modpkg_arborist::Tree,
     started: std::time::Instant,
@@ -1414,13 +1443,15 @@ pub(super) fn install_with_config(
         finish_owner_hooks(report)?;
         return Ok(cfg);
     }
-    if lock_only {
+    let inert = if lock_only {
         // Lock-only edits do not otherwise enter reify. Apply npm's engine,
         // platform and omit rules before writing either project file.
         ideal
             .inert(super::ci::options(&cfg, false))
-            .map_err(|err| err.to_string())?;
-    }
+            .map_err(|err| err.to_string())?
+    } else {
+        Default::default()
+    };
     // npm/cli 7acc3775 update-workspaces.js passes the initialized
     // workspace names as updates even when manifest saving is disabled.
     let updating = matches!(cmd, "update" | "init");
@@ -1432,7 +1463,7 @@ pub(super) fn install_with_config(
         if lock_only {
             report = lock_only_report(&cfg, &ideal, started)?;
             let options = super::ci::options(&cfg, false);
-            arb.save_lock_only_with_options(&ideal, options, || Ok(()))
+            arb.save_checked_lock_only(&ideal, options, &inert, || Ok(()))
                 .map_err(|e| e.to_string())?;
         } else {
             reify(&cfg, Some(ideal))?;
@@ -1645,7 +1676,7 @@ pub(super) fn install_with_config(
     };
     if let Some(ideal) = hidden {
         let options = super::ci::options(&cfg, false);
-        arb.save_lock_only_with_options(&ideal, options, || {
+        arb.save_checked_lock_only(&ideal, options, &inert, || {
             publish().map_err(|e| Error::new("EIO", e))
         })
         .map_err(|e| e.to_string())?;

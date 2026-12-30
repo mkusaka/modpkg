@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::{
     fmt, fs,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 use walkdir::WalkDir;
 
@@ -593,7 +594,7 @@ fn get_package_name(pkg: &Value, path: &Path) -> String {
 }
 
 pub fn map_virtual(lockfile: &Value, cwd: &Path) -> Result<Workspaces, Error> {
-    if lockfile.is_null() {
+    if missing(lockfile) {
         return Err(error(
             "EMAPWORKSPACESLOCKFILE",
             "mapWorkspaces.virtual missing lockfile info",
@@ -728,7 +729,7 @@ fn map_with_reader(
     ignore: &[&str],
     mut read: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<Workspaces, Error> {
-    if pkg.is_null() {
+    if missing(pkg) {
         return Err(error("EMAPWORKSPACESPKG", "mapWorkspaces missing pkg info"));
     }
     let mut patterns = get_patterns(pkg)?;
@@ -767,13 +768,16 @@ fn map_with_reader(
     // map-workspaces sorts glob results with localeCompare('en') before
     // grouping by declaration. Virtual maps keep the lockfile's key order.
     if matches.len() > 1 {
-        let locale = icu_locale_core::locale!("en");
-        let collator = Collator::try_new(locale.into(), Default::default())
-            .expect("compiled English collation data");
+        static ENGLISH: LazyLock<icu_collator::CollatorBorrowed<'static>> = LazyLock::new(|| {
+            let locale = icu_locale_core::locale!("en");
+            Collator::try_new(locale.into(), Default::default())
+                .expect("compiled English collation data")
+        });
+        let collator = LazyLock::force(&ENGLISH);
         matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| collator.compare(&a.1, &b.1)));
     }
     let mut seen = IndexMap::<String, IndexSet<PathBuf>>::new();
-    for (_, _, path) in &matches {
+    for (_, _, path) in matches {
         let manifest = path.join("package.json");
         if manifest.is_symlink()
             && !manifest
@@ -813,9 +817,9 @@ fn map_with_reader(
                 format!("{}: expected a package object", manifest.display()),
             ));
         }
-        seen.entry(get_package_name(&pkg, path))
+        seen.entry(get_package_name(&pkg, &path))
             .or_default()
-            .insert(path.clone());
+            .insert(path);
     }
     let mut errors = vec!["must not have multiple workspaces with the same name".to_owned()];
     let mut result = Workspaces::new();
@@ -855,8 +859,13 @@ pub fn map_workspaces_with_options(options: &Value) -> Result<Workspaces, Error>
         return Err(error("EMAPWORKSPACESPKG", "mapWorkspaces missing pkg info"));
     }
     let ignore = match &options["ignore"] {
-        Value::Null => vec![],
-        Value::String(s) => vec![s.as_str()],
+        value if missing(value) => vec![],
+        // getGlobOpts spreads opts.ignore into a fresh array. JS strings
+        // iterate by Unicode code point, while array items stay intact.
+        Value::String(s) => s
+            .char_indices()
+            .map(|(i, ch)| &s[i..i + ch.len_utf8()])
+            .collect(),
         Value::Array(values) => values
             .iter()
             .map(|v| {
@@ -895,6 +904,61 @@ mod tests {
             lock["packages"][name] = pkg;
         }
         lock
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js guards
+    // missing opts.pkg and opts.lockfile before checking the patterns.
+    #[test]
+    fn typed_entries_reject_falsy_documents_but_accept_empty_objects() {
+        let root = Path::new(".");
+        for doc in [Value::Null, json!(false), json!(0), json!("")] {
+            let disk = map_workspaces(&doc, root, &[]).unwrap_err();
+            let lock = map_virtual(&doc, root).unwrap_err();
+            assert_eq!(disk.code, "EMAPWORKSPACESPKG");
+            assert_eq!(lock.code, "EMAPWORKSPACESLOCKFILE");
+        }
+        assert!(map_workspaces(&json!({}), root, &[]).unwrap().is_empty());
+        assert!(map_virtual(&json!({}), root).unwrap().is_empty());
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js getGlobOpts
+    // spreads the ignore value after falling back to [] for falsy options.
+    #[test]
+    fn ignore_option_distinguishes_strings_from_arrays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        workspace_fixture(root, &["a", "b", "ab", "c"]);
+        let mut opts = json!({"cwd":root,"pkg":{"workspaces":["*"]}});
+        for (ignore, expected) in [
+            (json!("ab"), vec!["ab", "c"]),
+            (json!(["ab"]), vec!["a", "b", "c"]),
+            (json!(false), vec!["a", "ab", "b", "c"]),
+            (json!(0), vec!["a", "ab", "b", "c"]),
+            (json!(""), vec!["a", "ab", "b", "c"]),
+        ] {
+            opts["ignore"] = ignore;
+            let disk = map_workspaces_with_options(&opts).unwrap();
+            assert_eq!(disk.into_keys().collect::<Vec<_>>(), expected);
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js:
+    // localeCompare('en') is lexical, and each call regroups independently.
+    #[test]
+    fn repeated_walks_use_english_order_within_each_pattern() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["z", "B", "a2", "a10"];
+        let mut lock = workspace_fixture(root, &names);
+        for (patterns, expected) in [
+            (json!(["*"]), ["a10", "a2", "B", "z"]),
+            (json!(["B", "*"]), ["B", "a10", "a2", "z"]),
+            (json!(["z", "B", "*"]), ["z", "B", "a10", "a2"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            assert_eq!(disk.into_keys().collect::<Vec<_>>(), expected);
+        }
     }
 
     // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob on

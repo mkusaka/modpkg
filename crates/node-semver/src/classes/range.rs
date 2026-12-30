@@ -126,6 +126,20 @@ impl Range {
             formatted: Default::default(),
         })
     }
+    /// Check validRange's success without collecting the comparator
+    /// groups or retaining the original spelling. A loose parse may
+    /// discard a branch, but it must retain at least one group.
+    pub fn is_valid_with(spec: &str, options: Options) -> bool {
+        let mut valid = false;
+        for raw in normalize(spec).split("||") {
+            let Ok(group) = parsed_group(raw.trim_matches(whitespace), options) else {
+                return false;
+            };
+            valid |= !group.is_empty();
+        }
+        valid
+    }
+
     /// Parse one conjunction with this range's options, without splitting
     /// at "||" or discarding an empty list from loose comparator filtering.
     pub fn parse_range(&self, group: &str) -> Result<Arc<[Comparator]>, Error> {
@@ -605,6 +619,30 @@ impl Range {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/node-semver@10745038 ranges/valid.js, classes/range.js:
+    // check every disjunction before applying wildcard simplification.
+    #[test]
+    fn range_validation_agrees_with_strict_and_loose_construction() {
+        for (raw, strict, loose) in [
+            ("* || bad", false, true),
+            ("bad || *", false, true),
+            ("bad || bad", false, false),
+            ("1 || bad", false, true),
+            ("1 || 2", true, true),
+            ("!=3", false, false),
+            ("", true, true),
+        ] {
+            for (loose, expected) in [(false, strict), (true, loose)] {
+                let opts = Options {
+                    loose,
+                    ..Options::default()
+                };
+                assert_eq!(Range::is_valid_with(raw, opts), expected, "{raw}");
+                assert_eq!(Range::parse_with(raw, opts).is_ok(), expected, "{raw}");
+            }
+        }
+    }
 
     #[test]
     fn residual_stars_are_removed_once_after_expansion() {

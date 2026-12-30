@@ -415,7 +415,7 @@ impl Tree {
             });
         }
         let Some(declared) = owner.edges_out.get(&edge.name) else {
-            return direct && self.sibling_peer_wins(edge, owner, target);
+            return (direct || optional) && self.sibling_peer_wins(edge, owner, target);
         };
         if optional || direct && declared.kind == crate::EdgeType::Optional {
             return self.sibling_peer_wins(edge, owner, target);

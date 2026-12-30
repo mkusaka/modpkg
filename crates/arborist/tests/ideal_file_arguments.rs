@@ -171,3 +171,46 @@ fn global_archive_preview_honors_force_over_strict_peers() {
     }
     assert!(!prefix.join("node_modules").exists());
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js dedupe-tests inside a global
+// tarball. A shallow install can still dedupe below the first level.
+#[test]
+fn global_archive_preview_forwards_prefer_dedupe() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path().join("project");
+    let prefix = tmp.path().join("global");
+    fs::create_dir(&cwd).unwrap();
+    fs::create_dir(&prefix).unwrap();
+    // Gzip-compressed ustar with a@1.0.0 depending on j@1||2 and w@1.
+    let bytes = STANDARD
+        .decode(concat!(
+            "H4sIAAAAAAACA+3Nuw6CQBCF4X0UM7XBXUIw4W02MjFgXAjrpQDe3QUTC2ujhf/XnJkz",
+            "xfT+cPJH3fXPzNrYBfNhNimLYs3kPa2z+Wtee+dKtzcba77gGi9+SO/Nfxol+LNKJV62",
+            "ctMhNl1Im8tsZlNTa6+h1nBoNEo1SrvcpilPp/syyjwbAAAAAAAAAAAAAAAAAMAPPADd",
+            "KEyEACgAAA==",
+        ))
+        .unwrap();
+    let file = "a-1.0.0.tgz";
+    fs::write(cwd.join(file), bytes).unwrap();
+    for prefer in [false, true] {
+        let preview = Arborist::new_global(&prefix, &[])
+            .unwrap()
+            .with_prefer_dedupe(prefer)
+            .preview_global_archive(&cwd, file, |edge| {
+                Ok(match (edge.name.as_str(), edge.spec.as_str()) {
+                    ("w", "1") => json!({"name":"w","version":"1.0.0","dependencies":{"j":"1"}}),
+                    ("j", "1||2") => json!({"name":"j","version":"2.0.0"}),
+                    ("j", "1") => json!({"name":"j","version":"1.0.0"}),
+                    _ => panic!("{edge:?}"),
+                })
+            })
+            .unwrap();
+        let host = preview.inventory.get("node_modules/a/node_modules/j").unwrap();
+        assert_eq!(host.version(), if prefer { "1.0.0" } else { "2.0.0" });
+        let nested = "node_modules/a/node_modules/w/node_modules/j";
+        assert_eq!(preview.inventory.get(nested).is_none(), prefer);
+    }
+    assert!(!prefix.join("node_modules").exists());
+}

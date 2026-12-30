@@ -2179,3 +2179,105 @@ fn lock_only_refreshes_existing_modules_without_installing_links() {
         assert_eq!(cache["packages"]["node_modules/lib"]["link"], true);
     }
 }
+
+// npm/cli 7acc3775 reify.js retrieveUpdatedNodes and updateNodes.
+// The root workspace edge is a file: request. A member's exact incoming
+// semver pin, in contrast, suppresses updates for the same provider.
+#[test]
+fn update_save_follows_workspace_targets_and_respects_consumer_pins() {
+    for pin in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({
+            "name":"root","version":"1.0.0","workspaces":["a","b"],
+            "dependencies":{"a":"*"}
+        });
+        manifest(root, app);
+        manifest(&root.join("a"), json!({"name":"a","version":"1.0.1"}));
+        let requested = if pin { "1.0.1" } else { "^1.0.0" };
+        let member = json!({"name":"b","version":"1.0.1","dependencies":{"a":requested}});
+        manifest(&root.join("b"), member);
+        run(root, &["update", "a", "--save", "--package-lock-only"], true);
+        let host = if pin { "*" } else { "^1.0.1" };
+        let consumer = if pin { requested } else { "^1.0.1" };
+        let lock = read(root, "package-lock.json");
+        let packages = &lock["packages"];
+        assert_eq!(read(root, "package.json")["dependencies"]["a"], host);
+        assert_eq!(read(root, "b/package.json")["dependencies"]["a"], consumer);
+        assert_eq!(packages[""]["dependencies"]["a"], host);
+        assert_eq!(packages["b"]["dependencies"]["a"], consumer);
+        assert_eq!(packages["node_modules/a"]["resolved"], "a");
+        assert_eq!(packages["node_modules/a"]["link"], true);
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 reify.js updateNodes uses the requested save section
+// even for an automatic workspace edge absent from the root manifest.
+#[test]
+fn update_save_type_can_record_automatic_members_only_in_existing_sections() {
+    for field in ["--save-dev", "--save-prod", "--save-exact"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({
+            "name":"root","version":"1.0.0","workspaces":["a","b"],
+            "devDependencies":{"b":"*"}
+        });
+        manifest(root, app.clone());
+        for name in ["a", "b"] {
+            manifest(&root.join(name), json!({"name":name,"version":"1.0.1"}));
+        }
+        let mut args = vec!["update", "--save", "--package-lock-only", field];
+        if field != "--save-exact" {
+            args.push("a");
+        }
+        let ok = field != "--save-prod";
+        let out = run(root, &args, ok);
+        if !ok {
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(error.contains("Cannot set properties of undefined (setting 'a')"));
+            assert_eq!(read(root, "package.json"), app);
+            assert!(!root.join("package-lock.json").exists());
+            continue;
+        }
+        let expected = if field == "--save-dev" {
+            json!({"a":"^1.0.1","b":"*"})
+        } else {
+            json!({"b":"1.0.1"})
+        };
+        let lock = read(root, "package-lock.json");
+        assert_eq!(read(root, "package.json")["devDependencies"], expected);
+        assert_eq!(lock["packages"][""]["devDependencies"], expected);
+        assert_eq!(lock["packages"]["node_modules/a"]["resolved"], "a");
+    }
+}
+
+// npm/cli 7acc3775 reify.js updateNodes uses '*' when the workspace has
+// no version. Automatic edges also participate in updatedTrees.
+#[test]
+fn update_save_normalizes_workspace_owners_without_adding_implicit_dependencies() {
+    for declared in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut app = json!({
+            "name":"root","workspaces":["a","b","c"],
+            "dependencies":{"c":"*","b":"*"},"devDependencies":{}
+        });
+        if declared {
+            app["dependencies"]["a"] = "^1.0.0".into();
+        }
+        manifest(root, app);
+        for name in ["a", "b", "c"] {
+            manifest(&root.join(name), json!({"name":name}));
+        }
+        run(root, &["update", "a", "--save", "--package-lock-only"], true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        let deps = pkg["dependencies"].as_object().unwrap();
+        assert_eq!(deps.keys().next().unwrap(), if declared { "a" } else { "b" });
+        assert_eq!(deps.get("a").and_then(|v| v.as_str()), declared.then_some("*"));
+        assert!(pkg.get("devDependencies").is_none());
+        assert_eq!(lock["packages"][""]["dependencies"], pkg["dependencies"]);
+        assert_eq!(lock["packages"]["node_modules/a"]["resolved"], "a");
+    }
+}

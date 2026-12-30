@@ -37,7 +37,12 @@ fn identifiers(s: &str, pre: bool, loose: bool) -> Result<Vec<String>, Error> {
                 {
                     return Err(InvalidVersion);
                 }
-                if let Ok(n) = number(part, true)
+                // Only zero-padded loose identifiers can change spelling.
+                // Larger values remain strings, retaining their padding.
+                if loose
+                    && part.len() > 1
+                    && part.starts_with('0')
+                    && let Ok(n) = number(part, true)
                     && n < MAX_SAFE_INTEGER
                 {
                     return Ok(n.to_string());
@@ -162,8 +167,11 @@ impl SemVer {
 impl fmt::Display for SemVer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
-        if !self.prerelease.is_empty() {
-            write!(f, "-{}", self.prerelease.join("."))?;
+        if let Some((first, rest)) = self.prerelease.split_first() {
+            write!(f, "-{first}")?;
+            for part in rest {
+                write!(f, ".{part}")?;
+            }
         }
         Ok(())
     }
@@ -206,6 +214,27 @@ impl Ord for SemVer {
         self.compare_main(other)
             .then_with(|| a.is_empty().cmp(&b.is_empty()))
             .then_with(|| cmp_ids(a, b))
+    }
+}
+
+// npm/node-semver 10745038 classes/semver.js constructor and format:
+// numeric prerelease identifiers convert only below MAX_SAFE_INTEGER.
+#[test]
+fn formatting_prerelease_parts_preserves_large_numeric_strings() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let large = "1.0.0-09007199254740990.09007199254740991.9007199254740992";
+    let normalized = "1.0.0-9007199254740990.09007199254740991.9007199254740992";
+    for (raw, expected) in [
+        ("1.0.0-0.000.01.1a", "1.0.0-0.0.1.1a"),
+        ("1.0.0-000alpha.002+001.foo", "1.0.0-000alpha.2"),
+        (large, normalized),
+    ] {
+        assert!(SemVer::parse(raw).is_err());
+        let parsed = SemVer::parse_with(raw, loose).unwrap();
+        assert_eq!(parsed.to_string(), expected);
     }
 }
 

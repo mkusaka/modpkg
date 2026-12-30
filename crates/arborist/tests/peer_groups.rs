@@ -311,6 +311,16 @@ fn sibling_pair(
     optional: &str,
     declared: bool,
 ) -> Result<modpkg_arborist::Tree, modpkg_arborist::Error> {
+    sibling_pair_with_children(arb, versions, optional, declared, &[])
+}
+
+fn sibling_pair_with_children(
+    arb: &Arborist,
+    versions: [&str; 2],
+    optional: &str,
+    declared: bool,
+    optional_children: &[&str],
+) -> Result<modpkg_arborist::Tree, modpkg_arborist::Error> {
     let root = json!({"dependencies":{"a":"1"}});
     arb.build_ideal_tree_at(root, None, &[], |edge| {
         let mut pkg = json!({
@@ -319,7 +329,14 @@ fn sibling_pair(
             "integrity":"sha512-fixture"
         });
         if edge.name == "a" {
-            pkg["dependencies"] = json!({"w":"1","x":"1"});
+            for child in ["w", "x"] {
+                let key = if optional_children.contains(&child) {
+                    "optionalDependencies"
+                } else {
+                    "dependencies"
+                };
+                pkg[key][child] = json!("1");
+            }
             if declared {
                 pkg["dependencies"]["j"] = json!("1");
             }
@@ -1062,121 +1079,83 @@ fn private_peer_replay_shares_a_manifest_by_range() {
     }
 }
 
-// npm/cli 7acc3775 #loadPeerSet compares the two resolved manifests.
-// Intersecting ranges alone do not imply a shared placement.
+fn overlapping_peers(
+    arb: &Arborist,
+    name: &str,
+    owner: &str,
+    peer: &str,
+    initial: &str,
+    selected: &str,
+) -> Result<modpkg_arborist::Tree, modpkg_arborist::Error> {
+    let root = json!({"dependencies":{"a":"1"}});
+    arb.build_ideal_tree_at(root, None, &[], |edge| {
+        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+        match edge.name.as_str() {
+            "a" => pkg["dependencies"] = json!({"w":"1",(name):owner}),
+            "w" => pkg["peerDependencies"] = json!({(name):peer}),
+            _ => {
+                assert_eq!(edge.name, name);
+                let v = if edge.spec == owner { initial } else { selected };
+                pkg["version"] = json!(format!("{v}.0.0"));
+            }
+        }
+        Ok(pkg)
+    })
+}
+
+// npm/cli 7acc3775 #loadPeerSet and place-dep.js compare the resolved
+// manifests. If neither can satisfy both ranges, hoisting permits a split.
+// With only one eligible slot the explicit pin takes precedence.
 #[test]
 fn overlapping_ranges_split_only_when_neither_selection_is_shared() {
-    let root = json!({"dependencies":{"a":"1"}});
-    for (demand, peer, initial, selected) in [
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    for (owner, peer, initial, selected) in [
         (">=2", "<3", "3", "2"),
         ("1 || 2", ">=2", "1", "2"),
         (">=2", "<3", "3", "1"),
         ("1 || 2", ">=2", "1", "3"),
     ] {
-        let split = selected != "2";
-        for name in ["j", "zz"] {
-            for strict in [false, true] {
-                let arb = Arborist::new(".").with_strict_peer_deps(strict);
-                let result = arb.build_ideal_tree_at(root.clone(), None, &[], |edge| {
-                    let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
-                    match edge.name.as_str() {
-                        "a" => pkg["dependencies"] = json!({"w":"1",(name):demand}),
-                        "w" => pkg["peerDependencies"] = json!({(name):peer}),
-                        _ => {
-                            let v = if edge.spec == demand { initial } else { selected };
-                            pkg["version"] = json!(format!("{v}.0.0"));
-                        }
-                    }
-                    Ok(pkg)
-                });
-                if strict && split {
-                    assert_eq!(result.unwrap_err().code, "ERESOLVE");
-                    continue;
-                }
-                let tree = result.unwrap();
-                let outer = format!("node_modules/{name}");
-                let private = format!("node_modules/a/node_modules/{name}");
-                let host = tree.inventory.get(&outer).unwrap();
-                assert_eq!(host.version(), format!("{selected}.0.0"));
-                if split {
-                    let nested = tree.inventory.get(&private).unwrap();
-                    assert_eq!(nested.version(), format!("{initial}.0.0"));
-                } else {
-                    assert!(tree.inventory.get(&private).is_none());
-                }
-                let flags = tree.calc_dep_flags(Default::default());
-                assert_eq!(flags[outer.as_str()].peer, split);
-            }
-        }
-    }
-}
-
-// npm/cli 7acc3775 #loadPeerSet. The selected version can satisfy
-// both private requests even if neither range contains the other.
-#[test]
-fn private_provider_uses_the_shared_version_of_overlapping_ranges() {
-    use modpkg_arborist::InstallStrategy::{Nested, Shallow};
-
-    let root = json!({"dependencies":{"a":"1"}});
-    for strategy in [Nested, Shallow] {
-        for name in ["j", "zz"] {
-            for (owner, peer, initial) in [(">=2", "<3", "3.0.0"), ("1 || 2", ">=2", "1.0.0")] {
-                let tree = Arborist::new(".")
-                    .with_install_strategy(strategy)
-                    .with_strict_peer_deps(true)
-                    .build_ideal_tree_at(root.clone(), None, &[], |edge| {
-                        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
-                        match edge.name.as_str() {
-                            "a" => pkg["dependencies"] = json!({"w":"1",(name):owner}),
-                            "w" => pkg["peerDependencies"] = json!({(name):peer}),
-                            _ if edge.spec == owner => pkg["version"] = json!(initial),
-                            _ => pkg["version"] = json!("2.0.0"),
-                        }
-                        Ok(pkg)
-                    })
-                    .unwrap();
-                let slot = format!("node_modules/a/node_modules/{name}");
-                assert_eq!(tree.inventory.get(&slot).unwrap().version(), "2.0.0");
-                assert_eq!(tree.peer_overrides().count(), 0);
-            }
-        }
-    }
-}
-
-// npm/cli 7acc3775 place-dep.js. When the registry's selected
-// versions cannot share a private slot, keep the explicit dependency.
-#[test]
-fn overlapping_private_ranges_may_still_conflict() {
-    use modpkg_arborist::InstallStrategy::{Nested, Shallow};
-
-    let root = json!({"dependencies":{"a":"1"}});
-    for strategy in [Nested, Shallow] {
-        for name in ["j", "zz"] {
-            for (strict, force) in [(false, false), (true, true), (true, false)] {
-                let result = Arborist::new(".")
+        let conflict = selected != "2";
+        for strategy in [Hoisted, Nested, Shallow] {
+            for (strict, force) in [(false, false), (true, false), (true, true)] {
+                let arb = Arborist::new(".")
                     .with_install_strategy(strategy)
                     .with_strict_peer_deps(strict)
-                    .with_force_peer_deps(force)
-                    .build_ideal_tree_at(root.clone(), None, &[], |edge| {
-                        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
-                        match edge.name.as_str() {
-                            "a" => pkg["dependencies"] = json!({"w":"1",(name):"1 || 2"}),
-                            "w" => pkg["peerDependencies"] = json!({(name):">=2"}),
-                            _ if edge.spec == ">=2" => pkg["version"] = json!("3.0.0"),
-                            _ => {}
-                        }
-                        Ok(pkg)
-                    });
-                if strict && !force {
-                    assert_eq!(result.unwrap_err().code, "ERESOLVE");
-                    continue;
+                    .with_force_peer_deps(force);
+                for name in ["j", "zz"] {
+                    let result = overlapping_peers(&arb, name, owner, peer, initial, selected);
+                    if strict && !force && conflict {
+                        assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                        continue;
+                    }
+                    let tree = result.unwrap();
+                    let outer = format!("node_modules/{name}");
+                    let private = format!("node_modules/a/node_modules/{name}");
+                    let flags = tree.calc_dep_flags(Default::default());
+                    if strategy == Hoisted {
+                        let host = tree.inventory.get(&outer).unwrap();
+                        assert_eq!(host.version(), format!("{selected}.0.0"));
+                        assert_eq!(flags[outer.as_str()].peer, conflict);
+                    } else {
+                        assert!(tree.inventory.get(&outer).is_none());
+                    }
+                    if strategy != Hoisted || conflict {
+                        let v = if conflict { initial } else { selected };
+                        let nested = tree.inventory.get(&private).unwrap();
+                        assert_eq!(nested.version(), format!("{v}.0.0"));
+                        assert!(!flags[private.as_str()].peer);
+                    } else {
+                        assert!(tree.inventory.get(&private).is_none());
+                    }
+                    let warnings: Vec<_> = tree.peer_overrides().collect();
+                    if strategy != Hoisted && conflict {
+                        assert_eq!(warnings.len(), 1);
+                        assert_eq!(warnings[0].to.as_deref(), Some(private.as_str()));
+                    } else {
+                        assert!(warnings.is_empty());
+                    }
                 }
-                let tree = result.unwrap();
-                let slot = format!("node_modules/a/node_modules/{name}");
-                assert_eq!(tree.inventory.get(&slot).unwrap().version(), "1.0.0");
-                let warnings: Vec<_> = tree.peer_overrides().collect();
-                assert_eq!(warnings.len(), 1);
-                assert_eq!(warnings[0].to.as_deref(), Some(slot.as_str()));
             }
         }
     }
@@ -1226,6 +1205,340 @@ fn depth_limited_optional_siblings_keep_their_actual_dependency_flags() {
                 assert_eq!(flags["node_modules/a/node_modules/j"].optional, host_optional);
                 assert_eq!(flags["node_modules/a/node_modules/w"].optional, optional != "j");
                 assert_eq!(tree.peer_overrides().count(), 1);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #325. A present optional consumer can anchor the
+// root or private provider, or be the sibling left with a conflict.
+#[test]
+fn optional_consumers_participate_in_sibling_peer_placement() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    let root = json!({"dependencies":{"a":"1"}});
+    for strategy in [Hoisted, Shallow, Nested] {
+        for optional in ["w", "x", "y"] {
+            for strict in [false, true] {
+                let arb = Arborist::new(".")
+                    .with_install_strategy(strategy)
+                    .with_strict_peer_deps(strict);
+                let result = arb.build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                    let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                    if edge.name == "a" {
+                        for name in ["w", "x", "y"] {
+                            let key = if optional == name {
+                                "optionalDependencies"
+                            } else {
+                                "dependencies"
+                            };
+                            pkg[key][name] = json!("1");
+                        }
+                    } else if edge.name != "j" {
+                        let major = match edge.name.as_str() {
+                            "w" => "1",
+                            "x" => "2",
+                            _ => "3",
+                        };
+                        pkg["peerDependencies"] = json!({"j":major});
+                    }
+                    Ok(pkg)
+                });
+                if strict {
+                    assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                    continue;
+                }
+                let tree = result.unwrap();
+                let flags = tree.calc_dep_flags(Default::default());
+                let private = "node_modules/a/node_modules/j";
+                assert!(flags[private].peer && !flags[private].optional);
+                let host = tree.inventory.get(private).unwrap();
+                if strategy == Hoisted {
+                    assert_eq!(host.version(), "2.0.0");
+                    assert_eq!(flags["node_modules/j"].optional, optional == "w");
+                    assert_eq!(tree.peer_overrides().count(), 1);
+                } else {
+                    assert_eq!(host.version(), "1.0.0");
+                    assert_eq!(tree.peer_overrides().count(), 2);
+                }
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet. A present broad optional dependency
+// can be narrowed just like a required one without losing its flags.
+#[test]
+fn a_broad_optional_pin_can_share_the_selected_peer() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    let root = json!({"dependencies":{"a":"1"}});
+    for strategy in [Hoisted, Nested, Shallow] {
+        let prefix = if strategy == Hoisted { "" } else { "node_modules/a/" };
+        let slot = format!("{prefix}node_modules/j");
+        for optional in ["j", "w", "both"] {
+            for (advisory, save) in [(false, true), (true, true), (true, false)] {
+                let arb = Arborist::new(".")
+                    .with_save(save)
+                    .with_install_strategy(strategy)
+                    .with_strict_peer_deps(true);
+                let tree = arb
+                    .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+                        if edge.name == "a" {
+                            for (name, spec) in [("j", "*"), ("w", "1")] {
+                                let field = if optional == name || optional == "both" {
+                                    "optionalDependencies"
+                                } else {
+                                    "dependencies"
+                                };
+                                pkg[field][name] = json!(spec);
+                            }
+                        } else if edge.name == "w" {
+                            pkg["peerDependencies"] = json!({"j":"2"});
+                            if advisory {
+                                pkg["peerDependenciesMeta"] = json!({"j":{"optional":true}});
+                            }
+                        } else if edge.spec == "2" {
+                            pkg["version"] = json!("2.0.0");
+                        }
+                        Ok(pkg)
+                    })
+                    .unwrap();
+                assert_eq!(tree.inventory.get(&slot).unwrap().version(), "2.0.0");
+                assert_eq!(tree.inventory.query("name", Some("j")).count(), 1);
+                let flags = tree.calc_dep_flags(Default::default());
+                let expected = optional == "both" || advisory && optional == "j";
+                assert_eq!(flags[slot.as_str()].optional, expected);
+                assert!(!flags[slot.as_str()].peer);
+                assert_eq!(tree.peer_overrides().count(), 0);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 calc-dep-flags.js and reify.js. The required
+// consumer keeps a nested provider even if its peer range is invalid
+// and the original consumer is omitted from disk.
+#[test]
+fn omitted_consumers_only_remove_exclusively_optional_peer_providers() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested};
+    use modpkg_arborist::{Flags, ReifyOptions};
+    use std::fs;
+
+    for strategy in [Hoisted, Nested] {
+        for children in [&["w"][..], &["x"][..], &["w", "x"][..]] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path();
+            let arb = Arborist::new(path).with_install_strategy(strategy);
+            let tree = sibling_pair_with_children(&arb, ["1", "2"], "", false, children).unwrap();
+            let root = tree.root().unwrap().package.to_string();
+            fs::write(path.join("package.json"), root).unwrap();
+            let public = tree.lockfile_v3().unwrap();
+            let opts = ReifyOptions {
+                omit: Flags {
+                    optional: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            arb.reify_tree(tree, opts, |node, dest| {
+                fs::write(dest.join("package.json"), node.package.to_string()).unwrap();
+                Ok(())
+            })
+            .unwrap();
+            let bytes = fs::read(path.join("node_modules/.package-lock.json")).unwrap();
+            let hidden: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let outer = "node_modules/j";
+            let private = "node_modules/a/node_modules/j";
+            let check = |slot: &str, version: &str, omitted: bool| {
+                let entry = &public["packages"][slot];
+                assert_eq!(entry["version"], version);
+                assert_eq!(entry["peer"], true);
+                assert_eq!(entry["optional"] == true, omitted);
+                assert_eq!(hidden["packages"].get(slot), (!omitted).then_some(entry));
+                assert_eq!(path.join(slot).join("package.json").is_file(), !omitted);
+            };
+            if strategy == Hoisted {
+                check(outer, "1.0.0", children.contains(&"w"));
+                check(private, "2.0.0", children.contains(&"x"));
+            } else {
+                assert!(public["packages"].get(outer).is_none());
+                check(private, "1.0.0", children.len() == 2);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #325 and #8726. A displaced advisory version
+// remains extraneous even when a later required sibling wanted it.
+// That sibling must see the private provider before the strict check.
+#[test]
+fn optional_peer_displacement_leaves_one_private_provider() {
+    let root = json!({"dependencies":{"a":"1"}});
+    for (advisory, specs, inner, conflict) in [
+        ("w", ["1", "2", "1"], "2", "y"),
+        ("x", ["1", "2", "2"], "1", "y"),
+        ("y", ["1", "2", "2"], "1", "x"),
+        ("w", ["1", "2", "3"], "3", "x"),
+        ("x", ["1", "2", "3"], "3", "w"),
+        ("y", ["1", "2", "3"], "2", "w"),
+    ] {
+        for (strict, force, save) in [
+            (false, false, true),
+            (true, false, true),
+            (true, true, true),
+            (true, false, false),
+        ] {
+            let arb = Arborist::new(".")
+                .with_save(save)
+                .with_force_peer_deps(force)
+                .with_strict_peer_deps(strict);
+            let result = arb.build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                if edge.name == "a" {
+                    pkg["dependencies"] = json!({"w":"1","x":"1","y":"1"});
+                } else if edge.name != "j" {
+                    let index = ["w", "x", "y"]
+                        .iter()
+                        .position(|&name| name == edge.name)
+                        .unwrap();
+                    pkg["peerDependencies"] = json!({"j":specs[index]});
+                    if edge.name == advisory {
+                        pkg["peerDependenciesMeta"] = json!({"j":{"optional":true}});
+                    }
+                }
+                Ok(pkg)
+            });
+            if strict && !force && save {
+                assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                continue;
+            }
+            let tree = result.unwrap();
+            let flags = tree.calc_dep_flags(Default::default());
+            if !save {
+                // #8726 leaves the advisory consumer invalid instead of
+                // displacing the first required peer from the outer slot.
+                let path = format!("node_modules/{advisory}");
+                let edge = &tree.inventory.get(&path).unwrap().edges_out["j"];
+                assert!(!tree.edge_valid(edge));
+                assert!(!flags["node_modules/j"].extraneous);
+                for (index, (_, spec)) in ["w", "x", "y"]
+                    .into_iter()
+                    .zip(specs)
+                    .filter(|(name, _)| *name != advisory)
+                    .enumerate()
+                {
+                    let prefix = if index == 0 { "" } else { "node_modules/a/" };
+                    let slot = format!("{prefix}node_modules/j");
+                    let host = tree.inventory.get(&slot).unwrap();
+                    assert_eq!(host.version(), format!("{spec}.0.0"));
+                }
+                assert_eq!(tree.peer_overrides().count(), 0);
+                continue;
+            }
+            assert!(flags["node_modules/j"].extraneous);
+            let slot = "node_modules/a/node_modules/j";
+            let host = tree.inventory.get(slot).unwrap();
+            assert_eq!(host.version(), format!("{inner}.0.0"));
+            let warnings: Vec<_> = tree.peer_overrides().collect();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].from, format!("node_modules/a/node_modules/{conflict}"));
+            assert_eq!(warnings[0].to.as_deref(), Some(slot));
+        }
+    }
+}
+
+// npm/cli 7acc3775 #325 and #loadPeerSet. npm's 1, ^1 and 1.x
+// comparator sets agree even when the registry requests differ.
+#[test]
+fn equivalent_peer_ranges_share_a_group_without_rewriting_specs() {
+    let root = json!({"dependencies":{"a":"1"}});
+    for (advisory, specs, invalid) in [
+        ("", ["1", "^1", "2.x"], false),
+        ("", ["1", "^2", "2.x"], false),
+        ("", ["1", "2", "^1"], true),
+        ("w", ["1", "^2", "2"], false),
+        ("w", ["^1", "2", "1"], true),
+        ("y", ["1", "2", "2.x"], true),
+    ] {
+        for strict in [false, true] {
+            let arb = Arborist::new(".").with_strict_peer_deps(strict);
+            let result = arb.build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+                match edge.name.as_str() {
+                    "a" => pkg["dependencies"] = json!({"w":"1","x":"1","y":"1"}),
+                    "j" => {
+                        if matches!(edge.spec.as_str(), "2" | "^2" | "2.x") {
+                            pkg["version"] = json!("2.0.0");
+                        }
+                    }
+                    name => {
+                        let index = ["w", "x", "y"].iter().position(|&n| n == name).unwrap();
+                        pkg["peerDependencies"] = json!({"j":specs[index]});
+                        if name == advisory {
+                            pkg["peerDependenciesMeta"] = json!({"j":{"optional":true}});
+                        }
+                    }
+                }
+                Ok(pkg)
+            });
+            if strict && invalid {
+                assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                continue;
+            }
+            let tree = result.unwrap();
+            assert_eq!(tree.inventory.query("name", Some("j")).count(), 2);
+            assert_eq!(tree.peer_overrides().count(), usize::from(invalid));
+            let flags = tree.calc_dep_flags(Default::default());
+            assert_eq!(flags["node_modules/j"].extraneous, !advisory.is_empty());
+            for (name, spec) in ["w", "x", "y"].into_iter().zip(specs) {
+                let node = tree.inventory.query("name", Some(name)).next().unwrap();
+                assert_eq!(node.edges_out["j"].raw_spec, spec);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet. Equivalent sibling ranges must
+// follow the same slot when the parent also declares their provider.
+#[test]
+fn equivalent_sibling_ranges_stay_together_with_a_direct_pin() {
+    let root = json!({"dependencies":{"a":"1"}});
+    for demand in ["*", "2"] {
+        for specs in [["1", "1.x", "2"], ["2", "^2", "1"], ["1", "2", "^2"]] {
+            for strict in [false, true] {
+                let arb = Arborist::new(".").with_strict_peer_deps(strict);
+                let result = arb.build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                    let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+                    if edge.name == "a" {
+                        pkg["dependencies"] = json!({"j":demand,"w":"1","x":"1","y":"1"});
+                    } else if edge.name == "j" {
+                        if matches!(edge.spec.as_str(), "*" | "2" | "^2") {
+                            pkg["version"] = json!("2.0.0");
+                        }
+                    } else {
+                        let index = ["w", "x", "y"]
+                            .iter()
+                            .position(|&name| name == edge.name)
+                            .unwrap();
+                        pkg["peerDependencies"] = json!({"j":specs[index]});
+                    }
+                    Ok(pkg)
+                });
+                if strict && demand == "2" {
+                    assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                    continue;
+                }
+                let tree = result.unwrap();
+                let first = if demand == "*" { specs[0] } else { "1" };
+                for (name, spec) in ["w", "x", "y"].into_iter().zip(specs) {
+                    let prefix = if spec.contains(first) { "" } else { "node_modules/a/" };
+                    let path = format!("{prefix}node_modules/{name}");
+                    let request = &tree.inventory.get(&path).unwrap().edges_out["j"];
+                    assert!(tree.edge_valid(request));
+                    assert_eq!(request.to, Some(format!("{prefix}node_modules/j")));
+                }
             }
         }
     }

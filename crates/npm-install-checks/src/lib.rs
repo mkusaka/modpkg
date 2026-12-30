@@ -119,6 +119,22 @@ pub fn check_engine(
     node: Option<&str>,
     force: bool,
 ) -> Result<(), Error> {
+    if engine_compatible(pkg, npm, node, force) {
+        return Ok(());
+    }
+    Err(Error {
+        required: Box::new(pkg["engines"].clone()),
+        code: "EBADENGINE",
+        message: "Unsupported engine",
+    })
+}
+
+/// Evaluate the same constraints for callers such as npm-pick-manifest
+/// that only rank candidates and never consume the error payload.
+pub fn engine_compatible(pkg: &Value, npm: Option<&str>, node: Option<&str>, force: bool) -> bool {
+    let Some(engines) = pkg.get("engines") else {
+        return true;
+    };
     let opts = Options {
         include_prerelease: true,
         ..Options::default()
@@ -127,7 +143,7 @@ pub fn check_engine(
         let Some(version) = version.filter(|v| !v.is_empty()) else {
             continue;
         };
-        let range = &pkg["engines"][name];
+        let range = &engines[name];
         if !truthy(range) {
             continue;
         }
@@ -137,14 +153,10 @@ pub fn check_engine(
             .as_str()
             .is_some_and(|s| satisfies_with(version, s, opts))
         {
-            return Err(Error {
-                required: Box::new(pkg["engines"].clone()),
-                code: "EBADENGINE",
-                message: "Unsupported engine",
-            });
+            return false;
         }
     }
-    Ok(())
+    true
 }
 
 pub fn check_platform(pkg: &Value, force: bool, env: Environment<'_>) -> Result<(), Error> {

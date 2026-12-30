@@ -78,17 +78,36 @@ fn read(root: &Path, path: &str) -> Option<String> {
 }
 
 pub(super) fn relative(value: &str) -> String {
-    let mut parts = Vec::new();
+    let mut path = String::with_capacity(value.len());
     for part in value.split(['/', '\\', ':']) {
         match part {
             "" | "." => (),
-            ".." => {
-                parts.pop();
+            ".." => path.truncate(path.rfind('/').unwrap_or(0)),
+            _ => {
+                if !path.is_empty() {
+                    path.push('/');
+                }
+                path.push_str(part);
             }
-            _ => parts.push(part),
         }
     }
-    parts.join("/")
+    path
+}
+
+// npm/package-json v8.0.0 lib/normalize.js secureAndUnixifyPath.
+// The calling normalization step restores a trailing slash when needed.
+#[test]
+fn relative_components_use_all_package_json_separators() {
+    for (raw, path) in [
+        ("bin:tools:../x", "bin/x"),
+        (r"C:\bin\..\tool", "C/tool"),
+        ("../a/../../b", "b"),
+        ("foo:..:..", ""),
+        ("./foo/.../bar", "foo/.../bar"),
+        ("日本語:bin:../cli", "日本語/cli"),
+    ] {
+        assert_eq!(relative(raw), path, "{raw}");
+    }
 }
 
 // PackageJson.fromComment uses multiline JavaScript anchors. Keep line
@@ -241,7 +260,7 @@ fn manual_pages(
         }
         data.as_object_mut().unwrap().shift_remove("man");
     } else {
-        data["man"] = json!(pages);
+        data["man"] = Value::Array(pages.into_iter().map(Value::String).collect());
     }
     Ok(())
 }
@@ -307,25 +326,79 @@ fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
-fn package_files(root: &Path) -> Result<Vec<String>, String> {
-    let mut files = fs::read_dir(root)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect::<Vec<_>>();
+fn is_gyp(name: &str) -> bool {
+    !name.starts_with('.') && name.ends_with(".gyp")
+}
+
+fn is_readme(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or_default();
+    base.eq_ignore_ascii_case("README")
+}
+
+fn needs_gyp_probe(data: &Value) -> bool {
+    !crate::normalize::present(&data["scripts"]["install"])
+        && !crate::normalize::present(&data["scripts"]["preinstall"])
+        && data["gypfile"] != false
+}
+
+fn preparation_files(root: &Path, gyp: bool, readme: bool) -> Result<Vec<String>, String> {
+    if !gyp && !readme {
+        return Ok(Vec::new());
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())?.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if (gyp && is_gyp(&name) || readme && is_readme(&name))
+            && entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            files.push(name);
+            if !readme {
+                break;
+            }
+        }
+    }
     files.sort();
     Ok(files)
 }
 
+// npm/package-json v8.0.0 lib/normalize.js asyncSteps calls glob only
+// when gypfile or readme discovery actually needs the directory listing.
+#[test]
+fn disabled_probes_do_not_require_a_directory_listing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("missing");
+    for pkg in [
+        json!({"gypfile":false}),
+        json!({"scripts":{"install":"custom"}}),
+        json!({"scripts":{"preinstall":"custom"}}),
+    ] {
+        let files = preparation_files(&root, needs_gyp_probe(&pkg), false).unwrap();
+        assert!(files.is_empty());
+    }
+    assert!(preparation_files(&root, true, false).is_err());
+    assert!(preparation_files(&root, false, true).is_err());
+}
+
+// npm/package-json v8.0.0 asyncSteps probes "*.gyp" and
+// "{README,README.*}" independently and ignores directory entries here.
+#[test]
+fn preparation_retains_only_files_used_by_selected_steps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["x.gyp", ".x.gyp", "rEaDmE.md", "readmeX", "index.js"] {
+        fs::write(root.join(name), "").unwrap();
+    }
+    fs::create_dir(root.join("README.txt")).unwrap();
+    let files = |gyp, readme| preparation_files(root, gyp, readme).unwrap();
+    assert_eq!(files(false, true), ["rEaDmE.md"]);
+    assert_eq!(files(true, false), ["x.gyp"]);
+    assert_eq!(files(true, true), ["rEaDmE.md", "x.gyp"]);
+}
+
 fn infer_gypfile(data: &mut Value, files: &[String], changes: Option<&mut Vec<String>>) {
-    if !crate::normalize::present(&data["scripts"]["install"])
-        && !crate::normalize::present(&data["scripts"]["preinstall"])
-        && data["gypfile"] != false
-        && files
-            .iter()
-            .any(|name| !name.starts_with('.') && name.ends_with(".gyp"))
-    {
+    if files.iter().any(|name| is_gyp(name)) {
         // asyncSteps uses data.scripts || {}. Named properties on
         // arrays or truthy primitives are absent from their JSON output.
         if !crate::normalize::present(&data["scripts"]) {
@@ -359,8 +432,7 @@ fn readme_file(files: &[String]) -> Option<&String> {
     // package listing, reverse traversal gives README.md precedence over
     // README.markdown and README.en.md. The last bare fallback still wins.
     for name in files.iter().rev() {
-        let base = name.split('.').next().unwrap_or_default();
-        if !base.eq_ignore_ascii_case("README") {
+        if !is_readme(name) {
             continue;
         }
         if let Some((_, suffix)) = name.rsplit_once('.') {
@@ -382,6 +454,21 @@ fn readme_file(files: &[String]) -> Option<&String> {
     fallback
 }
 
+// npm/package-json v8.0.0 normalize.js readme and normalizeData
+// use an existing README in preference to the package directory.
+#[test]
+fn init_description_prefers_an_existing_readme_without_reloading_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("README.md"), "on disk").unwrap();
+    let mut pkg = PackageJson::create(tmp.path());
+    pkg.content = json!({"readme":"# Title\n\nin memory\n\nsecond paragraph"});
+    pkg.infer_init_metadata(tmp.path()).unwrap();
+    assert_eq!(pkg.content["description"], "in memory");
+    pkg.content = json!({"readme":""});
+    pkg.infer_init_metadata(tmp.path()).unwrap();
+    assert_eq!(pkg.content["description"], "on disk");
+}
+
 impl PackageJson {
     /// npm pkg fix can read a legacy package comment, but that metadata
     /// is detached. Never execute index.js or turn it into a manifest.
@@ -401,16 +488,24 @@ impl PackageJson {
     /// Do not reload stale package.json data or persist README contents.
     pub fn infer_init_metadata(&mut self, root: &Path) -> Result<(), String> {
         let data = &mut self.content;
-        let files = package_files(root)?;
-        infer_gypfile(data, &files, None);
+        let gyp = needs_gyp_probe(data);
+        let describe = data["description"].as_str().is_none_or(str::is_empty);
+        let readme = describe && data["readme"].as_str().is_none_or(str::is_empty);
+        let files = preparation_files(root, gyp, readme)?;
+        if gyp {
+            infer_gypfile(data, &files, None);
+        }
         fill_types(root, data)?;
-        if data["description"].as_str().is_none_or(str::is_empty) {
-            let readme = match data["readme"].as_str().filter(|s| !s.is_empty()) {
-                Some(text) => Some(text.to_owned()),
-                None => readme_file(&files).and_then(|name| read_doc(root, name)),
+        if describe {
+            let from_disk;
+            let text = if readme {
+                from_disk = readme_file(&files).and_then(|name| read_doc(root, name));
+                from_disk.as_deref()
+            } else {
+                data["readme"].as_str()
             };
-            if let Some(text) = readme.filter(|s| s != "ERROR: No README data found!") {
-                data["description"] = crate::normalize::description(&text).into();
+            if let Some(text) = text.filter(|s| *s != "ERROR: No README data found!") {
+                data["description"] = crate::normalize::description(text).into();
             }
         }
         if let Some(fields) = data.as_object_mut() {
@@ -488,10 +583,12 @@ impl PackageJson {
         // npm reads AUTHORS and README before normalizeData parses people
         // and derives a description. Selected filesystem steps alone leave
         // contributor lines as strings.
-        let files = package_files(&root)?;
         let data = &mut pkg.content;
         // Inspect the original install hooks before script cleanup.
-        if enabled("gypfile") {
+        let gyp = enabled("gypfile") && needs_gyp_probe(data);
+        let readme = enabled("readme") && !crate::normalize::present(&data["readme"]);
+        let files = preparation_files(&root, gyp, readme)?;
+        if gyp {
             infer_gypfile(data, &files, changes.as_deref_mut());
         }
         if enabled("authors")
@@ -507,7 +604,7 @@ impl PackageJson {
                 );
             }
         }
-        if enabled("readme") && !crate::normalize::present(&data["readme"]) {
+        if readme {
             if let Some(name) = readme_file(&files)
                 && let Some(text) = read_doc(&root, name)
             {

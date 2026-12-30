@@ -73,18 +73,39 @@ pub(super) fn js_text(value: &Value) -> Result<String, TypeError> {
         Value::Object(_) => Ok("[object Object]".into()),
         Value::Array(items) => {
             let mut text = String::new();
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    text.push(',');
-                }
-                if !item.is_null() {
-                    text.push_str(&js_text(item)?);
-                }
-            }
+            join_array(items, &mut text)?;
             Ok(text)
         }
         Value::Null | Value::Bool(_) => Ok(value.to_string()),
     }
+}
+
+// Array.toString delegates to join. A nested array has its own separators
+// but can write into the same buffer as the containing array.
+fn join_array(items: &[Value], text: &mut String) -> Result<(), TypeError> {
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            text.push(',');
+        }
+        match item {
+            Value::Null => {}
+            Value::String(s) => text.push_str(s),
+            Value::Array(nested) => join_array(nested, text)?,
+            _ => text.push_str(&js_text(item)?),
+        }
+    }
+    Ok(())
+}
+
+// npm/run-script v11.0.0 test/make-spawn-args.js "provided env",
+// extended to the Node string conversion of nested arrays.
+#[test]
+fn nested_environment_arrays_join_nulls_as_empty_fields() {
+    let values = serde_json::json!(["a", [null, "b", []], [true, false], {}, null]);
+    let expected = "a,,b,,true,false,[object Object],";
+    assert_eq!(js_text(&values).unwrap(), expected);
+    let invalid = serde_json::json!(["a", [{"toString":false}]]);
+    assert_eq!(js_text(&invalid), Err(ENV));
 }
 
 fn env_entry(key: &str, value: &Value) -> Result<String, TypeError> {
