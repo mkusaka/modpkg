@@ -1,5 +1,5 @@
 //! Registry selection and field projection from npm/cli lib/commands/view.js.
-use crate::utils::error_message::{terminal, terminal_json};
+use crate::utils::error_message::{terminal_json, terminal_lines};
 use crate::utils::queryable;
 use modpkg_node_semver::{Options, Range, SemVer};
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
@@ -15,6 +15,16 @@ fn truthy(value: &Value) -> bool {
         Value::Number(n) => n.as_f64() != Some(0.0),
         Value::String(s) => !s.is_empty(),
         _ => true,
+    }
+}
+
+// Template literals and computed property names distinguish missing
+// properties, explicit nulls and JavaScript's other string conversions.
+fn interpolated(value: Option<&Value>) -> Result<std::borrow::Cow<'_, str>, String> {
+    match value {
+        None => Ok("undefined".into()),
+        Some(Value::Null) => Ok("null".into()),
+        Some(value) => modpkg_package_json::field_label(value),
     }
 }
 
@@ -66,7 +76,7 @@ fn select(
         return Err(format!(
             "E404: {}: Unpublished on {}",
             pack["_id"].as_str().unwrap_or("unknown"),
-            u["time"].as_str().unwrap_or("undefined")
+            interpolated(u.get("time"))?
         ));
     }
     let tag = &pack["dist-tags"][spec];
@@ -130,6 +140,11 @@ fn select(
             continue;
         }
         matched = true;
+        // showFields calls Object.entries only for releases that passed
+        // semver.satisfies. A null manifest is not an empty release.
+        if m.is_null() {
+            return Err("Cannot convert undefined or null to object".into());
+        }
         let mut data = common.clone();
         for (k, v) in m.as_object().into_iter().flatten() {
             if k != "readme" || !readme {
@@ -149,11 +164,7 @@ fn select(
         }
         // showFields keys each result by the manifest version, even
         // when its spelling differs from the packument lookup key.
-        let version = match m.get("version") {
-            None => "undefined".into(),
-            Some(Value::Null) => "null".into(),
-            Some(value) => modpkg_package_json::field_label(value)?,
-        };
+        let version = interpolated(m.get("version"))?;
         if pretty {
             rows.push((version.into_owned(), result, expanded));
             continue;
@@ -185,7 +196,7 @@ fn select(
     if !matched && (invalid_tag || want != "latest") {
         return Err(format!(
             "E404: {}@{want}: No match found for version {want}",
-            pack["_id"].as_str().unwrap_or("undefined")
+            interpolated(pack.get("_id"))?
         ));
     }
     // cleanData collects by JavaScript property key, including index keys.
@@ -507,7 +518,11 @@ fn render(
         &spec.raw_spec
     };
     // #packageOutput labels multi-version field results with pckmnt._id.
-    let id = pack["_id"].as_str().unwrap_or("undefined").to_owned();
+    let id = if json || fields.is_empty() {
+        None
+    } else {
+        pack.get("_id").cloned()
+    };
     let pretty = !json && fields.is_empty();
     let metadata = if pretty {
         serde_json::json!({"keywords":pack["keywords"],"maintainers":pack["maintainers"],"time":pack["time"],"dist-tags":pack["dist-tags"]})
@@ -532,12 +547,12 @@ fn render(
         }
         if let Some(obj) = row.as_object() {
             include_fields |= obj.len() > 1;
+            let version = if rows.len() > 1 {
+                format!("{}@{v} ", interpolated(id.as_ref())?)
+            } else {
+                String::new()
+            };
             for k in obj.keys() {
-                let version = if rows.len() > 1 {
-                    format!("{id}@{v} ")
-                } else {
-                    String::new()
-                };
                 let field = if include_fields && !k.is_empty() {
                     format!("{k} = ")
                 } else {
@@ -561,7 +576,7 @@ fn render(
                         if text.is_empty() {
                             continue;
                         }
-                        terminal(text).into_owned()
+                        terminal_lines(text).into_owned()
                     }
                     Some(val) => super::pkg::inspect_field(val, color),
                 };

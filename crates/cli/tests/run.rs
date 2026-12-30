@@ -3357,6 +3357,16 @@ console.log(JSON.stringify([e.npm_config_init_type, e.npm_config_init_license,
         let text = String::from_utf8(out.stdout).unwrap();
         assert_eq!(text.trim(), expected);
     };
+    // nopt accepts any standalone run of two or more hyphens. The outer
+    // command leaves the nested boundary untouched for start to interpret.
+    check(
+        &["--save-prefix", "---", "--tag", "alpha", "----"],
+        r#"[null,null,null,null,"true","--tag","alpha","----"]"#,
+    );
+    check(
+        &["--omit", "----", "--tag", "alpha", "---"],
+        r#"[null,null,null,null,null,"--tag","alpha","---"]"#,
+    );
     check(
         &[
             "--init-type",
@@ -3536,4 +3546,125 @@ fn run_trims_workspace_options_without_trimming_script_arguments() {
         text.lines().collect::<Vec<_>>(),
         [r#"["a","-w","  b  "]"#, r#"["b","-w","  b  "]"#]
     );
+}
+
+// npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js String lookahead.
+#[test]
+fn run_consumes_long_dash_prefixed_string_values_only_before_the_separator() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","scripts":{"probe":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    let probe = r#"const env = process.env
+const opts = [env.npm_config_init_license, env.npm_config_save_prefix]
+console.log(JSON.stringify([...opts, ...process.argv.slice(2)]))"#;
+    fs::write(root.join("probe.cjs"), probe).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["run", "probe", "--silent"])
+        .args(["--init-license", "---custom", "--save-prefix", "---prefix"])
+        .args(["--", "--tag", "alpha"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let row: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let expected = serde_json::json!(["---custom", "---prefix", "--tag", "alpha"]);
+    assert_eq!(row, expected);
+}
+
+// npm/cli 7acc3775 lib/commands/run.js and workspaces/package-json/lib/normalize.js
+// reject non-string bin entries before running any hooks.
+#[test]
+fn invalid_bin_keeps_the_node_path_error_before_running_scripts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"name":"app","bin":[1],"scripts":{"test":"echo ran > marker"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    let summary = r#"The "path" argument must be of type string. Received type number (1)"#;
+    for level in ["--silent", "--loglevel=error"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["run", "test", "--json", "--no-color", level])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = serde_json::json!({
+            "code": "ERR_INVALID_ARG_TYPE", "summary": summary, "detail": ""
+        });
+        assert_eq!(body["error"], error);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        if level == "--silent" {
+            assert!(stderr.is_empty(), "{stderr}");
+        } else {
+            assert!(stderr.contains("mod error code ERR_INVALID_ARG_TYPE"));
+            assert!(stderr.contains(&format!("mod error {summary}")));
+        }
+        assert!(!root.join("marker").exists());
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/run.js execWorkspaces calls setWorkspaces
+// first. A bad manifest outside the filter must not leave partial side effects.
+#[test]
+fn workspace_bin_errors_precede_running_any_selected_script() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"workspaces":["a","b"]}"#).unwrap();
+    for name in ["a", "b"] {
+        fs::create_dir(root.join(name)).unwrap();
+    }
+    let pkg = r#"{"name":"a","scripts":{"probe":"echo ran >marker"}}"#;
+    fs::write(root.join("a/package.json"), pkg).unwrap();
+    fs::write(root.join("b/package.json"), r#"{"name":"b","bin":[1]}"#).unwrap();
+    for filter in ["--workspace=a", "--workspaces"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["run", "probe", filter, "--json", "--silent"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["error"]["code"], "ERR_INVALID_ARG_TYPE");
+        assert!(!root.join("a/marker").exists());
+    }
+}
+
+// npm/cli 7acc3775 get-workspaces.js propagates root normalization errors.
+// workspaces/config/lib/index.js loadLocalPrefix skips a bad ancestor instead.
+#[test]
+fn a_bad_workspace_owner_is_skipped_only_during_ancestor_discovery() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("a");
+    fs::create_dir(&member).unwrap();
+    let owner = r#"{"name":"root","bin":[1],"workspaces":["a"]}"#;
+    fs::write(root.join("package.json"), owner).unwrap();
+    let pkg = r#"{"name":"a","scripts":{"probe":"echo ran >marker"}}"#;
+    fs::write(member.join("package.json"), pkg).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["run", "probe", "--workspace=a", "--json", "--silent"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["error"]["code"], "ERR_INVALID_ARG_TYPE");
+    assert!(!member.join("marker").exists());
+
+    fs::write(member.join(".npmrc"), "save-prefix=local\n").unwrap();
+    let probe = r#"console.log(process.env.npm_config_save_prefix)"#;
+    fs::write(member.join("probe.cjs"), probe).unwrap();
+    let pkg = r#"{"name":"a","scripts":{"probe":"node probe.cjs"}}"#;
+    fs::write(member.join("package.json"), pkg).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&member)
+        .args(["run", "probe", "--silent"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "local");
 }

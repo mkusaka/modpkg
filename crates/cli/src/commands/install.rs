@@ -871,13 +871,19 @@ pub(super) fn install_with_config(
         let scripts =
             super::ci::script_arborist_for_selection(&cfg, script_command, history, selected)?;
         let options = super::ci::options(&cfg, true);
-        if project_manifest["scripts"]["preinstall"]
+        let preinstall = project_manifest["scripts"]["preinstall"]
             .as_str()
-            .is_some_and(|command| !command.is_empty())
+            .is_some_and(|command| !command.is_empty());
+        // run-script also normalizes bin declarations on a missing event.
+        if preinstall
+            || !project_manifest["bin"].is_null()
+            || !project_manifest["directories"]["bin"].is_null()
         {
             scripts
                 .run_root_preinstall(options)
                 .map_err(|e| e.to_string())?;
+        }
+        if preinstall {
             // npm.js checks devEngines once before dispatch. Arborist
             // sees the refreshed manifest, but developer requirements
             // introduced by the bootstrap apply on the next invocation.

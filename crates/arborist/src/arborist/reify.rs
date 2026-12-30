@@ -1614,6 +1614,9 @@ impl Arborist {
         if options.ignore_scripts || !options.run_root_scripts {
             return Ok(());
         }
+        if self.clean_before_scripts && event == "preinstall" {
+            return self.run_root_preinstall(options);
+        }
         let root = tree
             .root()
             .ok_or_else(|| Error::new("EINVALIDPACKAGEDATA", "Missing root"))?;
@@ -2561,6 +2564,16 @@ impl Arborist {
         "postprepare",
     ];
 
+    // @npmcli/run-script receives only the owner path. Normalize a fresh
+    // copy for the child environment without mutating the tree or lock.
+    fn owner_manifest(&self) -> Result<Value, Error> {
+        let mut pkg = modpkg_package_json::PackageJson::create(&self.path);
+        pkg.content = read_manifest(&self.path)?;
+        pkg.normalize()
+            .map_err(|message| Error::new("EINVALIDPACKAGEDATA", message))?;
+        Ok(pkg.content)
+    }
+
     /// npm's CLI runs project hooks even when it skips extraction. Keep
     /// hook execution separate from the side-effect-free preview APIs.
     /// Only the owner's manifest can supply scripts, never a lock entry.
@@ -2568,7 +2581,7 @@ impl Arborist {
         if options.ignore_scripts || !options.run_root_scripts {
             return Ok(());
         }
-        self.run_project_script(&read_manifest(&self.path)?, "preinstall", options, true)
+        self.run_project_script(&self.owner_manifest()?, "preinstall", options, true)
     }
 
     pub fn run_root_postinstall(&self, options: ReifyOptions) -> Result<(), Error> {
@@ -2578,7 +2591,7 @@ impl Arborist {
         // npm passes a path rather than a cached package to run-script.
         // Each executed owner hook can add, replace or remove the next
         // script. Avoid rereading the manifest between absent hooks.
-        let mut package = read_manifest(&self.path)?;
+        let mut package = self.owner_manifest()?;
         for event in Self::POST_INSTALL_EVENTS {
             if modpkg_run_script::package_script(&self.path, event, &package).is_none() {
                 continue;
@@ -2588,7 +2601,7 @@ impl Arborist {
             // an interrupt. Stop before reloading or starting another hook.
             self.interrupted(crate::signal_handling::ReifyStep::Committed)?;
             if event != "postprepare" {
-                package = read_manifest(&self.path)?;
+                package = self.owner_manifest()?;
             }
         }
         Ok(())

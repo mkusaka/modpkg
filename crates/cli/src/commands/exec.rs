@@ -1,5 +1,6 @@
 //! Local and opt-in registry and Git npm exec, from npm/cli lib/commands/exec.js.
 use modpkg_config::typed_field::js_space;
+use modpkg_libnpmexec::project_manifest;
 use std::borrow::Cow;
 
 fn value_option(flag: &str) -> bool {
@@ -52,23 +53,14 @@ pub(super) fn npx_notices<'a>(
     prefix: &std::path::Path,
     cfg: &'a modpkg_config::Config,
 ) -> impl FnMut(&str) + use<'a> {
-    project_notices(&project_manifest(prefix), cfg)
+    let notice = super::run_script::run_notices(cfg);
+    project_notices(&project_manifest(prefix), notice)
 }
 
-fn project_manifest(prefix: &std::path::Path) -> serde_json::Value {
-    modpkg_package_json::PackageJson::load(prefix)
-        .and_then(|mut pkg| {
-            pkg.normalize_steps(&["_id"], None)?;
-            Ok(pkg.content)
-        })
-        .unwrap_or_default()
-}
-
-fn project_notices<'a>(
+fn project_notices<F: FnMut(&str)>(
     project: &serde_json::Value,
-    cfg: &'a modpkg_config::Config,
-) -> impl FnMut(&str) + use<'a> {
-    let mut notice = super::run_script::run_notices(cfg);
+    mut notice: F,
+) -> impl FnMut(&str) + use<F> {
     let title = project["_id"]
         .as_str()
         .map(|id| format!("{id} npx"))
@@ -413,8 +405,7 @@ pub fn exec(
     // unless a workspace supplies runPath. Keep localPrefix for package
     // resolution and metadata, including when --prefix changed our cwd.
     let run_path = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
-    let project = project_manifest(prefix);
-    let mut banner = project_notices(&project, &cfg);
+    let mut notice = super::run_script::run_notices(&cfg);
     let mut fetched = None;
     let targets = selection
         .configured_targets(&cli_args, &cfg)?
@@ -453,6 +444,10 @@ pub fn exec(
             (&local_specs[..], rest)
         };
         let missing = preflight_install(&cfg, &path, local_packages, local_args, yes)?;
+        // libnpmexec reads the project for each call. A preceding workspace
+        // can change its metadata, while display deduplication spans the command.
+        let project = project_manifest(prefix);
+        let mut banner = project_notices(&project, &mut notice);
         if let Some(script) = call {
             banner(script);
         }

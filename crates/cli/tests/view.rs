@@ -1179,7 +1179,7 @@ fn view_interpolates_truthy_person_fields_and_keeps_other_objects() {
 // single string arg", through display.js and format.js STRIP_C01.
 #[test]
 fn view_escapes_control_characters_after_projecting_a_string_field() {
-    let description = " \tbefore\x03x\x1b[2J\x7f\u{91}after\u{85} ";
+    let description = " \tbefore\x03x\x1b[2J\x7f\u{91}\r\nafter\u{85} ";
     for json in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -1194,9 +1194,9 @@ fn view_escapes_control_characters_after_projecting_a_string_field() {
         assert!(out.status.success(), "{out:?}");
         if json {
             let actual: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(actual, json!([" \tbefore\x03x\x1b[2J^?^Qafter^E "]));
+            assert_eq!(actual, json!([" \tbefore\x03x\x1b[2J^?^Q\r\nafter^E "]));
         } else {
-            assert_eq!(out.stdout, b"before^Cx^[[2J^?^Qafter^E\n");
+            assert_eq!(out.stdout, b"before^Cx^[[2J^?^Q\nafter^E\n");
         }
     }
 }

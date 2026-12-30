@@ -324,6 +324,17 @@ impl ExitHandler {
             }
             return;
         }
+        // package-json reports Node's path.basename TypeError on malformed
+        // bin arrays as a plain message. Restore its code for both renderers.
+        let prefix = r#"The "path" argument must be of type string. Received "#;
+        let message = message
+            .strip_prefix("EINVALIDPACKAGEDATA: ")
+            .filter(|text| text.starts_with(prefix) || *text == "ref.replace is not a function")
+            .unwrap_or(message);
+        let coded_path = message
+            .starts_with(prefix)
+            .then(|| format!("ERR_INVALID_ARG_TYPE: {message}"));
+        let message = coded_path.as_deref().unwrap_or(message);
         let deprecated = message.contains(" option is deprecated, and cannot be set in this way");
         if self.json && !self.written {
             let (summary, detail) = error_message::describe(message);

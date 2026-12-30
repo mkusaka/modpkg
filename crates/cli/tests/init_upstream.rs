@@ -525,3 +525,66 @@ fn init_trims_repeated_workspace_operands_before_resolving_directories() {
     assert!(!root.join("  packages").exists());
     assert!(!root.join("\u{feff}packages").exists());
 }
+
+// npm/cli 7acc3775 test/lib/commands/init.js "bad package.json when setting
+// workspace" and lib/commands/init.js execWorkspaces' PackageJson.normalize.
+#[test]
+fn workspace_owner_normalization_precedes_mkdir_and_initializer_resolution() {
+    for initializer in [None, Some("demo")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let body = json!({"name":"app","bin":[1]}).to_string();
+        fs::write(root.join("package.json"), &body).unwrap();
+        let mut args = vec!["-y", "-w", "packages/new", "--json", "--silent"];
+        args.extend(initializer);
+        let out = invoke(root, &args, false);
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result["error"]["code"], "ERR_INVALID_ARG_TYPE");
+        assert!(!root.join("packages").exists());
+        assert!(!root.join("node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
+        assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), body);
+    }
+}
+
+#[test]
+fn workspace_registration_writes_the_raw_owner_after_validation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut pkg = json!({"name":"app","version":"1.0.0","bin":"./tool.js","_custom":"keep"});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    invoke(root, &["-y", "-w", "packages/new", "--no-bin-links"], true);
+    pkg["workspaces"] = json!(["packages/new"]);
+    assert_eq!(read(root, "package.json"), pkg);
+    assert_eq!(read(root, "packages/new/package.json")["name"], "new");
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js passes the outer npm
+// config to reifyFinish. The template itself still writes its normal text.
+#[test]
+fn workspace_updates_keep_the_effective_json_mode_after_template_output() {
+    for json in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        fs::write(root.join(".npmrc"), format!("json={}\n", !json)).unwrap();
+        let flag = if json { "--json" } else { "--no-json" };
+        let out = invoke(root, &["-y", "-w", "packages/new", flag], true);
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.starts_with("Wrote to "), "{text}");
+        if !json {
+            assert!(text.contains("added 1 package"), "{text}");
+            continue;
+        }
+        assert!(!text.contains("added 1 package"), "{text}");
+        let start = text.rfind("\n{").unwrap();
+        let summary: Value = serde_json::from_str(&text[start..]).unwrap();
+        assert_eq!(summary["added"], 1);
+        assert_eq!(summary["audited"], 0);
+        assert_eq!(summary["funding"], 0);
+        let entry = &summary["add"][0];
+        assert_eq!(entry["name"], "new");
+        assert!(Path::new(entry["path"].as_str().unwrap()).ends_with("node_modules/new"));
+        assert!(root.join("node_modules/new/package.json").is_file());
+    }
+}

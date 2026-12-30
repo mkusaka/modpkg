@@ -410,6 +410,18 @@ pub(crate) fn template_operand(arg: &str) -> bool {
     matches!(arg, "--init-license" | "--init-type" | "--init-version")
 }
 
+// nopt-lib.js parse() recognizes a following switch only when one or two
+// dashes precede a non-dash. A longer run with text is a String operand.
+pub(crate) fn string_operand(value: &str) -> bool {
+    value == "-"
+        || !value.starts_with('-')
+        || value.starts_with("---") && !value.trim_start_matches('-').is_empty()
+}
+
+pub(crate) fn is_separator(value: &str) -> bool {
+    value.starts_with("--") && value.bytes().all(|b| b == b'-')
+}
+
 // nopt leaves a switch or separator in argv. A separator supplies
 // true for a String option, unlike the empty value before another flag.
 fn bare_script_string(arg: &str, next: Option<&String>) -> Option<&'static str> {
@@ -419,7 +431,7 @@ fn bare_script_string(arg: &str, next: Option<&String>) -> Option<&'static str> 
     }
     match next.map(String::as_str) {
         Some("--") if arg != "--init-version" => Some("=true"),
-        Some(value) if value == "-" || !value.starts_with('-') => None,
+        Some(value) if string_operand(value) => None,
         _ => Some("="),
     }
 }
@@ -715,11 +727,7 @@ fn expand_prefix(args: &mut [String]) {
     let (arg, rest) = args.split_first_mut().unwrap();
     // nopt gives a bare String option the empty string and reprocesses
     // a following flag. Never swallow --dry-run as a saved version prefix.
-    if arg == "--save-prefix"
-        && rest
-            .first()
-            .is_none_or(|next| next.starts_with('-') && next != "-")
-    {
+    if arg == "--save-prefix" && rest.first().is_none_or(|next| !string_operand(next)) {
         arg.push('=');
     }
     if arg == "-C" || arg.starts_with("-C=") {
@@ -806,8 +814,8 @@ pub(crate) fn string_value<'a>(
     }
     Some(match (inline, next) {
         (Some(value), _) => (value, 1),
-        (None, Some("--")) => ("true", 1),
-        (None, Some(value)) if value == "-" || !value.starts_with('-') => (value, 2),
+        (None, Some(value)) if is_separator(value) => ("true", 1),
+        (None, Some(value)) if string_operand(value) => (value, 2),
         _ => ("", 1),
     })
 }
@@ -1366,7 +1374,7 @@ pub fn take_version(args: &mut Vec<String>, versions: &mut bool) -> bool {
     // separator. Canonicalize only the first, leaving child argv untouched.
     let mut has_version = false;
     for arg in args.iter_mut() {
-        if arg.starts_with("--") && arg.bytes().all(|b| b == b'-') {
+        if is_separator(arg) {
             arg.truncate(2);
             break;
         }

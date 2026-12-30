@@ -172,7 +172,13 @@ fn multi_version_fields_use_registry_ids_and_manifest_versions() {
     let tmp = tempfile::tempdir().unwrap();
     let cli = [("color".into(), "false".into())].into();
     let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &cli).unwrap();
-    for id in [Some("published"), None] {
+    for (id, name) in [
+        (Some(Value::from("published")), "published"),
+        (None, "undefined"),
+        (Some(Value::Null), "null"),
+        (Some(Value::from(5)), "5"),
+        (Some(serde_json::json!(["mint"])), "mint"),
+    ] {
         let mut pack = serde_json::json!({
             "name": "published",
             "versions": {
@@ -182,7 +188,7 @@ fn multi_version_fields_use_registry_ids_and_manifest_versions() {
             }
         });
         if let Some(id) = id {
-            pack["_id"] = id.into();
+            pack["_id"] = id;
         }
         let mut lines = Vec::new();
         let fields = ["author".to_owned()];
@@ -191,7 +197,6 @@ fn multi_version_fields_use_registry_ids_and_manifest_versions() {
         let result = render(&cfg, "alias@1", &fields, false, fetch, emit);
         assert!(result.unwrap().is_none());
         assert_eq!(lines.len(), 2);
-        let name = id.unwrap_or("undefined");
         assert_eq!(lines[0], format!("{name}@1.0.0+build 'Ada'"));
         assert_eq!(lines[1], format!("{name}@1.0.1 'Lee'"));
     }
@@ -366,4 +371,27 @@ fn view_distinguishes_array_length_and_indexed_null_properties() {
     });
     assert_eq!(result, expected);
     assert!(keys.values().all(|present| *present));
+}
+
+// npm/cli 7acc3775 view.js #getData filters by semver before calling
+// showFields, which invokes Object.entries on the selected manifest.
+#[test]
+fn view_rejects_null_only_for_a_selected_release() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &Default::default()).unwrap();
+    let mut pack = serde_json::json!({
+        "_id":5,"name":"app",
+        "versions":{"1.0.0":null,"2.0.0":{"name":"app","version":"2.0.0"}}
+    });
+    let fields = ["name".to_owned()];
+    let rows = select(&cfg, pack.clone(), "2", &fields, false).unwrap();
+    assert_eq!(rows[0].1["name"], "app");
+    let err = select(&cfg, pack.clone(), "1", &fields, false).unwrap_err();
+    assert_eq!(err, "Cannot convert undefined or null to object");
+    let err = select(&cfg, pack.clone(), "3", &fields, false).unwrap_err();
+    assert_eq!(err, "E404: 5@3: No match found for version 3");
+    pack["_id"] = "app".into();
+    pack["time"] = serde_json::json!({"unpublished":{"time":null}});
+    let err = select(&cfg, pack, "1", &fields, false).unwrap_err();
+    assert_eq!(err, "E404: app: Unpublished on null");
 }

@@ -4083,3 +4083,66 @@ require('fs').writeFileSync(e.npm_lifecycle_event + '.json', JSON.stringify([
         assert!(!root.join("node_modules/false").exists());
     }
 }
+
+// npm/cli 7acc3775 lib/commands/{install,ci}.js runRootScript and
+// node_modules/@npmcli/run-script/lib/run-script.js normalize on each event.
+#[test]
+fn owner_hooks_export_normalized_bins_and_reload_after_a_script() {
+    let script = r#"const fs = require('fs')
+const e = process.env
+const pkg = JSON.parse(fs.readFileSync('package.json'))
+const row = [e.npm_package_bin, e.npm_package_bin_app, e.npm_package_bin_next]
+fs.writeFileSync(e.npm_lifecycle_event + '.json', JSON.stringify(row))
+if (e.npm_lifecycle_event === 'install') {
+  pkg.bin = ['./bin/next']
+  fs.writeFileSync('package.json', JSON.stringify(pkg))
+}"#;
+    for command in ["install", "ci"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = json!({"name":"app","version":"1.0.0","bin":"./bin/tool.js","scripts":{
+            "preinstall":"node hook.cjs","install":"node hook.cjs","postinstall":"node hook.cjs"
+        }});
+        let lock = json!({"lockfileVersion":3,"packages":{"":{"name":"app","version":"1.0.0"}}});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        fs::write(root.join("hook.cjs"), script).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([command, "--offline", "--silent"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let read = |file: &str| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(root.join(file)).unwrap()).unwrap()
+        };
+        let before = json!([null, "bin/tool.js", null]);
+        assert_eq!(read("preinstall.json"), before);
+        assert_eq!(read("install.json"), before);
+        assert_eq!(read("postinstall.json"), json!([null, null, "bin/next"]));
+        assert_eq!(read("package.json")["bin"], json!(["./bin/next"]));
+    }
+}
+
+// install.js invokes runRootScript('preinstall') even on an absent event.
+#[test]
+fn invalid_owner_bins_fail_before_install_can_publish_a_lock() {
+    for scripts in [json!({}), json!({"preinstall":"echo ran > marker"})] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = json!({"name":"app","bin":[1],"scripts":scripts}).to_string();
+        fs::write(root.join("package.json"), &pkg).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["install", "--offline", "--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["error"]["code"], "ERR_INVALID_ARG_TYPE");
+        assert!(!root.join("marker").exists());
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+        assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), pkg);
+    }
+}

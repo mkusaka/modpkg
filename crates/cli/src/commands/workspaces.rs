@@ -362,22 +362,25 @@ fn select_at_inner(
     let mut root = prefix.clone();
     let inspection = matches!(lookup, Lookup::Inspection | Lookup::Query);
     let explicit = crate::utils::cmd_list::invocation_directory().is_some();
-    let manifest = if scripts || inspection || explicit {
+    let mut manifest = if scripts || inspection || explicit {
         super::pkg::load_manifest(&root, false)?
     } else {
         PackageJson::load(&root)?
     };
-    let mut pkg = manifest.content;
     // Config.loadLocalPrefix stops at an explicit --prefix. Applying it to a
     // member must not enable selectors for siblings in the parent project.
     let fixed_root = matches!(lookup, Lookup::ConfiguredRoot) || explicit;
     if !fixed_root
-        && pkg.get("workspaces").is_none()
+        && manifest.content.get("workspaces").is_none()
         && let Some((_, parent)) = super::prefix::workspace_parent(&prefix)?
     {
-        pkg = PackageJson::load(&parent)?.content;
+        manifest = PackageJson::load(&parent)?;
         root = parent;
     }
+    // get-workspaces.js normalizes the root even when only children
+    // are selected. A failure here must precede any workspace command.
+    manifest.normalize()?;
+    let pkg = manifest.content;
     let members = map_workspaces(&pkg, &root, &[]).map_err(|e| format!("{}: {}", e.code, e))?;
     if root != prefix && !members.values().any(|path| path == &prefix) {
         return Err("No workspaces found!".into());

@@ -2013,7 +2013,10 @@ pub(super) fn run_with_config(
         {
             return Err(super::help::usage_error("uninstall", ""));
         }
-        let pkg = PackageJson::load(&root)?;
+        // uninstall.js normalizes localPrefix before Arborist checks the
+        // global lockfile policy. Never infer a removal from a broken project.
+        let mut pkg = PackageJson::load(&root)?;
+        pkg.normalize()?;
         // Uninstall infers a raw operand, which Arborist passes to npa
         // only after rejecting a global lockfile-only request.
         if !lock_only {

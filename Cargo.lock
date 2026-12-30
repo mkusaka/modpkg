@@ -1485,6 +1485,7 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "indexmap",
+ "modpkg-package-json",
  "serde_json",
  "tempfile",
  "walkdir",

@@ -93,6 +93,7 @@ pub fn separate_code(code: &str) -> bool {
     matches!(
         code,
         "EUNKNOWNCONFIG"
+            | "ERR_INVALID_ARG_TYPE"
             | "ENOTCACHED"
             | "EALLOWDIRECTORY"
             | "EALLOWFILE"
@@ -210,6 +211,17 @@ fn not_found(text: &str) -> (&str, String) {
         "\n\nNote that you can also install from a\ntarball, folder, http url, or git url.",
     );
     (summary, detail)
+}
+
+// npm's display formatter splits human and parseable output at CRLF or
+// LF. JSON values keep the original line endings in their escaped strings.
+pub fn terminal_lines(text: &str) -> Cow<'_, str> {
+    let text = terminal(text);
+    if text.contains("\r\n") {
+        text.replace("\r\n", "\n").into()
+    } else {
+        text
+    }
 }
 
 // display.js formats the serialized JSON, so C0 escapes survive while DEL

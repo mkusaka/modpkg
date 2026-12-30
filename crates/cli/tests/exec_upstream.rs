@@ -1423,3 +1423,80 @@ fn directory_exec_omits_inactive_links_without_discarding_the_source_metadata() 
         }
     }
 }
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/run-script.js reads the
+// normalized project package for npx and falls back to {} on failure.
+#[test]
+fn exec_call_exports_normalized_bins_or_an_empty_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("bin")).unwrap();
+    fs::write(root.join("bin/hello"), "not an executable").unwrap();
+    let probe = r#"const e = process.env
+const row = [e.npm_package_name, e.npm_package_bin, e.npm_package_bin_app, e.npm_package_bin_hello]
+console.log(JSON.stringify(row))"#;
+    fs::write(root.join("probe.cjs"), probe).unwrap();
+    for (pkg, expected) in [
+        (
+            json!({"name":"app","bin":"./bin/tool.js"}),
+            json!(["app", null, "bin/tool.js", null]),
+        ),
+        (
+            json!({"name":"app","directories":{"bin":"bin"}}),
+            json!(["app", null, null, "bin/hello"]),
+        ),
+        (
+            json!({"name":"app","bin":[1]}),
+            json!([null, null, null, null]),
+        ),
+    ] {
+        let body = pkg.to_string();
+        fs::write(root.join("package.json"), &body).unwrap();
+        let args = ["exec", "--silent", "--call", "node probe.cjs"];
+        let out = run(root, &args, true);
+        let row: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(row, expected, "{body}");
+        assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), body);
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/exec.js execWorkspaces invokes libnpmexec's
+// run-script.js separately, always with path set to the project root.
+#[test]
+fn workspace_exec_refreshes_project_metadata_between_calls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"first","version":"1.0.0","bin":"./orig","workspaces":["a","b"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for name in ["a", "b"] {
+        let member = root.join(name);
+        fs::create_dir(&member).unwrap();
+        let pkg = json!({"name":name});
+        fs::write(member.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let probe = r#"const fs = require('fs'), e = process.env
+const row = [e.npm_package_name, e.npm_package_bin_first, e.npm_package_bin_second]
+fs.writeFileSync('row.json', JSON.stringify(row))
+const pkg = JSON.parse(fs.readFileSync('../package.json'))
+pkg.name = 'second'
+pkg.bin = './updated'
+fs.writeFileSync('../package.json', JSON.stringify(pkg))"#;
+    fs::write(root.join("probe.cjs"), probe).unwrap();
+    let args = [
+        "exec",
+        "--workspaces",
+        "--loglevel=notice",
+        "--call",
+        "node ../probe.cjs",
+    ];
+    let out = run(root, &args, true);
+    let row = |dir: &str| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(root.join(dir).join("row.json")).unwrap()).unwrap()
+    };
+    assert_eq!(row("a"), json!(["first", "orig", null]));
+    assert_eq!(row("b"), json!(["second", null, "updated"]));
+    let log = String::from_utf8(out.stderr).unwrap();
+    assert!(log.contains("first@1.0.0 npx"), "{log}");
+    assert!(log.contains("second@1.0.0 npx"), "{log}");
+    assert_eq!(log.matches("node ../probe.cjs").count(), 1, "{log}");
+}

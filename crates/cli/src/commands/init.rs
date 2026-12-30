@@ -680,7 +680,10 @@ pub fn init(
             "globalconfig",
             "loglevel",
             "color",
+            "json",
+            "all",
             "long",
+            "parseable",
             "progress",
             "unicode",
             "update-notifier",
@@ -739,11 +742,14 @@ fn initialize_packages(
         }
         super::pkg::load_manifest(project, false)
     };
-    let original = load_root().inspect_err(|e| {
+    let mut original = load_root().inspect_err(|e| {
         if e.starts_with("ENOENT") && !quiet {
             eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
         }
     })?;
+    // init.js normalizes the original workspace map before mkdir. Keep
+    // load_root itself raw so registering members preserves unrelated fields.
+    original.normalize()?;
     // With no explicit or implicit target, --workspaces validates the root
     // but never rewrites all existing members.
     if workspaces.is_empty() {
@@ -759,8 +765,6 @@ fn initialize_packages(
         // template runs. A malformed root JSON document still fails above.
         // Match every target against the original patterns. init.js only
         // sees conflicts introduced by registration during the final update.
-        // Reload the write target separately to preserve initializer edits.
-        let mut root = load_root()?;
         if original.content.get("workspaces") == Some(&serde_json::Value::Null) {
             return Err("Cannot read properties of null (reading 'packages')".into());
         }
@@ -773,6 +777,9 @@ fn initialize_packages(
         if existing.values().any(|p| p == &path) {
             continue;
         }
+        // Reload only for a registration write. A skipped initializer can
+        // leave a partially written owner that this command must not read.
+        let mut root = load_root()?;
         let rel = path
             .strip_prefix(project)
             .map_err(|e| e.to_string())?
@@ -866,6 +873,29 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.contains("EJSONPARSE"), "{error}");
         assert_eq!(fs::read_to_string(file).unwrap(), "{invalid");
+    }
+
+    // npm/cli 7acc3775 lib/commands/init.js setWorkspace skips PackageJson.load
+    // both for an existing glob match and for an absent initializer output.
+    #[test]
+    fn skipped_workspace_registrations_do_not_reload_the_owner() {
+        for covered in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let file = root.join("package.json");
+            fs::write(&file, r#"{"name":"root","workspaces":["packages/*"]}"#).unwrap();
+            let paths = vec![root.join("packages/new")];
+            let initialize = |path: &Path| {
+                if covered {
+                    fs::write(path.join("package.json"), r#"{"name":"new"}"#).unwrap();
+                }
+                fs::write(&file, "{invalid").unwrap();
+                Ok(true)
+            };
+            let result = initialize_packages(root, root, paths, true, false, false, initialize);
+            assert_eq!(result.unwrap(), covered);
+            assert_eq!(fs::read_to_string(file).unwrap(), "{invalid");
+        }
     }
 
     // npm/cli 7acc3775 test/lib/commands/init.js "using args - no package.json"

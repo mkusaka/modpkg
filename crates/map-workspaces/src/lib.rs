@@ -839,6 +839,47 @@ fn workspace_entries<'a>(
     })
 }
 
+/// Read the package fields needed for workspace discovery. Config skips
+/// invalid ancestors, while errors in matched members must propagate.
+pub fn workspace_manifest(manifest: &Path, bytes: &[u8]) -> Result<Value, Error> {
+    // @npmcli/package-json parses through json-parse-even-better-errors,
+    // which consumes a single leading UTF-8 byte order mark.
+    let source = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    // read-package.js reads the manifest in UTF-8 text mode. Invalid
+    // bytes become U+FFFD before JSON parsing, as in PackageJson::load.
+    let text = String::from_utf8_lossy(source);
+    let pkg: Value = serde_json::from_str(&text)
+        .map_err(|e| error("EJSONPARSE", format!("{}: {e}", manifest.display())))?;
+    // normalize() rejects missing content and cannot inspect dependency
+    // fields on primitives. Arrays still reach the folder-name fallback.
+    if !pkg.is_object() && !pkg.is_array() {
+        return Err(error(
+            "EJSONPARSE",
+            format!("{}: expected a package object", manifest.display()),
+        ));
+    }
+    // map-workspaces calls PackageJson.normalize before selecting names.
+    // Validate bin arrays and non-string directory declarations here.
+    // Discovering workspaces does not need to walk valid bin directories.
+    let array = pkg["bin"].is_array();
+    let directory = &pkg["directories"]["bin"];
+    if array || (!directory.is_null() && !directory.is_string()) {
+        let path = manifest.parent().unwrap_or_else(|| Path::new("."));
+        let mut package = modpkg_package_json::PackageJson::create(path);
+        package.content = pkg;
+        package.normalize_steps(&["binDir"], None).map_err(|e| {
+            let code = if array {
+                "ERR_INVALID_ARG_TYPE"
+            } else {
+                "EINVALIDPACKAGEDATA"
+            };
+            error(code, e)
+        })?;
+        return Ok(package.content);
+    }
+    Ok(pkg)
+}
+
 fn map_with_reader(
     pkg: &Value,
     cwd: &Path,
@@ -940,23 +981,9 @@ fn map_with_reader(
             }
             Err(e) => return Err(error("EIO", format!("{}: {e}", manifest.display()))),
         };
-        // @npmcli/package-json parses through json-parse-even-better-errors,
-        // which consumes a single leading UTF-8 byte order mark.
-        let source = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-        // read-package.js reads the manifest in UTF-8 text mode. Invalid
-        // bytes become U+FFFD before JSON parsing, as in PackageJson::load.
-        let text = String::from_utf8_lossy(source);
-        let pkg: Value = serde_json::from_str(&text)
-            .map_err(|e| error("EJSONPARSE", format!("{}: {e}", manifest.display())))?;
-        // normalize() rejects missing content and cannot inspect dependency
-        // fields on primitives. Arrays still reach the folder-name fallback.
-        if !pkg.is_object() && !pkg.is_array() {
-            return Err(error(
-                "EJSONPARSE",
-                format!("{}: expected a package object", manifest.display()),
-            ));
-        }
-        match result.entry(get_package_name(&pkg, &path)) {
+        let pkg = workspace_manifest(&manifest, &bytes)?;
+        let name = get_package_name(&pkg, &path);
+        match result.entry(name) {
             indexmap::map::Entry::Vacant(entry) => {
                 entry.insert(path);
             }
@@ -1454,6 +1481,26 @@ mod tests {
         assert_eq!(count, packages.len());
         let names: Vec<_> = result.into_keys().collect();
         assert_eq!(names, ["b", "a", "two", "ten", "z"]);
+    }
+
+    // npm/cli 7acc3775 node_modules/@npmcli/map-workspaces/lib/index.js
+    // propagates non-ENOENT, non-ENOTDIR normalization failures.
+    #[test]
+    fn workspace_bin_declarations_are_validated_during_discovery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("w")).unwrap();
+        let file = root.join("w/package.json");
+        let pkg = json!({"workspaces":["w"]});
+        fs::write(&file, r#"{"bin":[1]}"#).unwrap();
+        let err = map_workspaces(&pkg, root, &[]).unwrap_err();
+        assert_eq!(err.code, "ERR_INVALID_ARG_TYPE");
+        fs::write(&file, r#"{"directories":{"bin":true}}"#).unwrap();
+        let err = map_workspaces(&pkg, root, &[]).unwrap_err();
+        assert_eq!(err.to_string(), "ref.replace is not a function");
+        fs::write(&file, r#"{"name":"ok","bin":["bin/tool"]}"#).unwrap();
+        let members = map_workspaces(&pkg, root, &[]).unwrap();
+        assert_eq!(members["ok"], root.join("w"));
     }
 
     // npm/cli 7acc3775 @npmcli/map-workspaces calls pkgJson.normalize,

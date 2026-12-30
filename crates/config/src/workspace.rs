@@ -1,6 +1,5 @@
 //! Workspace discovery from @npmcli/config/lib/index.js loadLocalPrefix.
 use crate::{Config, Env, Environment, Source};
-use serde_json::Value;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -75,13 +74,18 @@ impl Config {
             if !manifest(&file) {
                 continue;
             }
-            let Some(pkg) = fs::read(file).ok().and_then(|bytes| {
-                let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-                serde_json::from_slice::<Value>(bytes).ok()
-            }) else {
+            let Some(pkg) = fs::read(&file)
+                .ok()
+                .and_then(|bytes| modpkg_map_workspaces::workspace_manifest(&file, &bytes).ok())
+            else {
                 continue;
             };
-            if pkg["workspaces"].is_null() {
+            let workspaces = &pkg["workspaces"];
+            if workspaces.is_null()
+                || workspaces == false
+                || workspaces == ""
+                || workspaces.as_f64() == Some(0.0)
+            {
                 continue;
             }
             let members =
@@ -132,5 +136,28 @@ impl Config {
         self.discovery_messages
             .push(format!("found workspace root at {}", root.display()));
         Ok(root)
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js loadLocalPrefix continues
+// past unreadable or falsy workspace declarations to the next ancestor.
+#[test]
+fn invalid_ancestors_do_not_hide_a_valid_outer_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("nested/a");
+    fs::create_dir_all(&member).unwrap();
+    fs::write(member.join("package.json"), r#"{"name":"a"}"#).unwrap();
+    let outer = r#"{"workspaces":["nested/a"]}"#;
+    fs::write(root.join("package.json"), outer).unwrap();
+    for body in [
+        r#"{"workspaces":["a"],"bin":[1]}"#,
+        r#"{"workspaces":false}"#,
+        r#"{"workspaces":0}"#,
+        r#"{"workspaces":""}"#,
+    ] {
+        fs::write(root.join("nested/package.json"), body).unwrap();
+        let owner = Config::workspace_parent(&member, None).unwrap();
+        assert_eq!(owner, Some(("a".into(), root.to_path_buf())), "{body}");
     }
 }

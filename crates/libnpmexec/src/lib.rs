@@ -270,7 +270,7 @@ pub fn exec_local_with_options(
         notice,
         missing_shell,
     } = context;
-    let pkg = local::manifest(root).unwrap_or_default();
+    let pkg = project_manifest(root);
     run_script::defaults(&mut opts);
     let no_bins = cache.is_some_and(|(_, options)| options.no_bin_links);
     let mut directories = vec![];
@@ -453,7 +453,7 @@ pub fn exec_installed_with_context(
     {
         return session.run(
             opts,
-            &project_manifest(root, project),
+            &context_manifest(root, project),
             notice,
             missing_shell,
         );
@@ -501,7 +501,7 @@ pub fn exec_installed_with_context(
                         if !script.starts_with(&base) || !script.is_file() {
                             return Err("EINVALIDCOMMAND: unexpected executable target".into());
                         }
-                        let project = project_manifest(root, project);
+                        let project = context_manifest(root, project);
                         if let Some(notice) = notice {
                             notice(&run_script::notice_line(&opts, &bin, tail)?);
                         }
@@ -523,17 +523,19 @@ pub fn exec_installed_with_context(
         }
         _ => return Err("EUSAGE: expected command or --call".into()),
     });
-    launch(&opts, &project_manifest(root, project), missing_shell)
+    launch(&opts, &context_manifest(root, project), missing_shell)
 }
 
-fn project_manifest<'a>(root: &Path, project: Option<&'a Value>) -> std::borrow::Cow<'a, Value> {
+/// libnpmexec normalizes the project's lifecycle metadata independently
+/// of the selected executable. A missing or malformed manifest is optional.
+pub fn project_manifest(root: &Path) -> Value {
+    local::manifest(root).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+fn context_manifest<'a>(root: &Path, project: Option<&'a Value>) -> std::borrow::Cow<'a, Value> {
     match project {
         Some(pkg) => std::borrow::Cow::Borrowed(pkg),
-        None => std::borrow::Cow::Owned(
-            PackageJson::load(root)
-                .map(|p| p.content)
-                .unwrap_or_default(),
-        ),
+        None => std::borrow::Cow::Owned(project_manifest(root)),
     }
 }
 

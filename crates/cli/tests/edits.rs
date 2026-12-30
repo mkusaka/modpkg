@@ -3622,3 +3622,39 @@ fn explicit_child_prefix_does_not_fall_back_to_the_discovered_owner() {
         assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), before);
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "non ENOENT error reading
+// from localPrefix package.json" and lib/commands/uninstall.js pkgJson.normalize.
+#[test]
+fn global_uninstall_normalizes_the_inferred_source_before_reifying() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let installed = global_modules(&prefix).join("app");
+    let pkg = json!({"name":"app","version":"1.0.0"});
+    manifest(&installed, pkg.clone());
+    let file = prefix.join("package.json");
+    let path = prefix.to_str().unwrap();
+    let args = ["uninstall", "-g", "--prefix", path, "--json", "--silent"];
+    fs::write(&file, "not[json]").unwrap();
+    let out = run(root, &args, false);
+    let error: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "EJSONPARSE");
+    let invalid = json!({"name":"app","directories":{"bin":true}});
+    manifest(&prefix, invalid.clone());
+    for option in [None, Some("--dry-run"), Some("--package-lock-only")] {
+        let mut args = args.to_vec();
+        args.extend(option);
+        let out = run(root, &args, false);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = json!({"summary":"ref.replace is not a function","detail":""});
+        assert_eq!(body["error"], error, "{args:?}");
+        assert_eq!(read(&prefix, "package.json"), invalid);
+        assert_eq!(read(&installed, "package.json"), pkg);
+    }
+    manifest(&prefix, json!({"name":"app","bin":[true]}));
+    let out = run(root, &args, false);
+    let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["error"]["code"], "ERR_INVALID_ARG_TYPE");
+    assert_eq!(read(&installed, "package.json"), pkg);
+}

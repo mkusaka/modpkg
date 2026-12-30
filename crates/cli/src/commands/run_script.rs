@@ -3,7 +3,7 @@ mod dev_engines;
 mod diagnostic;
 pub(super) mod did_you_mean;
 pub(super) mod engines;
-use crate::utils::error_message::terminal_json;
+use crate::utils::error_message::{terminal_json, terminal_lines};
 use modpkg_run_script::{RunOptions, run_foreground_pkg, script_banner};
 use serde_json::Value;
 use std::{
@@ -95,17 +95,6 @@ pub(super) fn owner_notices(
     }
 }
 
-// npm's display formatter splits human and parseable output at CRLF or
-// LF. JSON values keep the original line endings in their escaped strings.
-fn listing_text(text: &str) -> std::borrow::Cow<'_, str> {
-    let text = crate::utils::error_message::terminal(text);
-    if text.contains("\r\n") {
-        text.replace("\r\n", "\n").into()
-    } else {
-        text
-    }
-}
-
 // Chalk closes styles around line breaks and restores the outer style when
 // the text contains its closing sequence. Plain listings borrow the script.
 fn listing_style<'a>(
@@ -114,7 +103,7 @@ fn listing_style<'a>(
     open: &str,
     close: &str,
 ) -> std::borrow::Cow<'a, str> {
-    let text = listing_text(text);
+    let text = terminal_lines(text);
     if !color || text.is_empty() {
         return text;
     }
@@ -200,7 +189,7 @@ fn list(id: &str, scripts: &serde_json::Map<String, Value>, color: bool) {
                 "\x1b[2m",
                 "\x1b[22m",
             );
-            println!("  {}\n    {cmd}", listing_text(name))
+            println!("  {}\n    {cmd}", terminal_lines(name))
         }
     }
     if !other.is_empty() {
@@ -216,7 +205,7 @@ fn list(id: &str, scripts: &serde_json::Map<String, Value>, color: bool) {
                 "\x1b[2m",
                 "\x1b[22m",
             );
-            println!("  {}\n    {cmd}", listing_text(name))
+            println!("  {}\n    {cmd}", terminal_lines(name))
         }
     }
 }
@@ -295,7 +284,7 @@ pub fn run(
             }
             "--tag" | "--scope" | "--user-agent" | "--save-prefix" => {
                 let value = it
-                    .next_if(|arg| !arg.starts_with('-') || arg.as_str() == "-")
+                    .next_if(|arg| crate::utils::cmd_list::string_operand(arg))
                     .cloned()
                     .unwrap_or_default();
                 cli.insert(s[2..].to_owned(), value);
@@ -589,8 +578,8 @@ pub(super) fn run_selected(
                     } else {
                         command
                     };
-                    let prefix = listing_text(prefix);
-                    println!("{prefix}{}:{}", listing_text(name), listing_text(command));
+                    let prefix = terminal_lines(prefix);
+                    println!("{prefix}{}:{}", terminal_lines(name), terminal_lines(command));
                 }
             } else {
                 let color = cfg.color_for_tty(std::io::stdout().is_terminal());
@@ -793,7 +782,7 @@ fn workspace_error(color: bool, key: &str, message: &str) {
 fn write_log(prefix: &str, title: &str, message: &str) {
     // npm uses the same terminal formatter for script listings, notices
     // and workspace errors. Escape controls without changing child input.
-    for safe in listing_text(message).split('\n') {
+    for safe in terminal_lines(message).split('\n') {
         if safe.is_empty() {
             eprintln!("{prefix}{title}");
         } else {
@@ -873,7 +862,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
     let mut exported = std::collections::BTreeMap::new();
     let mut strings = std::collections::BTreeMap::new();
     while let Some(arg) = it.next() {
-        if arg.len() >= 2 && arg.bytes().all(|b| b == b'-') {
+        if crate::utils::cmd_list::is_separator(&arg) {
             args.extend(it);
             break;
         }
@@ -916,7 +905,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
         if matches!(flag, "--omit" | "--include") {
             let value = inline
                 .map(str::to_owned)
-                .or_else(|| it.next_if(|arg| arg != "--"));
+                .or_else(|| it.next_if(|arg| !crate::utils::cmd_list::is_separator(arg)));
             let key = if flag == "--omit" { "omit" } else { "include" };
             kinds.push((key, value));
             continue;
