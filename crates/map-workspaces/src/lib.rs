@@ -184,9 +184,42 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
     result.into()
 }
 
+// minimatch expands simple brace ranges in either direction. Compile
+// a single ASCII range as a character class without enumerating paths.
+fn brace_range(pattern: &str) -> Option<String> {
+    let (prefix, rest) = pattern.split_once('{')?;
+    let (range, suffix) = rest.split_once('}')?;
+    let &[a, b'.', b'.', b] = range.as_bytes() else {
+        return None;
+    };
+    if prefix.contains(['[', ']', '}']) || suffix.contains(['{', '}']) {
+        return None;
+    }
+    if !(a.is_ascii_digit() && b.is_ascii_digit()
+        || a.is_ascii_lowercase() && b.is_ascii_lowercase()
+        || a.is_ascii_uppercase() && b.is_ascii_uppercase())
+    {
+        return None;
+    }
+    let first = char::from(a.min(b));
+    let last = char::from(a.max(b));
+    Some(format!("{prefix}[{first}-{last}]{suffix}"))
+}
+
 impl Pattern {
     fn new(source: &str) -> Result<Self, Error> {
         let source = one_of_segments(source);
+        // Without a comma or sequence, braces are literal in minimatch.
+        // Avoid interpreting a single alternative as the unbraced sibling.
+        let translated = if source.contains(['{', '}'])
+            && !source.contains([',', '[', ']'])
+            && !source.contains("..")
+        {
+            Some(source.replace('{', "[{]").replace('}', "[}]"))
+        } else {
+            brace_range(&source)
+        };
+        let source = translated.as_deref().unwrap_or(&source);
         let mut pattern = source.trim_end_matches('/');
         // Consecutive terminal globstars have only one parent boundary.
         while let Some(prefix) = pattern.strip_suffix("/**") {
@@ -761,20 +794,26 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob on
-    // disk and minimatch for virtual entries, both with brace expansion.
-    #[test]
-    fn workspace_patterns_keep_empty_brace_and_optional_extglob_alternatives() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
+    fn workspace_fixture(root: &Path, names: &[&str]) -> Value {
         let mut lock = json!({"packages":{"":{}}});
-        for name in ["pkg", "pkg-dev", "pkg-extra", "pre-pkg"] {
+        for &name in names {
             let dir = root.join(name);
             fs::create_dir_all(&dir).unwrap();
             let pkg = json!({"name":name});
             fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
             lock["packages"][name] = pkg;
         }
+        lock
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob on
+    // disk and minimatch for virtual entries, both with brace expansion.
+    #[test]
+    fn workspace_patterns_keep_empty_brace_and_optional_extglob_alternatives() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["pkg", "pkg-dev", "pkg-extra", "pre-pkg"];
+        let mut lock = workspace_fixture(root, &names);
         for (patterns, expected) in [
             (json!(["pkg{,-dev}"]), vec!["pkg", "pkg-dev"]),
             (json!(["pkg*", "!pkg{,-dev}"]), vec!["pkg-extra"]),
@@ -787,6 +826,47 @@ mod tests {
             let cached = map_virtual(&lock, root).unwrap();
             for result in [disk, cached] {
                 assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob
+    // and minimatch with inclusive brace sequences in either direction.
+    #[test]
+    fn workspace_brace_ranges_include_endpoints_and_apply_exclusions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["pkg1", "pkg2", "pkg3", "pkg4", "pkga", "pkgb", "pkgc"];
+        let mut lock = workspace_fixture(root, &names);
+        let subset = json!(["pkg{1..4}", "!pkg{3..2}"]);
+        for (patterns, expected) in [
+            (json!(["pkg{3..1}"]), vec!["pkg1", "pkg2", "pkg3"]),
+            (json!(["pkg{a..b}"]), vec!["pkga", "pkgb"]),
+            (subset, vec!["pkg1", "pkg4"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js virtual
+    // applies minimatch to the package key, including literal braces.
+    #[test]
+    fn non_expanding_braces_match_only_the_literal_workspace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["pkg{}", "pkg{a}", "pkg{a", "pkga}", "pkg", "pkga"];
+        let mut lock = workspace_fixture(root, &names);
+        for name in names {
+            lock["packages"][""]["workspaces"] = json!([name]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), [name]);
             }
         }
     }

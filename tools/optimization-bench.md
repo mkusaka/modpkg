@@ -1040,6 +1040,38 @@ lowdb took 7.7% longer. The hosts were separate and empty-cache installs
 include network time. These results establish neither a uniform latency
 improvement nor a reduction in physical disk traffic.
 
+### Release installs on 812f4f94 (PERF-021)
+
+The [release workflow](https://github.com/mkusaka/modpkg/actions/runs/52784388047)
+used rustc 1.100.1 and npm 12.2.3. Each row covers three pairs of
+`ci --ignore-scripts` runs. Seeded runs used offline mode. Empty runs
+included network time. Times are per-client medians. Memory and I/O
+columns are medians of within-pair differences (mod minus npm).
+All six samples in each row reported the same installed byte count.
+Full file and lock comparisons run separately.
+
+| Runner and logical CPUs | Project | Cache | mod ms | npm ms | Peak RSS Δ MiB | Output Δ |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| [darwin arm64 × 3](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226233) | lowdb | seeded | 343.4 | 1193.4 | -184.2 | 0 blocks |
+| [darwin arm64 × 3](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226233) | lowdb | empty | 410.4 | 1176.4 | -150.9 | 0 blocks |
+| [darwin arm64 × 3](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226233) | checkout | seeded | 2042.1 | 4670.6 | -452.9 | 0 blocks |
+| [darwin arm64 × 3](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226233) | checkout | empty | 3639.0 | 7511.4 | -402.8 | 0 blocks |
+| [linux x86_64 × 4](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226460) | lowdb | seeded | 229.7 | 633.1 | -187.2 | 32096 blocks |
+| [linux x86_64 × 4](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226460) | lowdb | empty | 512.0 | 1009.8 | -152.2 | 26544 blocks |
+| [linux x86_64 × 4](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226460) | checkout | seeded | 487.5 | 2685.3 | -422.4 | 9320 blocks |
+| [linux x86_64 × 4](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226460) | checkout | empty | 2799.4 | 4132.8 | -320.1 | -1680 blocks |
+| [win32 AMD64 × 4](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226637) | lowdb | seeded | 314.6 | 6600.6 | -159.5 | 18.7 MiB |
+| [win32 AMD64 × 4](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226637) | lowdb | empty | 688.3 | 8552.0 | -122.1 | 23.3 MiB |
+| [win32 AMD64 × 4](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226637) | checkout | seeded | 6858.9 | 96259.8 | -327.5 | 69.3 MiB |
+| [win32 AMD64 × 4](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226637) | checkout | empty | 8180.3 | 105868.9 | -294.4 | 71.3 MiB |
+
+Elapsed time and peak memory were lower for mod in all twelve rows.
+Windows process write volume was higher for both projects in both cache
+states. Linux reported more block outputs in three rows. The macOS
+block differences were zero. These counters do not measure physical
+disk writes. Compare only within the same OS and workload. The timing
+results alone do not resolve the write-volume tradeoff.
+
 ### Paired process I/O on ce944c19 (PERF-021)
 
 [Release replay 52410682304](https://github.com/mkusaka/modpkg/actions/runs/52410682304)

@@ -8,6 +8,7 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 use walkdir::WalkDir;
 
@@ -584,9 +585,14 @@ fn walk(
 fn sort_paths(paths: &mut [String]) {
     // PackWalker.sort compares lowercased extensions and basenames before the
     // original relative paths. All three comparisons use English collation.
-    let collator =
+    static ENGLISH: LazyLock<icu_collator::CollatorBorrowed<'static>> = LazyLock::new(|| {
         icu_collator::Collator::try_new(icu_locale_core::locale!("en").into(), Default::default())
-            .expect("compiled English collation data");
+            .expect("compiled English collation data")
+    });
+    if paths.len() < 2 {
+        return;
+    }
+    let collator = LazyLock::force(&ENGLISH);
     let mut keys: Vec<_> = paths
         .iter_mut()
         .map(|key| {
@@ -632,6 +638,17 @@ mod tests {
         let mut paths = ["a.", "z", ".x.", "b.js", ".hidden"].map(str::to_owned);
         super::sort_paths(&mut paths);
         assert_eq!(paths, [".hidden", "z", ".x.", "a.", "b.js"]);
+    }
+
+    // npm/npm-packlist v11.3.0 lib/index.js PackWalker.sort compares
+    // text lexically, unlike the numeric order used in the CLI report.
+    #[test]
+    fn path_order_uses_case_folded_extensions_then_names_then_original_paths() {
+        let files = ["a.JS", "A.js", "a/a.js", "x2.js", "x10.js", "a.TS"];
+        let expected = ["a.JS", "A.js", "a/a.js", "x10.js", "x2.js", "a.TS"];
+        let mut paths = files.map(str::to_owned);
+        super::sort_paths(&mut paths);
+        assert_eq!(paths, expected);
     }
 
     #[test]

@@ -6,23 +6,39 @@ use icu_collator::{
     preferences::CollationNumericOrdering,
 };
 use serde_json::Value;
+use std::sync::LazyLock;
+
 fn path(file: &Value) -> &str {
     file["path"].as_str().unwrap_or_default()
 }
 fn lower(s: &str) -> bool {
     // getContents tests charAt(0), a single UTF-16 code unit. A leading
     // surrogate has no case mapping, even for a lowercase astral letter.
+    if let Some(first) = s.as_bytes().first()
+        && first.is_ascii()
+    {
+        return first.is_ascii_lowercase();
+    }
     s.chars()
         .next()
         .is_some_and(|c| c.len_utf16() == 1 && c.to_uppercase().ne(std::iter::once(c)))
 }
-pub(super) fn sort(files: &mut [Value]) {
+
+// npm creates its locale comparator once per module, not per tarball.
+static FILE_ORDER: LazyLock<icu_collator::CollatorBorrowed<'static>> = LazyLock::new(|| {
     let mut prefs: CollatorPreferences = icu_locale_core::locale!("en").into();
     prefs.numeric_ordering = Some(CollationNumericOrdering::True);
     let mut options = CollatorOptions::default();
     options.strength = Some(Strength::Primary);
     options.case_level = Some(CaseLevel::On);
-    let collator = Collator::try_new(prefs, options).expect("compiled English collation data");
+    Collator::try_new(prefs, options).expect("compiled English collation data")
+});
+
+pub(super) fn sort(files: &mut [Value]) {
+    if files.len() < 2 {
+        return;
+    }
+    let collator = LazyLock::force(&FILE_ORDER);
     files.sort_by(|a, b| {
         let (a, b) = (path(a), path(b));
         lower(a).cmp(&lower(b)).then_with(|| collator.compare(a, b))
@@ -36,6 +52,19 @@ fn upper_group_and_numeric_collation() {
         files.each_ref().map(path),
         ["A2", "A10", "a3", "a12", "é", "e"]
     );
+}
+
+// npm/cli 7acc3775 lib/utils/tar.js getContents uses numeric sorting
+// and sensitivity "case". Accent and leading-zero ties retain archive order.
+#[test]
+fn consecutive_tarballs_keep_independent_stable_ties() {
+    for [a, b] in [["a002", "á2"], ["á2", "a002"]] {
+        let paths = [a, "A20", b, "A3", "A03", "02", "2", "a10"];
+        let mut files = paths.map(|s| serde_json::json!({"path":s}));
+        sort(&mut files);
+        let expected = ["02", "2", "A3", "A03", "A20", a, b, "a10"];
+        assert_eq!(files.each_ref().map(path), expected);
+    }
 }
 
 // npm/cli 7acc3775 test/lib/utils/tar.js getContents and lib/utils/tar.js isUpper.
