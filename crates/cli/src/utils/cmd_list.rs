@@ -219,6 +219,7 @@ pub(crate) fn registry_fetch_key(arg: &str) -> bool {
 pub(crate) fn exec_config_value(flag: &str) -> bool {
     release_operand(flag)
         || platform_operand(flag)
+        || template_operand(flag)
         || matches!(
             flag,
             "--tag"
@@ -401,9 +402,15 @@ pub(crate) fn exec_missing_choice(arg: &str, tail: &[String]) -> bool {
     install_choice(arg) && tail.first().is_none_or(|next| next == "--")
 }
 
-// nopt scalar String options do not consume the next switch as data.
+// Template values also reach lifecycle children via npm_config_*.
+pub(crate) fn template_operand(arg: &str) -> bool {
+    matches!(arg, "--init-license" | "--init-type" | "--init-version")
+}
+
+// Never consume a following switch or a literal separator as data.
 fn bare_script_string(arg: &str, next: Option<&String>) -> bool {
-    matches!(arg, "--tag" | "--scope" | "--user-agent" | "--save-prefix")
+    let string = matches!(arg, "--tag" | "--scope" | "--user-agent" | "--save-prefix");
+    (string || template_operand(arg))
         && next.is_none_or(|value| value.starts_with('-') && value != "-")
 }
 
@@ -1401,13 +1408,12 @@ fn negated_script_string(args: &[String], init: bool) -> Option<(String, usize)>
             key,
             "init-author-name"
                 | "init-author-email"
-                | "init-license"
-                | "init-type"
                 | "init.author.name"
                 | "init.author.email"
                 | "init.license"
         );
-    if !template && !matches!(key, "scope" | "tag" | "user-agent" | "save-prefix") {
+    let field = matches!(key, "init-license" | "init-type");
+    if !template && !field && !matches!(key, "scope" | "tag" | "user-agent" | "save-prefix") {
         return None;
     }
     let next = args.get(1).map(String::as_str);

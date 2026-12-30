@@ -4,6 +4,7 @@ pub(super) mod linked;
 mod partial;
 mod scheduler;
 use super::workspace_modules as workspace;
+use crate::node::optional_peer;
 use crate::{Arborist, Error, Flags, Node, Shrinkwrap, Tree};
 use indexmap::IndexSet;
 use modpkg_npm_install_checks::{check_platform, Environment};
@@ -86,7 +87,8 @@ fn same_field(locked: &Value, manifest: &Value, key: &str) -> bool {
 
 // npm --save-peer can write optional:false to the lock while preserving
 // optional:true in the manifest. Also allow adding/removing an optional
-// peer declaration. Compare every other piece of metadata verbatim.
+// peer declaration. Match Node._loadDeps truthiness for the optional
+// marker and compare every other piece of metadata verbatim.
 fn saved_optional_peer(locked: &Value, manifest: &Value) -> bool {
     let mut meta = match locked.get("peerDependenciesMeta") {
         None => serde_json::Map::new(),
@@ -96,21 +98,21 @@ fn saved_optional_peer(locked: &Value, manifest: &Value) -> bool {
     meta.retain(|name, entry| {
         !(locked["peerDependencies"][name].is_string()
             && manifest["peerDependencies"].get(name).is_none()
-            && entry["optional"] == true
+            && optional_peer(entry)
             && entry.as_object().is_some_and(|m| m.len() == 1))
     });
     let Some(next) = manifest["peerDependenciesMeta"].as_object() else {
         return manifest.get("peerDependenciesMeta").is_none() && meta.is_empty();
     };
     for (name, entry) in next {
-        if entry["optional"] != true || !manifest["peerDependencies"][name].is_string() {
+        if !optional_peer(entry) || !manifest["peerDependencies"][name].is_string() {
             continue;
         }
         let old = meta
             .entry(name.clone())
             .or_insert_with(|| serde_json::json!({}));
-        if old.is_object() && old.get("optional").is_none_or(|v| v == false) {
-            old["optional"] = true.into();
+        if old.is_object() {
+            old["optional"].clone_from(&entry["optional"]);
         }
     }
     &meta == next
@@ -626,7 +628,7 @@ impl Arborist {
                 return true;
             }
             pkg["peerDependencies"].get(name).is_some()
-                && pkg["peerDependenciesMeta"][name]["optional"] != true
+                && !optional_peer(&pkg["peerDependenciesMeta"][name])
         });
         // A peer-only pin becomes reachable when its optional marker is
         // removed. Check both ranges before counting that provider in the
@@ -634,8 +636,8 @@ impl Arborist {
         if !self.legacy_peer_deps {
             if let Some(meta) = lock.packages[""]["peerDependenciesMeta"].as_object() {
                 for (name, prior) in meta {
-                    if prior["optional"] != true
-                        || pkg["peerDependenciesMeta"][name]["optional"] == true
+                    if !optional_peer(prior)
+                        || optional_peer(&pkg["peerDependenciesMeta"][name])
                         || pkg["peerDependencies"].get(name).is_none()
                     {
                         continue;
@@ -694,7 +696,7 @@ impl Arborist {
                     // No provider to install. Directory peers here are
                     // declarations only and never authorize a local read.
                     if key == "peerDependencies"
-                        && pkg["peerDependenciesMeta"][name]["optional"] == true
+                        && optional_peer(&pkg["peerDependenciesMeta"][name])
                         && spec.as_str().is_some_and(|s| {
                             modpkg_node_semver::Range::parse(s).is_ok()
                                 || !self.install_links

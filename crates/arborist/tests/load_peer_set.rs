@@ -229,6 +229,22 @@ fn install_prunes_new_nested_optional_provider_from_existing_lock() {
     let ideal = build(&lock, unavailable).unwrap();
     assert_eq!(ideal.lockfile_v3().unwrap(), lock);
     assert_eq!(build(&lock, "EIO").unwrap_err().code, "EFETCH");
+
+    // npm/cli 7acc3775 Node._loadDeps uses pm[name]?.optional.
+    // Replay must classify the original advisory by the same truthiness
+    // as the active edge, retaining its exact lock metadata.
+    let plugin = "node_modules/git-raw-commits/node_modules/@conventional-changelog/git-client";
+    let host = "conventional-commits-filter";
+    for marker in [json!(1), json!("false"), json!([]), json!({})] {
+        lock["packages"][plugin]["peerDependenciesMeta"][host]["optional"] = marker;
+        let ideal = build(&lock, unavailable).unwrap();
+        assert_eq!(ideal.lockfile_v3().unwrap(), lock);
+        assert_eq!(build(&lock, "EIO").unwrap_err().code, "EFETCH");
+    }
+    for marker in [json!(false), json!(0), json!(""), Value::Null] {
+        lock["packages"][plugin]["peerDependenciesMeta"][host]["optional"] = marker;
+        assert_eq!(build(&lock, unavailable).unwrap_err().code, "EFETCH");
+    }
     lock["packages"]
         ["node_modules/git-raw-commits/node_modules/@conventional-changelog/git-client"]
         .as_object_mut()
@@ -464,12 +480,20 @@ fn frozen_missing_optional_peer_can_be_added_or_removed_without_a_pin() {
     let required = json!({"name":"root","peerDependencies":{"peer":"1"}});
     let mut changed = optional.clone();
     changed["peerDependencies"]["peer"] = "2".into();
+    // npm/cli 7acc3775 Node._loadDeps tests pm[name]?.optional by
+    // truthiness. Frozen edits must not require a pin for such a peer.
+    let mut advisory = optional.clone();
+    advisory["peerDependenciesMeta"]["peer"]["optional"] = json!("false");
     for (old, live) in [
         (&empty, &optional),
         (&optional, &empty),
         (&required, &empty),
         (&required, &optional),
         (&required, &changed),
+        (&empty, &advisory),
+        (&advisory, &empty),
+        (&required, &advisory),
+        (&advisory, &optional),
     ] {
         let lock = json!({"lockfileVersion":3,"packages":{"":old}});
         fs::write(&path, lock.to_string()).unwrap();
@@ -493,7 +517,12 @@ fn frozen_missing_optional_peer_can_be_added_or_removed_without_a_pin() {
     local["peerDependencies"]["peer"] = "file:peer".into();
     fs::create_dir(tmp.path().join("peer")).unwrap();
     fs::write(tmp.path().join("peer/package.json"), "{").unwrap();
+    let mut directory = local.clone();
+    directory["peerDependenciesMeta"]["peer"]["optional"] = json!(1);
     for (old, live) in [
+        (&empty, &directory),
+        (&directory, &empty),
+        (&directory, &directory),
         (&empty, &local),
         (&required, &local),
         (&optional, &local),

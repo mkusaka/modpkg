@@ -942,7 +942,7 @@ pub(super) fn optional_directory_peer(pkg: &Value, name: &str, spec: &str) -> bo
         return false;
     };
     let path = path.strip_prefix("./").unwrap_or(path);
-    pkg["peerDependenciesMeta"][name]["optional"] == true
+    crate::node::optional_peer(&pkg["peerDependenciesMeta"][name])
         && !is_tarball(spec)
         && path.split('/').all(super::reify::valid_part)
 }

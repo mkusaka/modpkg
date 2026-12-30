@@ -2877,3 +2877,97 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
         assert_eq!(actual, expected, "{args:?}");
     }
 }
+
+// npm/cli 7acc3775 workspaces/config/lib/set-envs.js exports non-default
+// init fields before run.js, exec.js, install.js and ci.js start children.
+#[test]
+fn lifecycle_commands_bind_template_operands_before_dispatch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = serde_json::json!({"name":"app","version":"1.0.0","scripts":{
+        "show":"node probe.cjs","preinstall":"node probe.cjs"
+    }});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    let script = r#"const e = process.env
+const row = [e.npm_config_init_license, e.npm_config_init_type, e.npm_config_init_version]
+require('fs').writeFileSync('observed', JSON.stringify(row))"#;
+    fs::write(root.join("probe.cjs"), script).unwrap();
+    for action in ["install", "ci", "run", "exec"] {
+        let mut args = vec![
+            action,
+            "--offline",
+            "--init-license",
+            "MIT",
+            "--init-version=2.3.4",
+            "--init-type",
+            "module",
+        ];
+        args.push(match action {
+            "install" => "--package-lock-only",
+            "ci" => "--dry-run",
+            "run" => "show",
+            _ => "--call=node probe.cjs",
+        });
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let observed = root.join("observed");
+        let actual = fs::read_to_string(&observed).unwrap();
+        fs::remove_file(observed).unwrap();
+        assert_eq!(actual, r#"["MIT","module","2.3.4"]"#, "{args:?}");
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/base-cmd.js "validateCli errors on unknown
+// file configs when strict-npmrc is set". Validate before scripts or init.
+#[test]
+fn strict_npmrc_rejects_unknown_settings_before_project_actions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = r#"{"name":"app","scripts":{"test":"node hook.cjs"}}"#;
+    fs::write(root.join("package.json"), app).unwrap();
+    let hook = "require('fs').writeFileSync('marker', 'ran')";
+    fs::write(root.join("hook.cjs"), hook).unwrap();
+    fs::write(root.join(".npmrc"), "bogus-user-key=opaque\n").unwrap();
+    let home = root.join("home");
+    fs::create_dir(&home).unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("npm_config_offline", "true")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for action in [
+        &["run", "test"][..],
+        &["test"],
+        &["exec", "--call=node hook.cjs"],
+        &["init", "--yes"],
+    ] {
+        let mut args = action.to_vec();
+        args.extend(["--strict-npmrc", "--silent", "--json"]);
+        let out = invoke(&args);
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["error"]["code"], "EUNKNOWNCONFIG", "{args:?}");
+        assert!(body.to_string().contains("bogus-user-key"));
+        assert!(!body.to_string().contains("opaque"));
+        assert!(!root.join("marker").exists());
+        assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), app);
+    }
+    let out = invoke(&["run", "test", "--no-strict-npmrc"]);
+    assert!(out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(err.matches("Unknown project config").count(), 1, "{err}");
+    assert!(!err.contains("opaque"));
+    assert!(root.join("marker").is_file());
+}

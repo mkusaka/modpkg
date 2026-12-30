@@ -314,6 +314,7 @@ pub fn exec(
                         "audit-level"
                             | "install-strategy"
                             | "lockfile-version"
+                            | "init-version"
                             | "before"
                             | "min-release-age"
                     )
@@ -374,6 +375,7 @@ pub fn exec(
     }
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
+    crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_developer(prefix, &cfg)?;
     if call.is_some() && !rest.is_empty() {

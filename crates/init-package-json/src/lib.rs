@@ -73,10 +73,15 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or("Invalid package directory")?;
-    let raw = pkg["name"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(basename);
+    // default-input.js calls replace on package.name || basename.
+    // A truthy non-string must fail before init can rewrite the manifest.
+    let raw = if missing_default(&pkg["name"]) {
+        basename
+    } else {
+        pkg["name"]
+            .as_str()
+            .ok_or("rawName.replace is not a function")?
+    };
     let name = raw.strip_prefix("node-").unwrap_or(raw);
     let name = name
         .strip_suffix(".js")

@@ -25,6 +25,9 @@ pub(super) fn takes_value(flag: &str) -> bool {
             | "--libc"
             | "--tag"
             | "--scope"
+            | "--init-version"
+            | "--init-license"
+            | "--init-type"
             | "--user-agent"
             | "--depth"
             | "--script-shell"
@@ -269,6 +272,10 @@ pub(super) fn config_from_flags(
                     None => return Err("EUSAGE: missing value".into()),
                 }
             }
+            flag if crate::utils::cmd_list::template_operand(flag) => value
+                .or_else(|| iter.next().map(String::as_str))
+                .unwrap_or_default()
+                .trim(),
             "--save-prefix" | "--scope" | "--tag" | "--user-agent" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
@@ -285,7 +292,8 @@ pub(super) fn config_from_flags(
             _ => return Err(format!("EUSAGE: unsupported ci argument {arg}")),
         };
         let key = &key[2..];
-        if modpkg_config::Config::script_number(key) || matches!(key, "before" | "min-release-age")
+        if modpkg_config::Config::script_number(key)
+            || matches!(key, "before" | "min-release-age" | "init-version")
         {
             typed.record(key, Some(value));
         } else if matches!(key, "min-release-age-exclude" | "allow-scripts") {

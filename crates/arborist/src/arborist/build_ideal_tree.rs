@@ -943,25 +943,43 @@ impl Error {
 impl Tree {
     fn pending_archive_member(&self, edge: &Edge) -> bool {
         let owner = &self.inventory.nodes[&edge.from];
-        edge.to.is_none() && !owner.is_top() && owner.bundles(&edge.name)
+        // #problemEdges skips an archive's own bundled names even
+        // when they resolve to an incompatible hoisted package. Only
+        // previews use this path. Reification still reads the archive.
+        !owner.is_top() && owner.bundles(&edge.name) && !self.is_workspace(owner)
     }
 
-    // #pruneFailedOptional also handles a required peer fetched solely
-    // for an optional consumer. For a direct consumer the missing peer
-    // belongs beside it at the root, unless the root owns that request.
+    // PlaceDep stops at the first eligible location for a load
+    // failure. A nested optional consumer's missing peer is its
+    // sibling, not a root provider visible to unrelated branches.
+    fn failed_peer_parent(&self, edge: &Edge) -> Option<&str> {
+        let owner = self.inventory.get(&edge.from)?;
+        if owner.target.is_some() || self.inventory.nodes[""].edges_out.contains_key(&edge.name) {
+            return None;
+        }
+        let parent = owner.in_node_modules()?;
+        if parent.is_empty() {
+            return Some("");
+        }
+        let host = self.inventory.get(parent)?;
+        (host.in_node_modules() == Some("")
+            && host.target.is_none()
+            && host.edges_out.get(&owner.name).is_some_and(|request| {
+                matches!(request.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+                    && request.to.as_deref() == Some(owner.location.as_str())
+                    && self.edge_valid(request)
+            })
+            && host.placement_edge(&edge.name).is_none()
+            && !host.bundles(&edge.name)
+            && !self.inventory.nodes[""].has_overrides())
+        .then_some(parent)
+    }
+
     pub(super) fn optional_failure_candidate(&self, edge: &Edge) -> bool {
         match edge.kind {
             crate::EdgeType::Optional => return true,
             crate::EdgeType::Prod => {}
-            crate::EdgeType::Peer => {
-                let owner = &self.inventory.nodes[&edge.from];
-                if owner.in_node_modules() != Some("")
-                    || owner.target.is_some()
-                    || self.inventory.nodes[""].edges_out.contains_key(&edge.name)
-                {
-                    return false;
-                }
-            }
+            crate::EdgeType::Peer if self.failed_peer_parent(edge).is_some() => {}
             _ => return false,
         }
         self.calc_dep_flags(Flags::default())[edge.from.as_str()].optional
@@ -1026,7 +1044,10 @@ impl Tree {
                 continue;
             }
             let parent = if edge.kind == crate::EdgeType::Peer {
-                ""
+                let Some(parent) = self.failed_peer_parent(&edge) else {
+                    continue;
+                };
+                parent
             } else {
                 edge.from.as_str()
             };
@@ -1328,7 +1349,7 @@ impl Tree {
             return false;
         };
         old["peerDependencies"][&edge.name] == edge.spec
-            && old["peerDependenciesMeta"][&edge.name]["optional"] == true
+            && crate::node::optional_peer(&old["peerDependenciesMeta"][&edge.name])
             && [edge.from.as_str(), to].iter().all(|&location| {
                 self.inventory.get(location).is_some_and(|node| {
                     node.target.is_none()

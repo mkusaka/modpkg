@@ -504,6 +504,7 @@ pub fn init(
     // settings as the template and initializer, including npmrc defaults.
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
+    crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     super::config::report_deprecated(&cfg, &cli_order);
     crate::base_cmd::warn_force(&cfg);
     // init.js execWorkspaces uses the selected config layer's complete

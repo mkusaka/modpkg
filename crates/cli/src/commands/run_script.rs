@@ -276,6 +276,17 @@ pub fn run(
                 };
                 typed.record(key, kind.map(str::trim));
             }
+            flag if crate::utils::cmd_list::template_operand(flag.split('=').next().unwrap()) => {
+                let (key, value) = match flag[2..].split_once('=') {
+                    Some(pair) => pair,
+                    None => (&flag[2..], it.next().map_or("", String::as_str)),
+                };
+                if key == "init-version" {
+                    typed.record(key, Some(value.trim()));
+                } else {
+                    cli.insert(key.into(), value.trim().into());
+                }
+            }
             "--tag" | "--scope" | "--user-agent" | "--save-prefix" => {
                 let value = it
                     .next_if(|arg| !arg.starts_with('-') || arg.as_str() == "-")
@@ -386,6 +397,7 @@ pub fn run(
     // can emit a shellout status. Use the same loaded npmrc and CLI options.
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
+    crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     super::script_env::report_legacy(&cfg, args);
     crate::base_cmd::warn_force(&cfg);
     run_selected(input, command, selection, &pos, cfg, None)

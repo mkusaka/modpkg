@@ -2421,3 +2421,36 @@ fn invalid_negated_init_values_warn_and_preserve_lower_layers() {
     assert_eq!(pkg["version"], "3.2.1");
     assert_eq!(pkg["author"], "Owner (https://example.org/)");
 }
+
+// npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js
+// getName uses a fallback only when the original name is falsy.
+#[test]
+fn init_preserves_a_truthy_non_string_name_on_input_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("Example");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("package.json");
+    for name in ["true", "7", "[]", "{}", "false", "0", "null", "\"\""] {
+        let original = format!("{{\"name\":{name},\"private\":true}}\n");
+        fs::write(&file, &original).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&root)
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args(["init", "--yes", "--offline"])
+            .output()
+            .unwrap();
+        if matches!(name, "true" | "7" | "[]" | "{}") {
+            assert!(!out.status.success(), "{name}: {out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("rawName.replace is not a function"), "{err}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), original);
+        } else {
+            assert!(out.status.success(), "{name}: {out:?}");
+            let bytes = fs::read(&file).unwrap();
+            let pkg: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(pkg["name"], "example");
+            assert_eq!(pkg["private"], true);
+        }
+    }
+}

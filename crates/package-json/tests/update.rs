@@ -50,6 +50,48 @@ fn update_dependencies() {
 fn update_scripts() {
     check(include_str!("update-scripts.json"), &["scripts"]);
 }
+// npm/package-json v8.0.0 lib/update-scripts.js validates Object.entries
+// and copies enumerable keys, including those of non-object inputs.
+#[test]
+fn update_scripts_spreads_indexed_entries_before_validation() {
+    let old = json!({"scripts":{"a":"old"}});
+    for (input, expected) in [
+        (json!(["one", "two"]), json!({"0":"one","1":"two"})),
+        (json!("ab"), json!({"0":"a","1":"b"})),
+        (json!([]), json!({})),
+        (json!(42), json!({})),
+        (json!(0), json!({"a":"old"})),
+    ] {
+        let mut pkg = PackageJson::from_content(old.clone()).unwrap();
+        pkg.update(&json!({"scripts":input})).unwrap();
+        assert_eq!(pkg.content["scripts"], expected);
+    }
+    let mut pkg = PackageJson::from_content(old.clone()).unwrap();
+    let invalid = json!({"scripts":["one",false]});
+    let error = pkg.update(&invalid).unwrap_err();
+    assert!(error.starts_with("ESCRIPTSINVALID"));
+    assert_eq!(pkg.content, old);
+}
+
+// npm/package-json v8.0.0 lib/index.js update applies specialized
+// updates before ordinary fields. A full edit still runs the same steps.
+#[test]
+fn full_edits_keep_new_custom_fields_and_discard_removed_ones() {
+    let mut pkg = PackageJson::from_content(json!({"removed":true})).unwrap();
+    let edited = json!({
+        "custom":{"nested":[1,2]},
+        "dependencies":{"a":"1","b":"2"},
+        "optionalDependencies":{"a":"3"}
+    });
+    pkg.replace(edited).unwrap();
+    assert_eq!(pkg.content["custom"], json!({"nested":[1,2]}));
+    assert_eq!(pkg.content["dependencies"], json!({"b":"2"}));
+    assert!(pkg.content.get("removed").is_none());
+    let before = pkg.content.clone();
+    assert!(pkg.replace(json!({"workspaces":[]})).is_err());
+    assert_eq!(pkg.content, before);
+}
+
 #[test]
 fn update_workspaces() {
     check(include_str!("update-workspaces.json"), &["workspaces"]);

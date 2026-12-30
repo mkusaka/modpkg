@@ -156,16 +156,15 @@ fn open<'a>(
         Ok((File::open(path)?, digest, meta.len()))
     })?;
     let stream = IntegrityStream::new(&[&digest.preferred().algorithm])?;
-    let size = match size {
-        // npm/cacache lib/content/read.js stats the file for a zero size
-        // option or an absent length. Reuse the regular file check above.
-        Some(0) => length,
-        Some(n) => n,
-        None => entry
-            .as_ref()
-            .and_then(|v| v["size"].as_u64())
-            .unwrap_or(length),
-    };
+    // getStream passes the explicit option or the indexed size to
+    // readStream. In either case a zero selects the observed file length.
+    let size = size
+        .or_else(|| entry.as_ref()?.get("size")?.as_u64())
+        .filter(|n| *n != 0)
+        .unwrap_or(length);
+    // A verified stream of this size cannot fit in the memo. Avoid
+    // retaining a capacity-sized prefix while still verifying every byte.
+    let memo = memo.filter(|_| size <= CAPACITY as u64);
     let save = memo.map(|memo| Save {
         cache: cache.to_owned(),
         memo,
@@ -361,6 +360,51 @@ mod tests {
         drop(reader);
         assert!(memo.cached(cache, "key").is_none());
         assert!(memo.cached_digest(cache, &sri).is_none());
+    }
+
+    // npm/cacache v21.0.1 get.stream only publishes verified data.
+    #[test]
+    fn oversized_stream_skips_the_memo_buffer_but_checks_size_at_eof() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let sri = crate::put(cache, "key", b"data", Default::default()).unwrap();
+        let mut memo = Memo::default();
+        for size in [CAPACITY as u64, CAPACITY as u64 + 1] {
+            let mut reader = stream_with_size(cache, "key", Some(size), Some(&mut memo)).unwrap();
+            let pending = reader.pending.as_ref().unwrap();
+            assert_eq!(pending.save.is_some(), size == CAPACITY as u64);
+            let mut bytes = Vec::new();
+            let err = reader.read_to_end(&mut bytes).unwrap_err();
+            assert_eq!(bytes, b"data");
+            assert!(err.to_string().starts_with("EBADSIZE"));
+            drop(reader);
+            assert!(memo.cached(cache, "key").is_none());
+            assert!(memo.cached_digest(cache, &sri).is_none());
+        }
+    }
+
+    // npm/cli 7acc3775 cacache/lib/get.js getStream and
+    // lib/content/read.js readStream use stat for a zero index size.
+    #[test]
+    fn zero_index_size_uses_file_length_without_rewriting_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let sri = crate::put(cache, "key", b"data", Default::default()).unwrap();
+        let options = entry_index::EntryOptions {
+            size: Some(0),
+            ..Default::default()
+        };
+        entry_index::insert(cache, "zero", Some(&sri.to_string()), options).unwrap();
+        let mut reader = stream(cache, "zero", None).unwrap();
+        assert_eq!(reader.entry().unwrap()["size"], 0);
+        let mut data = Vec::new();
+        reader.read_to_end(&mut data).unwrap();
+        assert_eq!(data, b"data");
+        assert_eq!(reader.entry().unwrap()["size"], 0);
+
+        let mut bad = stream_with_size(cache, "zero", Some(3), None).unwrap();
+        let err = bad.read_to_end(&mut Vec::new()).unwrap_err();
+        assert!(err.to_string().starts_with("EBADSIZE"));
     }
 
     // npm/cacache v21.0.1 test/get.js, "get.stream add new listeners post stream creation",

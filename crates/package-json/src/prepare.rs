@@ -20,6 +20,18 @@ const SYNC: &[&str] = &[
 ];
 
 fn local(root: &Path, path: &Path) -> Option<PathBuf> {
+    local_entry(root, path).map(|(path, _)| path)
+}
+
+fn local_file(root: &Path, name: &str) -> Option<PathBuf> {
+    let (path, kind) = local_entry(root, Path::new(name))?;
+    kind?.is_file().then_some(path)
+}
+
+// Reuse the symlink check's file type for document and revision reads.
+// An empty path denotes the package directory, never a regular file.
+fn local_entry(root: &Path, path: &Path) -> Option<(PathBuf, Option<fs::FileType>)> {
+    let mut kind = None;
     let mut current = root.to_owned();
     for component in path.components() {
         match component {
@@ -27,11 +39,13 @@ fn local(root: &Path, path: &Path) -> Option<PathBuf> {
             Component::Normal(name) => current.push(name),
             _ => return None,
         }
-        if current.symlink_metadata().ok()?.is_symlink() {
+        let ty = current.symlink_metadata().ok()?.file_type();
+        if ty.is_symlink() {
             return None;
         }
+        kind = Some(ty);
     }
-    Some(current)
+    Some((current, kind))
 }
 
 pub(super) fn warn_bin_refs(
@@ -76,13 +90,25 @@ fn bin_refs_follow_normalized_numeric_names_and_keep_duplicate_targets() {
     );
 }
 
+// npm/package-json v8.0.0 lib/normalize.js reads AUTHORS as UTF-8.
+// Retain the native regular-file requirement for both document readers.
+#[test]
+fn local_document_probes_reject_directories_and_keep_encoding_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("dir")).unwrap();
+    fs::write(root.join("AUTHORS"), b"X\xff").unwrap();
+    for name in ["", ".", "dir", "absent"] {
+        assert!(local_file(root, name).is_none());
+    }
+    assert_eq!(read_doc(root, "AUTHORS").as_deref(), Some("X\u{fffd}"));
+    assert!(read(root, "AUTHORS").is_none());
+}
+
 // fs.readFile(..., 'utf8') replaces malformed bytes in documentation.
 // Keep Git references and fallback manifest comments strict.
 fn read_doc(root: &Path, path: &str) -> Option<String> {
-    let path = local(root, Path::new(path))?;
-    if !path.is_file() {
-        return None;
-    }
+    let path = local_file(root, path)?;
     let bytes = fs::read(path).ok()?;
     let text = String::from_utf8(bytes)
         .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
@@ -90,10 +116,7 @@ fn read_doc(root: &Path, path: &str) -> Option<String> {
 }
 
 fn read(root: &Path, path: &str) -> Option<String> {
-    let path = local(root, Path::new(path))?;
-    if !path.is_file() {
-        return None;
-    }
+    let path = local_file(root, path)?;
     fs::read_to_string(path).ok()
 }
 
@@ -446,6 +469,26 @@ fn author_line(line: &str) -> Option<Value> {
     (!text.is_empty()).then(|| Value::from(text))
 }
 
+// npm/package-json v8.0.0 lib/normalize.js gitHead starts at the
+// package directory. The native boundary still limits ancestor lookup.
+#[test]
+fn identical_prepare_paths_keep_git_lookup_local() {
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path();
+    let dir = parent.join("pkg");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("package.json"), "{}").unwrap();
+    fs::create_dir(parent.join(".git")).unwrap();
+    let sha = "1234567890abcdef1234567890abcdef12345678";
+    fs::write(parent.join(".git/HEAD"), sha).unwrap();
+    let fields = ["gitHead"];
+    let steps = Some(fields.as_slice());
+    let local = PackageJson::prepare_with_steps(&dir, &dir, steps, |_, _| {}).unwrap();
+    assert!(local.content.get("gitHead").is_none());
+    let nested = PackageJson::prepare_with_steps(&dir, parent, steps, |_, _| {}).unwrap();
+    assert_eq!(nested.content["gitHead"], sha);
+}
+
 fn readme_file(files: &[String]) -> Option<&String> {
     let mut fallback = None;
     // glob's path-scurry prepends each directory entry. With our sorted
@@ -580,8 +623,16 @@ impl PackageJson {
         let root = dir
             .canonicalize()
             .map_err(|e| format!("Could not read package.json: {e}"))?;
-        let boundary = boundary.canonicalize().map_err(|e| e.to_string())?;
-        if !root.starts_with(&boundary) {
+        // prepare(dir) supplies the package directory as its own
+        // boundary. Reuse the resolved root only for identical inputs.
+        let resolved;
+        let boundary = if dir.as_os_str() == boundary.as_os_str() {
+            root.as_path()
+        } else {
+            resolved = boundary.canonicalize().map_err(|e| e.to_string())?;
+            resolved.as_path()
+        };
+        if !root.starts_with(boundary) {
             return Err("Package outside project".into());
         }
         if root.join("package.json").is_symlink() {
@@ -651,7 +702,7 @@ impl PackageJson {
         let data = &mut pkg.content;
         if enabled("gitHead")
             && !crate::normalize::present(&data["gitHead"])
-            && let Some(sha) = head(&root, &boundary).filter(|s| !s.is_empty())
+            && let Some(sha) = head(&root, boundary).filter(|s| !s.is_empty())
         {
             data["gitHead"] = sha.into();
         }

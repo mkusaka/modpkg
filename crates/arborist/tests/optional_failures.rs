@@ -452,3 +452,41 @@ fn empty_registry_versions_follow_the_optional_failure_boundary() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/place-dep.js stops at the first attempted
+// target on load failure. #pruneFailedOptional marks that sibling
+// and its optional consumer inert, leaving the outer package active.
+#[test]
+fn failed_nested_peer_is_not_exposed_at_the_project_root() {
+    use modpkg_arborist::InstallStrategy::{Nested, Shallow};
+
+    for strategy in [Nested, Shallow] {
+        let root = json!({"dependencies":{"group":"1"}});
+        let tree = Arborist::new(".")
+            .with_install_strategy(strategy)
+            .build_ideal_tree_at(root, None, &[], |edge| match edge.name.as_str() {
+                "group" => Ok(json!({
+                    "name":"group","version":"1.0.0","optionalDependencies":{"plugin":"1"}
+                })),
+                "plugin" => Ok(json!({
+                    "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}
+                })),
+                "x" => Err(Error::new("ETARGET", "missing x")),
+                _ => panic!("unexpected request for {}", edge.name),
+            })
+            .unwrap();
+        let slot = "node_modules/group/node_modules/x";
+        assert!(tree.inventory.get("node_modules/x").is_none());
+        assert!(!tree.inventory.get("node_modules/group").unwrap().inert());
+        let plugin = tree
+            .inventory
+            .get("node_modules/group/node_modules/plugin")
+            .unwrap();
+        assert!(plugin.inert());
+        assert_eq!(plugin.edges_out["x"].to.as_deref(), Some(slot));
+        let peer = tree.inventory.get(slot).unwrap();
+        assert!(peer.inert());
+        assert_eq!(peer.errors[0].code, "ETARGET");
+        assert!(tree.lockfile_v3().unwrap()["packages"].get(slot).is_none());
+    }
+}

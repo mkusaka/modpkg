@@ -253,14 +253,19 @@ impl PackageJson {
     }
 
     pub fn update(&mut self, changes: &Value) -> Result<(), String> {
-        if !self.content.is_object() {
+        self.content = Self::updated(&self.content, changes)?;
+        Ok(())
+    }
+
+    fn updated(original: &Value, changes: &Value) -> Result<Value, String> {
+        if !original.is_object() {
             return Err("Can not update without content. Please load or create".into());
         }
-        // orderDeps uses Object.keys on truthy values. Unlike
-        // fixDependencies, update retains indexed entries rather than
-        // interpreting each string as a package specifier.
+        // orderDeps uses Object.keys, and updateScripts validates
+        // Object.entries before spreading the value into a new object.
+        // Arrays and strings supply indexed entries in both cases.
         let mut ordered = std::borrow::Cow::Borrowed(changes);
-        for key in update_dependencies::TYPES {
+        for key in update_dependencies::TYPES.into_iter().chain(["scripts"]) {
             let value = &changes[key];
             if !normalize::present(value) {
                 continue;
@@ -284,7 +289,7 @@ impl PackageJson {
             ordered.to_mut()[key] = Value::Object(entries);
         }
         let changes = ordered.as_ref();
-        let mut next = self.content.clone();
+        let mut next = original.clone();
         let fields = changes
             .as_object()
             .ok_or("Content data must be an object")?;
@@ -295,7 +300,7 @@ impl PackageJson {
                 next[key] = changes[key].clone();
             }
         }
-        update_dependencies(&mut next, &self.content, changes);
+        update_dependencies(&mut next, original, changes);
         if let Some(s) = changes.get("scripts")
             && normalize::present(s)
             && !s
@@ -320,24 +325,23 @@ impl PackageJson {
                 next[key] = changes[key].clone();
             }
         }
-        for (k, v) in fields {
-            let key = k.as_str();
-            let known = matches!(key, "scripts" | "workspaces");
-            if !known && !update_dependencies::TYPES.contains(&key) {
-                next[k] = v.clone();
+        // replace() already supplied the complete edited manifest.
+        // Its unknown fields are present in the working copy.
+        if !std::ptr::eq(original, changes) {
+            for (k, v) in fields {
+                let key = k.as_str();
+                let known = matches!(key, "scripts" | "workspaces");
+                if !known && !update_dependencies::TYPES.contains(&key) {
+                    next[k] = v.clone();
+                }
             }
         }
-        self.content = next;
-        Ok(())
+        Ok(next)
     }
 
     /// Queryable edits the full object before passing it back through update().
     pub fn replace(&mut self, content: Value) -> Result<(), String> {
-        let previous = std::mem::replace(&mut self.content, content);
-        if let Err(err) = self.update(&self.content.clone()) {
-            self.content = previous;
-            return Err(err);
-        }
+        self.content = Self::updated(&content, &content)?;
         Ok(())
     }
 

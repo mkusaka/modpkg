@@ -495,3 +495,45 @@ fn rebuild_reports_deprecated_dependency_flags_in_both_modes() {
         assert!(!global.join("node_modules/canvas/ran").exists());
     }
 }
+
+// npm/cli 7acc3775 test/lib/base-cmd.js "validateCli errors on unknown
+// file configs when strict-npmrc is set". Global rebuild skips the project
+// layer, and both modes honor user and global config before opening bins.
+#[test]
+fn rebuild_validates_explicit_config_paths_before_filtering_packages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = if cfg!(windows) {
+        prefix.clone()
+    } else {
+        prefix.join("lib")
+    };
+    canvas(root);
+    canvas(&modules);
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(root.join(".npmrc"), "bogus-project-key=private\n").unwrap();
+    let file = root.join("settings");
+    fs::write(&file, "bogus-file-key=opaque\n").unwrap();
+    for global in [false, true] {
+        for setting in ["--userconfig", "--globalconfig"] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+            cmd.current_dir(root)
+                .env("HOME", root.join("home"))
+                .env("USERPROFILE", root.join("home"))
+                .args(["rebuild", "--strict-npmrc", "--ignore-scripts"]);
+            if global {
+                cmd.args(["-g", "--prefix"]).arg(&prefix);
+            }
+            let out = cmd.arg(setting).arg(&file).arg("canvas").output().unwrap();
+            assert!(!out.status.success(), "{global} {setting} {out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("EUNKNOWNCONFIG"), "{err}");
+            assert!(err.contains("bogus-file-key"), "{err}");
+            assert_eq!(err.contains("bogus-project-key"), !global, "{err}");
+            assert!(!err.contains("opaque"), "{err}");
+            assert!(!err.contains("=private"), "{err}");
+            assert!(out.stdout.is_empty());
+        }
+    }
+}

@@ -185,9 +185,18 @@ fn scan(dir: &Path, depth: usize, items: &mut BTreeMap<String, Value>) -> Result
             continue;
         }
         let data = existing_bucket(&entry.path())?;
-        for record in records(&data) {
+        // npm's lsStream keeps only the final record for each key. A
+        // normal bucket is a single run of the same key, so update the
+        // global map once per run, including runs ending in a tombstone.
+        let mut records = records(&data).peekable();
+        while let Some(record) = records.next() {
             let item = record?;
             let key = item["key"].as_str().unwrap();
+            if let Some(Ok(next)) = records.peek()
+                && next["key"] == key
+            {
+                continue;
+            }
             if has_integrity(&item) {
                 items.insert(key.to_owned(), item);
             } else {
@@ -279,11 +288,12 @@ fn format_entry(cache: &Path, mut entry: Value) -> Value {
 
 fn public_fields<const N: usize>(mut entry: Value, keys: [&str; N]) -> Value {
     let fields = entry.as_object_mut().unwrap();
-    let ordered = keys
-        .into_iter()
-        .filter_map(|key| fields.swap_remove_entry(key))
-        .collect();
-    Value::Object(ordered)
+    // At most six known fields. Move them through a fixed-size array,
+    // then reuse the index object's storage for the public view.
+    let ordered = keys.map(|key| fields.swap_remove_entry(key));
+    fields.clear();
+    fields.extend(ordered.into_iter().flatten());
+    entry
 }
 
 /// npm's get.info view of a cache entry. find() retains the raw metadata
@@ -301,6 +311,39 @@ pub fn listing(cache: &Path) -> Result<impl Iterator<Item = Value> + use<'_>> {
 #[cfg(test)]
 mod test {
     use super::*;
+    // npm/cli 7acc3775 cacache/lib/get.js copy projects only present
+    // metadata fields in declaration order, including explicit nulls.
+    #[test]
+    fn copy_fields_distinguish_absent_metadata_from_null() {
+        let keys = ["metadata", "size", "integrity"];
+        let raw = json!({"other":0,"integrity":"sri","size":3,"metadata":null});
+        let copy = public_fields(raw, keys);
+        let expected = r#"{"metadata":null,"size":3,"integrity":"sri"}"#;
+        assert_eq!(copy.to_string(), expected);
+        let raw = json!({"time":123,"integrity":"sri","path":"unused"});
+        assert_eq!(public_fields(raw, keys).to_string(), r#"{"integrity":"sri"}"#);
+    }
+
+    // npm/cli 7acc3775 cacache/lib/entry-index.js lsStream reduces
+    // each bucket by key before formatting the last entry.
+    #[test]
+    fn listing_coalesces_runs_without_losing_reinsertions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let bucket = bucket_path(cache, "a").unwrap();
+        fs::create_dir_all(bucket.parent().unwrap()).unwrap();
+        let mut log = String::new();
+        for (time, key) in ["a", "a", "b", "b", "a", "a", "b"].iter().enumerate() {
+            let pin = (!matches!(time, 1 | 6)).then_some("sri");
+            let item = json!({"key":key,"time":time,"integrity":pin});
+            log.push_str(&line(&item).unwrap());
+        }
+        fs::write(bucket, log).unwrap();
+        let items = ls(cache).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items["a"]["time"], 5);
+    }
+
     // npm/cacache v21.0.1 test/entry-index.js "compact" and
     // lib/entry-index.js formatEntry, including public property order.
     #[test]

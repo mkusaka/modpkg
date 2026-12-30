@@ -420,3 +420,37 @@ fn local_bundle_does_not_repair_an_incompatible_root_fallback() {
         assert!(!owner.join("node_modules").exists());
     }
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #problemEdges and
+// "overrides do not apply inside a dependency that bundles".
+// The package in the root slot belongs to the project. Previewing the
+// archive must not fetch a replacement for the bundled dependency.
+#[test]
+fn preview_does_not_repair_an_incompatible_fallback_for_an_archive_bundle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = json!({"dependencies":{"dep":"1","util":"2"}});
+    for field in ["bundleDependencies", "bundledDependencies"] {
+        for kind in ["dependencies", "optionalDependencies"] {
+            let preview = Arborist::new(tmp.path())
+                .preview_ideal_tree(root.clone(), None, &[], |edge| {
+                    assert!(edge.from.is_empty(), "{edge:?}");
+                    Ok(match edge.name.as_str() {
+                        "dep" => json!({
+                            "name":"dep","version":"1.0.0",
+                            (kind):{"util":"1"},(field):["util"]
+                        }),
+                        "util" => json!({"name":"util","version":"2.0.0"}),
+                        _ => panic!("{edge:?}"),
+                    })
+                })
+                .unwrap();
+            let dep = preview.inventory.get("node_modules/dep").unwrap();
+            let child = &dep.edges_out["util"];
+            assert_eq!(child.to.as_deref(), Some("node_modules/util"));
+            assert!(!preview.edge_valid(child));
+            assert!(preview.edge_valid(&preview.root().unwrap().edges_out["util"]));
+            assert_eq!(preview.inventory.query("name", Some("util")).count(), 1);
+        }
+    }
+    assert!(!tmp.path().join("node_modules").exists());
+}

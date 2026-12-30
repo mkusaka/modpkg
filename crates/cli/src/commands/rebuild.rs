@@ -35,7 +35,8 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
                 continue;
             }
             "production" | "optional" if value == Some("null") => (key, "null"),
-            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" | "user-agent" => (
+            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" | "user-agent" | "userconfig"
+            | "globalconfig" => (
                 key,
                 value
                     .or_else(|| iter.next().map(String::as_str))
@@ -58,6 +59,7 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
             | "no-rebuild-bundle"
             | "no-foreground-scripts"
             | "no-ignore-scripts"
+            | "no-strict-npmrc"
                 if matches!(value, None | Some("true" | "false")) =>
             {
                 let enabled = value == Some("false");
@@ -77,6 +79,7 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
             | "ignore-scripts"
             | "foreground-scripts"
             | "strict-allow-scripts"
+            | "strict-npmrc"
             | "dangerously-allow-all-scripts"
                 if matches!(value, None | Some("true" | "false")) =>
             {
@@ -89,6 +92,7 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
     let invalid = typed.apply(&mut cli);
     // Load with global already set, so project-local settings cannot affect a global rebuild.
     let cfg = Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
+    crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         super::script_env::report_invalid(invalid);
         super::config::report_dependency_sources(&cfg);
@@ -156,6 +160,8 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
                 "--node-gyp"
                     | "--loglevel"
                     | "--user-agent"
+                    | "--userconfig"
+                    | "--globalconfig"
                     | "--script-shell"
                     | "--only"
                     | "--also"
@@ -164,8 +170,10 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
                     | "--prefix"
                     | "--allow-scripts"
             ) {
-                if matches!(arg.as_str(), "--only" | "--also" | "--omit" | "--include")
-                    && iter.peek().is_some_and(|next| next.starts_with('-'))
+                if matches!(
+                    arg.as_str(),
+                    "--only" | "--also" | "--omit" | "--include" | "--userconfig" | "--globalconfig"
+                ) && iter.peek().is_some_and(|next| next.starts_with('-'))
                 {
                     return Err("EUSAGE: missing option value".into());
                 }
