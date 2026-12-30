@@ -73,15 +73,14 @@ impl Tree {
             return true;
         }
         let overridden = self.overridden(node);
-        replacement
-            .version
-            .as_deref()
-            .zip(node.version.as_deref())
-            .is_some_and(|(new, old)| {
-                new == old
-                    || modpkg_node_semver::compare(new, old)
-                        .is_ok_and(|cmp| cmp.is_eq() || (!overridden && cmp.is_gt()))
-            })
+        // Node.version follows a live package edit, or a link's target.
+        // The initial manifest version can be stale at placement time.
+        let (new, old) = (replacement.version(), node.version());
+        !new.is_empty()
+            && !old.is_empty()
+            && (new == old
+                || modpkg_node_semver::compare(new, old)
+                    .is_ok_and(|cmp| cmp.is_eq() || (!overridden && cmp.is_gt())))
     }
 
     fn dedupe_candidate(&self, node: &crate::Node) -> bool {
@@ -276,12 +275,43 @@ impl Tree {
     /// Re-resolve every edge before committing the new placement. A root
     /// copy can also affect unrelated peers or optional requests.
     pub fn hoist_duplicate_leaves(&mut self) -> Result<(usize, usize), Error> {
-        let (added, removed, _) = self.hoist_with_changes()?;
+        let (added, removed, _) = self.hoist_registry_packages(false)?;
         Ok((added, removed))
     }
 
     /// Return added, removed and replaced locations separately for reify output.
     pub fn hoist_with_changes(&mut self) -> Result<(usize, usize, usize), Error> {
+        self.hoist_registry_packages(true)
+    }
+
+    // An ordinary dependency already visible at the project root keeps
+    // the same provider after both of its consumers move to that root.
+    // Private slots, peer sets and overrides need separate placement.
+    // The root dependency itself stays put, including any private or
+    // cyclic descendants. Only the edge out of the moving package changes.
+    fn shared_root_dependencies(&self, node: &crate::Node) -> bool {
+        node.errors.is_empty()
+            && node.override_context.is_none()
+            && node.edges_out.values().all(|edge| {
+                let Some(to) = edge.to.as_deref().and_then(|loc| self.inventory.get(loc)) else {
+                    return false;
+                };
+                matches!(edge.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+                    && edge.spec == edge.raw_spec
+                    && !node.bundles(&edge.name)
+                    && to.in_node_modules() == Some("")
+                    && to.name == edge.name
+                    && to.package_name() == edge.name
+                    && to.target.is_none()
+                    && to.errors.is_empty()
+                    && !to.inert()
+                    && to.package["inBundle"] != true
+                    && self.edge_valid(edge)
+                    && self.registry_package_names(to) == [edge.name.as_str()]
+            })
+    }
+
+    fn hoist_registry_packages(&mut self, shared: bool) -> Result<(usize, usize, usize), Error> {
         let mut protected = std::collections::HashSet::new();
         for (location, node) in self.inventory.iter() {
             if let Some((parent, _)) = location.rsplit_once("/node_modules/") {
@@ -296,7 +326,7 @@ impl Tree {
             if self.dedupe_candidate(node)
                 && !protected.contains(location)
                 && !node.edges_in.is_empty()
-                && node.edges_out.is_empty()
+                && (node.edges_out.is_empty() || shared)
                 && node.version.is_some()
                 && node.name == node.package_name()
                 && self.registry_package_names(node) == [node.name.as_str()]
@@ -316,17 +346,21 @@ impl Tree {
             let Some(first) = self.inventory.get(&paths[0]) else {
                 continue;
             };
+            // Earlier groups can change which provider is visible. Check
+            // the active graph before each move, including every consumer.
             if paths.iter().any(|path| {
-                self.inventory
-                    .get(path)
-                    .is_none_or(|n| n.package != first.package)
+                self.inventory.get(path).is_none_or(|n| {
+                    n.package != first.package
+                        || !n.edges_out.is_empty() && !self.shared_root_dependencies(n)
+                })
             }) {
                 continue;
             }
             let target = format!("node_modules/{name}");
             let replacing = self.inventory.get(&target).is_some();
             if let Some(current) = self.inventory.get(&target) {
-                if current.target.is_some()
+                if !first.edges_out.is_empty()
+                    || current.target.is_some()
                     || current.package["inBundle"] == true
                     || !current.edges_out.is_empty()
                     || current.version.is_none()
@@ -429,5 +463,39 @@ impl crate::Arborist {
             tree.move_node(&path, "", true)?;
         }
         Ok(())
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js canDedupe and version getter.
+// npm 11.21.3 compares current releases after an in-place package edit,
+// even when different integrity values rule out the identity shortcut.
+#[cfg(test)]
+#[test]
+fn dedupe_compares_current_package_versions() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let nested = "node_modules/a/node_modules/util";
+    let slot = "node_modules/util";
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":{"name":"root","dependencies":{"a":"1","util":"*"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"util":"*"}},
+            (slot):{"version":"0.5.0","integrity":"old"},
+            (nested):{"version":"1.0.0","integrity":"private"}
+        }
+    }))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for (new, old, expected) in [
+        ("0.5.0", "1.0.0", false),
+        ("1.0.0", "1.0.0", true),
+        ("2.0.0", "1.0.0", true),
+        ("2.0.0", "3.0.0", false),
+    ] {
+        tree.inventory.nodes[slot].package["version"] = json!(new);
+        tree.inventory.nodes[nested].package["version"] = json!(old);
+        assert_eq!(tree.can_dedupe(nested, false, false), expected);
+        assert!(tree.can_dedupe(nested, true, false));
     }
 }

@@ -140,3 +140,99 @@ fn dedupes_with_lockfile() {
 fn dedupe_keeps_incompatible_root_leaf() {
     deduper_fixture(true, "2", false);
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js dedupe-tests and place-dep.js.
+// npm 11.21.3 buildIdealTree with update.names = ['util'] and preferDedupe
+// hoists both copies without fetching the shared child's manifest.
+#[test]
+fn duplicate_consumers_keep_the_same_root_dependency() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let a = "node_modules/a/node_modules/util";
+    let b = "node_modules/b/node_modules/util";
+    let slot = "node_modules/util";
+    let child = "node_modules/ch";
+    for case in ["shared", "sibling", "missing", "invalid", "bundled"] {
+        let mut pkg = json!({"version":"1.0.0","dependencies":{"ch":"1"}});
+        if case == "bundled" {
+            pkg["bundleDependencies"] = json!(["ch"]);
+        }
+        let mut packages = json!({
+            "":{"name":"root","dependencies":{"a":"1","b":"1"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"1"}},
+            (a):pkg,(b):pkg
+        });
+        if case != "missing" {
+            let version = if case == "invalid" { "2.0.0" } else { "1.0.0" };
+            packages[child] = json!({"version":version});
+        }
+        if case == "sibling" {
+            packages["node_modules/b/node_modules/ch"] = json!({"version":"1.0.0"});
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        assert_eq!(tree.hoist_duplicate_leaves().unwrap(), (0, 0));
+        let changes = tree.hoist_with_changes().unwrap();
+        if case == "shared" {
+            assert_eq!(changes, (1, 2, 0));
+            let winner = tree.inventory.get(slot).unwrap();
+            assert_eq!(winner.edges_in.len(), 2);
+            let edge = &winner.edges_out["ch"];
+            assert_eq!(edge.to.as_deref(), Some(child));
+            assert!(tree.edge_valid(edge));
+            assert_eq!(tree.inventory.get(child).unwrap().edges_in.len(), 1);
+        } else {
+            assert_eq!(changes, (0, 0, 0), "{case}");
+            assert!(tree.inventory.get(a).is_some());
+            assert!(tree.inventory.get(b).is_some());
+        }
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js dedupe-tests and place-dep.js.
+// npm 11.21.3 only requests util@1 when the same ch provider remains
+// at the project root, including a private or cyclic dependency below it.
+#[test]
+fn duplicate_consumers_preserve_the_hoisted_child_graph() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let slot = "node_modules/util";
+    let child = "node_modules/ch";
+    for case in ["optional", "grandchild", "private", "cycle"] {
+        let field = if case == "optional" {
+            "optionalDependencies"
+        } else {
+            "dependencies"
+        };
+        let deep = if case == "private" {
+            "node_modules/ch/node_modules/deep"
+        } else {
+            "node_modules/deep"
+        };
+        let util = json!({"version":"1.0.0",(field):{"ch":"1"}});
+        let mut packages = json!({
+            "":{"name":"root","dependencies":{"a":"1","b":"1"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"1"}},
+            "node_modules/a/node_modules/util":util,
+            "node_modules/b/node_modules/util":util,
+            (child):{"version":"1.0.0","dependencies":{"deep":"1"}},
+            (deep):{"version":"1.0.0"}
+        });
+        if case == "cycle" {
+            packages[deep]["dependencies"] = json!({"ch":"1"});
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        assert_eq!(tree.hoist_with_changes().unwrap(), (1, 2, 0), "{case}");
+        let flags = tree.calc_dep_flags(Default::default());
+        for loc in [child, deep] {
+            assert_eq!(flags[loc].optional, case == "optional");
+            let dep = tree.inventory.get(loc).unwrap();
+            assert!(dep.edges_out.values().all(|edge| tree.edge_valid(edge)));
+        }
+        let winner = tree.inventory.get(slot).unwrap();
+        assert_eq!(winner.edges_out["ch"].to.as_deref(), Some(child));
+    }
+}

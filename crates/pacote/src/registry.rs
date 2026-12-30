@@ -415,7 +415,8 @@ impl<'a> RegistryFetcher<'a> {
             if self.full
                 && (self.cache.is_none() || self.config.offline() || self.config.prefer_offline())
             {
-                return packument(&self.url, self.config).map(Arc::new);
+                use modpkg_npm_registry_fetch::metadata::pacote_packument;
+                return pacote_packument(&self.url, self.config).map(Arc::new);
             }
             match modpkg_npm_registry_fetch::metadata::request_packument(
                 &self.url,

@@ -1,16 +1,11 @@
 use super::{RunOptions, ScriptResult, make_spawn_args::prepare};
 use serde_json::Value;
-use std::{fs, io, path::PathBuf};
+use std::{fs, io};
 
 // Only expose a configured tool which resolves to a real file. The shim's
 // package-relative fallback stays inside this private, disposable directory.
 fn node_gyp_shims(opts: &RunOptions) -> io::Result<Option<tempfile::TempDir>> {
-    let configured = opts
-        .node_gyp_override()
-        .map(PathBuf::from)
-        .or_else(|| opts.env.get("npm_config_node_gyp").map(PathBuf::from))
-        .or_else(|| std::env::var_os("npm_config_node_gyp").map(PathBuf::from));
-    let Some(tool) = configured else {
+    let Some(tool) = opts.configured_node_gyp() else {
         return Ok(None);
     };
     if !opts.path.join(tool).is_file() {
@@ -176,6 +171,38 @@ fn empty_node_gyp_override_keeps_the_environment_tool() {
             .and_then(|(_, value)| value);
         assert_eq!(actual, Some(OsStr::new(expected)));
     }
+}
+
+// npm/run-script v11.0.0 test/make-spawn-args.js, "defaults" and "provided env".
+// A falsy environment value also selects the bundled tool for the PATH shim.
+#[test]
+fn empty_node_gyp_env_uses_the_bundled_tool_for_both_spawn_and_shim() {
+    use std::ffi::OsStr;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let node = if cfg!(windows) { "node.exe" } else { "node" };
+    fs::write(bin.join(node), "").unwrap();
+    let modules = if cfg!(windows) {
+        bin.join("node_modules")
+    } else {
+        dir.path().join("lib/node_modules")
+    };
+    let tool = modules.join("npm/node_modules/node-gyp/bin/node-gyp.js");
+    fs::create_dir_all(tool.parent().unwrap()).unwrap();
+    fs::write(&tool, "").unwrap();
+
+    let mut opts = RunOptions::new(dir.path(), "test");
+    opts.env.insert("PATH".into(), bin.display().to_string());
+    opts.env.insert("npm_config_node_gyp".into(), String::new());
+    assert!(node_gyp_shims(&opts).unwrap().is_some());
+    let command = prepare(&opts, &Value::Null, "echo test", None).unwrap();
+    let actual = command
+        .get_envs()
+        .find(|(key, _)| *key == OsStr::new("npm_config_node_gyp"))
+        .and_then(|(_, value)| value);
+    assert_eq!(actual, Some(tool.as_os_str()));
 }
 
 #[test]

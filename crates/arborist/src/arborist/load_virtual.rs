@@ -241,9 +241,14 @@ impl Arborist {
                 {
                     continue;
                 }
-                node.locked_git = node.package["resolved"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("git+"));
+                // Older locks also contain git:// and hosted shorthand
+                // pins. Keep the ordinary registry archive path allocation
+                // free while comparing named refs on every Git transport.
+                node.locked_git = node.package["resolved"].as_str().is_some_and(|url| {
+                    url.starts_with("git+")
+                        || (!url.ends_with(".tgz") || url.contains('#'))
+                            && crate::dep_valid::is_git(url)
+                });
                 inventory.add(node);
             }
         }
@@ -837,6 +842,38 @@ mod borrowed_lock {
                 serde_json::to_vec(&tree.original.as_ref().unwrap().packages).unwrap(),
                 bytes
             );
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/dep-valid.js lockedGitCommittish. npm 11.21.3
+// loadVirtual marks changed branches INVALID even for non-git+ pins.
+#[cfg(test)]
+#[test]
+fn virtual_git_pins_compare_named_refs_across_transports() {
+    for origin in [
+        "git://github.com/owner/repo.git",
+        "git+https://github.com/owner/repo.git",
+        "github:owner/repo",
+        "https://github.com/owner/repo.git",
+        "owner/repo",
+    ] {
+        for branch in ["first", "second"] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":{"name":"root","dependencies":{"example":"github:owner/repo#first"}},
+                    "node_modules/example":{
+                        "version":"1.0.0","resolved":format!("{origin}#{}", "a".repeat(40))
+                    }
+                }
+            }))
+            .unwrap();
+            let live = json!({
+                "name":"root","dependencies":{"example":format!("github:owner/repo#{branch}")}
+            });
+            let tree = Arborist::load_from_shrinkwrap(lock, Some(live)).unwrap();
+            let edge = &tree.root().unwrap().edges_out["example"];
+            assert_eq!(tree.edge_valid(edge), branch == "first", "{origin}#{branch}");
         }
     }
 }

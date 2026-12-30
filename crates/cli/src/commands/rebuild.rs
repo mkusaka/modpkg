@@ -26,6 +26,10 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
                     .filter(|v| !v.is_empty())
                     .ok_or("EUSAGE: missing value")?,
             ),
+            "loglevel" => {
+                let level = value.or_else(|| iter.next().map(String::as_str));
+                (key, level.ok_or("EUSAGE: missing loglevel")?)
+            }
             "no-bin-links" if matches!(value, None | Some("true")) => ("bin-links", "false"),
             "no-bin-links" if value == Some("false") => ("bin-links", "true"),
             "bin-links"
@@ -85,6 +89,15 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
         if arg == "--" {
             requests.extend(iter);
             break;
+        }
+        let level = match arg.as_str() {
+            "-s" | "--silent" => Some("silent"),
+            "-q" | "--quiet" => Some("warn"),
+            _ => None,
+        };
+        if let Some(level) = level {
+            flags.push(format!("--loglevel={level}"));
+            continue;
         }
         if arg != "-" && arg.starts_with('-') {
             flags.push(arg.clone());
@@ -188,7 +201,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
         arb.rebuild_filtered(options, selected)
     }
     .map_err(|e| e.to_string())?;
-    if !report.unreviewed.is_empty() {
+    if !report.unreviewed.is_empty() && !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         let count = report.unreviewed.len();
         let noun = if count == 1 { "package" } else { "packages" };
         let advice = if global {

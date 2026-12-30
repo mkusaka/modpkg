@@ -340,3 +340,47 @@ fn rebuild_validates_literal_filters_before_running_install_scripts() {
     assert!(a.is_file());
     assert!(!b.exists());
 }
+
+// npm/cli 7acc3775 test/lib/commands/rebuild.js "emits blocked warning
+// for unreviewed install scripts". Only log.warn follows the log level.
+#[test]
+fn rebuild_log_level_controls_warnings_without_authorizing_scripts() {
+    for global in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        let base = if global {
+            if cfg!(windows) {
+                prefix.clone()
+            } else {
+                prefix.join("lib")
+            }
+        } else {
+            root.to_owned()
+        };
+        fs::write(root.join("package.json"), r#"{"name":"host"}"#).unwrap();
+        canvas(&base);
+        for (args, warn) in [
+            (&["--quiet"][..], true),
+            (&["--loglevel=error"], false),
+            (&["--silent"], false),
+            (&["-s", "--loglevel", "warn"], true),
+        ] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+            cmd.current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .arg("rebuild");
+            if global {
+                cmd.args(["-g", "--prefix"]).arg(&prefix);
+            }
+            let out = cmd.args(args).output().unwrap();
+            assert!(out.status.success(), "{args:?} {out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            let message = "warn rebuild 1 package had install scripts blocked";
+            assert_eq!(err.contains(message), warn, "{global} {args:?} {err}");
+            assert_eq!(out.stdout, b"rebuilt dependencies successfully\n");
+            assert!(!base.join("node_modules/canvas/ran").exists());
+        }
+    }
+}

@@ -420,14 +420,60 @@ fn missing_dist_tarball() {
     f.server.join().unwrap();
 }
 
+// npm/pacote v22.0.1 test/registry.js "packument contentLength from registry".
+// Preserve the distinction between a missing header and a measured response.
 #[test]
 fn registry_metadata_content_length() {
-    let f = fixture("underscore", "1.5.1", ABBREV, false, &[], |_| {});
-    let mut fetcher = RegistryFetcher::new(&f.config, "underscore", "", None).unwrap();
-    let pack = fetcher.packument().unwrap();
-    assert_eq!(pack["name"], "underscore");
-    assert!(pack.get("_contentLength").is_none());
-    f.server.join().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config::load_from(
+        dir.path(),
+        &BTreeMap::new(),
+        &BTreeMap::from([
+            ("registry".into(), base),
+            ("cache".into(), dir.path().display().to_string()),
+            ("fetch-retries".into(), "0".into()),
+        ]),
+        None,
+    )
+    .unwrap();
+    let body = r#"{ "name": "underscore" }"#;
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let mut n = 0;
+            while !buf[..n].ends_with(b"\r\n\r\n") {
+                let count = sock.read(&mut buf[n..]).unwrap();
+                assert_ne!(count, 0);
+                n += count;
+            }
+            write!(sock, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}").unwrap();
+        }
+    });
+    for full in [false, true] {
+        let mut source = RegistryFetcher::new(&config, "underscore", "", None).unwrap();
+        if full {
+            source = source.with_full_metadata();
+        }
+        let pack = source.packument().unwrap();
+        assert_eq!(pack["name"], "underscore");
+        assert!(pack.get("_contentLength").is_none());
+
+        let mut expected = 0;
+        let f = fixture("underscore", "1.5.1", ABBREV, false, &[], |pack| {
+            pack["_contentLength"] = 1.into();
+            expected = pack.to_string().len();
+        });
+        let mut source = RegistryFetcher::new(&f.config, "underscore", "", None).unwrap();
+        if full {
+            source = source.with_full_metadata();
+        }
+        assert_eq!(source.packument().unwrap()["_contentLength"], expected);
+        f.server.join().unwrap();
+    }
+    server.join().unwrap();
 }
 
 #[test]
@@ -562,8 +608,12 @@ fn fallback_to_full_metadata() {
             None,
         )
         .unwrap();
-        let pack = json!({"name":"no-tarball","dist-tags":{"latest":"1.2.3"},"versions":{"1.2.3":{"name":"no-tarball","version":"1.2.3"}}});
+        let mut pack = json!({
+            "name":"no-tarball","dist-tags":{"latest":"1.2.3"},
+            "versions":{"1.2.3":{"name":"no-tarball","version":"1.2.3"}}
+        });
         let payload = pack.to_string();
+        pack["_contentLength"] = payload.len().into();
         let server = std::thread::spawn(move || {
             for abbreviated in [true, false] {
                 let (mut sock, _) = listener.accept().unwrap();

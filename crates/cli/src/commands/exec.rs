@@ -367,6 +367,11 @@ pub fn exec(
         return Err(super::prefix::missing_lstat(path));
     }
     let cfg = typed.load(prefix, &mut cli, &selection)?;
+    // As for init, configuration may decline a missing package. Only
+    // affirmative CLI input can authorize materializing the package.
+    if yes.is_none() && cfg.get("yes") == Some("false") {
+        yes = Some(false);
+    }
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
     crate::base_cmd::warn_force(&cfg);

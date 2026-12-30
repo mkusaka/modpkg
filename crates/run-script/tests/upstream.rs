@@ -3,6 +3,29 @@ use modpkg_run_script::{RunOptions, make_spawn_args, run_script, run_script_pkg,
 use serde_json::json;
 use std::{fs, io, path::Path};
 
+// npm/run-script v11.0.0 test/make-spawn-args.js "defaults" and
+// lib/set-path.js resolve each .bin separately from the spawn cwd.
+#[cfg(unix)]
+#[test]
+fn spawn_metadata_resolves_each_path_without_requiring_the_project_to_exist() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().join("missing/../pkg");
+    let opts = RunOptions::new(&cwd, "test");
+    let cmd = make_spawn_args(&opts, &json!({}), "echo test").unwrap();
+    assert_eq!(cmd.get_current_dir(), Some(cwd.as_path()));
+    let env: std::collections::BTreeMap<_, _> = cmd
+        .get_envs()
+        .map(|(key, value)| (key.to_str().unwrap(), value.unwrap()))
+        .collect();
+    let manifest = root.path().join("pkg/package.json");
+    assert_eq!(env["npm_package_json"], manifest.as_os_str());
+    let mut paths = std::env::split_paths(env["PATH"]);
+    for part in ["pkg", "", "missing", ""] {
+        let bin = root.path().join(part).join("node_modules/.bin");
+        assert_eq!(paths.next(), Some(bin));
+    }
+}
+
 #[test]
 fn spawn_defaults_and_overrides() {
     let pkg = json!({

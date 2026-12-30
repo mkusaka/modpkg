@@ -21,6 +21,7 @@ fn now() -> Option<u64> {
 
 pub(super) struct CachePolicy {
     pub cacheable: bool,
+    content_length: Option<u64>,
     npm: Option<Seed>,
     expires: Option<u64>,
     pub(super) unchanged: bool,
@@ -36,6 +37,10 @@ impl CachePolicy {
     pub(super) fn new(cacheable: bool, headers: &HeaderMap) -> Self {
         Self {
             cacheable,
+            content_length: headers
+                .get("content-length")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse().ok()),
             npm: None,
             expires: if cacheable { expires(headers) } else { None },
             unchanged: false,
@@ -295,10 +300,24 @@ pub fn request_packument(url: &str, c: &Config, full: bool) -> std::io::Result<(
         super::ExtraHeaders::Json(None),
         super::buffered,
     )?;
-    let pack = serde_json::from_slice(&bytes).map_err(|e| {
+    let mut pack = serde_json::from_slice(&bytes).map_err(|e| {
         std::io::Error::new(std::io::ErrorKind::InvalidData, format!("EJSONPARSE: {e}"))
     })?;
+    set_content_length(&mut pack, policy.content_length);
     Ok((pack, policy.cacheable))
+}
+
+// pacote/lib/registry.js exposes the response header, never a length
+// inferred from decoded bytes or a cached document.
+fn set_content_length(pack: &mut Value, length: Option<u64>) {
+    if let (Some(object), Some(length)) = (pack.as_object_mut(), length) {
+        object.insert("_contentLength".into(), length.into());
+    }
+}
+
+pub fn pacote_packument(url: &str, c: &Config) -> Result<Value, String> {
+    let shared = super::public_metadata(url, c).map_err(|e| e.to_string())?;
+    fetch(url, c, shared, false, Document::Pacote)
 }
 
 pub fn packument(url: &str, c: &Config) -> Result<Value, String> {
@@ -333,6 +352,7 @@ pub fn search(url: &Url, c: &Config) -> Result<Value, String> {
     fetch(url.as_str(), c, shared, false, Document::Search)
 }
 enum Document {
+    Pacote,
     Packument,
     Search,
 }
@@ -380,7 +400,7 @@ fn fetch(
     });
     let get = |tag| {
         let extra = match document {
-            Document::Packument => super::ExtraHeaders::Json(tag),
+            Document::Pacote | Document::Packument => super::ExtraHeaders::Json(tag),
             Document::Search => super::ExtraHeaders::Search(tag),
         };
         super::request_with_headers(
@@ -426,7 +446,7 @@ fn fetch(
     } else {
         unconditional()?
     };
-    let pack = serde_json::from_slice(&bytes).map_err(|e| format!("EJSONPARSE: {e}"))?;
+    let mut pack = serde_json::from_slice(&bytes).map_err(|e| format!("EJSONPARSE: {e}"))?;
     if shared && policy.cacheable {
         let digest = cache_packument(
             &path,
@@ -444,6 +464,9 @@ fn fetch(
     } else if shared && path.is_file() {
         // A later private/no-store response must not leave a stale pointer.
         std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    }
+    if matches!(document, Document::Pacote) {
+        set_content_length(&mut pack, policy.content_length);
     }
     Ok(pack)
 }

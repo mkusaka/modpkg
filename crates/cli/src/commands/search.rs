@@ -95,9 +95,28 @@ fn paint(text: &str, color: u8, enabled: bool) -> String {
     }
 }
 
+// String.slice consumes UTF-16 units. Lowercasing can change the UTF-8
+// width of the match, as with the Kelvin sign and the ASCII letter k.
+fn prefix_units(text: &str, mut units: usize) -> Option<&str> {
+    if let Some(prefix) = text.get(..units).filter(|s| s.is_ascii()) {
+        return Some(prefix);
+    }
+    for (offset, ch) in text.char_indices() {
+        units = units.checked_sub(ch.len_utf16())?;
+        if units == 0 {
+            return Some(&text[..offset + ch.len_utf8()]);
+        }
+    }
+    None
+}
+
 fn highlight(input: &str, terms: &[&str], blue: bool) -> String {
     let mut fragments = vec![(input, false)];
     for term in terms {
+        if term.is_empty() {
+            continue;
+        }
+        let units = term.encode_utf16().count();
         let mut next = vec![];
         for (mut text, highlighted) in fragments {
             if highlighted {
@@ -106,7 +125,7 @@ fn highlight(input: &str, terms: &[&str], blue: bool) -> String {
             }
             let mut start = 0;
             while start < text.len() {
-                if let Some(part) = text.get(start..start + term.len())
+                if let Some(part) = prefix_units(&text[start..], units)
                     && part.to_lowercase() == *term
                 {
                     next.push((&text[..start], false));
@@ -205,12 +224,20 @@ fn search_with(
             literals.push(pattern);
         }
     }
+    let trace = |message: &str| {
+        if cfg.get("loglevel") == Some("silly") {
+            let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+            let prefix = modpkg_cli::display::log_prefix("mod", "silly", "search", color);
+            eprintln!("{prefix} {message}");
+        }
+    };
+    trace("searching packages");
     let data = fetch(cfg, &query, &options)?;
     let mut packages = vec![];
     let parseable = cfg.get("parseable") == Some("true");
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     let mut highlights = query.iter().map(String::as_str).collect::<Vec<_>>();
-    highlights.sort_by_key(|s| s.len());
+    highlights.sort_by_key(|s| s.encode_utf16().count());
     for obj in &data {
         let p = if options.detailed {
             &obj["package"]
@@ -232,7 +259,7 @@ fn search_with(
         }
         let (maintainers, keywords) = words(p);
         let description = plain(p["description"].as_str().unwrap_or(""));
-        let version = plain(p["version"].as_str().unwrap_or(""));
+        let version = p.get("version");
         let date = plain(
             p["date"]
                 .as_str()
@@ -244,7 +271,11 @@ fn search_with(
             if !description.is_empty() {
                 columns.push(description);
             }
-            columns.extend([date, version, keywords.join(",")]);
+            columns.push(date);
+            if let Some(value) = version.and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                columns.push(plain(value));
+            }
+            columns.push(keywords.join(","));
             println!("{}", columns.join("\t"));
         } else {
             let title = if color && highlights.contains(&name.as_str()) {
@@ -265,6 +296,11 @@ fn search_with(
                     }
                 );
             }
+            let version = match version {
+                Some(Value::String(value)) => plain(value),
+                Some(value) => value.to_string(),
+                None => "undefined".into(),
+            };
             let publisher = plain(p["publisher"]["username"].as_str().unwrap_or(""));
             let publisher = if publisher.is_empty() {
                 paint("???", 33, color)
@@ -312,6 +348,7 @@ fn search_with(
                 .join(" ")
         );
     }
+    trace("search completed");
     Ok(())
 }
 
@@ -319,6 +356,17 @@ fn search_with(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    // npm/cli 7acc3775 test/lib/commands/search.js "multiple terms --color"
+    // extended to matches whose lowercase spelling grows or shrinks in UTF-8.
+    #[test]
+    fn highlight_keeps_original_unicode_spelling() {
+        let output = highlight("K ⱥ Ⱥ k", &["k", "ⱥ"], false);
+        let letters = ["K", "ⱥ", "Ⱥ", "k"];
+        let expected = letters.map(|ch| format!("\x1b[36m{ch}\x1b[39m"));
+        assert_eq!(output, expected.join(" "));
+        assert_eq!(highlight("😀", &["😁"], false), "😀");
+    }
 
     #[test]
     fn api_response_error() {

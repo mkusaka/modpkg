@@ -73,6 +73,14 @@ pub(super) fn prepare(
     shim: Option<&std::path::Path>,
 ) -> io::Result<Command> {
     let shell = opts.script_shell.clone().unwrap_or_else(default_shell);
+    // An explicitly empty scriptShell is falsy in promise-spawn. On Unix
+    // that means a direct exec with the original argv, without a shell.
+    #[cfg(unix)]
+    if shell.as_os_str().is_empty() {
+        let mut command = Command::new(cmd);
+        command.args(&opts.args);
+        return configure(command, opts, pkg, cmd, shim);
+    }
     #[cfg(windows)]
     let command = shell_command(shell, cmd, &opts.args)?;
     #[cfg(not(windows))]
@@ -158,7 +166,8 @@ fn configure(
         command.env("NODE", &path).env("npm_node_execpath", path);
     }
     let (path, aliases) = spawn_path(opts, &cwd, shim)?;
-    let manifest = cwd.join("package.json");
+    // npm resolves the manifest lexically but passes the original path to spawn.
+    let manifest = modpkg_npm_package_arg::node_resolve(&cwd)?.join("package.json");
     #[cfg(windows)]
     let manifest = manifest_path(manifest);
     command
@@ -175,18 +184,8 @@ fn configure(
     for key in opts.env.keys().filter(|k| k.eq_ignore_ascii_case("path")) {
         command.env(key, &path);
     }
-    if let Some(node_gyp) = opts.node_gyp_override() {
+    if let Some(node_gyp) = opts.configured_node_gyp() {
         command.env("npm_config_node_gyp", node_gyp);
-    } else if !opts.env.contains_key("npm_config_node_gyp")
-        && std::env::var_os("npm_config_node_gyp").is_none()
-        && let Some(search) = opts
-            .env
-            .get("PATH")
-            .map(std::ffi::OsString::from)
-            .or_else(|| std::env::var_os("PATH"))
-        && let Some(gyp) = modpkg_config::node_gyp(&search)
-    {
-        command.env("npm_config_node_gyp", gyp);
     }
     Ok(command)
 }
@@ -232,6 +231,20 @@ mod tests {
 mod unix_tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    // npm/run-script v11.0.0 test/make-spawn-args.js "provided args",
+    // and npm/cli 7acc3775 @npmcli/promise-spawn/lib/index.js.
+    #[test]
+    fn empty_script_shell_keeps_direct_argv() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opts = RunOptions::new(dir.path(), "test");
+        opts.script_shell = Some(PathBuf::new());
+        opts.args = vec!["one two".into(), String::new(), "a'b".into()];
+        let command = make_spawn_args(&opts, &Value::Null, "tool name").unwrap();
+        assert_eq!(command.get_program(), std::ffi::OsStr::new("tool name"));
+        let expected = opts.args.iter().map(std::ffi::OsStr::new);
+        assert!(command.get_args().eq(expected));
+    }
 
     #[test]
     fn node_lookup_skips_nonexecutables_and_resolves_symlinks() {

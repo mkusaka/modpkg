@@ -45,8 +45,18 @@ fn set_path_with(
         prefix.push(delimiter);
     }
     let mut paths = Vec::new();
+    // npm resolves each ancestor independently. Resolving the project once
+    // before walking it would drop entries around a parent component.
+    let parents = cwd.components().any(|c| c == std::path::Component::ParentDir);
     for dir in cwd.ancestors() {
-        paths.push(dir.join("node_modules").join(".bin"));
+        let mut base = if parents {
+            modpkg_npm_package_arg::node_resolve(dir)?
+        } else {
+            dir.to_owned()
+        };
+        base.push("node_modules");
+        base.push(".bin");
+        paths.push(base);
     }
     // npm gives every project .bin priority over the node-gyp shim.
     if let Some(shim) = shim {

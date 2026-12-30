@@ -89,17 +89,15 @@ pub(super) fn js_text(value: &Value) -> Result<String, TypeError> {
 
 fn env_entry(key: &str, value: &Value) -> Result<String, TypeError> {
     // set-path.js filters falsy PATH values before calling split on the rest.
-    if key.eq_ignore_ascii_case("path") {
+    // make-spawn-args.js also falls back to the bundled node-gyp for
+    // falsy environment values. Neither field stringifies a false or zero.
+    if key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("npm_config_node_gyp") {
         return match value {
             Value::String(s) => Ok(s.clone()),
             Value::Null | Value::Bool(false) => Ok(String::new()),
             Value::Number(n) if n.as_f64() == Some(0.0) => Ok(String::new()),
             _ => Err(ENV),
         };
-    }
-    // A configured node-gyp is a path consumed before the child is spawned.
-    if key.eq_ignore_ascii_case("npm_config_node_gyp") && !value.is_string() {
-        return Err(ENV);
     }
     js_text(value)
 }

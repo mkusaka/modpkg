@@ -700,6 +700,7 @@ fn regex_search_exclusions_and_parseable_fields() {
         json!({"objects":[
             {"package":{"name":"blocked-2","version":"1.0.0"}},
             {"package":{"name":"foo","keywords":["skip"]}},
+            {"package":{"name":"unversioned","maintainers":[]}},
             {"package":{"name":"demo","version":"1.0.0","description":"a\tb","date":"2022-01-01T01:23:00.000Z","keywords":"one, two"}}
         ]}),
     );
@@ -715,7 +716,10 @@ fn regex_search_exclusions_and_parseable_fields() {
     );
     assert!(out.status.success(), "{out:?}");
     server.join().unwrap();
-    assert_eq!(out.stdout, b"demo\ta b\t2022-01-01\t1.0.0\tone,two\n");
+    // npm/cli 7acc3775 search.js "<name> --parseable" filters falsy
+    // versions but preserves the empty keywords array as a final column.
+    let expected = b"unversioned\tprehistoric\t\ndemo\ta b\t2022-01-01\t1.0.0\tone,two\n";
+    assert_eq!(out.stdout, expected);
     let out = invoke(d, &["search", "query", "--searchexclude=/[/", "--offline"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("invalid searchexclude"));
@@ -784,7 +788,22 @@ fn offline_search_is_bound_to_registry_query_and_cache_policy() {
         let initial = invoke(d, &["search", "demo", "--json"]);
         assert!(initial.status.success(), "{initial:?}");
         thread.join().unwrap();
-        let replay = invoke(d, &["search", "demo", "--offline", "--json"]);
+        // npm/cli 7acc3775 lib/commands/search.js logs completion only
+        // after the search pipeline resolves, including offline replays.
+        let args = [
+            "search",
+            "demo",
+            "--offline",
+            "--json",
+            "--loglevel=silly",
+            "--color=false",
+        ];
+        let replay = invoke(d, &args);
+        let err = String::from_utf8_lossy(&replay.stderr);
+        let start = "mod silly search searching packages";
+        let finish = "mod silly search search completed";
+        assert!(err.contains(start), "{err}");
+        assert_eq!(err.contains(finish), cached, "{err}");
         assert_eq!(replay.status.success(), cached, "{replay:?}");
         if cached {
             assert_eq!(initial.stdout, replay.stdout);

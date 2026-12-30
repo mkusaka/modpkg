@@ -162,6 +162,21 @@ fn provided_env_keeps_node_stringification_and_package_precedence() {
     }
 }
 
+// npm/run-script v11.0.0 test/make-spawn-args.js "provided env" and "defaults".
+#[test]
+fn falsy_node_gyp_env_does_not_turn_into_a_tool_name() {
+    let mut input = json!({"event":"install","path":".","env":{}});
+    for value in [json!(false), json!(null), json!(0), json!("")] {
+        input["env"]["npm_config_node_gyp"] = value;
+        let opts = RunOptions::try_from(&input).unwrap();
+        assert_eq!(opts.env["npm_config_node_gyp"], "");
+    }
+    for value in [json!(true), json!(1), json!([]), json!({})] {
+        input["env"]["npm_config_node_gyp"] = value;
+        assert!(RunOptions::try_from(&input).is_err());
+    }
+}
+
 // npm/run-script v11.0.0 lib/run-script-pkg.js spreads env before set-path.js.
 #[test]
 fn provided_env_arrays_and_path_aliases_are_handled_before_spawn() {

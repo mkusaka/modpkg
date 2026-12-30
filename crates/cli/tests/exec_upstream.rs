@@ -988,3 +988,33 @@ fn nameless_initializer_reports_the_registry_error_without_side_effects() {
     assert!(!root.join("node_modules").exists());
     assert!(!root.join("cache/_npx").exists());
 }
+
+// npm/cli 7acc3775 lib/commands/exec.js callExec reads config.get('yes').
+// Extend test/lib/commands/exec.js "npx --no-install @npmcli/npx-test"
+// with inherited refusal, resolved IDs, and the CLI override.
+#[test]
+fn configured_no_declines_missing_exec_packages_before_the_child_runs() {
+    let tmp = fixture("demo");
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "yes=false\n").unwrap();
+    let args = [
+        "exec",
+        "--package=demo@next",
+        "--call",
+        "echo invoked > marker",
+    ];
+    for out in [
+        run(root, &args, false),
+        run(root, &["exec", "-w", "workspace-a", "demo@1"], false),
+    ] {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let message = r#"npx canceled due to missing packages and no YES option: ["demo@1.0.0"]"#;
+        assert!(err.contains(message), "{err}");
+    }
+    assert!(!root.join("marker").exists());
+    assert!(!root.join("workspace-a/npm-exec-test-success").exists());
+    assert!(!root.join("cache/_npx").exists());
+    run(root, &["exec", "--yes", "demo@1"], true);
+    assert!(root.join("npm-exec-test-success").is_file());
+    assert!(!root.join("node_modules").exists());
+}

@@ -55,6 +55,17 @@ impl Node {
     // a package. Resolve each side before applying npm's identity priority.
     pub(crate) fn matches_in(&self, tree: &Tree, other: &Self, other_tree: &Tree) -> bool {
         let (Some(left), Some(right)) = (&self.target, &other.target) else {
+            if self.target.is_none()
+                && other.target.is_none()
+                && self.is_top()
+                && other.is_top()
+                && !(tree.is_project_root(self) && other_tree.is_project_root(other))
+            {
+                // A physical workspace is a top but not a project root.
+                // Its location cannot establish package identity.
+                return std::ptr::eq(self, other)
+                    || self.name == other.name && self.matches_package(other);
+            }
             return self.matches_installed(other, other_tree);
         };
         if self.name != other.name {
@@ -69,8 +80,8 @@ impl Node {
         if a.target.is_some() || b.target.is_some() || a.name != b.name {
             return false;
         }
-        if left.is_empty() && right.is_empty() {
-            return a.matches(b);
+        if tree.is_project_root(a) && other_tree.is_project_root(b) {
+            return left == right;
         }
         // A linked folder can be a physical top without being a project root.
         a.matches_package(b)
@@ -353,6 +364,32 @@ mod tests {
     use super::*;
     use crate::Inventory;
     use serde_json::json;
+
+    // npm/cli 7acc3775 test/node.js "detect that two nodes are the same
+    // thing". The path shortcut in Node.matches is for project roots only.
+    #[test]
+    fn physical_tops_match_packages_across_inventories() {
+        let make = |location: &str, version: &str| {
+            let mut inventory = Inventory::default();
+            let pkg = json!({"name":"foo","version":version});
+            inventory.add(Node::new("", pkg.clone()).unwrap());
+            inventory.add(Node::new(location, pkg).unwrap());
+            Tree::from_inventory(inventory, false)
+        };
+        let before = make("pack/foo", "1.0.0");
+        let a = before.inventory.get("pack/foo").unwrap();
+        for path in ["pack/foo", "another/foo"] {
+            for version in ["1.0.0", "2.0.0"] {
+                let after = make(path, version);
+                let b = after.inventory.get(path).unwrap();
+                assert_eq!(a.matches_in(&before, b, &after), version == "1.0.0");
+                assert_eq!(b.matches_in(&after, a, &before), version == "1.0.0");
+                let root = before.root().unwrap();
+                assert!(root.matches_in(&before, after.root().unwrap(), &after));
+                assert_eq!(root.matches_in(&before, b, &after), version == "1.0.0");
+            }
+        }
+    }
 
     // npm/cli 7acc3775 workspaces/arborist/lib/node.js: isWorkspace
     // queries a CaseInsensitiveMap and still checks the resolved identity.

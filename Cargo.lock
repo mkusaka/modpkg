@@ -1610,6 +1610,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "modpkg-config",
+ "modpkg-npm-package-arg",
  "modpkg-package-json",
  "ryu-js",
  "serde_json",
