@@ -123,7 +123,7 @@ pub(super) fn normalize_bin(
             r#"The "path" argument must be of type string. Received {received}"#
         ));
     } else if data.get("bin").is_some() {
-        normalize_bin_field(data, changes);
+        normalize_bin_field(data, changes)?;
     }
     Ok(())
 }
@@ -139,17 +139,26 @@ pub(super) fn object_key_index(key: &str) -> u32 {
 
 // lib/normalize.js mutates the bin object as it enumerates the original
 // keys. A renamed entry may replace a value that has not been visited yet.
-fn normalize_bin_field(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
+fn normalize_bin_field(
+    data: &mut Value,
+    mut changes: Option<&mut Vec<String>>,
+) -> Result<(), String> {
     use crate::prepare::relative;
 
+    // The computed property key is coerced before assigning the new bin
+    // object. An invalid conversion leaves the original string untouched.
+    let name = if data["bin"].as_str().is_some_and(|s| !s.is_empty()) && present(&data["name"]) {
+        Some(field_label(&data["name"])?.into_owned())
+    } else {
+        None
+    };
     let raw = data["bin"].take();
-    let name = data["name"].as_str().filter(|s| !s.is_empty());
     let mut bins = match (raw, name) {
         (Value::Object(map), _) => map,
-        (Value::String(path), Some(name)) if !path.is_empty() => {
+        (Value::String(path), Some(name)) => {
             change!(changes, r#""bin" was converted to an object"#);
             let mut map = Map::new();
-            map.insert(name.to_owned(), path.into());
+            map.insert(name, path.into());
             map
         }
         (Value::Array(paths), _) => {
@@ -164,7 +173,7 @@ fn normalize_bin_field(data: &mut Value, mut changes: Option<&mut Vec<String>>) 
         }
         _ => {
             data.as_object_mut().unwrap().shift_remove("bin");
-            return;
+            return Ok(());
         }
     };
     let mut keys: Vec<_> = bins.keys().cloned().collect();
@@ -206,6 +215,7 @@ fn normalize_bin_field(data: &mut Value, mut changes: Option<&mut Vec<String>>) 
         }
         data["bin"] = Value::Object(bins);
     }
+    Ok(())
 }
 
 fn dependency_keys(value: &Value) -> Option<Vec<String>> {
@@ -285,10 +295,17 @@ fn bundles(
     }
     let mut deps: Vec<String> = match bundle {
         Value::Bool(false) if !delete_false => vec![],
-        Value::Bool(true) => data
-            .get("dependencies")
-            .and_then(dependency_keys)
-            .unwrap_or_default(),
+        // Object.keys also enumerates the UTF-16 indices of a legacy string.
+        // optionalDedupe, unlike bundleDependencies, requires an object.
+        Value::Bool(true) => match data.get("dependencies") {
+            Some(Value::String(raw)) => raw
+                .encode_utf16()
+                .enumerate()
+                .map(|(index, _)| index.to_string())
+                .collect(),
+            Some(other) => dependency_keys(other).unwrap_or_default(),
+            None => vec![],
+        },
         Value::Object(m) => m.keys().cloned().collect(),
         Value::Array(_) => return,
         _ => {
@@ -918,6 +935,30 @@ fn bundle_dependencies_uses_legacy_array_indices_before_fixing_dependencies() {
     );
 }
 
+// npm/package-json v8.0.0 "handle bundleDependencies: true" and
+// test/fix.js "string dependencies", before legacy dependency conversion.
+#[test]
+fn bundle_dependencies_enumerates_javascript_string_indices() {
+    for (raw, expected) in [
+        ("x@1", json!(["0", "1", "2"])),
+        ("a😀", json!(["0", "1", "2"])),
+        ("", json!([])),
+    ] {
+        let mut pkg = PackageJson::from_content(json!({
+            "bundleDependencies":true,
+            "dependencies":raw,
+            "optionalDependencies":"x"
+        }))
+        .unwrap();
+        let steps = ["bundleDependencies", "optionalDedupe"];
+        let mut changes = Vec::new();
+        pkg.normalize_steps(&steps, Some(&mut changes)).unwrap();
+        assert_eq!(pkg.content["bundleDependencies"], expected);
+        assert_eq!(pkg.content["dependencies"], raw);
+        assert_eq!(changes.len(), 1);
+    }
+}
+
 // npm/package-json v8.0.0 test/fix.js, "string dependencies" and
 // "false dependencies": an empty string skips the legacy string conversion.
 #[test]
@@ -1055,6 +1096,31 @@ fn optional_dedupe_leaves_holes_in_legacy_dependency_arrays() {
     pkg.content["dependencies"] = json!([null, null]);
     pkg.normalize_steps(&["optionalDedupe"], None).unwrap();
     assert_eq!(pkg.content["dependencies"], json!([null, null]));
+}
+
+// npm/package-json v8.0.0 test/normalize.js "cleanup bins", extended to
+// computed property keys before fixName validates the package name.
+#[test]
+fn string_bins_use_javascript_property_keys() {
+    for (name, key) in [
+        (json!(true), "true"),
+        (json!(123), "123"),
+        (json!({}), "[object Object]"),
+        (json!(["@scoped/tool"]), "tool"),
+    ] {
+        let mut data = json!({"name":name,"bin":"./bin/run"});
+        normalize_bin(&mut data, None, None).unwrap();
+        assert_eq!(data["bin"], json!({(key):"bin/run"}));
+    }
+    for name in [json!(false), Value::Null, json!(""), json!([])] {
+        let mut data = json!({"name":name,"bin":"./bin/run"});
+        normalize_bin(&mut data, None, None).unwrap();
+        assert!(data.get("bin").is_none());
+    }
+    let mut data = json!({"name":{"toString":0},"bin":"./bin/run"});
+    let error = normalize_bin(&mut data, None, None).unwrap_err();
+    assert_eq!(error, "Cannot convert object to primitive value");
+    assert_eq!(data["bin"], "./bin/run");
 }
 
 // npm/package-json v8.0.0 test/normalize.js "cleanup bins" and

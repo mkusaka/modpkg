@@ -572,7 +572,7 @@ impl Arborist {
         if self.install_links && self.directories.is_some() {
             self.load_copy_dependencies(&mut locals, root)?;
         }
-        self.load_link_dependencies(&mut locals, root)?;
+        self.load_link_dependencies(&mut locals, root, frozen)?;
         Ok(locals)
     }
 
@@ -650,7 +650,12 @@ impl Arborist {
 
     // Follow local directory requests only from manifests already validated
     // under this project. Registry and archive nodes never enter this queue.
-    fn load_link_dependencies(&self, locals: &mut Inventory, root: &Node) -> Result<(), Error> {
+    fn load_link_dependencies(
+        &self,
+        locals: &mut Inventory,
+        root: &Node,
+        frozen: Option<&crate::Shrinkwrap>,
+    ) -> Result<(), Error> {
         let mut pending: Vec<_> = locals
             .iter()
             .filter(|(_, node)| node.target.is_none() && node.is_top())
@@ -674,6 +679,23 @@ impl Arborist {
             for edge in requests {
                 let loc = format!("node_modules/{}", edge.name);
                 super::reify::validate_parents(&loc, |key| key == loc)?;
+                // A missing optional peer is not a request to install its
+                // directory. Leave the edge unresolved without reading it.
+                if edge.kind == EdgeType::PeerOptional
+                    && edge.override_key.is_none()
+                    && edge.raw_spec == edge.spec
+                    && !from.starts_with("../")
+                    && !self.install_links
+                    && optional_directory_peer(&locals.nodes[&from].package, &edge.name, &edge.spec)
+                    && !root.edges_out.contains_key(&edge.name)
+                    && locals.get(&loc).is_none()
+                    && frozen.is_some_and(|lock| {
+                        !lock.packages.contains_key(&loc)
+                            && !lock.packages.contains_key(&format!("{from}/{loc}"))
+                    })
+                {
+                    continue;
+                }
                 if locals
                     .get(&loc)
                     .is_some_and(|link| link.target.as_deref() == Some(""))
@@ -878,4 +900,11 @@ fn relative_request(base: &Path, raw: &str) -> Option<String> {
         }
     }
     Some(path.to_str()?.replace('\\', "/"))
+}
+
+pub(super) fn optional_directory_peer(pkg: &Value, name: &str, spec: &str) -> bool {
+    pkg["peerDependenciesMeta"][name]["optional"] == true
+        && spec.strip_prefix("file:")
+            .is_some_and(super::reify::valid_part)
+        && !is_tarball(spec)
 }

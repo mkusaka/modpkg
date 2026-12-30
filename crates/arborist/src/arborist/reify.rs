@@ -247,8 +247,11 @@ fn linked_peer_edit(locked: &Value, live: &Value) -> Option<Value> {
     }
     for pkg in [locked, live] {
         if let Some(peers) = pkg.get("peerDependencies") {
-            for spec in peers.as_object()?.values() {
-                modpkg_node_semver::Range::parse(spec.as_str()?).ok()?;
+            for (name, spec) in peers.as_object()? {
+                let spec = spec.as_str()?;
+                if !super::local::optional_directory_peer(pkg, name, spec) {
+                    modpkg_node_semver::Range::parse(spec).ok()?;
+                }
             }
         }
     }
@@ -284,6 +287,9 @@ fn linked_peer_valid(tree: &Tree, location: &str, old: &Value, name: &str) -> bo
         // original request was required. A new required peer still does.
         return edge.is_none_or(crate::Edge::optional);
     };
+    if edge.is_some_and(|peer| peer.raw_spec.starts_with("file:")) {
+        return false;
+    }
     let provider = &tree.inventory.nodes[&to];
     let Some(root) = tree.root().and_then(|root| root.edges_out.get(name)) else {
         return false;

@@ -593,6 +593,8 @@ fn frozen_link_targets_refresh_missing_optional_registry_peers() {
     });
     let mut changed = optional.clone();
     changed["peerDependencies"]["peer"] = "2".into();
+    let mut local = optional.clone();
+    local["peerDependencies"]["peer"] = "file:peer".into();
     let required = json!({"name":"owner","version":"1.0.0","peerDependencies":{"peer":"1"}});
     for workspace in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
@@ -613,6 +615,7 @@ fn frozen_link_targets_refresh_missing_optional_registry_peers() {
             (&required, &optional),
             (&required, &empty),
             (&optional, &changed),
+            (&optional, &local),
         ] {
             let lock = json!({
                 "lockfileVersion":3,
@@ -645,14 +648,23 @@ fn frozen_link_targets_refresh_missing_optional_registry_peers() {
             }
             assert_eq!(fs::read_to_string(&public).unwrap(), lock.to_string());
         }
-        let mut local = optional.clone();
-        local["peerDependencies"]["peer"] = "file:peer".into();
-        // Local discovery rejects the absent owner/peer directory before
-        // registry pin validation examines the required peer.
-        for (invalid, code) in [(&local, "EINVALIDLOCATION"), (&required, "EUSAGE")] {
+        // npm 11.21.3 ci --offline with an empty cache reports ENOTCACHED
+        // for a missing required registry peer. Frozen mode never fetches.
+        let mut required_local = required.clone();
+        required_local["peerDependencies"]["peer"] = "file:peer".into();
+        for (invalid, code) in [(&required_local, "EINVALIDLOCATION"), (&required, "EUSAGE")] {
             fs::write(&manifest, invalid.to_string()).unwrap();
             assert_eq!(arb.frozen_tree().unwrap_err().code, code, "{invalid}");
         }
+
+        // npm 11.21.3 ci leaves an unprovided optional file peer unresolved
+        // even if the directory exists. Its manifest must not be loaded.
+        fs::create_dir(dir.join("peer")).unwrap();
+        fs::write(dir.join("peer/package.json"), "{").unwrap();
+        fs::write(&manifest, local.to_string()).unwrap();
+        let tree = arb.frozen_tree().unwrap();
+        assert!(tree.inventory.get("owner/peer").is_none());
+        assert!(tree.inventory.get("node_modules/peer").is_none());
     }
 }
 
@@ -714,8 +726,9 @@ fn frozen_workspace_peer_edits_can_share_a_direct_production_pin() {
     assert_eq!(peer.spec, "2");
     assert_eq!(peer.to.as_deref(), Some("node_modules/peer"));
 
-    // The file request conflicts with the project's registry declaration
-    // in load_link_dependencies, before the peer range check.
+    // npm 11.21.3 ci --offline also rejects the directory with ERESOLVE.
+    // For "2" it attempts a fetch (ENOTCACHED with an empty cache), while
+    // frozen validation rejects the incompatible pin directly with EUSAGE.
     for (invalid, code) in [("2", "EUSAGE"), ("file:peer", "ERESOLVE")] {
         live["peerDependencies"]["peer"] = invalid.into();
         fs::write(&manifest, live.to_string()).unwrap();

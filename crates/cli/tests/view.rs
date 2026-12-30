@@ -317,6 +317,20 @@ fn outdated() {
     check(&["--no-legacy-peer-deps"], true);
     check(&["--legacy-peer-deps=false"], true);
     check(&["--legacy-peer-deps", "false"], true);
+
+    // npm/cli 7acc3775 outdated.js loads the actual tree even in
+    // lock-only mode and only uses positional names as dependency filters.
+    fs::write(
+        d.join("package.json"),
+        r#"{"name":"root","dependencies":{"example":"^1"}}"#,
+    )
+    .unwrap();
+    check(&["--package-lock-only"], true);
+    check(&["--strict-peer-deps", "--no-bin-links"], true);
+    check(&["--link"], true);
+    check(&["--package", "other", "--no-progress"], true);
+    check(&["--", "other"], false);
+    assert!(!d.join("package-lock.json").exists());
 }
 
 // npm/cli 7acc3775 test/lib/commands/view.js "throws when unpublished" and
