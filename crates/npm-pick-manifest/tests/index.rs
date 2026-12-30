@@ -552,6 +552,67 @@ fn end_of_day_times_roll_over_before_applying_the_cutoff() {
     }
 }
 
+// npm/npm-pick-manifest 32e5062c test/index.js "accepts opts.before
+// option to do date-based cutoffs", extended to V8 ISO day rollover.
+#[test]
+fn short_month_release_days_roll_forward_before_the_cutoff() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    p["dist-tags"] = json!({"latest":"1.1.0"});
+    for (date, cutoff) in [
+        ("2025-02-29", 1_740_787_200_000),
+        ("2024-02-30T24:00Z", 1_709_337_600_000),
+        ("2023-02-31T14:36:49.123-0400", 1_677_868_609_123),
+        ("2026-04-31T12:30+01:30", 1_777_633_200_000),
+    ] {
+        p["time"] = json!({"1.1.0":date});
+        let mut opts = Options {
+            before: Some(cutoff),
+            ..Default::default()
+        };
+        for selector in ["latest", "1.1.0", "^1"] {
+            assert_eq!(version(&p, selector, &opts), "1.1.0");
+        }
+        opts.before = Some(cutoff - 1);
+        assert_eq!(version(&p, "latest", &opts), "1.0.0");
+        let err = pick_manifest(&p, "1.1.0", &opts).unwrap_err();
+        assert_eq!(err.code, "ETARGET");
+    }
+    for date in [
+        "2026-02-32",
+        "2026-02-00",
+        "2026-13-31",
+        "2026-04-31T24:01Z",
+    ] {
+        p["time"] = json!({"1.1.0":date});
+        assert_eq!(version(&p, "*", &Options::default()), "1.0.0");
+    }
+}
+
+// npm/npm-pick-manifest 32e5062c lib/index.js isBefore uses Date.parse.
+#[test]
+fn date_only_utc_markers_keep_inclusive_midnight_cutoffs() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    for (date, cutoff) in [
+        ("2026Z", 1_767_225_600_000),
+        ("2026-03Z", 1_772_323_200_000),
+        ("2026-03-01z", 1_772_323_200_000),
+        ("2026-02-30Z", 1_772_409_600_000),
+    ] {
+        p["time"] = json!({"1.1.0":date});
+        let mut opts = Options {
+            before: Some(cutoff),
+            ..Default::default()
+        };
+        assert_eq!(version(&p, "*", &opts), "1.1.0");
+        opts.before = Some(cutoff - 1);
+        assert_eq!(version(&p, "*", &opts), "1.0.0");
+    }
+    for date in ["2026-03-01ZZ", "2026-00Z", "2026-03-32Z"] {
+        p["time"] = json!({"1.1.0":date});
+        assert_eq!(version(&p, "*", &Options::default()), "1.0.0");
+    }
+}
+
 #[test]
 fn invalid_time_and_withdrawn_tag_have_distinct_fallback_rules() {
     let mut p = versions(&["1.0.0", "1.1.0"]);

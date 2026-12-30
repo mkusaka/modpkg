@@ -1,4 +1,5 @@
 //! Read-only loadVirtual.#resolveLinks for ls and query.
+use super::VirtualLoad;
 use crate::{Arborist, Error, Node, Shrinkwrap, Tree};
 use indexmap::IndexMap;
 use modpkg_package_json::PackageJson;
@@ -41,19 +42,31 @@ impl Arborist {
         lock: Shrinkwrap,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
+        self.read_disk_virtual(lock, manifest, VirtualLoad::Inspection, None)
+    }
+
+    pub(super) fn read_disk_virtual(
+        &self,
+        lock: Shrinkwrap,
+        manifest: Option<Value>,
+        mode: VirtualLoad,
+        folder: Option<String>,
+    ) -> Result<Tree, Error> {
         // Only the live project can authorize these reads. Never join a
         // lock location or resolved value to the project path.
         let lock = std::sync::Arc::new(lock);
         let Some(pkg) = manifest.as_ref() else {
-            return self.read_virtual_nodes(lock, None, true);
+            return self.read_virtual_nodes(lock, None, mode, folder);
         };
-        let members = if pkg.get("workspaces").is_some() {
+        let members = if pkg.get("workspaces").is_some()
+            && lock.packages.values().any(|entry| mode.link(entry))
+        {
             modpkg_map_workspaces::map_workspaces(pkg, &self.path, &[])
                 .map_err(|e| Error::new(e.code, e.message))?
         } else {
             Default::default()
         };
-        let mut tree = self.read_virtual_nodes(lock, manifest, true)?;
+        let mut tree = self.read_virtual_nodes(lock, manifest, mode, folder)?;
         let mut updates = IndexMap::new();
         if !members.is_empty() {
             let targets: HashSet<_> = tree
@@ -290,7 +303,10 @@ fn inspection_updates_later_aliases_in_lock_order_and_reindexes_metadata() {
         assert_eq!(initial.package["version"], "1.0.0");
         assert_eq!(later.package["version"], "2.0.0");
         assert_eq!(initial.version.as_deref(), Some("2.0.0"));
+        assert_eq!(initial.version(), "2.0.0");
+        assert_eq!(initial.version(), tree.link(first).unwrap().version());
         assert_eq!(later.version, initial.version);
+        assert_eq!(later.version(), initial.version());
         // npm/cli 7acc3775 lib/node.js pkgid and lib/link.js version.
         assert_eq!(initial.pkgid(), format!("{}@npm:owner@1.0.0", initial.name));
         assert_eq!(later.pkgid(), format!("{}@npm:owner@2.0.0", later.name));

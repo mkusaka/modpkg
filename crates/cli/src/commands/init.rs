@@ -431,7 +431,12 @@ pub fn init(
                 );
                 let value = value
                     .or_else(|| {
-                        if flag == "--depth" && iter.peek().is_none_or(|next| *next == "--") {
+                        // nopt's [String, Array] workspace option keeps a
+                        // missing operand as "true" and releases the separator.
+                        let missing = iter.peek().is_none_or(|next| *next == "--");
+                        if missing && matches!(flag, "-w" | "--workspace") {
+                            Some("true")
+                        } else if missing && flag == "--depth" {
                             Some("1")
                         } else if scalar
                             && iter.peek().is_none_or(|next| {
@@ -693,7 +698,7 @@ fn initialize_packages(
         }
         super::pkg::load_manifest(project, false)
     };
-    load_root().inspect_err(|e| {
+    let original = load_root().inspect_err(|e| {
         if e.starts_with("ENOENT") && !quiet {
             eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
         }
@@ -711,12 +716,14 @@ fn initialize_packages(
         }
         // init.js setWorkspace validates workspace patterns after the
         // template runs. A malformed root JSON document still fails above.
-        // Reload to retain initializer edits and recheck the write target.
+        // Match every target against the original patterns. init.js only
+        // sees conflicts introduced by registration during the final update.
+        // Reload the write target separately to preserve initializer edits.
         let mut root = load_root()?;
-        if root.content.get("workspaces") == Some(&serde_json::Value::Null) {
+        if original.content.get("workspaces") == Some(&serde_json::Value::Null) {
             return Err("Cannot read properties of null (reading 'packages')".into());
         }
-        let existing = modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
+        let existing = modpkg_map_workspaces::map_workspaces(&original.content, project, &[])
             .map_err(|e| format!("{}: {}", e.code, e))?;
         if !path.join("package.json").is_file() {
             continue;
@@ -737,8 +744,6 @@ fn initialize_packages(
             .as_array_mut()
             .ok_or("(pkgJson.content.workspaces || []) is not iterable")?
             .push(rel.into());
-        modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
-            .map_err(|e| format!("{}: {}", e.code, e))?;
         root.save().map_err(|e| e.to_string())?;
     }
     Ok(initialized)

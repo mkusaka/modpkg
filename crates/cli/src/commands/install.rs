@@ -780,7 +780,7 @@ pub(super) fn install_with_config(
     let lock_version = super::ci::lockfile_version(&cfg)?;
     let members = if project_manifest.get("workspaces").is_some() {
         modpkg_map_workspaces::map_workspaces(&project_manifest, &project, &[])
-            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{}: {}", e.code, e))?
     } else {
         Default::default()
     };
@@ -925,6 +925,7 @@ pub(super) fn install_with_config(
     let mut updates = Vec::new();
     let mut selected = std::collections::HashMap::new();
     let mut edits = Vec::new();
+    let mut lock_copies = Vec::new();
     let mut update_targets = Vec::new();
     let save_update = cmd == "update"
         && save.unwrap_or_else(|| {
@@ -1220,7 +1221,8 @@ pub(super) fn install_with_config(
         for (name, spec) in optional_copies {
             // Compatibility copy for older npm versions. Only the lock
             // carries this field, never the saved package.json.
-            tree_manifest["dependencies"][name] = spec.into();
+            tree_manifest["dependencies"][&name] = spec.clone().into();
+            lock_copies.push((location.clone(), name, spec));
         }
         if location.is_empty() {
             project_manifest = tree_manifest;
@@ -1464,6 +1466,18 @@ pub(super) fn install_with_config(
             && let Some(packages) = resolved.get_mut("packages").and_then(Value::as_object_mut)
         {
             packages.retain(|loc, _| !omissions.contains(loc));
+        }
+        // meta_from_node normalizes ordinary dependency metadata. Restore
+        // only the explicit additions from add-rm-pkg-deps.js after that
+        // normalization, including when patch recovery restages the lock.
+        for (location, name, spec) in &lock_copies {
+            if let Some(owner) = resolved
+                .get_mut("packages")
+                .and_then(|packages| packages.get_mut(location))
+                && owner["optionalDependencies"].get(name).is_some()
+            {
+                owner["dependencies"][name] = spec.clone().into();
+            }
         }
         for name in &deferred {
             resolved["packages"][""]["dependencies"][name] =

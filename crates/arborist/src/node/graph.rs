@@ -6,6 +6,11 @@ use std::path::{Path, PathBuf};
 
 impl Node {
     pub fn version(&self) -> &str {
+        // lib/link.js follows the target. Inspection caches that value
+        // separately so a link can keep its original package and pkgid.
+        if self.target.is_some() {
+            return self.version.as_deref().unwrap_or_default();
+        }
         self.package["version"].as_str().unwrap_or_default()
     }
 

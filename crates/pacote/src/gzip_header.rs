@@ -184,30 +184,46 @@ fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
     // first data block still receives the same diagnostics after a flush.
     let first = loop {
         let first = *source.fill_buf()?.first().ok_or(ErrorKind::UnexpectedEof)?;
-        if first & 6 != 0 {
-            break first;
-        }
-        let bytes = &mut prefix.get_mut()[6..];
-        source.read_exact(bytes)?;
-        let len = u16::from_le_bytes([bytes[1], bytes[2]]);
-        let nlen = u16::from_le_bytes([bytes[3], bytes[4]]);
+        let (start, last) = match (first >> 1) & 3 {
+            0 => {
+                source.read_exact(&mut prefix.get_mut()[6..7])?;
+                (6, first & 1 != 0)
+            }
+            // Fixed symbols 256..=279 begin with 00000..=00101, and
+            // 280..=287 begin with 11000. Leave literals on the fast path.
+            1 if matches!(first.reverse_bits() & 31, 0..=5 | 24) => {
+                let mut bytes = [0; 2];
+                source.read_exact(&mut bytes)?;
+                first_distance(&mut source, bytes)?;
+                // A non-final empty fixed block takes ten bits. The next
+                // three bits already identify a reserved or stored block.
+                let next = bytes[1] >> 2;
+                if first != 2 || bytes[1] & 3 != 0 || matches!(next & 6, 2 | 4) {
+                    prefix.get_mut()[9..].copy_from_slice(&bytes);
+                    prefix.set_position(9);
+                    break first;
+                }
+                if next & 6 == 6 {
+                    return Err(invalid("invalid block type"));
+                }
+                prefix.get_mut()[5..7].copy_from_slice(&bytes);
+                (5, next & 1 != 0)
+            }
+            _ => break first,
+        };
+        let sizes = &mut prefix.get_mut()[7..];
+        source.read_exact(sizes)?;
+        let len = u16::from_le_bytes([sizes[0], sizes[1]]);
+        let nlen = u16::from_le_bytes([sizes[2], sizes[3]]);
         if len != !nlen {
             return Err(invalid("invalid stored block lengths"));
         }
-        if len != 0 || first & 1 != 0 {
-            prefix.set_position(6);
+        if len != 0 || last {
+            prefix.set_position(start);
             break first;
         }
     };
     match (first >> 1) & 3 {
-        // Fixed symbols 256..=279 begin with 00000..=00101, and
-        // 280..=287 begin with 11000. Leave literal bytes on the fast path.
-        1 if matches!(first.reverse_bits() & 31, 0..=5 | 24) => {
-            let bytes = &mut prefix.get_mut()[9..];
-            source.read_exact(bytes)?;
-            first_distance(&mut source, [bytes[0], bytes[1]])?;
-            prefix.set_position(9);
-        }
         2 => {
             let window = source.fill_buf()?.get(..11);
             let ((need, zero_only), consumed, count) = if let Some(bytes) = window {
@@ -385,6 +401,40 @@ mod tests {
         data[10] = 7;
         let err = ArchiveDecoder::new(&data[..]).err().unwrap();
         assert_eq!(err.to_string(), "invalid block type");
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js via Node 24.24.0 gunzip.
+    #[test]
+    fn empty_fixed_block_exposes_the_following_header_at_bit_ten() {
+        for capacity in [1, 2, 64] {
+            let read = |payload: &[u8]| -> io::Result<Vec<u8>> {
+                let data = [PLAIN, payload].concat();
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let mut decoded = Vec::new();
+                ArchiveDecoder::new(reader)?.read_to_end(&mut decoded)?;
+                Ok(decoded)
+            };
+            for (block, message) in [
+                (&[2, 24][..], "invalid block type"),
+                (&[2, 28], "invalid block type"),
+                (&[2, 4, 0, 0, 0, 0], "invalid stored block lengths"),
+                (&[2, 0, 0, 0, 255, 255, 7], "invalid block type"),
+                (&[2, 1], "invalid distance too far back"),
+            ] {
+                let error = read(block).unwrap_err();
+                assert_eq!(archive_error_code(&error), "Z_DATA_ERROR");
+                assert_eq!(error.to_string(), message);
+            }
+            let valid = [2, 4, 1, 0, 254, 255, 97, 67, 190, 183, 232, 1, 0, 0, 0];
+            for n in 1..6 {
+                let error = read(&valid[..n]).unwrap_err();
+                assert_eq!(archive_error_code(&error), "Z_BUF_ERROR");
+            }
+            assert_eq!(read(&valid).unwrap(), b"a");
+            let mut flushed = vec![2, 0, 0, 0, 255, 255];
+            flushed.extend_from_slice(&stream(b"after")[PLAIN.len()..]);
+            assert_eq!(read(&flushed).unwrap(), b"after");
+        }
     }
 
     // npm/cli 7acc3775 node-tar parse.js via Node 24.24.0 gunzip.

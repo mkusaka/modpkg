@@ -308,7 +308,7 @@ impl Shrinkwrap {
         if parsed.version == 1 {
             if let Some(pkg) = fs::read(root.join("package.json"))
                 .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .and_then(|b| Self::decode_document(&b).ok())
             {
                 let mut node = crate::Node::new("", pkg)?;
                 parsed.packages.insert(

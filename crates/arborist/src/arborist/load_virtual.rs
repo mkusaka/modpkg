@@ -6,6 +6,24 @@ mod conflict;
 mod damaged;
 mod inspection;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VirtualLoad {
+    Strict,
+    Disk,
+    Inspection,
+}
+
+impl VirtualLoad {
+    fn link(self, meta: &Value) -> bool {
+        // #loadFromShrinkwrap tests truthiness. Install validation and
+        // the in-memory resolver still require a literal boolean.
+        match self {
+            Self::Strict => meta["link"] == true,
+            Self::Disk | Self::Inspection => crate::node::truthy(&meta["link"]),
+        }
+    }
+}
+
 // npm/cli 7acc3775 #loadNode derives the install name from the path,
 // even when the project declares a different registry name.
 fn virtual_root_folder(path: &std::path::Path) -> Option<String> {
@@ -27,7 +45,7 @@ impl Arborist {
             .ok()
             .filter(|pkg| pkg.is_object() || pkg.is_array());
         let folder = virtual_root_folder(&self.path);
-        self.read_virtual_projected(std::sync::Arc::new(lock), manifest, false, folder)
+        self.read_disk_virtual(lock, manifest, VirtualLoad::Disk, folder)
     }
 
     /// Reuse a caller-provided virtual tree for one Arborist operation. The
@@ -132,27 +150,19 @@ impl Arborist {
         lock: std::sync::Arc<Shrinkwrap>,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
-        self.read_virtual_nodes(lock, manifest, false)
+        self.read_virtual_nodes(lock, manifest, VirtualLoad::Strict, None)
     }
 
     fn read_virtual_nodes(
         &self,
         lock: std::sync::Arc<Shrinkwrap>,
         manifest: Option<Value>,
-        inspect: bool,
-    ) -> Result<Tree, Error> {
-        self.read_virtual_projected(lock, manifest, inspect, None)
-    }
-
-    fn read_virtual_projected(
-        &self,
-        lock: std::sync::Arc<Shrinkwrap>,
-        manifest: Option<Value>,
-        inspect: bool,
+        mode: VirtualLoad,
         folder: Option<String>,
     ) -> Result<Tree, Error> {
         // Keep the parsed lock intact as the original. Only node manifests
         // need mutable copies. Paths, link records and extras stay borrowed.
+        let inspect = mode == VirtualLoad::Inspection;
         let has_root = lock.packages.contains_key("");
         let replace_root = manifest.is_some() && has_root;
         let root = manifest
@@ -189,7 +199,7 @@ impl Arborist {
         let link_count = lock
             .packages
             .iter()
-            .filter(|(location, pkg)| !location.is_empty() && pkg["link"] == true)
+            .filter(|(location, pkg)| !location.is_empty() && mode.link(pkg))
             .count();
         let mut inventory = Inventory::with_virtual_capacity(count, count - link_count);
         inventory.add(root_node);
@@ -198,7 +208,7 @@ impl Arborist {
             if location.is_empty() {
                 continue;
             }
-            if meta["link"] == true {
+            if mode.link(meta) {
                 links.push((location, meta));
             } else {
                 let mut node = Node::for_install(location, meta.clone(), self.legacy_peer_deps)?;
@@ -225,9 +235,8 @@ impl Arborist {
                 if inspect
                     && link_count > 0
                     && location.match_indices('/').any(|(i, _)| {
-                        lock.packages
-                            .get(&location[..i])
-                            .is_some_and(|parent| parent["link"] == true)
+                        let parent = lock.packages.get(&location[..i]);
+                        parent.is_some_and(|meta| mode.link(meta))
                     })
                 {
                     continue;

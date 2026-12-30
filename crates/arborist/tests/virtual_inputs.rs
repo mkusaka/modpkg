@@ -197,3 +197,122 @@ fn disk_virtual_root_uses_its_folder_without_changing_the_lock_snapshot() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #resolveLinks refreshes
+// local link targets in loadVirtual. Strict install snapshots still use
+// the locked graph until the live declarations have been validated.
+#[test]
+fn disk_virtual_tree_refreshes_linked_manifests_without_rewriting_pins() {
+    for workspace in [false, true] {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path();
+        let dir = path.join("owner");
+        fs::create_dir(&dir).unwrap();
+        let root = if workspace {
+            json!({"name":"root","workspaces":["owner"]})
+        } else {
+            json!({"name":"root","dependencies":{"owner":"file:owner"}})
+        };
+        let locked = json!({"name":"owner","version":"1.0.0","dependencies":{"old":"1"}});
+        let live = json!({"name":"owner","version":"2.0.0","dependencies":{"fresh":"1"}});
+        let lock = json!({
+            "lockfileVersion":3,"packages":{
+                "":root,
+                "owner":locked,
+                "node_modules/owner":{"link":true,"resolved":"owner"},
+                "node_modules/fresh":{"version":"1.0.0"},
+                "node_modules/old":{"version":"1.0.0"}
+            }
+        });
+        fs::write(path.join("package.json"), root.to_string()).unwrap();
+        fs::write(dir.join("package.json"), live.to_string()).unwrap();
+        fs::write(path.join("package-lock.json"), lock.to_string()).unwrap();
+        let arb = Arborist::new(path);
+        let tree = arb.load_virtual().unwrap();
+        let owner = tree.inventory.get("owner").unwrap();
+        let link = tree.inventory.get("node_modules/owner").unwrap();
+        assert_eq!(owner.version(), "2.0.0");
+        assert_eq!(link.version(), "2.0.0");
+        assert_eq!(link.package["version"], "1.0.0");
+        assert!(tree.edge_valid(&owner.edges_out["fresh"]));
+        assert!(!owner.edges_out.contains_key("old"));
+        assert_eq!(tree.loaded_lock_snapshot().unwrap().packages["owner"], locked);
+
+        let snapshot = arb.load_virtual_for_install().unwrap();
+        let pinned = snapshot.inventory.get("owner").unwrap();
+        assert_eq!(pinned.version(), "1.0.0");
+        assert!(snapshot.edge_valid(&pinned.edges_out["old"]));
+        assert!(!pinned.edges_out.contains_key("fresh"));
+    }
+}
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #loadFromShrinkwrap.
+// A truthy link record is deferred until all physical nodes are loaded.
+// The installation reader separately rejects non-boolean link fields.
+#[test]
+fn virtual_link_markers_are_coerced_only_for_reading() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let path = tmp.path().join("package-lock.json");
+    for (marker, linked) in [
+        (json!(1), true),
+        (json!("false"), true),
+        (json!({}), true),
+        (json!(0), false),
+        (json!(null), false),
+    ] {
+        let lock = json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"dep":"*"}},
+                "node_modules/dep":{
+                    "name":"dep","version":"2.0.0","link":marker,"resolved":"target"
+                },
+                "target":{"name":"dep","version":"1.0.0"}
+            }
+        });
+        fs::write(&path, lock.to_string()).unwrap();
+        let snapshot = Shrinkwrap::from_json(lock).unwrap();
+        for tree in [arb.load_virtual(), arb.load_inspection_tree(snapshot, None)] {
+            let tree = tree.unwrap();
+            let dep = tree.inventory.get("node_modules/dep").unwrap();
+            assert_eq!(dep.target.as_deref(), linked.then_some("target"));
+            assert_eq!(dep.version(), if linked { "1.0.0" } else { "2.0.0" });
+        }
+        let error = arb.load_virtual_for_install().unwrap_err();
+        assert_eq!(error.code, "EINVALIDLOCK");
+    }
+}
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #resolveLinks and
+// lib/shrinkwrap.js #metaFromLock. V1 requires lacks dependency kinds,
+// so the live root must authorize hydration before replaying the link.
+#[test]
+fn legacy_link_hydration_accepts_a_single_project_manifest_bom() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path();
+    let arb = Arborist::new(path);
+    fs::create_dir(path.join("lib")).unwrap();
+    let root = json!({"name":"root","dependencies":{"lib":"file:lib"}});
+    let lib = json!({"name":"lib","version":"1.0.0","optionalDependencies":{"dep":"1"}});
+    let lock = json!({
+        "lockfileVersion":1,"requires":true,
+        "dependencies":{
+            "lib":{"version":"file:lib","requires":{"dep":"1"}},
+            "dep":{"version":"1.0.0"}
+        }
+    });
+    let bytes = serde_json::to_vec(&lock).unwrap();
+    fs::write(path.join("package-lock.json"), &bytes).unwrap();
+    fs::write(path.join("lib/package.json"), lib.to_string()).unwrap();
+    for prefix in ["", "\u{feff}"] {
+        fs::write(path.join("package.json"), format!("{prefix}{root}")).unwrap();
+        let (snapshot, _) = arb.load_install_snapshot(&bytes).unwrap();
+        for tree in [arb.load_virtual_for_install().unwrap(), snapshot] {
+            let lib = tree.inventory.get("lib").unwrap();
+            assert_eq!(lib.version(), "1.0.0");
+            let edge = &lib.edges_out["dep"];
+            assert!(edge.optional() && tree.edge_valid(edge));
+            assert_eq!(edge.to.as_deref(), Some("node_modules/dep"));
+        }
+    }
+}

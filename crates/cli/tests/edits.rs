@@ -1900,3 +1900,28 @@ fn lone_dash_is_validated_as_an_edit_request_in_both_scopes() {
     assert!(root.join("node_modules/a/package.json").is_file());
     assert!(!global_modules(&prefix).exists());
 }
+
+// npm/cli 7acc3775 workspaces/arborist/lib/add-rm-pkg-deps.js and
+// reify.js updateNodes keep the optional compatibility copy on its owner.
+#[test]
+fn optional_lock_copy_is_scoped_to_the_edited_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    registry(root, "actual");
+    manifest(root, json!({"name":"app","workspaces":["packages/*"]}));
+    let member = root.join("packages/x");
+    manifest(
+        &member,
+        json!({"name":"x","version":"1.0.0","optionalDependencies":{"actual":"^1.0.0"}}),
+    );
+    let args = ["i", "actual@1", "-w", "x", "-O", "--package-lock-only"];
+    run(root, &args, true);
+    let pkg = read(&member, "package.json");
+    assert!(pkg.get("dependencies").is_none());
+    assert_eq!(pkg["optionalDependencies"]["actual"], "^1.1.0");
+    let lock = read(root, "package-lock.json");
+    assert!(lock["packages"][""].get("dependencies").is_none());
+    let owner = &lock["packages"]["packages/x"];
+    assert_eq!(owner["dependencies"]["actual"], "1");
+    assert_eq!(owner["optionalDependencies"]["actual"], "^1.1.0");
+}

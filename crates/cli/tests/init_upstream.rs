@@ -279,11 +279,15 @@ require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
         );
     }
     let out = invoke(root, &["@npmcli", "--", "fail"], false);
-    assert!(
-        String::from_utf8(out.stderr)
-            .unwrap()
-            .contains("Initializer failed with exit code 7")
-    );
+    // npm/cli 7acc3775 reports the failing command and its numeric status.
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.lines().any(|s| s == "mod error code 7"), "{err}");
+    assert!(err.lines().any(|s| s == "mod error command failed"), "{err}");
+    assert!(err.contains("mod error path "), "{err}");
+    let command = err.lines().find(|s| s.contains("init-create")).unwrap();
+    assert!(command.starts_with("mod error command "), "{command}");
+    assert!(command.contains("fail"), "{command}");
 }
 
 // A declined template leaves no manifest, like the no-op mock in the JS test.
@@ -326,4 +330,59 @@ fn skipped_template_is_not_registered_or_locked() {
     let lock = read(root, "package-lock.json");
     assert!(lock["packages"].get("a").is_none());
     assert_eq!(lock["packages"]["c"]["version"], "1.0.0");
+}
+
+// npm/cli 7acc3775 lib/commands/init.js execWorkspaces and setWorkspace,
+// extending test/lib/commands/init.js "no args -- yes" with a name conflict.
+#[test]
+fn workspace_name_conflicts_are_checked_after_all_registrations() {
+    for update in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"project","workspaces":["a"]}"#,
+        )
+        .unwrap();
+        fs::create_dir(root.join("a")).unwrap();
+        let original = r#"{"name":"same","version":"1.0.0"}"#;
+        fs::write(root.join("a/package.json"), original).unwrap();
+        let mut args = vec!["-y", "-w", "b/same", "-w", "c/second", "--ignore-scripts"];
+        if !update {
+            args.push("--no-workspaces-update");
+        }
+        let out = invoke(root, &args, !update);
+        if update {
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("EDUPLICATEWORKSPACE"), "{err}");
+            assert!(err.contains("package 'same'"), "{err}");
+        }
+        let owner = read(root, "package.json");
+        assert_eq!(owner["workspaces"], json!(["a", "b/same", "c/second"]));
+        assert_eq!(read(root, "b/same/package.json")["name"], "same");
+        assert_eq!(read(root, "c/second/package.json")["name"], "second");
+        let previous = fs::read_to_string(root.join("a/package.json")).unwrap();
+        assert_eq!(previous, original);
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/init.js execWorkspaces receives nopt's
+// string workspace operands, including the default for a trailing switch.
+#[test]
+fn init_keeps_a_missing_workspace_operand_separate_from_the_delimiter() {
+    for tail in [&["-w"][..], &["--workspace", "--"]] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"project"}"#).unwrap();
+        let mut args = vec!["-y", "--no-workspaces-update"];
+        args.extend_from_slice(tail);
+        invoke(root, &args, true);
+        let owner = read(root, "package.json");
+        assert_eq!(owner["workspaces"], json!(["true"]));
+        assert_eq!(read(root, "true/package.json")["name"], "true");
+        assert!(!root.join("--").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
 }

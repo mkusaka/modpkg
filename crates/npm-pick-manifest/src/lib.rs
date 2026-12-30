@@ -63,24 +63,54 @@ pub fn timestamp(date: &str) -> Option<i64> {
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
+    // V8 accepts a terminal UTC marker on date-only release times. Leave
+    // times with a clock intact and avoid the legacy two-digit year rules.
+    let date = date
+        .strip_suffix(['Z', 'z'])
+        .filter(|day| !day.starts_with("00") && iso_day_fields(day))
+        .unwrap_or(date);
     // Missing ISO month and day fields also default to January and 1
     // when followed by a time. Expand only the exact YYYY and YYYY-MM
     // shapes before applying the ordinary time and offset checks.
     let prefix = match date.as_bytes().get(4) {
         None | Some(b'T' | b't') => 4,
         Some(b'-') if matches!(date.as_bytes().get(7), None | Some(b'T' | b't')) => 7,
-        _ => return publication_timestamp(date),
+        _ => return publication_timestamp(date).or_else(|| rollover_timestamp(date)),
     };
     let (day, time) = date.split_at_checked(prefix)?;
-    if !day
-        .bytes()
-        .enumerate()
-        .all(|(i, b)| i == 4 || b.is_ascii_digit())
-    {
+    if !iso_day_fields(day) {
         return None;
     }
     let suffix = if prefix == 4 { "-01-01" } else { "-01" };
     publication_timestamp(&format!("{day}{suffix}{time}"))
+}
+
+fn iso_day_fields(day: &str) -> bool {
+    matches!(day.len(), 4 | 7 | 10)
+        && day.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+}
+
+// V8 Date.parse accepts ISO day fields up to 31 even in short months.
+// Retry only a failed full ISO date. Day 28 exists in every month, so
+// the normal time, zone and end-of-day validation can still be used.
+fn rollover_timestamp(date: &str) -> Option<i64> {
+    let (day, time) = date.split_at_checked(10)?;
+    if !time.is_empty() && !time.starts_with(['T', 't', ' ']) {
+        return None;
+    }
+    if !iso_day_fields(day) {
+        return None;
+    }
+    let extra = match &day[8..] {
+        "29" => 1,
+        "30" => 2,
+        "31" => 3,
+        _ => return None,
+    };
+    publication_timestamp(&format!("{}28{time}", &day[..8]))?.checked_add(extra * 86_400_000)
 }
 
 fn publication_timestamp(date: &str) -> Option<i64> {
