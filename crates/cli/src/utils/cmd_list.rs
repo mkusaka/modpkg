@@ -1863,8 +1863,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             {
                 args[end] = format!("--loglevel={level}");
             }
-            if run || install || command == "exec" {
+            if run || install || matches!(command.as_str(), "exec" | "init") {
                 bind_negated_shell(args, end);
+            }
+            if run || install || command == "exec" {
                 // For Number options nopt converts a missing operand to
                 // Number(true), but an explicit empty string to Number("").
                 // Never consume a child separator or an option-shaped value.

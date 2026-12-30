@@ -71,7 +71,11 @@ pub struct Node {
 // npm/cli 7acc3775, workspaces/arborist/lib/node.js and add-rm-pkg-deps.js
 // both test the truthiness of peerDependenciesMeta[name].optional.
 pub(crate) fn optional_peer(meta: &Value) -> bool {
-    match &meta["optional"] {
+    truthy(&meta["optional"])
+}
+
+fn truthy(value: &Value) -> bool {
+    match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
         Value::Number(number) => number.as_f64() != Some(0.0),
@@ -355,14 +359,10 @@ impl Node {
     }
 
     pub fn has_install_script(&self) -> bool {
-        self.package["hasInstallScript"] == true
+        truthy(&self.package["hasInstallScript"])
             || ["preinstall", "install", "postinstall"]
                 .iter()
-                .any(|event| {
-                    self.package["scripts"][event]
-                        .as_str()
-                        .is_some_and(|s| !s.is_empty())
-                })
+                .any(|event| truthy(&self.package["scripts"][event]))
     }
 
     /// Return the package containing this immediate node_modules entry.

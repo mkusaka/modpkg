@@ -205,12 +205,12 @@ fn bundles(
     }
     let mut deps: Vec<String> = match bundle {
         Value::Bool(false) if !delete_false => vec![],
-        Value::Bool(true) => data
-            .get("dependencies")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|m| m.keys().cloned())
-            .collect(),
+        Value::Bool(true) => match data.get("dependencies") {
+            Some(Value::Object(m)) => m.keys().cloned().collect(),
+            // Object.keys runs before fixDependencies converts legacy arrays.
+            Some(Value::Array(a)) => (0..a.len()).map(|i| i.to_string()).collect(),
+            _ => vec![],
+        },
         Value::Object(m) => m.keys().cloned().collect(),
         Value::Array(_) => return,
         _ => {
@@ -330,7 +330,7 @@ fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<Stri
                 r#""{kind}" was converted from an array into an object"#
             );
         }
-        if let Some(s) = deps.as_str() {
+        if let Some(s) = deps.as_str().filter(|s| !s.is_empty()) {
             change!(
                 changes,
                 r#""{kind}" was converted from a string into an object"#
@@ -712,5 +712,49 @@ fn id_step_stringifies_truthy_fields_without_fixing_versions() {
     assert_eq!(
         pkg.normalize_steps(&["_id"], None).unwrap_err(),
         "Cannot convert object to primitive value"
+    );
+}
+
+// Extend npm/package-json v8.0.0 test/normalize.js, "handle bundleDependencies: true".
+#[test]
+fn bundle_dependencies_uses_legacy_array_indices_before_fixing_dependencies() {
+    let mut pkg = PackageJson::from_content(json!({
+        "bundleDependencies": true,
+        "dependencies": ["alpha@1", "beta@2"]
+    }))
+    .unwrap();
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["bundleDependencies"], Some(&mut changes))
+        .unwrap();
+    assert_eq!(pkg.content["bundleDependencies"], json!(["0", "1"]));
+    assert_eq!(pkg.content["dependencies"], json!(["alpha@1", "beta@2"]));
+    assert_eq!(
+        changes,
+        [r#""bundleDependencies" was auto-populated from "dependencies""#]
+    );
+}
+
+// npm/package-json v8.0.0 test/fix.js, "string dependencies" and
+// "false dependencies": an empty string skips the legacy string conversion.
+#[test]
+fn empty_dependency_strings_follow_the_falsy_field_rules() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": "",
+        "devDependencies": "",
+        "optionalDependencies": ""
+    }))
+    .unwrap();
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["fixDependencies"], Some(&mut changes))
+        .unwrap();
+    assert!(pkg.content.get("dependencies").is_none());
+    assert!(pkg.content.get("devDependencies").is_none());
+    assert_eq!(pkg.content["optionalDependencies"], "");
+    assert_eq!(
+        changes,
+        [
+            r#"Removed invalid "dependencies""#,
+            r#"Removed invalid "devDependencies""#,
+        ]
     );
 }

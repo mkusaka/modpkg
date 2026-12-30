@@ -287,6 +287,21 @@ fn local_initializer_only() {
         fs::read_to_string(root.join("arguments")).unwrap(),
         "--token\nopaque-marker\n"
     );
+    // npm/cli 7acc3775 test/lib/commands/init.js "npm init @scope/name@spec".
+    // execCreate passes the default shell when nopt resets script-shell to null.
+    fs::write(root.join(".npmrc"), "script-shell=missing-init-shell\n").unwrap();
+    init(
+        root,
+        &["@demo/app@1", "--script-shell=null", "--", "after-reset"],
+        true,
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("arguments")).unwrap(),
+        "after-reset\n"
+    );
+    // nopt accepts the same nullable shell reset after the initializer.
+    init(root, &["@demo/app@1", "--no-script-shell"], true);
+    assert_eq!(fs::read_to_string(root.join("arguments")).unwrap(), "\n");
     init(root, &["@demo/app@2"], false);
     assert!(!root.join("package.json").exists());
 }

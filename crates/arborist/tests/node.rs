@@ -198,3 +198,23 @@ fn object_entries_orders_indices_before_partitioning_peers_and_overriding_edges(
         ]
     );
 }
+
+// npm/cli 7acc3775 test/node.js "has install script" and lib/node.js
+// get hasInstallScript: the lock metadata reflects JavaScript truthiness.
+#[test]
+fn install_script_metadata_tracks_the_current_package() {
+    let mut node = Node::new("node_modules/c", json!({})).unwrap();
+    assert!(!node.has_install_script());
+    for (package, expected) in [
+        (json!({"scripts":{"postinstall":"hello"}}), true),
+        (json!({"scripts":{"nothing":"of interest"}}), false),
+        (json!({"hasInstallScript":true}), true),
+        (json!({"hasInstallScript":1}), true),
+        (json!({"scripts":{"preinstall":[]}}), true),
+        (json!({"scripts":{"install":{}}}), true),
+        (json!({"scripts":{"install":"","postinstall":0}}), false),
+    ] {
+        node.package = package;
+        assert_eq!(node.has_install_script(), expected);
+    }
+}
