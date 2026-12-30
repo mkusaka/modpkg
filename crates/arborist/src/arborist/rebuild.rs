@@ -1438,6 +1438,30 @@ impl Tree {
 type ScriptEntry<'a> = (&'a crate::Node, serde_json::Map<String, Value>);
 
 impl Arborist {
+    /// npm/cli reify-finish.js reviews the ideal inventory when there
+    /// was no physical rebuild. Never execute scripts for this report.
+    pub fn preview_script_details(
+        &self,
+        tree: &Tree,
+        mut options: ReifyOptions,
+    ) -> Result<Vec<Value>, Error> {
+        // The caller already reported engine warnings during validation.
+        if let Some(policy) = &mut options.dependency_engines {
+            policy.warn = None;
+        }
+        let entries = self.collect_unreviewed_scripts(Some(tree), options, false, true)?;
+        Ok(entries
+            .into_iter()
+            .map(|(node, scripts)| {
+                let source = crate::script_allowed::PolicySource::from_node(&node.package);
+                let mut item = source.trusted_display(&node.package);
+                item["path"] = node.location.as_str().into();
+                item["scripts"] = scripts.into();
+                item
+            })
+            .collect())
+    }
+
     // npm/cli lib/utils/check-allow-scripts.js. Return the original graph
     // node so policy keys never come from a second read of a package file.
     fn collect_unreviewed_scripts<'a>(

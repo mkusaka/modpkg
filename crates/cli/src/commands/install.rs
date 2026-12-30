@@ -599,7 +599,9 @@ pub(super) fn lock_only_report(
     }
     let funding = super::ci::funding_count(cfg, tree)?;
     if cfg.get("json") == Some("true") {
-        let summary = reify_output::json_summary(vec![], vec![], vec![], 0, funding, None);
+        let mut summary = reify_output::json_summary(vec![], vec![], vec![], 0, funding, None);
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        reify_output::include_scripts(&mut summary, &tree.unreviewed_scripts, &cwd);
         return Ok(format!("{summary:#}\n"));
     }
     let mut report = reify_output::summary(0, 0, 0, 0, started.elapsed().as_millis());
@@ -607,6 +609,11 @@ pub(super) fn lock_only_report(
     if let Some(message) = reify_output::funding(funding, false) {
         report.push_str(&message);
         report.push('\n');
+    }
+    if cfg.get("loglevel") != Some("error")
+        && let Some(message) = reify_output::warning(&tree.unreviewed_scripts, false)
+    {
+        eprintln!("mod warn install-scripts {message}");
     }
     Ok(report)
 }
@@ -1496,6 +1503,18 @@ pub(super) fn install_with_config(
     } else {
         Default::default()
     };
+    // Dry runs use reify_selected above. A lock-only publication also
+    // reports unreviewed scripts, despite never rebuilding dependencies.
+    if lock_only
+        && cfg.get("ignore-scripts") != Some("true")
+        && (warn || cfg.get("json") == Some("true"))
+    {
+        let reviewer = super::ci::script_arborist_with_history(&cfg, script_command, history)?
+            .with_install_strategy(super::ci::strategy(&cfg)?);
+        ideal.unreviewed_scripts = reviewer
+            .preview_script_details(&ideal, super::ci::options(&cfg, false))
+            .map_err(|e| e.to_string())?;
+    }
     // npm/cli 7acc3775 update-workspaces.js passes the initialized
     // workspace names as updates even when manifest saving is disabled.
     let updating = matches!(cmd, "update" | "init");

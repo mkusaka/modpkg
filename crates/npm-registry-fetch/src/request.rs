@@ -30,7 +30,11 @@ pub fn request_url_with_query_string(
     config: &Config,
     query: &str,
 ) -> Result<Url, String> {
-    let mut params = Vec::<(String, String)>::new();
+    use std::borrow::Cow;
+
+    // Plain query fields can borrow the caller's input until URL encoding.
+    // Only repeated values need a mutable comma-separated buffer.
+    let mut params = Vec::<(Cow<'_, str>, Cow<'_, str>)>::new();
     let mut positions = HashMap::new();
     for pair in query.split('&').take(1000) {
         let Some((key, value)) = url::form_urlencoded::parse(pair.as_bytes()).next() else {
@@ -38,15 +42,16 @@ pub fn request_url_with_query_string(
         };
         let index = *positions.entry(key.clone()).or_insert(params.len());
         if let Some((_, previous)) = params.get_mut(index) {
+            let previous = previous.to_mut();
             previous.push(',');
             previous.push_str(&value);
         } else {
-            params.push((key.into_owned(), value.into_owned()));
+            params.push((key, value));
         }
     }
     let fields: Vec<_> = params
         .iter()
-        .map(|(k, v)| (k.as_str(), Some(v.as_str())))
+        .map(|(k, v)| (k.as_ref(), Some(v.as_ref())))
         .collect();
     request_url(uri, spec, config, &fields)
 }
@@ -111,14 +116,17 @@ pub fn request_url(
             next.clone_into(value);
             true
         });
+        let mut output = url.query_pairs_mut();
+        output.clear().extend_pairs(pairs);
+        // New keys follow the retained URL parameters. Serialize the
+        // borrowed values directly, including empty strings.
         for &(key, value) in fields.iter() {
             if value.is_some()
                 && let Some(Some(next)) = updates.remove(key)
             {
-                pairs.push((key.into(), next.into()));
+                output.append_pair(key, next);
             }
         }
-        url.query_pairs_mut().clear().extend_pairs(pairs);
     }
     Ok(url)
 }

@@ -779,6 +779,8 @@ impl PeerSet {
         dep: &Node,
         peer: &Edge,
     ) -> Option<&'a Edge> {
+        use crate::EdgeType::{Dev, Optional, Prod};
+
         let root = tree.root()?;
         let parent = root.edges_out.get(&owner.name)?;
         let request = owner.edges_out.get(&dep.name)?;
@@ -786,30 +788,30 @@ impl PeerSet {
         let current = tree.inventory.get(pin.to.as_deref()?)?;
         if tree.original.is_some()
             || owner.target.is_some()
-            || parent.kind != crate::EdgeType::Prod
+            || !matches!(parent.kind, Prod | Dev | Optional)
             || parent.to.as_deref() != Some(&owner.location)
             || !tree.edge_valid(parent)
-            || request.kind != crate::EdgeType::Prod
+            || !matches!(request.kind, Prod | Optional)
             || request.to.is_some()
             || dep.name != dep.package_name()
             || dep.edges_out.len() != 1
             || !dep.edges_out.contains_key(&peer.name)
             || root.edges_out.contains_key(&dep.name)
             || owner.edges_out.contains_key(&peer.name)
-            || pin.kind != crate::EdgeType::Prod
+            || !matches!(pin.kind, Prod | Dev | Optional)
             || !tree.edge_valid(pin)
             || current.edges_in.iter().any(|(from, name)| {
                 let source = &tree.inventory.nodes[from];
-                source.target.is_some()
-                    || source.edges_out[name].kind != crate::EdgeType::Prod
-                    || !from.is_empty() && source.in_node_modules() != Some("")
+                !from.is_empty()
+                    && (source.target.is_some()
+                        || source.edges_out[name].kind != Prod
+                        || source.in_node_modules() != Some(""))
             })
             || !current.edges_out.is_empty()
             || current.target.is_some()
             || current.name != current.package_name()
             || !tree.links_in(&current.location).is_empty()
-            || !modpkg_node_semver::subset_with(&peer.spec, &pin.spec, Default::default())
-                .unwrap_or(false)
+            || modpkg_node_semver::intersects(&peer.spec, &pin.spec) != Ok(true)
         {
             return None;
         }

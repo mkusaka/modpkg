@@ -150,6 +150,11 @@ fn string_queries_merge_array_values_before_setting_search_params() {
     let expected = "a=new&orig=1&2=y&10=x&z=one+two%2C%2B&01=first&blank=";
     assert_eq!(url.query(), Some(expected));
 
+    for query in ["a=x&%61=y&a=&%61=z", "%61=x&a=y&%61=&a=z"] {
+        let url = request_url_with_query_string("/hello", None, &c, query).unwrap();
+        assert_eq!(url.query(), Some("a=x%2Cy%2C%2Cz"));
+    }
+
     let query = format!("{}last=ok&ignored=yes", "&".repeat(999));
     let url = request_url_with_query_string(uri, None, &c, &query).unwrap();
     assert_eq!(url.query(), Some("a=1&a=2&orig=1&last=ok"));
@@ -178,6 +183,26 @@ fn large_queries_keep_untouched_duplicates_and_first_replacement_positions() {
     ];
     let url = request_url("/hello", None, &c, &fields).unwrap();
     assert_eq!(url.query(), Some("y=3&x=2"));
+}
+
+// npm/npm-registry-fetch v20.0.1 test/index.js "query strings":
+// URLSearchParams.set encodes added parameters after existing entries.
+#[test]
+fn appended_query_fields_preserve_empty_and_reserved_characters() {
+    let fields = [
+        ("z", Some("old")),
+        ("10", Some("")),
+        ("2", Some("a+b")),
+        ("z", Some("a & b")),
+        ("blank", None),
+        ("", Some("x=y")),
+    ];
+    let c = settings(&[("registry", BASE)]);
+    for (uri, prefix) in [("/hello", ""), ("/hello?q=one%20two", "q=one+two&")] {
+        let url = request_url(uri, None, &c, &fields).unwrap();
+        let expected = format!("{prefix}2=a%2Bb&10=&z=a+%26+b&=x%3Dy");
+        assert_eq!(url.query(), Some(expected.as_str()));
+    }
 }
 
 // npm/npm-registry-fetch v20.0.1 lib/index.js handles a fully qualified

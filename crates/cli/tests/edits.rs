@@ -2683,3 +2683,72 @@ fs.writeFileSync('package.json', JSON.stringify(pkg))"#,
         assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
     }
 }
+
+// npm/cli 7acc3775 reify-finish.js checks allowScripts even when the
+// physical diff is skipped. The report describes the target, not its link.
+#[test]
+fn previews_report_unreviewed_scripts_without_running_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"owner","dependencies":{"lib":"file:lib"}});
+    let lib = json!({
+        "name":"lib","version":"1.0.0",
+        "scripts":{"install":"node marker.js"}
+    });
+    manifest(root, app);
+    manifest(&root.join("lib"), lib);
+    let marker = root.join("lib/marker.js");
+    fs::write(marker, "require('fs').writeFileSync('ran','yes')").unwrap();
+    for mode in ["--dry-run", "--package-lock-only"] {
+        let out = run(root, &["install", mode, "--json"], true);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let entries = body["unreviewedScripts"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["name"], "lib");
+        assert_eq!(entries[0]["version"], "1.0.0");
+        assert_eq!(entries[0]["scripts"], json!({"install":"node marker.js"}));
+        let path = Path::new(entries[0]["path"].as_str().unwrap());
+        let target = root.join("lib").canonicalize().unwrap();
+        assert_eq!(path.canonicalize().unwrap(), target);
+        let ignored = ["install", mode, "--ignore-scripts", "--json"];
+        let out = run(root, &ignored, true);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(body.get("unreviewedScripts").is_none());
+        let out = run(root, &["install", mode], true);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let header = "warn install-scripts 1 package had install scripts blocked";
+        assert_eq!(stderr.matches(header).count(), 1, "{stderr}");
+        let script = "lib@1.0.0 (install: node marker.js)";
+        assert_eq!(stderr.matches(script).count(), 1, "{stderr}");
+        assert!(!root.join("lib/ran").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 reify-finish.js and reify-output.js emit the final
+// installation path for global packages, including previews.
+#[test]
+fn global_unreviewed_script_details_use_the_published_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    registry(root, "canvas");
+    for dry in [true, false] {
+        let path = prefix.to_str().unwrap();
+        let mut args = vec!["install", "-g", "--prefix", path, "--json", "canvas"];
+        if dry {
+            args.push("--dry-run");
+        }
+        let out = run(root, &args, true);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let expected = json!([{
+            "name":"canvas","version":"1.1.0","path":modules.join("canvas"),
+            "scripts":{"postinstall":"node hook.js"}
+        }]);
+        assert_eq!(report["unreviewedScripts"], expected);
+        assert_eq!(modules.join("canvas/package.json").is_file(), !dry);
+        assert!(!modules.join("canvas/ran").exists());
+    }
+}

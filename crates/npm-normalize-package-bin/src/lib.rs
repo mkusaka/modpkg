@@ -178,10 +178,47 @@ fn large_bin_lists_keep_the_first_position_and_last_valid_target() {
     }
 }
 
+// Most registry manifests already carry normalized object bins. A
+// fast path must still honor Object.keys order and reject every alias
+// or target that would be rewritten by the platform-independent pass.
+fn canonical(bins: &serde_json::Map<String, Value>) -> bool {
+    !bins.is_empty()
+        && bins.keys().is_sorted_by_key(|name| index(name))
+        && bins.iter().all(|(name, value)| {
+            bin_name(name) == Some(name.as_str())
+                && value.as_str().is_some_and(|path| {
+                    !path.contains('\\')
+                        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+                })
+        })
+}
+
+// npm/npm-normalize-package-bin v6.0.0 lib/index.js normalizeObject.
+#[test]
+fn canonical_objects_are_reused_without_skipping_target_or_key_cleanup() {
+    use serde_json::json;
+
+    let mut pkg = json!({"bin":{"1":"lib/a","tool":"bin/tool"}});
+    let original = pkg["bin"]["tool"].as_str().unwrap().as_ptr();
+    normalize(&mut pkg);
+    assert_eq!(pkg["bin"]["tool"].as_str().unwrap().as_ptr(), original);
+
+    let mut pkg = json!({"bin":{"tool":"x","2":"lib/b","a:tool":"./bin/../run","bad":0}});
+    normalize(&mut pkg);
+    assert_eq!(pkg["bin"].to_string(), r#"{"2":"lib/b","tool":"run"}"#);
+    for value in [json!({}), json!({"x":""}), json!({"..":"a"})] {
+        let mut pkg = json!({"bin":value});
+        normalize(&mut pkg);
+        assert!(pkg.get("bin").is_none());
+    }
+}
+
 /// Normalize in place without changing the position of the bin field.
 pub fn normalize(pkg: &mut Value) {
-    if pkg.get("bin").is_none() {
-        return;
+    match pkg.get("bin") {
+        None => return,
+        Some(Value::Object(bins)) if canonical(bins) => return,
+        _ => {}
     }
     let bins = entries(pkg, cfg!(windows), portable);
     if let Some(obj) = pkg.as_object_mut() {

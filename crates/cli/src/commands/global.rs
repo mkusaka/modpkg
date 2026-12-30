@@ -878,6 +878,12 @@ fn install_tree(
     if dry {
         arb.validate_ideal(&ideal, options)
             .map_err(|e| e.to_string())?;
+        if let Some(output) = report {
+            let entries = arb
+                .preview_script_details(&ideal, options)
+                .map_err(|e| e.to_string())?;
+            output.scripts(base, entries);
+        }
         return Ok((name, previous.is_some()));
     }
     if !refresh_nested
@@ -906,7 +912,7 @@ fn install_tree(
             extract,
         )
         .map_err(|e| e.to_string())?;
-    if let Some(report) = report {
+    if let Some(report) = report.as_deref_mut() {
         report.tree_funding(&tree);
     }
     if let Some(lock) = review_lock {
@@ -930,7 +936,9 @@ fn install_tree(
             .map_err(|e| e.to_string())?;
         tree.unreviewed_scripts = report.unreviewed_scripts;
     }
-    if !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+    if let Some(output) = report {
+        output.scripts(base, std::mem::take(&mut tree.unreviewed_scripts));
+    } else if !matches!(cfg.get("loglevel"), Some("silent" | "error"))
         && cfg.get("json") != Some("true")
         && let Some(message) = crate::utils::reify_output::warning(&tree.unreviewed_scripts, true)
     {

@@ -185,6 +185,21 @@ fn normalize_bin_field(
             return Ok(());
         }
     };
+    // Already normalized bins need neither a snapshot of every key
+    // nor new strings for each script. Numeric names still sort first.
+    if !bins.is_empty()
+        && bins.iter().all(|(key, value)| {
+            !matches!(key.as_str(), "" | "." | ".." | "__proto__")
+                && !key.contains(['/', '\\', ':'])
+                && value.as_str().is_some_and(|path| {
+                    !path.contains(['\\', ':'])
+                        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+                })
+        })
+    {
+        data["bin"] = ordered_bins(bins);
+        return Ok(());
+    }
     let mut keys: Vec<_> = bins.keys().cloned().collect();
     keys.sort_by_key(|k| object_key_index(k));
     for key in keys {
@@ -220,6 +235,22 @@ fn normalize_bin_field(
         data["bin"] = ordered_bins(bins);
     }
     Ok(())
+}
+
+// npm/package-json v8.0.0 lib/normalize.js normalizePackageBin uses
+// secureAndUnixifyPath, where a colon also separates target components.
+#[test]
+fn unchanged_bins_keep_numeric_order_and_skip_change_events() {
+    let mut data = json!({"bin":{"tool":"bin/main","10":"tools/a","2":"tools/b"}});
+    let mut changes = Vec::new();
+    normalize_bin_field(&mut data, Some(&mut changes)).unwrap();
+    let expected = r#"{"2":"tools/b","10":"tools/a","tool":"bin/main"}"#;
+    assert_eq!(data["bin"].to_string(), expected);
+    assert!(changes.is_empty());
+    data["bin"]["tool"] = "bin:sub:..:main".into();
+    normalize_bin_field(&mut data, Some(&mut changes)).unwrap();
+    assert_eq!(data["bin"].to_string(), expected);
+    assert_eq!(changes.len(), 1);
 }
 
 // npm/package-json v8.0.0 lib/normalize.js normalizePackageBin reduces

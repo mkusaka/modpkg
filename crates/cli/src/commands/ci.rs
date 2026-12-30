@@ -1521,6 +1521,11 @@ pub(super) fn reify_selected(
     if silent {
         return Ok(corrected);
     }
+    if (dry || lock_only) && !options.ignore_scripts && (json || warn) {
+        tree.unreviewed_scripts = arb
+            .preview_script_details(&tree, options)
+            .map_err(|e| e.to_string())?;
+    }
     let funding = funding_count(cfg, &tree)?;
     if json {
         let mut result = reify_output::json_summary(add, remove, change, audited, funding, audit);

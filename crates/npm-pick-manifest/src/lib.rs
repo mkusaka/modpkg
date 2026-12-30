@@ -76,17 +76,17 @@ fn publication_time(date: &str) -> Option<i64> {
     // V8 accepts explicit zone names and offsets on space-separated dates.
     // ISO timestamps with a literal T must still use Z or a numeric offset.
     let zoned;
-    let date = if date.as_bytes().get(10) == Some(&b' ')
-        && let Some((local, zone)) = date.rsplit_once(' ')
-        && !local.starts_with("00")
-        && local.get(..10).is_some_and(iso_day_fields)
-        && (local.len() == 10 || local.len() >= 14)
-        && let Some(zone) = legacy_zone(zone, local.len() > 10)
+    let date = if let Some((day, rest)) = date.trim_ascii().split_at_checked(10)
+        && !day.starts_with("00")
+        && iso_day_fields(day)
+        && rest.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        && let Some((clock, zone)) = rest.rsplit_once(|c: char| c.is_ascii_whitespace())
+        && let Some(zone) = legacy_zone(zone, !clock.trim_ascii().is_empty())
     {
-        zoned = if let Some((day, clock)) = local.split_once(' ') {
-            legacy_time(day, clock, &zone)?
+        zoned = if clock.trim_ascii().is_empty() {
+            format!("{day}T00:00{zone}")
         } else {
-            format!("{local}T00:00{zone}")
+            legacy_time(day, clock, &zone)?
         };
         zoned.as_str()
     } else {
@@ -121,25 +121,46 @@ fn clock_field(s: &str) -> bool {
 // V8 accepts a space-separated AM/PM marker and unpadded fields
 // in the legacy clock. Convert to 24-hour time before applying the zone.
 fn legacy_time(day: &str, clock: &str, zone: &str) -> Option<String> {
-    let (time, marker) = clock.split_once(' ').unwrap_or((clock, ""));
+    let mut fields = clock.split_ascii_whitespace();
+    let time = fields.next()?;
     let (hours, rest) = time.split_once(':')?;
     let (minutes, seconds) = rest.split_at(rest.find(':').unwrap_or(rest.len()));
     if !clock_field(hours) || !clock_field(minutes) {
         return None;
     }
     let mut hour = hours.parse::<u8>().ok()?;
-    if !marker.is_empty() {
+    // Repeated AM/PM tokens set the same offset. The final one wins.
+    let mut offset = None;
+    for marker in fields {
+        offset = Some(if marker.eq_ignore_ascii_case("pm") {
+            12
+        } else if marker.eq_ignore_ascii_case("am") {
+            0
+        } else {
+            return None;
+        });
+    }
+    if let Some(offset) = offset {
         if hour > 12 {
             return None;
         }
-        hour %= 12;
-        if marker.eq_ignore_ascii_case("pm") {
-            hour += 12;
-        } else if !marker.eq_ignore_ascii_case("am") {
+        hour = hour % 12 + offset;
+    }
+    if let Some(rest) = seconds.strip_prefix(':') {
+        let (second, fraction) = rest.split_at(rest.find('.').unwrap_or(rest.len()));
+        if !second.bytes().all(|b| b.is_ascii_digit()) || fraction == "." {
             return None;
         }
+        let seconds = if rest.is_empty() {
+            0
+        } else {
+            second.parse::<u8>().ok()?
+        };
+        return Some(format!(
+            "{day}T{hour:02}:{minutes:0>2}:{seconds:02}{fraction}{zone}"
+        ));
     }
-    Some(format!("{day}T{hour:02}:{minutes:0>2}{seconds}{zone}"))
+    Some(format!("{day}T{hour:02}:{minutes:0>2}{zone}"))
 }
 
 fn legacy_zone(zone: &str, has_clock: bool) -> Option<std::borrow::Cow<'_, str>> {

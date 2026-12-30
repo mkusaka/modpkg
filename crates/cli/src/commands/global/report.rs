@@ -50,6 +50,7 @@ pub(super) struct Report {
     removed: usize,
     json: bool,
     funded: Option<std::collections::HashSet<(String, Option<String>)>>,
+    scripts: Vec<serde_json::Value>,
     pub details: Details,
 }
 
@@ -66,6 +67,7 @@ impl Report {
             removed: 0,
             json,
             funded: (json && cfg.get("fund") != Some("false")).then(Default::default),
+            scripts: Vec::new(),
             details: Details::new(dry, long, json)
                 .with_color(cfg.color_for_tty(std::io::stdout().is_terminal())),
         }
@@ -168,6 +170,18 @@ impl Report {
         self.removed += count;
     }
 
+    // Arborist records logical locations, even when rebuilding under
+    // a temporary prefix. Expose only the final native paths in JSON.
+    pub fn scripts(&mut self, base: &Path, entries: Vec<serde_json::Value>) {
+        for mut entry in entries {
+            if let Some(location) = entry["path"].as_str() {
+                let path = base.join(location);
+                entry["path"] = serde_json::json!(native_path(&path));
+            }
+            self.scripts.push(entry);
+        }
+    }
+
     pub fn print(mut self, cfg: &Config) {
         if cfg.get("loglevel") == Some("silent") {
             return;
@@ -175,10 +189,11 @@ impl Report {
         self.flush_directories();
         if self.json {
             let count = self.funded.map_or(0, |packages| packages.len() as u64);
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&self.details.report(count)).unwrap()
-            );
+            let mut result = self.details.report(count);
+            if !self.scripts.is_empty() {
+                result["unreviewedScripts"] = self.scripts.into();
+            }
+            println!("{result:#}");
         } else {
             for line in self.details.lines() {
                 println!("{line}");
@@ -188,6 +203,11 @@ impl Report {
                 "{}",
                 summary(self.added, self.removed, self.changed, 0, elapsed)
             );
+            if cfg.get("loglevel") != Some("error")
+                && let Some(message) = crate::utils::reify_output::warning(&self.scripts, true)
+            {
+                eprintln!("mod warn install-scripts {message}");
+            }
         }
     }
 }

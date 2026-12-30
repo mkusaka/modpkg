@@ -101,23 +101,31 @@ impl Range {
     pub fn parse_with(s: &str, options: Options) -> Result<Self, Error> {
         let mut set = Vec::new();
         let raw = normalize(s).into_owned();
+        // Parse every branch for errors, but keep only the first null
+        // set as a fallback and stop collecting once ANY wins.
+        let mut first_null = None;
+        let mut any = false;
         for group in raw.split("||") {
             let group = parsed_group(group.trim_matches(whitespace), options)?;
-            if !group.is_empty() {
+            if any || group.is_empty() {
+                continue;
+            }
+            if null_set(&group[0]) {
+                first_null.get_or_insert(group);
+                continue;
+            }
+            if group.len() == 1 && group[0].semver.is_none() {
+                any = true;
+                set = vec![group];
+            } else {
                 set.push(group);
             }
         }
         if set.is_empty() {
-            return Err(Error::InvalidRangeInput(raw));
-        }
-        if set.len() > 1 {
-            if let Some(any) = set.iter().find(|g| g[0].semver.is_none()) {
-                set = vec![any.clone()];
-            } else if set.iter().any(|g| !null_set(&g[0])) {
-                set.retain(|g| !null_set(&g[0]));
-            } else {
-                set.truncate(1);
-            }
+            let Some(group) = first_null else {
+                return Err(Error::InvalidRangeInput(raw));
+            };
+            set.push(group);
         }
         Ok(Self {
             set,
@@ -500,18 +508,20 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
                 continue;
             }
             let mut token = Cow::Borrowed(word);
-            // An '=' attached to '~' or '^' only consumes a gap if
-            // trimComparatorWhitespace already found a version after it.
-            if matches!(word, "~" | "~>" | "^") {
+            // TILDETRIM and CARETTRIM run globally before splitting.
+            // Inspect the last original word rather than the joined token:
+            // "~ > bad" has only one matching gap, while "~ ^ 2" has two.
+            let mut last = word;
+            while last.ends_with(['~', '^']) || last.ends_with("~>") {
                 while iter.peek() == Some(&"") {
                     iter.next();
                 }
-                if let Some(next) = iter.next() {
-                    // TILDETRIM replaces "~> " with "~". In "~ > bad"
-                    // only the first gap matches, leaving "bad" separate.
-                    let prefix = if word == "~>" { "~" } else { word };
-                    token = Cow::Owned(format!("{prefix}{next}"));
+                let Some(next) = iter.next() else { break };
+                if last.ends_with("~>") {
+                    token.to_mut().pop();
                 }
+                token.to_mut().push_str(next);
+                last = next;
             }
             match expand(&token, o) {
                 Ok(group) => {
@@ -621,6 +631,24 @@ impl Range {
 mod tests {
     use super::*;
 
+    // npm/node-semver 10745038 classes/range.js keeps one all-null
+    // comparator set or one ANY, after parsing every branch.
+    #[test]
+    fn long_disjunctions_keep_the_first_null_or_wildcard_and_check_late_errors() {
+        let nulls = "<* || ".repeat(100);
+        let all_null = Range::parse(&format!("{nulls}>*")).unwrap();
+        assert_eq!(all_null.set.len(), 1);
+        assert_eq!(all_null.format(), "<0.0.0-0");
+        let raw = format!("1 || * || {nulls}2");
+        let any = Range::parse(&raw).unwrap();
+        assert_eq!(any.set.len(), 1);
+        assert_eq!(any.format(), "");
+        let err = Range::parse(&format!("{raw} || bad")).unwrap_err();
+        assert_eq!(err, Error::InvalidComparator("bad".into()));
+        let other = Range::parse(&format!("1 || {nulls}2")).unwrap();
+        assert_eq!(other.format(), ">=1.0.0 <2.0.0-0||>=2.0.0 <3.0.0-0");
+    }
+
     // npm/node-semver@10745038 ranges/valid.js, classes/range.js:
     // check every disjunction before applying wildcard simplification.
     #[test]
@@ -684,6 +712,29 @@ mod tests {
             let range = Range::parse(raw).unwrap();
             assert_eq!(range.format(), ">=1.0.0 <2.0.0-0");
         }
+    }
+
+    // npm/node-semver 10745038 classes/range.js parseRange applies
+    // global operator trims before discarding malformed loose tokens.
+    #[test]
+    fn repeated_operator_trims_do_not_leak_a_version_into_a_loose_range() {
+        let loose = Options {
+            loose: true,
+            ..Options::default()
+        };
+        for (raw, token) in [
+            ("~ ^ 2", "~^2"),
+            ("^ ~ 2", "^~2"),
+            ("^ ^ 2", "^^2"),
+            ("~ ~ 2", "~~2"),
+            ("abc^ 1.2.3", "abc^1.2.3"),
+        ] {
+            let err = Range::parse(raw).unwrap_err();
+            assert_eq!(err, Error::InvalidComparator(token.into()));
+            assert!(Range::parse_with(raw, loose).is_err());
+        }
+        let range = Range::parse_with("~ ^ 1.2.3 || 4", loose).unwrap();
+        assert_eq!(range.format(), ">=4.0.0 <5.0.0-0");
     }
 
     #[test]

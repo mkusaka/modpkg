@@ -519,7 +519,7 @@ impl Arborist {
                     && tree.trust_optional_peers
                     && edge.kind == crate::EdgeType::PeerOptional
                     && !tree.can_narrow_private_pin(&edge)
-                    && !tree.shadows_project_pin(&edge, self.install_strategy)
+                    && !tree.shadows_project_pin(&edge)
                 {
                     continue;
                 }
@@ -1174,7 +1174,9 @@ impl Tree {
     // #loadPeerSet places a fresh consumer below an incompatible
     // project pin. Even with save disabled, its empty private slot
     // must isolate it from the project's version.
-    fn shadows_project_pin(&self, edge: &Edge, strategy: crate::InstallStrategy) -> bool {
+    fn shadows_project_pin(&self, edge: &Edge) -> bool {
+        use crate::EdgeType::{Dev, Optional, Prod};
+
         let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
             return false;
         };
@@ -1182,22 +1184,20 @@ impl Tree {
             return false;
         };
         let root = &self.inventory.nodes[""];
-        let hoisted = strategy == crate::InstallStrategy::Hoisted;
         self.original.is_none()
             && parent.starts_with("node_modules/")
             && owner.target.is_none()
             && !owner.edges_out.contains_key(&edge.name)
             && !root.has_overrides()
             && root.edges_out.get(&edge.name).is_some_and(|pin| {
-                pin.kind == crate::EdgeType::Prod
+                matches!(pin.kind, Prod | Dev | Optional)
                     && pin.to == edge.to
                     && self.edge_valid(pin)
                     && !self.edge_valid(edge)
-                    // Shallow and nested cannot refine a root request.
-                    // Hoisting also fails when another consumer needs
-                    // the existing version even if the root is flexible.
+                    // An overlap does not guarantee either selected
+                    // version can satisfy both requests. Hoisting has
+                    // already tried the actual candidate at this point.
                     && modpkg_node_semver::intersects(&pin.spec, &edge.spec).is_ok()
-                    && (!hoisted || !self.can_refine_provider(edge))
             })
     }
 
