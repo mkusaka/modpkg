@@ -52,7 +52,7 @@ impl RunOptions {
             .filter(|p| !p.as_os_str().is_empty())
     }
 
-    fn configured_node_gyp(&self) -> Option<PathBuf> {
+    fn explicit_node_gyp(&self) -> Option<PathBuf> {
         if let Some(path) = self.node_gyp_override() {
             return Some(path.to_owned());
         }
@@ -61,8 +61,12 @@ impl RunOptions {
             .get("npm_config_node_gyp")
             .map(std::ffi::OsString::from)
             .or_else(|| std::env::var_os("npm_config_node_gyp"));
-        if let Some(path) = configured.filter(|path| !path.is_empty()) {
-            return Some(path.into());
+        configured.filter(|p| !p.is_empty()).map(PathBuf::from)
+    }
+
+    fn configured_node_gyp(&self) -> Option<PathBuf> {
+        if let Some(path) = self.explicit_node_gyp() {
+            return Some(path);
         }
         let search = self
             .env

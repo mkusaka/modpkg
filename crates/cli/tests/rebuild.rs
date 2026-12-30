@@ -304,11 +304,12 @@ fn rebuild_validates_literal_filters_before_running_install_scripts() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let project = serde_json::json!({
-        "name":"app","dependencies":{"a":"*","b":"*"},"allowScripts":{"a":true,"b":true}
+        "name":"app","dependencies":{"a":"1.0.0","b":"1.0.0"},
+        "allowScripts":{"a":true,"b":true}
     });
     fs::write(root.join("package.json"), project.to_string()).unwrap();
-    // A name-only approval cannot authorize a lockless installation.
-    // Match the reviewed registry identities in the no_args fixture.
+    // direct_registry_pin requires exact versions in both manifests
+    // when the fixture has no integrity field, as in no_args.
     let mut packages = serde_json::json!({"":project});
     for name in ["a", "b"] {
         packages[format!("node_modules/{name}")] = serde_json::json!({

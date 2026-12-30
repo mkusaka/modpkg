@@ -225,6 +225,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     | "ignore-scripts"
                     | "strict-allow-scripts"
                     | "install-links"
+                    | "legacy-bundling"
+                    | "global-style"
                     | "format-package-lock"
                     | "package-lock"
                     | "package-lock-only"
@@ -261,6 +263,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 | "--fetch-timeout"
                 | "--allow-directory"
                 | "--lockfile-version"
+                | "--install-strategy"
                 | "--loglevel"
                 | "--omit"
                 | "--include"
@@ -277,7 +280,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 flags.push(arg.clone());
             }
             _ if takes_value => flags.push(arg.clone()),
-            "--no-audit" | "-s" | "--silent" => flags.push(arg.clone()),
+            "--no-audit" | "--no-audit=true" | "--audit=false" => flags.push("--no-audit".into()),
+            "-s" | "--silent" => flags.push(arg.clone()),
             "-q" | "--quiet" => flags.push("--loglevel=warn".into()),
             "--global" | "-g" | "--global=true" => return Err(global_error()),
             "--global=false" | "--location=user" | "--location=project" => flags.push(arg.clone()),
@@ -383,6 +387,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     // Link.linkInstall calls reifyFinish for the local Arborist only.
     // Registering a source globally must not count as a second addition.
     let registration = specs.is_empty();
+    let isolated = !registration
+        && super::ci::strategy(&cfg)? == modpkg_arborist::InstallStrategy::Linked;
     let modules = if registration { &global } else { &local };
     let mut linked = BTreeMap::new();
     let mut record = |name: String, added: bool, dir: &Path| {
@@ -652,7 +658,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     .iter()
                     .map(|(_, dir)| dir.as_path())
                     .collect::<Vec<_>>();
-                changes.save_links(project, &cfg, &owners, &sources, save)?;
+                changes.save_links(project, &cfg, &owners, &sources, save, isolated)?;
             }
             Ok(())
         })?;
@@ -671,13 +677,17 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             funding += 1;
         }
         if new && !lock_only {
-            added += 1;
+            // Under the linked strategy the physical symlink appears in
+            // the detailed diff, but only real store packages are counted.
+            if !isolated {
+                added += 1;
+            }
             let package = diff::Package {
                 name: &name,
                 version: version.as_deref(),
                 path: &modules.join(&name),
             };
-            details.add(package, true);
+            details.add(package, !isolated);
         }
     }
     if json {

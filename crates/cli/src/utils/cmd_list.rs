@@ -1956,6 +1956,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_install
+        && !(family == Some("link") && args[index] == "--install-strategy")
         && !run
         && !matches!(family, Some("exec" | "init"))
         && (!read || args[index] != "--before")

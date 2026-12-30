@@ -219,6 +219,17 @@ fn keywords(raw: &str) -> Vec<String> {
     result
 }
 
+// normalize-data.js uses hasOwnProperty even on a legacy string or
+// array dependency list. String indices count UTF-16 code units.
+fn has_dependency(deps: &Value, name: &str) -> bool {
+    let length = match deps {
+        Value::Array(items) => items.len(),
+        Value::String(text) if !text.is_empty() => text.encode_utf16().count(),
+        _ => return deps.get(name).is_some(),
+    };
+    name == "length" || (super::object_key_index(name) as usize) < length
+}
+
 fn normalize_list(
     data: &mut Fields,
     key: &str,
@@ -245,11 +256,20 @@ fn normalize_list(
             if key == "bundleDependencies"
                 && !data
                     .get("dependencies")
-                    .is_some_and(|d| d.get(name).is_some())
+                    .is_some_and(|d| has_dependency(d, name))
                 && !deps.contains_key(name)
             {
                 change!(changes, "Non-dependency in bundleDependencies: {name}");
-                deps.insert(name.to_owned(), "*".into());
+                // Assignment on a string or other truthy primitive cannot
+                // create a property. Nor does assigning "*" to __proto__
+                // on a plain JS object create an own property.
+                if name != "__proto__"
+                    && data
+                        .get("dependencies")
+                        .is_none_or(|d| !present(d) || d.is_object() || d.is_array())
+                {
+                    deps.insert(name.to_owned(), "*".into());
+                }
             }
         } else if key == "keywords" {
             change!(changes, "keywords should be an array of strings");
@@ -268,7 +288,7 @@ fn normalize_list(
             }
         }
     }
-    if !deps.is_empty() {
+    if key == "bundleDependencies" && !valid.is_empty() {
         // npm initializes a missing or falsy dependencies field only when
         // the first valid bundled name needs to be declared.
         let dependencies = data.entry("dependencies").or_insert(Value::Null);
@@ -470,6 +490,37 @@ fn bugs_url_coercion_keeps_the_original_field_value() {
     .unwrap();
     let error = pkg.normalize_steps(&["normalizeData"], None).unwrap_err();
     assert_eq!(error, "Cannot convert object to primitive value");
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js fixBundleDependenciesField,
+// "non-dependency", extended to Object.prototype.hasOwnProperty.call.
+#[test]
+fn bundle_diagnostics_use_own_properties_of_the_dependency_container() {
+    for (deps, expected) in [
+        (json!(["one", "two"]), vec!["foo"]),
+        (json!("\u{1f600}"), vec!["foo", "foo"]),
+    ] {
+        let mut data = json!({
+            "dependencies": deps,
+            "bundleDependencies": ["0", "1", "length", "foo", "foo"]
+        });
+        let fields = data.as_object_mut().unwrap();
+        let mut changes = Vec::new();
+        normalize_list(fields, "bundleDependencies", Some(&mut changes)).unwrap();
+        let names: Vec<_> = changes
+            .iter()
+            .map(|s| s.strip_prefix("Non-dependency in bundleDependencies: ").unwrap())
+            .collect();
+        assert_eq!(names, expected);
+        assert_eq!(fields["dependencies"], deps);
+    }
+    let mut data = json!({"bundleDependencies":["__proto__", "__proto__"]});
+    let fields = data.as_object_mut().unwrap();
+    let mut changes = Vec::new();
+    normalize_list(fields, "bundleDependencies", Some(&mut changes)).unwrap();
+    let message = "Non-dependency in bundleDependencies: __proto__";
+    assert_eq!(changes, [message, message]);
+    assert_eq!(fields["dependencies"], json!({}));
 }
 
 // npm/package-json v8.0.0 test/normalize-data.js fixBundleDependenciesField,

@@ -1380,3 +1380,68 @@ fn link_creates_an_absent_owner_only_on_save_and_reverts_it_on_failure() {
         }
     }
 }
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js uses a
+// separate linked hidden table. reify-output.js does not count its links.
+#[test]
+fn link_strategy_controls_the_hidden_header_and_logical_add_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    fs::create_dir(home.join("lib")).unwrap();
+    fs::write(
+        home.join("lib/package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let cases = [
+        ("hoisted", 1_usize),
+        ("shallow", 1),
+        ("nested", 1),
+        ("linked", 0),
+    ];
+    for (strategy, count) in cases {
+        let app = home.join(strategy);
+        fs::create_dir(&app).unwrap();
+        fs::write(
+            app.join("package.json"),
+            r#"{"name":"app","version":"2.0.0"}"#,
+        )
+        .unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        if strategy == "nested" {
+            command.args(["--install-strategy", strategy, "ln"]);
+        } else {
+            command.args(["link", "--install-strategy", strategy]);
+        }
+        let out = command
+            .current_dir(&app)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join(format!("prefix-{strategy}")))
+            .args(["--offline", "--ignore-scripts", "--audit=false"])
+            .args(["--save", "--json", "../lib"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{strategy} {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], count);
+        assert_eq!(report["add"].as_array().unwrap().len(), count);
+        let read = |path: &str| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(app.join(path)).unwrap()).unwrap()
+        };
+        let public = read("package-lock.json");
+        let hidden = read("node_modules/.package-lock.json");
+        assert_eq!(public["name"], "app");
+        assert_eq!(public["version"], "2.0.0");
+        if strategy == "linked" {
+            assert!(hidden.get("name").is_none());
+            assert!(hidden.get("version").is_none());
+        } else {
+            assert_eq!(hidden["name"], "app");
+            assert_eq!(hidden["version"], "2.0.0");
+        }
+        assert_eq!(hidden["packages"]["node_modules/lib"]["resolved"], "../lib");
+        assert!(app.join("node_modules/lib").is_symlink());
+    }
+}

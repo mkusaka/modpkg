@@ -2,7 +2,7 @@
 //! be treated as provisional until the caller receives successful EOF.
 use crate::{
     entry_index,
-    memoization::{CAPACITY, Memo},
+    memoization::{CAPACITY, Memo, Record},
 };
 use modpkg_ssri::{Integrity, IntegrityStream};
 use serde_json::Value;
@@ -10,7 +10,58 @@ use std::{
     fs::File,
     io::{self, Cursor, Error, ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
+
+/// Fetch verified bytes and their index metadata in a single lookup.
+/// A caller can bypass memoization without allocating a temporary cache.
+pub fn get(cache: &Path, key: &str, memo: Option<&mut Memo>) -> io::Result<Record> {
+    get_with_size(cache, key, None, memo)
+}
+
+pub fn get_with_size(
+    cache: &Path,
+    key: &str,
+    size: Option<u64>,
+    mut memo: Option<&mut Memo>,
+) -> io::Result<Record> {
+    if let Some(hit) = memo.as_mut().and_then(|m| m.cached(cache, key)) {
+        return Ok(hit);
+    }
+    let entry = entry_index::info(cache, key)?
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
+    let data = entry_index::read_entry_with_size(cache, &entry, size)?.into();
+    let record = Record { entry, data };
+    if let Some(memo) = memo {
+        memo.remember(cache, &record.entry, record.data.clone());
+    }
+    Ok(record)
+}
+
+/// Fetch bytes by digest independently of the named entry cache.
+pub fn get_by_digest(
+    cache: &Path,
+    sri: &Integrity,
+    memo: Option<&mut Memo>,
+) -> io::Result<Arc<[u8]>> {
+    get_by_digest_with_size(cache, sri, None, memo)
+}
+
+pub fn get_by_digest_with_size(
+    cache: &Path,
+    sri: &Integrity,
+    size: Option<u64>,
+    mut memo: Option<&mut Memo>,
+) -> io::Result<Arc<[u8]>> {
+    if let Some(hit) = memo.as_mut().and_then(|m| m.cached_digest(cache, sri)) {
+        return Ok(hit);
+    }
+    let data: Arc<[u8]> = crate::read_with_size(cache, sri, size)?.into();
+    if let Some(memo) = memo {
+        memo.store(cache, &sri.to_string(), None, data.clone());
+    }
+    Ok(data)
+}
 
 pub struct CacheRead<'a> {
     input: Box<dyn Read + Send>,
@@ -196,6 +247,56 @@ impl Read for CacheRead<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cacache v21.0.1 test/get.js "basic bulk get", "get without
+    // memoization", "get with memoization" and "memoizes data on bulk read".
+    #[test]
+    fn bulk_get_returns_metadata_and_can_bypass_a_memoized_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let mut memo = Memo::default();
+        let options = crate::PutOptions {
+            metadata: Some(serde_json::json!({"age":42})),
+            ..Default::default()
+        };
+        let first = crate::put(cache, "k", b"one", options).unwrap();
+        let hit = crate::get(cache, "k", Some(&mut memo)).unwrap();
+        assert_eq!(&*hit.data, b"one");
+        assert_eq!(hit.entry["metadata"]["age"], 42);
+        assert_eq!(hit.entry["integrity"], first.to_string());
+        assert_eq!(hit.entry["size"], 3);
+        assert_eq!(memo.cached_digest(cache, &first).unwrap(), hit.data);
+
+        crate::put(cache, "k", b"second", Default::default()).unwrap();
+        assert_eq!(memo.get(cache, "k").unwrap(), hit);
+        let current = crate::get(cache, "k", None).unwrap();
+        assert_eq!(&*current.data, b"second");
+        assert_eq!(current.entry["size"], 6);
+        assert!(current.entry.get("metadata").is_none());
+        let error = crate::get_with_size(cache, "k", Some(3), None).unwrap_err();
+        assert_eq!(error.to_string(), "EBADSIZE: expected 3 bytes, got 6");
+        assert_eq!(memo.cached(cache, "k").unwrap(), hit);
+    }
+
+    // npm/cacache v21.0.1 test/get.js "get.byDigest without memoization"
+    // and "get.byDigest with memoization".
+    #[test]
+    fn bulk_digest_lookups_only_memoize_successful_content_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let mut memo = Memo::default();
+        let sri = crate::put(cache, "k", b"data", Default::default()).unwrap();
+        let result = crate::get_by_digest_with_size(cache, &sri, Some(5), Some(&mut memo));
+        assert!(result.unwrap_err().to_string().starts_with("EBADSIZE"));
+        assert!(memo.cached_digest(cache, &sri).is_none());
+        let data = crate::get_by_digest(cache, &sri, Some(&mut memo)).unwrap();
+        assert_eq!(&*data, b"data");
+        assert!(memo.cached(cache, "k").is_none());
+        assert!(crate::remove_content(cache, &sri).unwrap());
+        assert!(crate::get_by_digest(cache, &sri, None).is_err());
+        let hit = memo.by_digest(cache, &sri).unwrap();
+        assert!(Arc::ptr_eq(&hit, &data));
+    }
 
     // npm/cacache v21.0.1 test/get.js, "basic stream get" and
     // "memoizes data on stream read", with an injected source error.

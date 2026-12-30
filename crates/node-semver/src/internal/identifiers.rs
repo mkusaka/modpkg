@@ -15,6 +15,23 @@ pub(crate) fn coerce_build_len(s: &str) -> usize {
 fn identifier_prefix(s: &str, prerelease: bool, limit: usize) -> usize {
     let mut len = 0;
     for part in s.split('.') {
+        // safeRe permits up to MAX_LENGTH digits before the mandatory
+        // letter or hyphen, then up to MAX_SAFE_BUILD_LENGTH characters.
+        // Its numeric alternative uses one leading digit and MAX_LENGTH more.
+        let limit = if prerelease {
+            let digits = part
+                .bytes()
+                .take(crate::MAX_LENGTH + 1)
+                .take_while(u8::is_ascii_digit)
+                .count();
+            if digits > crate::MAX_LENGTH {
+                crate::MAX_LENGTH + 1
+            } else {
+                digits + 1 + crate::MAX_SAFE_BUILD_LENGTH
+            }
+        } else {
+            limit
+        };
         let mut n = part
             .bytes()
             .take(limit)

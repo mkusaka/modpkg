@@ -1345,3 +1345,89 @@ fn unrelated_update_keeps_the_optional_peer_promotion() {
         assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
     }
 }
+
+// npm/cli 7acc3775 #findHoistableNode and place-dep.js pruneDedupable.
+// npm 11.21.3 picks the first matching branch, then considers every
+// remaining private version independently. No registry lookup is made.
+#[test]
+fn optional_peer_promotion_deduplicates_all_eligible_branches() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({"name":"root","dependencies":{"b":"1","c":"1","d":"1","plugin":"1"}});
+    for (spec, prefer, version, count) in [
+        (">=2", false, "3.0.0", 2),
+        (">=2", true, "3.0.0", 1),
+        ("2", false, "2.0.0", 3),
+        ("2", true, "2.0.0", 1),
+    ] {
+        let mut packages = json!({
+            "":root,
+            "node_modules/plugin":{
+                "version":"1.0.0","peerDependencies":{"util":spec},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/util":{"version":"1.0.0"}
+        });
+        for (owner, pin) in [("c", "3.0.0"), ("b", "2.0.0"), ("d", "4.0.0")] {
+            packages[format!("node_modules/{owner}")] = json!({
+                "version":"1.0.0","dependencies":{"util":"2 || 3 || 4"}
+            });
+            packages[format!("node_modules/{owner}/node_modules/util")] = json!({"version":pin});
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let current = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        let tree = Arborist::new(".")
+            .with_prefer_dedupe(prefer)
+            .build_ideal_tree_at(root.clone(), Some(&current), &[], |edge| {
+                panic!("unexpected request for {}@{}", edge.name, edge.spec)
+            })
+            .unwrap();
+        let provider = tree.inventory.get("node_modules/util").unwrap();
+        assert_eq!(provider.version(), version);
+        assert_eq!(provider.edges_in.len(), 5 - count);
+        assert_eq!(tree.inventory.query("name", Some("util")).count(), count);
+        let private = tree.inventory.get("node_modules/d/node_modules/util");
+        assert_eq!(private.is_some(), !prefer);
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode. The root optional peer requests
+// the slot, while the ordinary owner supplies its alias identity.
+#[test]
+fn direct_optional_peer_can_reuse_an_independent_alias_pin() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for name in ["provider", "@org/provider"] {
+        for field in ["dependencies", "optionalDependencies"] {
+            let root = json!({
+                "name":"root","dependencies":{"b":"1"},
+                "peerDependencies":{"util":"2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            });
+            let nested = "node_modules/b/node_modules/util";
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":root,
+                    "node_modules/b":{"version":"1.0.0",(field):{"util":format!("npm:{name}@2")}},
+                    "node_modules/util":{"name":name,"version":"1.0.0"},
+                    (nested):{"name":name,"version":"2.0.0"}
+                }
+            }))
+            .unwrap();
+            let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let tree = Arborist::build_ideal_tree_with_lock(root, Some(&current), |edge| {
+                panic!("unexpected request for {}@{}", edge.name, edge.spec)
+            })
+            .unwrap();
+            let slot = "node_modules/util";
+            let util = tree.inventory.get(slot).unwrap();
+            assert_eq!(util.package_name(), name);
+            assert_eq!(tree.registry_package_names(util), [name]);
+            assert_eq!(util.version(), "2.0.0");
+            assert!(tree.inventory.get(nested).is_none());
+            let flags = tree.calc_dep_flags(Default::default())[slot];
+            assert_eq!(flags.optional, field == "optionalDependencies");
+            assert!(!flags.peer && !flags.extraneous);
+        }
+    }
+}

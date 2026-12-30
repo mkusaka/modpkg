@@ -358,6 +358,7 @@ impl Changes {
         owners: &[&Path],
         sources: &[super::LinkInput],
         save: bool,
+        isolated: bool,
     ) -> Result<(), String> {
         let path = project.join("package.json");
         let (manifest, root) = match path.symlink_metadata() {
@@ -451,7 +452,7 @@ impl Changes {
                 // Shrinkwrap.commit drops an inert link without a version.
                 // The source itself was resolved and stays in the table.
                 if !only
-                    && cfg.get("install-strategy") != Some("linked")
+                    && !isolated
                     && pkg.content["version"].as_str().is_none_or(str::is_empty)
                 {
                     lock["packages"][&slot] = Value::Null;
@@ -482,6 +483,13 @@ impl Changes {
             self.write_lock(path, table, &manifest, compact, version)?;
         }
         if !only && project.join("node_modules").is_dir() {
+            // #saveLinkedHiddenLockfile creates a separate, reset
+            // Shrinkwrap instead of reusing the public metadata.
+            if isolated {
+                let fields = lock.as_object_mut().unwrap();
+                fields.remove("name");
+                fields.remove("version");
+            }
             lock["packages"].as_object_mut().unwrap().remove("");
             // The external target remains on disk, even when its symlink
             // was omitted. Only remove the missing slot from the cache.

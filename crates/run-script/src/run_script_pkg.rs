@@ -5,7 +5,9 @@ use std::{fs, io};
 // Only expose a configured tool which resolves to a real file. The shim's
 // package-relative fallback stays inside this private, disposable directory.
 fn node_gyp_shims(opts: &RunOptions) -> io::Result<Option<tempfile::TempDir>> {
-    let Some(tool) = opts.configured_node_gyp() else {
+    // A discovered npm_config_node_gyp is spawn metadata only. Inserting
+    // a shim for it would shadow a caller's node-gyp earlier on PATH.
+    let Some(tool) = opts.explicit_node_gyp() else {
         return Ok(None);
     };
     if !opts.path.join(tool).is_file() {
@@ -174,9 +176,9 @@ fn empty_node_gyp_override_keeps_the_environment_tool() {
 }
 
 // npm/run-script v11.0.0 test/make-spawn-args.js, "defaults" and "provided env".
-// A falsy environment value also selects the bundled tool for the PATH shim.
+// The bundled default supplies spawn metadata without shadowing PATH.
 #[test]
-fn empty_node_gyp_env_uses_the_bundled_tool_for_both_spawn_and_shim() {
+fn empty_node_gyp_env_keeps_path_precedence_over_the_bundled_tool() {
     use std::ffi::OsStr;
 
     let dir = tempfile::tempdir().unwrap();
@@ -196,13 +198,13 @@ fn empty_node_gyp_env_uses_the_bundled_tool_for_both_spawn_and_shim() {
     let mut opts = RunOptions::new(dir.path(), "test");
     opts.env.insert("PATH".into(), bin.display().to_string());
     opts.env.insert("npm_config_node_gyp".into(), String::new());
-    assert!(node_gyp_shims(&opts).unwrap().is_some());
+    assert!(node_gyp_shims(&opts).unwrap().is_none());
     let command = prepare(&opts, &Value::Null, "echo test", None).unwrap();
     let actual = command
         .get_envs()
         .find(|(key, _)| *key == OsStr::new("npm_config_node_gyp"))
         .and_then(|(_, value)| value);
-    assert_eq!(actual, Some(tool.as_os_str()));
+    assert_eq!(actual.map(std::path::Path::new), Some(tool.as_path()));
 }
 
 #[test]

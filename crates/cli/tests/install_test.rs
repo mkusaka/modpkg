@@ -1976,17 +1976,27 @@ fn inline_save_operands_are_installed_without_running_owner_hooks() {
             "scripts":{"preinstall":"echo ran > marker"}
         });
         fs::write(app.join("package.json"), pkg.to_string()).unwrap();
-        let arg = format!("{flag}=../lib");
+        // A sibling requires an explicit file: argument. Also exercise a
+        // plain relative operand inside the project without that grant.
+        let (request, target, saved_spec) = if flag == "-D" {
+            let local = app.join("lib");
+            fs::create_dir(&local).unwrap();
+            fs::copy(lib.join("package.json"), local.join("package.json")).unwrap();
+            ("./lib", local, "file:lib")
+        } else {
+            ("file:../lib", lib.clone(), "file:../lib")
+        };
+        let arg = format!("{flag}={request}");
         let out = run(&app, "install", &["--no-audit", "--no-fund", &arg]);
         assert!(out.status.success(), "{arg} {out:?}");
         assert!(!app.join("marker").exists(), "{arg}");
         let raw = fs::read(app.join("package.json")).unwrap();
         let saved: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-        assert_eq!(saved[section]["lib"], "file:../lib", "{arg} {saved}");
+        assert_eq!(saved[section]["lib"], saved_spec, "{arg} {saved}");
         if flag == "--save-bundle" {
             assert_eq!(saved["bundleDependencies"], serde_json::json!(["lib"]));
         }
         let linked = app.join("node_modules/lib").canonicalize().unwrap();
-        assert_eq!(linked, lib.canonicalize().unwrap());
+        assert_eq!(linked, target.canonicalize().unwrap());
     }
 }

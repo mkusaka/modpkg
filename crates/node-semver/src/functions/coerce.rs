@@ -134,6 +134,28 @@ fn coerce_bounds_build_components_before_checking_the_terminator() {
     assert_eq!(crate::valid_range(&text).as_deref(), Some("1.2.3"));
 }
 
+// npm/node-semver 10745038 internal/re.js NONNUMERICIDENTIFIER has
+// a separate bounded digit prefix before the letter/dash and its suffix.
+#[test]
+fn coerce_bounds_prerelease_digits_and_suffix_separately() {
+    let options = Options {
+        include_prerelease: true,
+        ..Options::default()
+    };
+    let text = format!("1.2.3-{}1", "a".repeat(251));
+    let first = coerce_with(&text, options, false).unwrap();
+    assert_eq!(first.prerelease, ["a".repeat(250)]);
+    let last = coerce_with(&text, options, true).unwrap();
+    assert_eq!(last.to_string(), "1.0.0");
+    let text = format!("1.2.3-{}1", "a".repeat(252));
+    assert!(coerce_with(&text, options, false).is_none());
+    let text = format!("1.2.3-{}a", "1".repeat(300));
+    for rtl in [false, true] {
+        let version = coerce_with(&text, options, rtl).unwrap();
+        assert_eq!(version.to_string(), "1.2.3");
+    }
+}
+
 // npm/node-semver 10745038 functions/coerce.js, String(version) for numbers.
 #[test]
 fn numeric_coercion_keeps_the_even_shortest_decimal_digit() {

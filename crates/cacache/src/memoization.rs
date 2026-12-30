@@ -6,7 +6,7 @@ use modpkg_ssri::Integrity;
 use serde_json::Value;
 use std::{
     collections::VecDeque,
-    io::{Error, ErrorKind, Result},
+    io::Result,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -133,14 +133,7 @@ impl Memo {
 
     /// npm/cacache lib/get.js getData checks size only on a disk read.
     pub fn get_with_size(&mut self, cache: &Path, key: &str, size: Option<u64>) -> Result<Record> {
-        if let Some(hit) = self.cached(cache, key) {
-            return Ok(hit);
-        }
-        let entry = entry_index::info(cache, key)?
-            .ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
-        let data: Arc<[u8]> = entry_index::read_entry_with_size(cache, &entry, size)?.into();
-        self.remember(cache, &entry, data.clone());
-        Ok(Record { entry, data })
+        crate::get_with_size(cache, key, size, Some(self))
     }
 
     pub fn by_digest(&mut self, cache: &Path, sri: &Integrity) -> Result<Arc<[u8]>> {
@@ -153,12 +146,7 @@ impl Memo {
         sri: &Integrity,
         size: Option<u64>,
     ) -> Result<Arc<[u8]>> {
-        if let Some(hit) = self.cached_digest(cache, sri) {
-            return Ok(hit);
-        }
-        let data: Arc<[u8]> = crate::read_with_size(cache, sri, size)?.into();
-        self.store(cache, &sri.to_string(), None, data.clone());
-        Ok(data)
+        crate::get_by_digest_with_size(cache, sri, size, Some(self))
     }
 }
 

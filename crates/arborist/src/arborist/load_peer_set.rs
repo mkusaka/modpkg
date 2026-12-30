@@ -971,7 +971,7 @@ fn direct_peer_owner(edge: &Edge) -> bool {
 
 impl Tree {
     // A stale optional root peer can have no non-peer incoming edges
-    // until promotion. Before pruning, only consider one nested pin
+    // until promotion. Before pruning, only consider nested pins
     // anchored by a valid direct dependency, never an orphaned package.
     pub(super) fn promote_root_peer_pins(
         &mut self,
@@ -1007,34 +1007,40 @@ impl Tree {
             }
             if self.promote_optional_peer(&peer).is_some() {
                 moved = true;
-                self.prune_promoted_duplicate(&slot, policy);
+                self.prune_promoted_duplicates(&slot, policy);
             }
         }
         Ok(moved)
     }
 
-    // place-dep.js pruneDedupable. Only inspect the second leaf already
+    // place-dep.js pruneDedupable. Only inspect the independent leaves
     // validated by root_peer_conflict, never an unrelated nested copy.
-    fn prune_promoted_duplicate(&mut self, slot: &str, policy: crate::CanPlaceDep) {
+    fn prune_promoted_duplicates(&mut self, slot: &str, policy: crate::CanPlaceDep) {
         let winner = &self.inventory.nodes[slot];
-        let duplicate = self
+        let mut duplicates: indexmap::IndexSet<_> = self
             .inventory
             .query("name", Some(&winner.name))
-            .find(|node| node.location != slot);
-        let Some(node) = duplicate else {
-            return;
-        };
-        if !self.can_prune_placed(node, winner, policy) {
-            return;
-        }
-        let location = node.location.clone();
-        let prefix = format!("{location}/");
-        if self.inventory.iter().any(|(path, other)| {
-            path.starts_with(&prefix) || other.target.as_deref() == Some(location.as_str())
-        }) {
+            .filter(|node| node.location != slot && self.can_prune_placed(node, winner, policy))
+            .map(|node| node.location.clone())
+            .collect();
+        if duplicates.is_empty() {
             return;
         }
-        self.inventory.delete(&location);
+        // Protect physical parents and link targets in one inventory pass.
+        for (path, node) in self.inventory.iter() {
+            for (end, _) in path.match_indices('/') {
+                duplicates.swap_remove(&path[..end]);
+            }
+            if let Some(target) = node.target.as_deref() {
+                duplicates.swap_remove(target);
+            }
+            if duplicates.is_empty() {
+                return;
+            }
+        }
+        for location in duplicates {
+            self.inventory.delete(&location);
+        }
         self.resolve_edges();
     }
 
@@ -1082,21 +1088,21 @@ impl Tree {
         let candidate = others.next()?;
         let first = nested(candidate)?;
         if let Some(second) = others.next() {
-            // Two independent branches can offer different releases.
-            // Both must be ordinary leaves before considering dedupe.
-            let other = nested(second)?;
-            if others.next().is_some()
-                || current.edges_in.len() != 1
-                || !candidate.edges_out.is_empty()
-                || !second.edges_out.is_empty()
-                || candidate.edges_in.len() != 1
-                || second.edges_in.len() != 1
-                || candidate.package_name() != name
-                || second.package_name() != name
-                || !promotion_range(first, name)
-                || !promotion_range(other, name)
-            {
+            // Independent branches can offer different releases.
+            // Validate every private copy before considering dedupe.
+            let leaf = |node: &Node, edge: &Edge| {
+                node.edges_out.is_empty()
+                    && node.edges_in.len() == 1
+                    && node.package_name() == name
+                    && promotion_range(edge, name)
+            };
+            if current.edges_in.len() != 1 || !leaf(candidate, first) {
                 return None;
+            }
+            for other in std::iter::once(second).chain(others) {
+                if !leaf(other, nested(other)?) {
+                    return None;
+                }
             }
         }
         let mut conflict = None;
@@ -1162,9 +1168,6 @@ impl Tree {
         let old = self.inventory.get(&slot)?;
         let identity = old.package_name();
         let alias = identity != peer.name;
-        if alias && direct_peer {
-            return None;
-        }
         // A stale alias reached only by one unsatisfied optional peer
         // has no valid registry request left. It can be discarded, never
         // relocated. The winner still needs its own exact alias request.
@@ -1174,6 +1177,9 @@ impl Tree {
             && old.edges_in.len() == 1
             && old.edges_in[0].0 == peer.from
             && !self.edge_valid(peer);
+        if alias && direct_peer && !discard_alias {
+            return None;
+        }
         let provider = |node: &Node| {
             plain(node)
                 && node.name == peer.name
