@@ -1855,7 +1855,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
-            if install {
+            if install || command == "init" {
                 normalize_lockfile_choice(&mut args[end..]);
             }
             if (run || install || matches!(family, Some("ls" | "ll" | "exec" | "init")))
@@ -1908,6 +1908,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             }
             bind_workspace_switch(args, end);
             if command == "exec" {
+                if matches!(args[end].as_str(), "--yes" | "--no-yes" | "-y" | "--no" | "-n")
+                    && args.get(end + 1).is_some_and(|value| value == "null")
+                {
+                    args[end] = "--yes=null".into();
+                    args.remove(end + 1);
+                }
                 if nullable_install_boolean(&args[end])
                     && args.get(end + 1).is_some_and(|value| value == "null")
                 {

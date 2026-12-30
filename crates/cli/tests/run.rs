@@ -727,6 +727,33 @@ console.log(JSON.stringify([e.npm_config_all, e.npm_config_format_package_lock,
     );
 }
 
+// npm/cli 7acc3775 test/lib/commands/run.js "run silent", with nullable
+// booleans from workspaces/config/lib/definitions/definitions.js.
+#[test]
+fn nullable_run_flags_consume_null_only_before_the_separator() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("package.json"),
+        r#"{"scripts":{"check":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join("probe.cjs"),
+        "process.stdout.write(JSON.stringify(process.argv.slice(2)))",
+    )
+    .unwrap();
+    for flag in ["--yes", "--no-yes", "--production", "--optional"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(["run", "--silent", flag, "null", "check", "--", flag, "null"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag} {out:?}");
+        let args: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(args, [flag, "null"]);
+    }
+}
+
 #[test]
 fn typed_script_choices_do_not_become_commands_or_forwarded_arguments() {
     let dir = tempfile::tempdir().unwrap();

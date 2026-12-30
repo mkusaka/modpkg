@@ -67,6 +67,11 @@ fn local_bins_and_packages() {
         vec!["--loglevel", "silent", "tool", "--", "--json", "one two"],
         vec!["--silent", "--", "tool", "--json", "one two"],
         vec!["-q", "--yes", "false", "--", "tool", "--json", "one two"],
+        // npm/cli 7acc3775 lib/commands/exec.js and the nullable yes definition.
+        // nopt consumes null before deciding which operand is the executable.
+        vec!["--yes", "null", "--", "tool", "--json", "one two"],
+        vec!["--yes", "--yes=null", "--", "tool", "--json", "one two"],
+        vec!["-n", "null", "--", "tool", "--json", "one two"],
         vec!["-c=tool --json \"one two\""],
         vec!["-n", "false", "--", "tool", "--json", "one two"],
         vec!["-p", "--offline=true", "--", "tool", "--json", "one two"],

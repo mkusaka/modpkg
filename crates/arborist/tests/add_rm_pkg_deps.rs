@@ -55,3 +55,28 @@ fn rm() {
     deps::rm(&mut pkg, &["foo"]);
     assert_eq!(pkg, json!({}));
 }
+
+// npm/cli 7acc3775 test/add-rm-pkg-deps.js "move from optional to
+// peerOptional", extending the empty-map fallback to other falsy values.
+#[test]
+fn falsy_maps_are_initialized_before_manifest_edits() {
+    for empty in [json!(false), json!(0), json!(""), Value::Null] {
+        let mut pkg = json!({
+            "optionalDependencies":{"foo":"1"},
+            "peerDependencies":empty,
+            "peerDependenciesMeta":{"foo":empty,"bar":{"extra":1}}
+        });
+        deps::add(&mut pkg, &[("foo", "1")], Some(PeerOptional), false);
+        assert_eq!(
+            pkg,
+            json!({
+                "peerDependencies":{"foo":"1"},
+                "peerDependenciesMeta":{"foo":{"optional":true},"bar":{"extra":1}}
+            })
+        );
+        let mut pkg = json!({"optionalDependencies":empty,"dependencies":empty});
+        deps::add(&mut pkg, &[("foo", "1")], Some(Optional), false);
+        assert_eq!(pkg["dependencies"]["foo"], "1");
+        assert_eq!(pkg["optionalDependencies"]["foo"], "1");
+    }
+}

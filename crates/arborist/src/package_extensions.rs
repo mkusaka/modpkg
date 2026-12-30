@@ -97,28 +97,45 @@ pub fn canonical_hash(value: &Value) -> Result<String, Error> {
 }
 
 fn validate(key: &str, extension: &Value) -> Result<(), Error> {
-    let invalid = || {
+    let invalid = |suffix: &str| {
         Error::new(
             "EEXTENSIONVALUE",
-            format!("Invalid value in packageExtensions[{key:?}]"),
+            format!("packageExtensions[\"{key}\"]{suffix} must be an object"),
         )
     };
-    for (field, value) in extension.as_object().ok_or_else(invalid)? {
+    // Check all field shapes before inspecting entries. npm reports these
+    // errors in declaration order, then checks deletions in field order.
+    for (field, value) in extension.as_object().ok_or_else(|| invalid(""))? {
         if !FIELDS.contains(&field.as_str()) {
             return Err(Error::new(
                 "EEXTENSIONFIELD",
-                format!("packageExtensions[{key:?}] has unsupported field {field:?}"),
+                format!(
+                    "packageExtensions[\"{key}\"] has unsupported field \"{field}\". \
+                     Supported fields: {}.",
+                    FIELDS.join(", ")
+                ),
             ));
         }
-        for (name, entry) in value.as_object().ok_or_else(invalid)? {
+        if !value.is_object() {
+            return Err(invalid(&format!(".{field}")));
+        }
+    }
+    for field in FIELDS {
+        let Some(entries) = extension[field].as_object() else {
+            continue;
+        };
+        for (name, entry) in entries {
             if field == "peerDependenciesMeta" {
                 if !entry.is_object() {
-                    return Err(invalid());
+                    return Err(invalid(&format!(".{field}.{name}")));
                 }
             } else if entry.is_null() || entry == false || entry == "-" {
                 return Err(Error::new(
                     "EEXTENSIONDELETE",
-                    format!("packageExtensions[{key:?}].{field}.{name} attempts deletion"),
+                    format!(
+                        "packageExtensions[\"{key}\"].{field}.{name} attempts deletion, \
+                         which is not supported."
+                    ),
                 ));
             }
         }
@@ -190,10 +207,20 @@ impl PackageExtensions {
     ) -> Result<Option<&'a Selector>, Error> {
         let mut matches = self.matching(name, version);
         let first = matches.next();
-        if matches.next().is_some() {
+        if let Some(second) = matches.next() {
+            let keys = first
+                .into_iter()
+                .chain(std::iter::once(second))
+                .chain(matches)
+                .map(|selector| format!("\"{}\"", selector.key))
+                .collect::<Vec<_>>()
+                .join(", ");
             return Err(Error::new(
                 "EEXTENSIONCONFLICT",
-                format!("Multiple packageExtensions selectors match {name}@{version}"),
+                format!(
+                    "Multiple packageExtensions selectors match {name}@{version}: {keys}. \
+                     Narrow or remove one of the overlapping rules."
+                ),
             ));
         }
         Ok(first)
@@ -221,10 +248,21 @@ impl PackageExtensions {
                 next[field] = json!({});
             }
             for (dep, val) in entries {
-                if FIELDS[..2].contains(&field)
-                    && FIELDS[..2].iter().any(|k| next[*k].get(dep).is_some())
-                {
-                    return Err(Error::new("EEXTENSIONDUPDEP",format!("packageExtensions[{:?}].{field}.{dep} conflicts with an existing dependency",selector.key)));
+                if FIELDS[..2].contains(&field) {
+                    for &old in &FIELDS[..2] {
+                        if next[old].get(dep).is_some() {
+                            let key = &selector.key;
+                            return Err(Error::new(
+                                "EEXTENSIONDUPDEP",
+                                format!(
+                                    "packageExtensions[\"{key}\"].{field}.{dep} conflicts with \
+                                     the package's existing {old}.{dep}. Use overrides to change \
+                                     a dependency version; packageExtensions only adds missing \
+                                     dependencies."
+                                ),
+                            ));
+                        }
+                    }
                 }
                 if field == "peerDependenciesMeta" {
                     if next["peerDependencies"].get(dep).is_none() {

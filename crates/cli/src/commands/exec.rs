@@ -171,6 +171,11 @@ pub fn exec(
                 cli.insert("color".into(), "always".into());
             }
             "--no-install" => yes = Some(false),
+            "--yes=null" | "--no-yes=null" | "-y=null" | "--no=null" | "-n=null" => {
+                // A nullable answer clears any prior explicit installation consent.
+                yes = None;
+                cli.insert("yes".into(), "null".into());
+            }
             "--no-only" | "--no-also" | "--no-audit-level" => {
                 typed.record(&arg[5..], Some("null"));
             }

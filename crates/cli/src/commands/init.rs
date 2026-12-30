@@ -192,9 +192,15 @@ pub fn init(
             // nopt binds only literal booleans, then applies --no-*.
             // Any other positional word belongs to the initializer.
             let operand = value.or_else(|| {
-                iter.next_if(|next| matches!(next.as_str(), "true" | "false"))
-                    .map(String::as_str)
+                iter.next_if(|next| {
+                    matches!(next.as_str(), "true" | "false") || (key == "yes" && *next == "null")
+                })
+                .map(String::as_str)
             });
+            if key == "yes" && operand == Some("null") {
+                values.insert(key.into(), "null".into());
+                continue;
+            }
             let negative = flag.starts_with("--no-") || matches!(flag, "--no" | "-n");
             let enabled = match operand {
                 None | Some("true") => !negative,
@@ -205,6 +211,9 @@ pub fn init(
             continue;
         }
         match flag {
+            "--no-lockfile-version" if value.is_none() => {
+                values.insert("lockfile-version".into(), "null".into());
+            }
             "-s" | "--silent" => {
                 values.insert("loglevel".into(), "silent".into());
             }

@@ -317,3 +317,34 @@ fn config_completes_additional_get_and_delete_keys_in_definition_order() {
         assert_eq!(fs::read_to_string(&file).unwrap(), "tag=custom\n");
     }
 }
+
+// npm/cli 7acc3775 install.js "completion to folder - has a match",
+// through completion.js wrap and its option terminator handling.
+#[test]
+fn shell_filters_install_folders_after_path_normalization() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("vendor/arborist");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("package.json"), "{}").unwrap();
+    for (line, expected) in [
+        ("mod install foo vendor/ar", "vendor/arborist\n"),
+        ("mod install foo -- vendor/ar", "vendor/arborist\n"),
+        ("mod i -- --offline vendor/ar", "vendor/arborist\n"),
+        ("mod install ./vendor/ar", ""),
+        ("mod install -- ./vendor/ar", ""),
+        ("mod run -- install vendor/ar", ""),
+    ] {
+        let words: Vec<_> = line.split_whitespace().collect();
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(["completion", "--"])
+            .args(&words)
+            .env("COMP_LINE", line)
+            .env("COMP_POINT", line.len().to_string())
+            .env("COMP_CWORD", (words.len() - 1).to_string())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{line}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{line}");
+    }
+}
