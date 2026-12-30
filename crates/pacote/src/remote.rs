@@ -320,6 +320,12 @@ pub fn verified_version(config: &Config, url: &str, sri: &str) -> io::Result<Ver
 
 use url::{Position, Url};
 
+// Arborist removes one trailing slash. Additional empty path components
+// belong to the configured registry or to its replacement selector.
+fn registry_path(url: &Url) -> &str {
+    url.path().strip_suffix('/').unwrap_or(url.path())
+}
+
 fn contains(path: &str, prefix: &str) -> bool {
     path == prefix
         || path
@@ -360,13 +366,11 @@ pub fn registry_resolved(raw: &str, registry: &str, replace: &str) -> Option<Str
     } else {
         replace == "always" || source.host_str() == Some(replace)
     };
-    let prefix = match_url
-        .as_ref()
-        .map_or("", |u| u.path().trim_end_matches('/'));
+    let prefix = match_url.as_ref().map_or("", registry_path);
     if replace == "never" || !host_matches || !contains(source.path(), prefix) {
         return Some(raw.into());
     }
-    let base = target.path().trim_end_matches('/');
+    let base = registry_path(&target);
     let path = if !prefix.is_empty() {
         format!("{base}{}", &source.path()[prefix.len()..])
     } else if !base.is_empty() && !contains(source.path(), base) {

@@ -614,3 +614,79 @@ fn hidden_cache_recomputes_reachability_even_for_an_empty_project() {
     assert!(rejection.is_none());
     assert!(!tree.virtual_flags().unwrap()[slot].extraneous);
 }
+
+// npm/cli 7acc3775 load-actual.js and dep-valid.js lockedGitCommittish.
+// npm 11.21.3 reports INVALID in both a normal filesystem scan and
+// forceActual when a named branch differs from the public lock.
+#[test]
+fn actual_git_pins_retain_the_public_locks_named_request() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let old = json!({"name":"root","dependencies":{"example":"github:owner/repo#first"}});
+    let resolved = format!("git+https://github.com/owner/repo.git#{}", "a".repeat(40));
+    let lock = json!({
+        "lockfileVersion":3,"packages":{
+            "":old,
+            "node_modules/example":{"version":"1.0.0","resolved":resolved}
+        }
+    });
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    package(
+        root,
+        "node_modules/example",
+        json!({"name":"example","version":"1.0.0"}),
+    );
+    let arb = Arborist::new(root);
+    for branch in ["first", "second"] {
+        let mut live = old.clone();
+        live["dependencies"]["example"] = format!("github:owner/repo#{branch}").into();
+        package(root, "", live);
+        for tree in [arb.load_actual().unwrap(), arb.load_actual_force().unwrap()] {
+            assert!(tree.loaded_lock_snapshot().is_none());
+            let edge = &tree.root().unwrap().edges_out["example"];
+            assert_eq!(tree.edge_valid(edge), branch == "first");
+            let provider = tree.inventory.get("node_modules/example").unwrap();
+            assert_eq!(provider.package["resolved"], resolved);
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/dep-valid.js lockedGitCommittish selects the
+// requestor's lock row. npm 11.21.3 loadActual does so even for a legacy
+// URL without a resolved commit hash.
+#[test]
+fn shared_git_provider_keeps_per_owner_branch_requests() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let plugin = "node_modules/plugin";
+    let slot = "node_modules/example";
+    let mut project = json!({
+        "name":"root","dependencies":{"plugin":"1","example":"github:owner/repo#first"}
+    });
+    let mut consumer = json!({
+        "name":"plugin","version":"1.0.0","dependencies":{"example":"github:owner/repo#second"}
+    });
+    let lock = json!({
+        "lockfileVersion":3,"packages":{
+            "":project,(plugin):consumer,
+            (slot):{"version":"1.0.0","resolved":"git://github.com/owner/repo.git"}
+        }
+    });
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    package(root, slot, json!({"name":"example","version":"1.0.0"}));
+    let arb = Arborist::new(root);
+    for branch in ["first", "second"] {
+        let spec = format!("github:owner/repo#{branch}");
+        project["dependencies"]["example"] = json!(spec);
+        consumer["dependencies"]["example"] = json!(spec);
+        package(root, "", project.clone());
+        package(root, plugin, consumer.clone());
+        let tree = arb.load_actual().unwrap();
+        for (from, prior) in [("", "first"), (plugin, "second")] {
+            let owner = tree.inventory.get(from).unwrap();
+            let edge = &owner.edges_out["example"];
+            assert_eq!(edge.to.as_deref(), Some(slot));
+            assert_eq!(tree.edge_valid(edge), branch == prior);
+        }
+    }
+}

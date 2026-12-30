@@ -216,19 +216,25 @@ fn decorate_packages(root: &Path, tree: &mut Tree, force_actual: bool, lock: &cr
     if nodes.len() < lock.packages.len() {
         for (location, node) in nodes {
             if let Some(meta) = lock.packages.get(location) {
-                decorate_node(root, node, force_actual, meta);
+                decorate_node(root, node, force_actual, meta, lock);
             }
         }
     } else {
         for (location, meta) in &lock.packages {
             if let Some(node) = nodes.get_mut(location) {
-                decorate_node(root, node, force_actual, meta);
+                decorate_node(root, node, force_actual, meta, lock);
             }
         }
     }
 }
 
-fn decorate_node(root: &Path, node: &mut Node, force_actual: bool, meta: &Value) {
+fn decorate_node(
+    root: &Path,
+    node: &mut Node,
+    force_actual: bool,
+    meta: &Value,
+    lock: &crate::Shrinkwrap,
+) {
     if node.is_top() || node.target.is_some() || !node.errors.is_empty() || meta["link"] == true {
         return;
     }
@@ -278,6 +284,11 @@ fn decorate_node(root: &Path, node: &mut Node, force_actual: bool, meta: &Value)
                 Some(value) if value.as_f64() == Some(0.0) => ManifestResolution::Zero,
                 Some(_) => ManifestResolution::Declared,
             };
+        }
+        // Keep only the incoming declarations needed for named Git ref
+        // comparisons. A public lock is not a hidden cache snapshot.
+        if crate::dep_valid::git_resolution(&url) {
+            node.remember_git_requests(lock);
         }
         node.package["resolved"] = url.into();
     }

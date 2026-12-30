@@ -23,6 +23,60 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/npm-packlist v11.3.0 lib/index.js processPackage and
+// test/package-json-empty.js:47, at the files iterable boundary.
+#[test]
+fn truthy_files_fields_cannot_fall_back_to_packing_everything() {
+    let tmp = tempfile::tempdir().unwrap();
+    materialize(
+        tmp.path(),
+        &serde_json::json!({"package.json":"{}", "x":"", "y":"", "xy":"", "z":""}),
+    );
+    let list = |files| {
+        let pkg = serde_json::json!({"files":files});
+        modpkg_npm_packlist::packlist(tmp.path(), &pkg)
+    };
+    for field in ["xy", "xyxy"] {
+        assert_eq!(list(Value::from(field)).unwrap(), ["x", "y", "package.json"]);
+    }
+    for field in [Value::Null, false.into(), 0.into(), "".into()] {
+        let files = list(field).unwrap();
+        assert_eq!(files, ["x", "xy", "y", "z", "package.json"]);
+    }
+    for field in [Value::Bool(true), 1.into(), serde_json::json!({})] {
+        let error = list(field).unwrap_err();
+        assert_eq!(error.to_string(), "files is not iterable");
+    }
+}
+
+// npm/npm-packlist v11.3.0 test/package-json-main.js:52 and
+// test/package-json-bin-multiple.js:37, with different on-disk spelling.
+#[test]
+fn required_entry_points_use_case_insensitive_matching() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "name":"demo","files":[],"main":"main.js","browser":"browser.js",
+        "bin":{"demo":"cli.JS","other":"docs/tool.js"}
+    });
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":pkg.to_string(),
+            "main.JS":"","CLI.js":"","Browser.js":"","other.js":"",
+            "Docs":{"tool.JS":"","extra.js":""}
+        }),
+    );
+    let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    let expected = [
+        "Browser.js",
+        "CLI.js",
+        "main.JS",
+        "Docs/tool.JS",
+        "package.json",
+    ];
+    assert_eq!(files, expected);
+}
+
 // npm/npm-packlist v11.3.0 test/cannot-exclude-readme.js plus the strict
 // document patterns in lib/index.js when a default ignore also matches.
 #[test]
@@ -505,20 +559,27 @@ fn strict_patch_exclusions_ignore_case() {
     assert!(report.warnings.is_empty());
 }
 
+// npm/npm-packlist v11.3.0 test/patched-dependencies.js "malformed,
+// absolute, and escaping patch paths are skipped safely". processPackage
+// strips one leading slash before matching package-relative files.
 #[test]
 fn malformed_patch_paths() {
     let tmp = tempfile::tempdir().unwrap();
     let pkg = serde_json::json!({"name":"p","version":"1.0.0","patchedDependencies":{
         "bad@1.0.0":{"not":"a string"},"abs@1.0.0":"/etc/passwd.patch",
-        "esc@1.0.0":"../evil.patch","abbrev@2.0.0":"patches/abbrev@2.0.0.patch"
+        "esc@1.0.0":"../evil.patch","abbrev@2.0.0":"patches/abbrev@2.0.0.patch",
+        "root":"\\two.patch","unc":"//etc/other.patch"
     }});
     materialize(
         tmp.path(),
-        &serde_json::json!({"package.json":pkg.to_string(),"index.js":"","patches":{"abbrev@2.0.0.patch":""},"etc":{"passwd.patch":""}}),
+        &serde_json::json!({
+            "package.json":pkg.to_string(),"index.js":"","two.patch":"",
+            "patches":{"abbrev@2.0.0.patch":""},"etc":{"passwd.patch":"","other.patch":""}
+        }),
     );
     assert_eq!(
         modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap(),
-        ["index.js", "package.json", "etc/passwd.patch"]
+        ["index.js", "package.json", "etc/other.patch"]
     );
 }
 

@@ -164,3 +164,60 @@ fn unpacked_size_uses_js_to_fixed() {
         assert_eq!(format_bytes(size), rendered, "{size}");
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/view.js "several fields with several
+// versions". #packageOutput uses the packument id, showFields the manifest.
+#[test]
+fn multi_version_fields_use_registry_ids_and_manifest_versions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cli = [("color".into(), "false".into())].into();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &cli).unwrap();
+    for id in [Some("published"), None] {
+        let mut pack = serde_json::json!({
+            "name": "published",
+            "versions": {
+                "1.0.0": {"version":"1.0.0+build","author":"old"},
+                "v1.0.0": {"version":"1.0.0+build","author":"Ada"},
+                "1.0.1": {"version":"1.0.1","author":"Lee"}
+            }
+        });
+        if let Some(id) = id {
+            pack["_id"] = id.into();
+        }
+        let mut lines = Vec::new();
+        let fields = ["author".to_owned()];
+        let fetch = |_: &modpkg_config::Config, _: &PackageSpec| Ok(pack);
+        let emit = |line| lines.push(line);
+        let result = render(&cfg, "alias@1", &fields, false, fetch, emit);
+        assert!(result.unwrap().is_none());
+        assert_eq!(lines.len(), 2);
+        let name = id.unwrap_or("undefined");
+        assert_eq!(lines[0], format!("{name}@1.0.0+build 'Ada'"));
+        assert_eq!(lines[1], format!("{name}@1.0.1 'Lee'"));
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/view.js cleanData and #prettyView.
+#[test]
+fn fields_merge_by_manifest_version_but_whole_objects_are_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &Default::default()).unwrap();
+    let pack = serde_json::json!({
+        "name":"demo",
+        "versions":{
+            "1.0.0":{"version":"1.0.0","author":"Ada","description":"first"},
+            "v1.0.0":{"version":"1.0.0","description":"second"}
+        }
+    });
+    let fields = ["author".to_owned(), "description".to_owned()];
+    let rows = select(&cfg, pack.clone(), "1", &fields, false).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1["author"], "Ada");
+    assert_eq!(rows[0].1["description"], "second");
+    let rows = select(&cfg, pack.clone(), "1", &[], false).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].1.get("author").is_none());
+    assert_eq!(rows[0].1["description"], "second");
+    let pretty = select(&cfg, pack, "1", &[], true).unwrap();
+    assert_eq!(pretty.len(), 2);
+}

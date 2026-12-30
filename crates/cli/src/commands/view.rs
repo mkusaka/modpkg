@@ -96,6 +96,7 @@ fn select(
         common.shift_remove("readme");
     }
     let mut rows = vec![];
+    let mut grouped = Map::new();
     let mut matched = false;
     for (key, m) in all.as_object().into_iter().flatten() {
         if !range
@@ -123,7 +124,23 @@ fn select(
                 super::pkg::normalize_projection(&mut result);
             }
         }
-        rows.push((key.clone(), result));
+        // showFields keys each result by the manifest version, even
+        // when its spelling differs from the packument lookup key.
+        let version = m["version"].as_str().unwrap_or(key);
+        if pretty {
+            rows.push((version.to_owned(), result));
+            continue;
+        }
+        // cleanData merges projections by manifest version. When multiple
+        // registry keys share a version, later fields replace earlier ones.
+        if !fields.is_empty()
+            && let Some(Value::Object(previous)) = grouped.get_mut(version)
+            && let Value::Object(next) = &mut result
+        {
+            previous.extend(std::mem::take(next));
+        } else {
+            grouped.insert(version.to_owned(), result);
+        }
     }
     if !matched && want != "latest" {
         return Err(format!(
@@ -131,6 +148,7 @@ fn select(
             pack["_id"].as_str().unwrap_or("undefined")
         ));
     }
+    rows.extend(grouped);
     Ok(rows)
 }
 
@@ -434,6 +452,8 @@ fn render(
     } else {
         &spec.raw_spec
     };
+    // #packageOutput labels multi-version field results with pckmnt._id.
+    let id = pack["_id"].as_str().unwrap_or("undefined").to_owned();
     let pretty = !json && fields.is_empty();
     let metadata = if pretty {
         serde_json::json!({"keywords":pack["keywords"],"maintainers":pack["maintainers"],"time":pack["time"],"dist-tags":pack["dist-tags"]})
@@ -452,14 +472,15 @@ fn render(
     let mut include_fields = false;
     for (v, row) in &rows {
         if fields.is_empty() {
-            display::summary(cfg, &name, v, row, &metadata, &mut emit);
+            let title = row["name"].as_str().unwrap_or(&name);
+            display::summary(cfg, title, v, row, &metadata, &mut emit);
             continue;
         }
         if let Some(obj) = row.as_object() {
             include_fields |= obj.len() > 1;
             for k in obj.keys() {
                 let version = if rows.len() > 1 {
-                    format!("{name}@{v} ")
+                    format!("{id}@{v} ")
                 } else {
                     String::new()
                 };

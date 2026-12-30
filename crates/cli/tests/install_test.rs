@@ -1916,3 +1916,35 @@ fn install_commands_report_force_once_even_if_test_cannot_start() {
         assert!(!String::from_utf8_lossy(&out.stderr).contains(warning));
     }
 }
+
+// npm/cli 7acc3775 lib/commands/install-{ci-,}test.js dispatch through
+// npm.exec twice, and test dispatches again through the lifecycle command.
+#[test]
+fn composite_commands_check_developer_engines_at_each_dispatch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut pkg = serde_json::json!({
+        "name":"app","version":"1.0.0",
+        "devEngines":{"cpu":{"name":"impossible","onFail":"warn"}},
+        "scripts":{"test":"echo ran >> tested"}
+    });
+    let manifest = root.join("package.json");
+    fs::write(&manifest, pkg.to_string()).unwrap();
+    let marker = root.join("tested");
+    for (cmd, count) in [("install", 1), ("it", 4), ("ci", 1), ("cit", 4)] {
+        let out = run(root, cmd, &["--ignore-scripts", "--loglevel=warn"]);
+        assert!(out.status.success(), "{cmd} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.matches("Invalid devEngines.cpu").count(), count, "{err}");
+    }
+    assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), 2);
+    pkg["devEngines"]["cpu"]["onFail"] = "error".into();
+    fs::write(&manifest, pkg.to_string()).unwrap();
+    for cmd in ["it", "cit"] {
+        let out = run(root, cmd, &["--loglevel=warn"]);
+        assert_eq!(out.status.code(), Some(1), "{cmd} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.matches("Invalid devEngines.cpu").count(), 1, "{err}");
+    }
+    assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), 2);
+}

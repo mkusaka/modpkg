@@ -35,6 +35,8 @@ pub(crate) fn declaration_entries(
 struct Sources {
     directories: Option<Arc<crate::arborist::local::Directories>>,
     workspace: Option<Arc<String>>,
+    // Diagnostics only. These refs do not authorize a download or a path.
+    git_requests: std::collections::BTreeMap<String, String>,
 }
 
 // loadActual may have to infer a name from the install slot. Retain the
@@ -109,7 +111,7 @@ impl Node {
         &mut self,
         grant: Option<Arc<crate::arborist::local::Directories>>,
     ) {
-        if grant.is_none() && self.workspace_source().is_none() {
+        if grant.is_none() && self.workspace_source().is_none() && !self.locked_git {
             self.sources = None;
         } else {
             self.sources
@@ -127,11 +129,37 @@ impl Node {
     }
 
     pub(crate) fn set_workspace_source(&mut self, request: Option<Arc<String>>) {
-        if request.is_none() && self.directories().is_none() {
+        if request.is_none() && self.directories().is_none() && !self.locked_git {
             self.sources = None;
         } else {
             self.sources.get_or_insert_with(Default::default).workspace = request;
         }
+    }
+
+    pub(crate) fn remember_git_requests(&mut self, lock: &crate::Shrinkwrap) {
+        let mut requests = std::collections::BTreeMap::new();
+        for (from, name) in &self.edges_in {
+            if name != &self.name {
+                continue;
+            }
+            if let Some(spec) = crate::dep_valid::locked_request(lock, from, name) {
+                requests.insert(from.clone(), spec.to_owned());
+            }
+        }
+        if !requests.is_empty() {
+            self.locked_git = true;
+            self.sources
+                .get_or_insert_with(Default::default)
+                .git_requests = requests;
+        }
+    }
+
+    pub(crate) fn git_request(&self, from: &str) -> Option<&str> {
+        self.sources
+            .as_ref()?
+            .git_requests
+            .get(from)
+            .map(String::as_str)
     }
 
     // A store proxy receives only the validated request. It must not

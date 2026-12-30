@@ -43,6 +43,29 @@ pub(crate) fn is_git(spec: &str) -> bool {
     resolve(None, spec, Path::new(".")).is_ok_and(|arg| arg.kind == Kind::Git)
 }
 
+// Older locks also contain git:// and hosted shorthand without a hash.
+// Keep ordinary registry tarballs off the argument parser's hot path.
+pub(crate) fn git_resolution(url: &str) -> bool {
+    url.starts_with("git+")
+        || (!url.ends_with(".tgz") || !url.contains("/-/") || url.contains('#')) && is_git(url)
+}
+
+pub(crate) fn locked_request<'a>(
+    lock: &'a crate::Shrinkwrap,
+    from: &str,
+    name: &str,
+) -> Option<&'a str> {
+    let old = lock.packages.get(from)?;
+    [
+        "dependencies",
+        "optionalDependencies",
+        "devDependencies",
+        "peerDependencies",
+    ]
+    .iter()
+    .find_map(|section| old[section][name].as_str().filter(|s| !s.is_empty()))
+}
+
 fn satisfies(version: &str, spec: &str) -> bool {
     let opts = Options {
         loose: true,
@@ -267,21 +290,12 @@ impl Tree {
         if !target.locked_git {
             return false;
         }
-        let Some(old) = self
+        let Some(previous) = self
             .original
             .as_ref()
-            .and_then(|lock| lock.packages.get(&edge.from))
+            .and_then(|lock| locked_request(lock, &edge.from, &edge.name))
+            .or_else(|| target.git_request(&edge.from))
         else {
-            return false;
-        };
-        let Some(previous) = [
-            "dependencies",
-            "optionalDependencies",
-            "devDependencies",
-            "peerDependencies",
-        ]
-        .iter()
-        .find_map(|section| old[section][&edge.name].as_str().filter(|s| !s.is_empty())) else {
             return false;
         };
         if previous == spec {
@@ -382,6 +396,22 @@ impl Tree {
         if target.target.as_deref() == Some("") {
             if crate::arborist::local::explicit_self_link(source, edge) {
                 return true;
+            }
+            // An explicit project self-link can also provide a compatible
+            // release to another consumer. A lock entry alone must never
+            // turn the project into a provider for an unrelated request.
+            if !edge.from.is_empty()
+                && edge.spec == edge.raw_spec
+                && edge.override_key.is_none()
+                && Range::parse(&edge.spec).is_ok()
+                && self.root().is_some_and(|root| {
+                    root.edges_out.get(&edge.name).is_some_and(|request| {
+                        request.to == edge.to
+                            && crate::arborist::local::explicit_self_link(root, request)
+                    })
+                })
+            {
+                return self.satisfied_by(edge, target);
             }
             if edge.kind == crate::EdgeType::Workspace {
                 return edge.from.is_empty()

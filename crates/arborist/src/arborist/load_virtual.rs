@@ -241,14 +241,9 @@ impl Arborist {
                 {
                     continue;
                 }
-                // Older locks also contain git:// and hosted shorthand
-                // pins. Keep the ordinary registry archive path allocation
-                // free while comparing named refs on every Git transport.
-                node.locked_git = node.package["resolved"].as_str().is_some_and(|url| {
-                    url.starts_with("git+")
-                        || (!url.ends_with(".tgz") || url.contains('#'))
-                            && crate::dep_valid::is_git(url)
-                });
+                node.locked_git = node.package["resolved"]
+                    .as_str()
+                    .is_some_and(crate::dep_valid::git_resolution);
                 inventory.add(node);
             }
         }

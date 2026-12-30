@@ -680,7 +680,7 @@ pub(super) fn install_with_config(
             && let Ok(pkg) = &package
             && pkg.content.get("devEngines").is_some()
         {
-            super::run_script::engines::check(&pkg.content, &cfg, true, false)?;
+            super::run_script::check_script_developer(&pkg.content, &cfg, script_command)?;
         }
         Some((root, package))
     } else {

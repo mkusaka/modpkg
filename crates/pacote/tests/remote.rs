@@ -11,6 +11,33 @@ use std::{
     path::Path,
 };
 
+// npm/cli 7acc3775 workspaces/arborist/test/registry-resolved.js,
+// "rewrites a full replaceRegistryHost URL including its path".
+#[test]
+fn registry_path_removes_only_one_trailing_slash() {
+    use modpkg_pacote::remote::registry_resolved;
+
+    let src = "https://source.invalid/npm/pkg.tgz";
+    let nested = "https://source.invalid/npm//pkg.tgz";
+    let selector = "https://source.invalid/npm//";
+    let mirror = "https://mirror.invalid/new/";
+    assert_eq!(
+        registry_resolved(src, mirror, selector).as_deref(),
+        Some(src)
+    );
+    assert_eq!(
+        registry_resolved(nested, mirror, selector).as_deref(),
+        Some("https://mirror.invalid/new/pkg.tgz")
+    );
+    let path = "https://source.invalid/npm";
+    for replace in ["https://source.invalid/npm/", path] {
+        assert_eq!(
+            registry_resolved(src, "https://mirror.invalid/new//", replace).as_deref(),
+            Some("https://mirror.invalid/new//pkg.tgz")
+        );
+    }
+}
+
 fn config(d: &Path, url: &str, allow: &str, offline: bool) -> Config {
     let env = BTreeMap::from([
         ("HOME".into(), d.display().to_string()),

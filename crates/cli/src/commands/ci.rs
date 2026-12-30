@@ -496,8 +496,10 @@ pub(super) fn ci_with_config(
     if let Err(error) = ci_config_checks(&cfg) {
         // npm.js checks devEngines before CI.exec. Read the owner here only
         // on failure, otherwise reuse the normal reify_selected check.
-        if missing.is_none() {
-            super::run_script::engines::check_developer(Path::new("."), &cfg)?;
+        if missing.is_none()
+            && let Ok(pkg) = modpkg_package_json::PackageJson::load(Path::new("."))
+        {
+            super::run_script::check_script_developer(&pkg.content, &cfg, script_command)?;
         }
         return Err(error);
     }
@@ -936,13 +938,17 @@ pub(super) fn reify_selected(
         // CI.exec calls loadVirtual before buildIdealTree checks ordinary
         // engines. Only probe the lock early if a diagnostic would mask
         // a virtual-tree failure. devEngines still runs before CI.exec.
-        super::run_script::engines::check_with_precedence(&root, cfg, true, false, || {
-            let client = Arborist::new(".");
-            client
-                .load_virtual_for_install()
-                .map(drop)
-                .map_err(|e| crate::utils::validate_lockfile::explain(&client, e, cfg))
-        })?;
+        if root.get("devEngines").is_some() {
+            super::run_script::check_script_developer(&root, cfg, script_command)?;
+        } else {
+            super::run_script::engines::check_with_precedence(&root, cfg, true, false, || {
+                let client = Arborist::new(".");
+                client
+                    .load_virtual_for_install()
+                    .map(drop)
+                    .map_err(|e| crate::utils::validate_lockfile::explain(&client, e, cfg))
+            })?;
+        }
         extension_state(&root, cfg, false)?;
     }
     let cache = modpkg_pacote::extracted::ExtractionCache::default();

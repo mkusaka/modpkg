@@ -516,3 +516,45 @@ fn number_text_in_single_and_workspace_projections() {
     let saved = std::fs::read_to_string(root.join("package.json")).unwrap();
     assert_eq!(saved, manifest);
 }
+
+// npm/cli 7acc3775 lib/npm.js execCommandClass runs BaseCommand's
+// checkDevEngines before pkg.js reads or updates the selected manifest.
+#[test]
+fn developer_requirements_precede_pkg_reads_and_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    let original = r#"{"name":"app","devEngines":{"runtime":{"name":"not-node"}}}"#;
+    std::fs::write(&manifest, original).unwrap();
+    let pkg = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("npm_config_force")
+            .env_remove("NPM_CONFIG_FORCE")
+            .arg("pkg")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["get", "name"][..],
+        &["set", "name=changed"],
+        &["delete", "name"],
+        &["fix"],
+    ] {
+        let out = pkg(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("EBADDEVENGINES"));
+        assert!(out.stdout.is_empty());
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), original);
+    }
+    let out = pkg(&["get", "name", "--force"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EBADDEVENGINES"));
+    assert_eq!(out.stdout, b"app\n");
+    let out = pkg(&["get", "name", "--global"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EPKGGLOBAL"));
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), original);
+}

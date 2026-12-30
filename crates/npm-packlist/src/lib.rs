@@ -311,7 +311,10 @@ fn walk(
         .chain(declared.as_array().into_iter().flatten())
         .filter(|_| kind == Kind::Root)
         .filter_map(Value::as_str)
-        .filter(|s| !s.starts_with(['/', '\\']) && !s.contains(':'))
+        // A single root marker anchors an exclusion to the package,
+        // never to the host filesystem. Discard remaining rooted paths.
+        .map(|s| s.strip_prefix(['/', '\\']).unwrap_or(s))
+        .filter(|s| !s.is_empty() && !s.starts_with(['/', '\\']) && !s.contains(':'))
         .map(normalized)
         .filter(|s| !s.split('/').any(|part| part == ".."))
         .collect();
@@ -326,7 +329,26 @@ fn walk(
     // Keep warning lookups case-sensitive (Array.includes), but match
     // strict patch exclusions with the same nocase policy as ignore-walk.
     let folded: HashSet<_> = patches.iter().map(|p| p.to_lowercase()).collect();
-    let whitelist = pkg["files"].as_array();
+    // processPackage uses for...of on a truthy files field. Treating a
+    // malformed list as absent could pack every file in the directory.
+    let characters;
+    let whitelist = match &pkg["files"] {
+        Value::Array(files) => Some(files.as_slice()),
+        Value::String(s) if !s.is_empty() => {
+            // A single character cannot express a negation with a pattern.
+            // Repeated characters therefore need only one glob each.
+            let mut seen = HashSet::new();
+            characters = s
+                .chars()
+                .filter(|c| seen.insert(*c))
+                .map(|c| Value::String(c.to_string()))
+                .collect::<Vec<_>>();
+            Some(characters.as_slice())
+        }
+        Value::Null | Value::Bool(false) | Value::String(_) => None,
+        Value::Number(n) if n.as_f64() == Some(0.0) => None,
+        _ => return Err(io::Error::other("files is not iterable")),
+    };
     if kind == Kind::Root
         && whitelist.is_none()
         && ignore_path(root)?.is_some_and(|p| p.ends_with(".gitignore"))
@@ -448,7 +470,9 @@ fn walk(
         if ignore_file && !ignore_file_allowed {
             continue;
         }
-        if included || mandatory(&key) || required.contains(&key) {
+        // main, browser and bin are strict ignore-walk rules with nocase.
+        // Never change the spelling of the actual filesystem entry.
+        if included || mandatory(&key) || required.iter().any(|p| p.eq_ignore_ascii_case(&key)) {
             result.push(key);
         }
     }

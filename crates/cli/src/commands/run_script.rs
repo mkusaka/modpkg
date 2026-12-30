@@ -391,6 +391,21 @@ pub fn run(
     run_selected(input, command, selection, &pos, cfg, None)
 }
 
+// npm checks the owner on each npm.exec. The install-test wrappers first
+// dispatch to install/ci, then dispatch to test which itself invokes run.
+// Report each pair together, reloading the owner between the phases.
+pub(super) fn check_script_developer(
+    pkg: &Value,
+    cfg: &modpkg_config::Config,
+    command: &str,
+) -> Result<(), String> {
+    let wrapped = matches!(
+        command,
+        "start" | "stop" | "restart" | "test" | "install-test" | "install-ci-test"
+    );
+    dev_engines::check_command(pkg, cfg, wrapped, None)
+}
+
 // Composite install commands invoke test on the same npm instance. Keep
 // their workspace selection and loaded configuration without reparsing the
 // installation arguments as script names or child arguments.
@@ -436,8 +451,7 @@ pub(super) fn run_selected(
     let mut exit = 0;
     // npm checks development engines on local invocations only. Workspace
     // selection has already rejected global mode before any script can run.
-    let lifecycle = matches!(command, "start" | "stop" | "restart" | "test");
-    let check = |pkg: &Value| dev_engines::check_command(pkg, &cfg, lifecycle, None);
+    let check = |pkg: &Value| check_script_developer(pkg, &cfg, command);
     if selection.workspace_prefix.is_some() {
         let pkg = super::pkg::load_manifest(prefix, false)?;
         check(&pkg.content)?;
@@ -776,8 +790,9 @@ fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
 
 // The implicit restart runs a second npm CLI for start. Interpret only
 // explicit boolean and display settings, keeping the validated shell and paths intact.
-fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
+fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<bool, String> {
     let mut color = None;
+    let mut save_type = None;
     let mut it = std::mem::take(args).into_iter().peekable();
     let mut ignore = false;
     let mut exported = std::collections::BTreeMap::new();
@@ -826,6 +841,9 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
             continue;
         }
         let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
+        // The nested CLI checks even explicitly disabled save types for
+        // conflicts before starting any of the start lifecycle scripts.
+        let _ = super::install::checked_save_type(flag, &mut save_type)?;
         let export = match key {
             Some("ignore-scripts" | "if-present") => None,
             Some("foreground-scripts") => Some("npm_config_foreground_scripts"),
@@ -837,6 +855,14 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
             Some("package-lock") => Some("npm_config_package_lock"),
             Some("format-package-lock") => Some("npm_config_format_package_lock"),
             Some("save") => Some("npm_config_save"),
+            Some("save-dev") => Some("npm_config_save_dev"),
+            Some("save-prod") => Some("npm_config_save_prod"),
+            Some("save-optional") => Some("npm_config_save_optional"),
+            Some("save-peer") => Some("npm_config_save_peer"),
+            Some("engine-strict") => Some("npm_config_engine_strict"),
+            _ if flag == "-D" => Some("npm_config_save_dev"),
+            _ if flag == "-P" => Some("npm_config_save_prod"),
+            _ if flag == "-O" => Some("npm_config_save_optional"),
             Some("bin-links") => Some("npm_config_bin_links"),
             Some("rebuild-bundle") => Some("npm_config_rebuild_bundle"),
             Some("audit") => Some("npm_config_audit"),
@@ -892,6 +918,9 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
             flags.if_present = enabled;
         }
     }
+    if save_type.is_some() {
+        super::install::validate_save_types(flags.config, save_type)?;
+    }
     for (key, enabled) in exported {
         // npm's default-on switches export false as an empty string.
         // Returning to true only needs an override for a lower config
@@ -933,7 +962,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
             .insert("npm_config_ignore_scripts".into(), "true".into());
     }
     let Some(color) = color else {
-        return log_color(flags.config);
+        return Ok(log_color(flags.config));
     };
     let enabled = |tty| color == "always" || color == "true" && tty;
     let stdout = enabled(std::io::stdout().is_terminal());
@@ -949,7 +978,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
         let value = if color == "false" { "" } else { color };
         flags.env.insert(key.into(), value.into());
     }
-    enabled(std::io::stderr().is_terminal())
+    Ok(enabled(std::io::stderr().is_terminal()))
 }
 
 fn run_at(
@@ -1037,7 +1066,7 @@ fn run_at(
                 nested.env.insert("npm_command".into(), command.into());
                 let mut color = log_color(flags.config);
                 let forwarded = if command == "start" {
-                    color = restart_start_args(&mut start_args, &mut nested);
+                    color = restart_start_args(&mut start_args, &mut nested)?;
                     start_args.as_slice()
                 } else {
                     &[]

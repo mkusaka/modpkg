@@ -92,6 +92,7 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
     if config.get("global") == Some("true") || config.get("location") == Some("global") {
         return Err("EPKGGLOBAL: There's no package.json file to manage on global mode".into());
     }
+    super::run_script::engines::check_project_developer(&config)?;
     let json = config.get("json") == Some("true") || (json && !cli.contains_key("json"));
     let force = config.get("force") == Some("true");
     if unsupported

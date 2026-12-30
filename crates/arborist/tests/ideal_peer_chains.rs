@@ -238,3 +238,70 @@ fn orphan_cycle_cannot_authorize_a_forced_override() {
     assert!(tree.edge_valid(&node.edges_out["c"]));
     assert_eq!(tree.peer_overrides().count(), 0);
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js "more peer dep conflicts" and
+// lib/dep-valid.js range handling. npm 11.21.3 loadVirtual resolves the
+// project link through the target version for ordinary and peer requests.
+#[test]
+fn explicit_project_link_supplies_compatible_consumers() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for field in ["dependencies", "peerDependencies", "optionalDependencies"] {
+        for (declared, spec) in [(true, "1"), (true, "2"), (false, "1")] {
+            let mut root = json!({
+                "name":"root","version":"1.0.0","dependencies":{"plugin":"*"}
+            });
+            if declared {
+                root["dependencies"]["root"] = json!("file:.");
+            }
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":root,
+                    "node_modules/root":{"link":true,"resolved":""},
+                    "node_modules/plugin":{"version":"1.0.0",(field):{"root":spec}}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+            let edge = &plugin.edges_out["root"];
+            assert_eq!(edge.to.as_deref(), Some("node_modules/root"));
+            // Modpkg additionally requires the root manifest to opt in.
+            assert_eq!(tree.edge_valid(edge), declared && spec == "1");
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js and build-ideal-tree.js "conflict
+// on root edge". npm 11.21.3 ci --dry-run --offline plans exactly two
+// additions and never requests a second copy of the root package.
+#[test]
+fn frozen_project_link_satisfies_the_plugins_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = json!({
+        "name":"root","version":"1.0.0","dependencies":{"root":"file:.","plugin":"*"}
+    });
+    fs::write(tmp.path().join("package.json"), project.to_string()).unwrap();
+    let path = tmp.path().join("package-lock.json");
+    for kind in ["dependencies", "peerDependencies", "optionalDependencies"] {
+        let lock = json!({
+            "lockfileVersion":3,"packages":{
+                "":project,
+                "node_modules/root":{"link":true,"resolved":""},
+                "node_modules/plugin":{
+                    "version":"1.0.0",(kind):{"root":"1"},
+                    "resolved":"https://registry.npmjs.org/plugin/-/plugin-1.0.0.tgz",
+                    "integrity":"sha512-fixture"
+                }
+            }
+        });
+        fs::write(&path, lock.to_string()).unwrap();
+        let tree = Arborist::new(tmp.path()).frozen_tree().unwrap();
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        let link = tree.inventory.get("node_modules/root").unwrap();
+        assert_eq!(tree.inventory.iter().len(), 3);
+        assert_eq!(link.target.as_deref(), Some(""));
+        assert!(tree.edge_valid(&plugin.edges_out["root"]));
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+    }
+}

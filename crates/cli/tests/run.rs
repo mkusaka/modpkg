@@ -2702,3 +2702,59 @@ fn developer_warnings_color_the_heading_and_inspected_fields_only() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/commands/run.js #run defaults restart to a nested
+// npm start. Config validates the nested options after stop succeeds.
+#[test]
+fn restart_checks_nested_save_types_after_stop_and_before_prestart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"scripts":{"stop":"node args.cjs","prestart":"node args.cjs","start":"node args.cjs"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    fs::write(
+        root.join("args.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_lifecycle_event,e.npm_config_save_dev,
+  e.npm_config_engine_strict,...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for key in [
+            "save_dev",
+            "save_prod",
+            "save_peer",
+            "save_optional",
+            "engine_strict",
+        ] {
+            let name = format!("npm_config_{key}");
+            cmd.env_remove(&name).env_remove(name.to_ascii_uppercase());
+        }
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["restart", "--silent", "--"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["-D", "--engine-strict", "--", "--save-peer"]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            r#"["stop",null,null]"#,
+            r#"["prestart","true","true"]"#,
+            r#"["start","true","true","--save-peer"]"#
+        ]
+    );
+    for args in [["-P", "-O"], ["--save-peer", "--save-dev=false"]] {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(stdout.trim(), r#"["stop",null,null]"#);
+    }
+    assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), pkg);
+    assert!(!root.join("package-lock.json").exists());
+}
