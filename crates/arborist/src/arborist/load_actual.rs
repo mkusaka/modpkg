@@ -101,6 +101,7 @@ fn load_with_scratch(
     match manifest.and_then(|mut pkg| {
         if scratch.inspect {
             pkg = crate::node::inspected_package(pkg, true)?;
+            crate::node::inspect_id(&mut pkg, true)?;
         }
         // An install slot can supply a missing dependency name. Preserve
         // the absence of a project name separately from an explicit "".

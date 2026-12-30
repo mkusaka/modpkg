@@ -61,31 +61,91 @@ pub(super) fn place_with_status(
     bins: bool,
     dry: bool,
 ) -> Result<(String, bool), String> {
-    batch::transaction(|changes| place_tracked(source, modules, global, bins, dry, changes))
+    // Global install checks and reports repairs itself after placement.
+    let mode = if bins { Bins::New } else { Bins::Disabled };
+    batch::transaction(|changes| place_tracked(source, modules, global, mode, dry, changes))
+        .map(|(name, status)| (name, status == Placement::Added))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bins {
+    Disabled,
+    New,
+    Repair,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Added,
+    Changed,
+    Kept,
+}
+
+// Arborist diff.js reports CHANGE for missing commands. Rebuild only
+// wholly absent launcher sets, so a partial Windows set or another
+// package's executable cannot be replaced or removed by rollback.
+fn missing_bins(
+    dest: &Path,
+    manifest: &serde_json::Value,
+    global: bool,
+) -> Result<Option<serde_json::Value>, String> {
+    use modpkg_bin_links::{LinkRequest, Platform};
+
+    let Some(request) = LinkRequest::new(dest, manifest, global, global, false) else {
+        return Ok(None);
+    };
+    let plans = request
+        .link_bins(Platform::native())
+        .map_err(|e| e.to_string())?;
+    let mut missing = serde_json::Map::new();
+    'command: for plan in plans {
+        for file in plan.files {
+            match file.symlink_metadata() {
+                Ok(_) => continue 'command,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        let name = plan
+            .to
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("Invalid bin")?;
+        let executable = plan.source.strip_prefix(dest).map_err(|e| e.to_string())?;
+        let file = executable.to_string_lossy();
+        missing.insert(name.into(), file.as_ref().into());
+    }
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::json!({"bin":missing})))
 }
 
 fn place_tracked(
     source: &Path,
     modules: &Path,
     global: bool,
-    bins: bool,
+    mode: Bins,
     dry: bool,
     changes: &mut batch::Changes,
-) -> Result<(String, bool), String> {
+) -> Result<(String, Placement), String> {
     let source = source.canonicalize().map_err(|e| e.to_string())?;
-    let manifest = PackageJson::load(&source)?.content;
+    let mut manifest = PackageJson::load(&source)?.content;
     let name = manifest["name"]
         .as_str()
-        .ok_or("Missing name in local package")?;
-    check(name)?;
-    let dest = modules.join(name);
+        .ok_or("Missing name in local package")?
+        .to_owned();
+    check(&name)?;
+    let dest = modules.join(&name);
     if source == dest || modules.is_symlink() || dest.parent().is_some_and(Path::is_symlink) {
         return Err("EINVALIDLOCATION".into());
     }
-    if dest.is_symlink() && dest.canonicalize().ok().as_ref() == Some(&source) {
-        return Ok((name.to_owned(), false));
+    let reuse = dest.is_symlink() && dest.canonicalize().ok().as_ref() == Some(&source);
+    let bins = mode != Bins::Disabled;
+    if reuse && mode != Bins::Repair {
+        return Ok((name, Placement::Kept));
     }
-    if dest.symlink_metadata().is_ok() {
+    if !reuse && dest.symlink_metadata().is_ok() {
         return Err(format!("EEXIST: {}", dest.display()));
     }
     if bins {
@@ -93,29 +153,42 @@ fn place_tracked(
         if target.is_symlink() {
             return Err("EINVALIDLOCATION: unexpected bin symlink".into());
         }
-        for bin in modpkg_bin_links::get_paths(&dest, &manifest, global, global)
-            .map_err(|e| e.to_string())?
-        {
-            if bin.symlink_metadata().is_ok() {
-                return Err(format!("EEXIST: {}", bin.display()));
+        if reuse {
+            let Some(repairs) = missing_bins(&dest, &manifest, global)? else {
+                return Ok((name, Placement::Kept));
+            };
+            manifest = repairs;
+        } else {
+            for bin in modpkg_bin_links::get_paths(&dest, &manifest, global, global)
+                .map_err(|e| e.to_string())?
+            {
+                if bin.symlink_metadata().is_ok() {
+                    return Err(format!("EEXIST: {}", bin.display()));
+                }
             }
         }
     }
+    let status = if reuse {
+        Placement::Changed
+    } else {
+        Placement::Added
+    };
     if dry {
-        return Ok((name.to_owned(), true));
+        return Ok((name, status));
     }
     directory(modules)?;
     let parent = dest.parent().ok_or("Invalid link target")?;
     directory(parent)?;
     let dir = parent.canonicalize().map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        let target = modpkg_npm_package_arg::relative(&dir, &source);
-        std::os::unix::fs::symlink(target, &dest).map_err(|e| e.to_string())?;
+    if !reuse {
+        #[cfg(unix)]
+        {
+            let target = modpkg_npm_package_arg::relative(&dir, &source);
+            std::os::unix::fs::symlink(target, &dest).map_err(|e| e.to_string())?;
+        }
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&source, &dest).map_err(|e| e.to_string())?;
     }
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_dir(&source, &dest).map_err(|e| e.to_string())?;
-    let name = name.to_owned();
     let result = if bins {
         modpkg_bin_links::BinLinks::default()
             .link(&dest, &manifest, global, global, false)
@@ -123,9 +196,10 @@ fn place_tracked(
     } else {
         Ok(())
     };
-    changes.register(dest, source, dir, bins.then_some((manifest, global)));
+    let commands = bins.then_some((manifest, global));
+    changes.register(dest, source, dir, commands, !reuse);
     result.map_err(|e| e.to_string())?;
-    Ok((name, true))
+    Ok((name, status))
 }
 
 fn global_base(prefix: &Path) -> PathBuf {
@@ -343,6 +417,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let save = section.is_some()
         || (cfg.source("save") != Some(Source::Default) && cfg.get("save") == Some("true"));
     let bins = cfg.get("bin-links") != Some("false");
+    let mode = if bins { Bins::Repair } else { Bins::Disabled };
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let dry = cfg.get("dry-run") == Some("true") || lock_only;
     let strict = cfg.get("strict-allow-scripts") == Some("true");
@@ -420,7 +495,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let modules = if registration { &global } else { &local };
     let mut linked = BTreeMap::new();
     let mut tree_funding = None;
-    let mut record = |name: String, added: bool, dir: &Path| {
+    let mut record = |name: String, status: Placement, dir: &Path| {
         let package = PackageJson::load(dir).ok();
         let version = package
             .as_ref()
@@ -428,7 +503,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             .map(str::to_owned);
         let funded = package
             .is_some_and(|p| modpkg_libnpmfund::is_valid_funding(&p.content["funding"]));
-        linked.entry(name).or_insert((added, version, funded));
+        linked.entry(name).or_insert((status, version, funded));
     };
     if registration {
         for (_, dir) in &selected.targets {
@@ -444,8 +519,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         }
         batch::transaction(|changes| {
             for (_, dir) in &selected.targets {
-                let (name, added) = place_tracked(dir, &global, true, bins, dry, changes)?;
-                record(name, added, dir);
+                let (name, status) = place_tracked(dir, &global, true, mode, dry, changes)?;
+                record(name, status, dir);
             }
             Ok(())
         })?;
@@ -478,7 +553,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                         return Err(format!("Invalid {key}"));
                     }
                 }
-                edits.push((dir, pkg));
+                let peers = pkg.content.get("peerDependenciesMeta").cloned();
+                edits.push((dir, pkg, peers));
             }
         }
         let mut plan = Vec::new();
@@ -623,7 +699,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                         return Err("Package name mismatch".into());
                     }
                 }
-                for (dir, pkg) in &mut edits {
+                for (dir, pkg, _) in &mut edits {
                     super::install::save_dep(
                         &mut pkg.content,
                         &name,
@@ -636,7 +712,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 // the declared edge even when no local link is requested.
                 let omitted = !edits.is_empty()
                     && !local.join(&name).is_symlink()
-                    && edits.iter().all(|(_, pkg)| {
+                    && edits.iter().all(|(_, pkg, _)| {
                         let owner = &pkg.content;
                         (omit.contains(&"dev") && !owner["devDependencies"][&name].is_null())
                             || (omit.contains(&"optional")
@@ -658,36 +734,44 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
             for (_, dir) in &selected.targets {
                 if dir != project {
-                    let (name, added) = place_tracked(dir, &local, false, bins, dry, changes)?;
-                    record(name, added, dir);
+                    let (name, status) = place_tracked(dir, &local, false, mode, dry, changes)?;
+                    record(name, status, dir);
                 }
             }
             for input in &sources {
                 let source = &input.source;
                 if input.register {
-                    place_tracked(source, &global, true, bins, dry, changes)?;
+                    place_tracked(source, &global, true, mode, dry, changes)?;
                 }
                 if input.omitted {
                     continue;
                 }
-                let (name, added) = place_tracked(source, &local, false, bins, dry, changes)?;
-                record(name, added, source);
+                let (name, status) = place_tracked(source, &local, false, mode, dry, changes)?;
+                record(name, status, source);
             }
             if write {
+                let mut owners = Vec::new();
                 if save {
-                    for (dir, pkg) in edits {
+                    for (dir, mut pkg, original) in edits {
+                        // Arborist writes the updated peer policy to the
+                        // lock, but PackageJson keeps the original on disk.
+                        let peers = original.map(|value| {
+                            let edited = pkg.content["peerDependenciesMeta"].clone();
+                            pkg.content["peerDependenciesMeta"] = value;
+                            edited
+                        });
+                        owners.push((dir.as_path(), peers));
                         if fresh && dir == project {
                             changes.create_manifest(pkg)?;
                         } else {
                             changes.save(pkg)?;
                         }
                     }
+                } else {
+                    for (_, dir) in &selected.targets {
+                        owners.push((dir.as_path(), None));
+                    }
                 }
-                let owners = selected
-                    .targets
-                    .iter()
-                    .map(|(_, dir)| dir.as_path())
-                    .collect::<Vec<_>>();
                 changes.save_links(project, &cfg, &owners, &sources, save, isolated)?;
                 if existing && save && !dry && cfg.get("fund") != Some("false") {
                     tree_funding = saved_funding(project, &sources, &cfg);
@@ -698,7 +782,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     }
     // Arborist runs the owner's hooks after committing the local tree.
     // A hook failure stops the remaining events without undoing that tree.
-    if !registration && !dry && !ignore && linked.values().any(|(added, _, _)| *added) {
+    let modified = linked.values().any(|v| v.0 != Placement::Kept);
+    if !registration && !dry && !ignore && modified {
         let manifest = project.join("package.json");
         if manifest.symlink_metadata().is_ok_and(|m| m.is_file()) {
             let owner = PackageJson::load(project)?.content;
@@ -721,23 +806,29 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     let mut details = diff::Details::new(dry && !lock_only, long, json).with_color(color);
     let mut added = 0;
+    let mut changed = 0;
     let mut funding = 0;
-    for (name, (new, version, funded)) in linked {
+    for (name, (status, version, funded)) in linked {
         if funded && cfg.get("fund") != Some("false") {
             funding += 1;
         }
-        if new && !lock_only {
+        if status != Placement::Kept && !lock_only {
             // Under the linked strategy the physical symlink appears in
             // the detailed diff, but only real store packages are counted.
-            if !isolated {
-                added += 1;
-            }
             let package = diff::Package {
                 name: &name,
                 version: version.as_deref(),
                 path: &modules.join(&name),
             };
-            details.add(package, !isolated);
+            if status == Placement::Changed {
+                changed += 1;
+                details.change(package, package);
+            } else {
+                if !isolated {
+                    added += 1;
+                }
+                details.add(package, !isolated);
+            }
         }
     }
     let funding = tree_funding.unwrap_or(funding);
@@ -748,7 +839,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             println!("{line}");
         }
         let elapsed = started.elapsed().as_millis();
-        println!("{}", reify_output::summary(added, 0, 0, 0, elapsed));
+        println!("{}", reify_output::summary(added, 0, changed, 0, elapsed));
         if let Some(message) = reify_output::funding(funding, false) {
             println!("{message}");
         }

@@ -476,12 +476,17 @@ fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<Stri
                 changes,
                 r#""{kind}" was converted from a string into an object"#
             );
-            *deps = Value::Array(
-                s.split(|c| c == ',' || js_space(c))
-                    .filter(|s| !s.is_empty())
-                    .map(Value::from)
-                    .collect(),
-            )
+            // trim().split(/[\s,]+/) retains empty boundary fields.
+            // A run between two names counts as only one separator.
+            let separator = |c| c == ',' || js_space(c);
+            let mut rest = s.trim_matches(js_space);
+            let mut tokens = Vec::new();
+            while let Some((name, tail)) = rest.split_once(separator) {
+                tokens.push(Value::from(name));
+                rest = tail.trim_start_matches(separator);
+            }
+            tokens.push(Value::from(rest));
+            *deps = Value::Array(tokens);
         }
         if let Some(a) = deps.as_array() {
             let mut out = Map::new();
@@ -679,7 +684,7 @@ impl PackageJson {
         &mut self,
         steps: &[&str],
         mut changes: Option<&mut Vec<String>>,
-        warn: impl FnMut(&str, String),
+        mut warn: impl FnMut(&str, String),
     ) -> Result<(), String> {
         let has = |name: &str| steps.contains(&name);
         if !self.content.is_object() {
@@ -687,7 +692,7 @@ impl PackageJson {
         }
         // syncSteps captures pkgId before fixing the fields, then checks
         // whether the resulting name and version are still present.
-        let id = if has("_id") || has("fixName") {
+        let id = if has("_id") || has("fixName") || has("binRefs") {
             Some(package_id(&self.content)?)
         } else {
             check_id_fields(&self.content)?;
@@ -717,6 +722,12 @@ impl PackageJson {
                 }
             }
             normalize_bin(&mut self.content, root, changes.as_deref_mut())?;
+            if has("binRefs")
+                && let Some(root) = self.filename.parent()
+                && let Some(id) = id.as_deref()
+            {
+                super::prepare::warn_bin_refs(root, &self.content, id, &mut warn);
+            }
         }
         let full = has("normalizeData");
         if full || has("fixName") || has("fixNameField") {
@@ -837,7 +848,7 @@ impl PackageJson {
         strict: bool,
         allow_legacy_case: bool,
         mut changes: Option<&mut Vec<String>>,
-        warn: impl FnMut(&str, String),
+        mut warn: impl FnMut(&str, String),
     ) -> Result<(), String> {
         let mut next = self.content.clone();
         if !next.is_object() {
@@ -845,6 +856,9 @@ impl PackageJson {
         }
         let id = package_id(&next)?;
         normalize_bin(&mut next, None, changes.as_deref_mut())?;
+        if let Some(root) = self.filename.parent() {
+            super::prepare::warn_bin_refs(root, &next, &id, &mut warn);
+        }
         fix_name(&mut next, strict, allow_legacy_case, changes.as_deref_mut())?;
         warn_builtin(&next, &id, warn);
         fix_version(&mut next, strict, changes.as_deref_mut())?;
@@ -1138,6 +1152,23 @@ fn legacy_dependency_colons_and_ordinary_object_keys() {
         json!({"ok":"2","constructor":"3"})
     );
     assert_eq!(pkg.content["optionalDependencies"], json!({"left":": >=4"}));
+}
+
+// npm/package-json v8.0.0 test/fix.js "string dependencies", extended
+// to runs of separators and a nonempty input that trims to nothing.
+#[test]
+fn legacy_dependency_strings_keep_boundary_fields_only() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies":" ,x@1,, , y@2, ",
+        "devDependencies":" \t ",
+        "optionalDependencies":"\u{feff}x@1 , , y@2\u{feff}"
+    }))
+    .unwrap();
+    pkg.normalize_steps(&["fixDependencies"], None).unwrap();
+    assert_eq!(pkg.content["dependencies"], json!({"":"","x":"1","y":"2"}));
+    assert_eq!(pkg.content["devDependencies"], json!({"":""}));
+    let optional = json!({"x":"1","y":"2"});
+    assert_eq!(pkg.content["optionalDependencies"], optional);
 }
 
 // npm/package-json v8.0.0 test/fix.js, "string dependencies" and "array dependencies".

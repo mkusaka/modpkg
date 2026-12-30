@@ -44,6 +44,39 @@ fn basic() {
 fn windows() {
     table(include_str!("windows.json"), r"C:\test\path");
 }
+// npm/npm-package-arg e63b9418 test/basic.js "foo@npm:bar" and
+// lib/npa.js Result.toJSON. Check own JSON properties, not just indexing.
+#[test]
+fn result_json_distinguishes_missing_fields_from_explicit_nulls() {
+    let parse = |arg: &str| serde_json::to_value(npa(arg, Path::new(".")).unwrap()).unwrap();
+    assert_eq!(
+        parse("foo@npm:bar"),
+        serde_json::json!({
+            "type":"alias", "registry":true, "raw":"foo@npm:bar",
+            "name":"foo", "escapedName":"foo", "rawSpec":"npm:bar",
+            "saveSpec":null, "fetchSpec":null,
+            "subSpec":{
+                "type":"range", "registry":true, "raw":"bar",
+                "name":"bar", "escapedName":"bar", "rawSpec":"*",
+                "saveSpec":null, "fetchSpec":"*"
+            }
+        })
+    );
+    assert_eq!(
+        parse("foo/bar"),
+        serde_json::json!({
+            "type":"git", "raw":"foo/bar", "rawSpec":"foo/bar",
+            "saveSpec":"github:foo/bar", "fetchSpec":null, "gitCommittish":null
+        })
+    );
+    for suffix in ["path:dist", "semver:2", "other:unused"] {
+        let spec = parse(&format!("github:foo/bar#{suffix}"));
+        assert!(spec.get("gitCommittish").is_none(), "{suffix}");
+        assert!(spec.get("hosted").is_none());
+    }
+    assert_eq!(parse("foo/bar#::semver:1")["gitCommittish"], "");
+}
+
 #[test]
 fn github() {
     table(include_str!("github.json"), ".");

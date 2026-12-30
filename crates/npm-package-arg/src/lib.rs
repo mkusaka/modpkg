@@ -23,13 +23,10 @@ pub enum Kind {
     Git,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageSpec {
-    #[serde(rename = "type")]
     pub kind: Kind,
     pub registry: Option<bool>,
-    #[serde(rename = "where")]
     pub base: Option<PathBuf>,
     pub name: Option<String>,
     pub scope: Option<String>,
@@ -42,8 +39,57 @@ pub struct PackageSpec {
     pub git_committish: Option<String>,
     pub git_subdir: Option<String>,
     pub sub_spec: Option<Box<PackageSpec>>,
-    #[serde(skip)]
     pub hosted: Option<&'static str>,
+}
+
+// Result.toJSON drops hosted. JSON.stringify then omits undefined
+// properties, but keeps explicit nulls, including a missing git ref.
+impl Serialize for PackageSpec {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("type", &self.kind)?;
+        if let Some(registry) = self.registry {
+            map.serialize_entry("registry", &registry)?;
+        }
+        if let Some(base) = &self.base {
+            map.serialize_entry("where", base)?;
+        }
+        map.serialize_entry("raw", &self.raw)?;
+        if let Some(name) = &self.name {
+            map.serialize_entry("name", name)?;
+        }
+        if let Some(escaped) = &self.escaped_name {
+            map.serialize_entry("escapedName", escaped)?;
+        }
+        if let Some(scope) = &self.scope {
+            map.serialize_entry("scope", scope)?;
+        }
+        map.serialize_entry("rawSpec", &self.raw_spec)?;
+        map.serialize_entry("saveSpec", &self.save_spec)?;
+        map.serialize_entry("fetchSpec", &self.fetch_spec)?;
+        if let Some(range) = &self.git_range {
+            map.serialize_entry("gitRange", range)?;
+        }
+        // setGitAttrs initializes gitCommittish to null only when the
+        // fragment is empty. A path or range alone leaves it undefined.
+        let no_ref = self.kind == Kind::Git
+            && self
+                .raw_spec
+                .split_once('#')
+                .is_none_or(|(_, fragment)| fragment.is_empty());
+        if self.git_committish.is_some() || no_ref {
+            map.serialize_entry("gitCommittish", &self.git_committish)?;
+        }
+        if let Some(subdir) = &self.git_subdir {
+            map.serialize_entry("gitSubdir", subdir)?;
+        }
+        if let Some(sub) = &self.sub_spec {
+            map.serialize_entry("subSpec", sub)?;
+        }
+        map.end()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

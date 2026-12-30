@@ -221,6 +221,38 @@ fn bin() {
     assert_eq!(logs[0].0, "bin-test@");
     assert_eq!(logs[0].1, "No bin file found at bin/missing");
 }
+// npm/package-json v8.0.0 test/prepare.js "missing" and lib/index.js
+// fixSteps. Both file-backed entry points run binRefs before fixName.
+#[test]
+fn loaded_fix_and_selected_steps_share_bin_reference_warnings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let input = json!({
+        "name":"fs", "version":"1.0.0",
+        "bin":{"ok":"./bin/echo","cmd":"./bin/missing"}
+    });
+    write(root, "package.json", &input.to_string());
+    write(root, "bin/echo", "");
+    for fix in [false, true] {
+        let mut pkg = PackageJson::load(root).unwrap();
+        let mut messages = Vec::new();
+        let log = |id: &str, line: String| {
+            assert_eq!(id, "fs@1.0.0");
+            messages.push(line);
+        };
+        if fix {
+            pkg.fix_with_warnings(false, false, None, log).unwrap();
+        } else {
+            let steps = ["fixName", "binRefs"];
+            pkg.normalize_steps_with_warnings(&steps, None, log).unwrap();
+        }
+        assert_eq!(pkg.content["bin"]["cmd"], "bin/missing");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0], "No bin file found at bin/missing");
+        assert!(messages[1].contains("built-in module name"));
+    }
+}
+
 #[test]
 fn man() {
     let dir = tempfile::tempdir().unwrap();
@@ -628,6 +660,22 @@ fn types() {
         prepare(root, json!({"types":"@types/express"}))["types"],
         "@types/express"
     );
+}
+
+// npm/package-json v8.0.0 test/prepare.js "types" and lib/normalize.js
+// fillTypes keep POSIX filename characters in the declared sidecar.
+#[cfg(unix)]
+#[test]
+fn types_preserve_literal_colons_and_backslashes_in_unix_filenames() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for stem in ["lib:main", r"lib\main"] {
+        let main = format!("{stem}.js");
+        let filename = format!("{stem}.d.ts");
+        write(root, &filename, "");
+        let content = prepare(root, json!({"main":main}));
+        assert_eq!(content["types"], format!("./{filename}"));
+    }
 }
 
 // The native assertions run without npm. In the differential job use

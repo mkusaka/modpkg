@@ -13,6 +13,31 @@ use indexmap::IndexMap;
 use serde_json::Value;
 use std::sync::Arc;
 
+// PackageJson.normalize removes a stale _id on disk. syncNormalize
+// uses the current name and version, including a lock's inferred name.
+// Run before actual slot inference but after virtual nameFromFolder.
+pub(crate) fn inspect_id(package: &mut Value, live: bool) -> Result<(), Error> {
+    if !truthy(&package["name"]) || !truthy(&package["version"]) {
+        if live {
+            if let Some(fields) = package.as_object_mut() {
+                fields.shift_remove("_id");
+            }
+        }
+        return Ok(());
+    }
+    if let (Some(name), Some(version)) = (package["name"].as_str(), package["version"].as_str()) {
+        package["_id"] = format!("{name}@{version}").into();
+        return Ok(());
+    }
+    // Preserve JavaScript interpolation for legacy, non-string fields.
+    let mut pkg = modpkg_package_json::PackageJson::from_content(package.take())
+        .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
+    pkg.normalize_steps(&["_id"], None)
+        .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
+    *package = pkg.content;
+    Ok(())
+}
+
 pub(crate) fn inspected_package(package: Value, live: bool) -> Result<Value, Error> {
     let needs_steps = package.get("bundleDependencies").is_some()
         || package.get("bundledDependencies").is_some()

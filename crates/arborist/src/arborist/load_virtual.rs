@@ -198,6 +198,9 @@ impl Arborist {
                 root_node.package["name"] = root_node.name.clone().into();
             }
         }
+        if mode.reads_disk() {
+            crate::node::inspect_id(&mut root_node.package, live_root)?;
+        }
         if !root_node.package["workspaces"].is_null() {
             let base = std::path::Path::new("");
             // An explicit manifest replaces a lock root in its original slot.
@@ -241,6 +244,9 @@ impl Arborist {
                 // Keep the original lock and strict install inputs intact.
                 if mode.reads_disk() && !crate::node::truthy(&node.package["name"]) {
                     node.package["name"] = node.name.clone().into();
+                }
+                if mode.reads_disk() {
+                    crate::node::inspect_id(&mut node.package, false)?;
                 }
                 // npm constructs non-links in lock order. A later parent
                 // changes isTop but does not undo the initial dev edges.

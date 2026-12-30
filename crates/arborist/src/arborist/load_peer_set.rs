@@ -1133,14 +1133,37 @@ impl Tree {
         if let Some(second) = others.next() {
             // Independent branches can offer different releases.
             // Validate every private copy before considering dedupe.
+            // #findHoistableNode follows the first unresolved peer's
+            // range. Only share that search when every unresolved peer
+            // would choose from the same pins, and a valid peer could
+            // accept any of them. Leave conflicting sets to placement.
+            let agrees = |node: &Node| {
+                if current.edges_in.len() == 1 {
+                    return true;
+                }
+                let mut choice = None;
+                for (from, key) in &current.edges_in {
+                    let edge = &self.inventory.nodes[from].edges_out[key];
+                    let accepts = self.satisfied_by(edge, node);
+                    if self.edge_valid(edge) {
+                        if !accepts {
+                            return false;
+                        }
+                    } else if choice.replace(accepts).is_some_and(|old| old != accepts) {
+                        return false;
+                    }
+                }
+                true
+            };
             let leaf = |node: &Node, edge: &Edge| {
                 node.edges_out.is_empty()
                     && node.edges_in.len() == 1
                     && node.package_name() == name
                     && crate::node::package_parent(&edge.from) == Some("")
                     && promotion_range(edge, name)
+                    && agrees(node)
             };
-            if current.edges_in.len() != 1 || !leaf(candidate, first) {
+            if !leaf(candidate, first) {
                 return None;
             }
             for other in std::iter::once(second).chain(others) {

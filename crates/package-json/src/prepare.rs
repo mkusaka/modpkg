@@ -34,6 +34,28 @@ fn local(root: &Path, path: &Path) -> Option<PathBuf> {
     Some(current)
 }
 
+pub(super) fn warn_bin_refs(
+    root: &Path,
+    data: &Value,
+    id: &str,
+    mut warn: impl FnMut(&str, String),
+) {
+    let Some(bins) = data["bin"].as_object() else {
+        return;
+    };
+    // JS for-in visits integer keys first, even if they follow
+    // named commands in the input manifest.
+    let mut entries: Vec<_> = bins.iter().collect();
+    entries.sort_by_key(|(key, _)| crate::normalize::object_key_index(key));
+    for target in entries.into_iter().filter_map(|(_, path)| path.as_str()) {
+        // A directories.bin glob may also return directories.
+        // binRefs only reports missing paths and never executes them.
+        if local(root, Path::new(target)).is_none() {
+            warn(id, format!("No bin file found at {target}"));
+        }
+    }
+}
+
 // fs.readFile(..., 'utf8') replaces malformed bytes in documentation.
 // Keep Git references and fallback manifest comments strict.
 fn read_doc(root: &Path, path: &str) -> Option<String> {
@@ -263,7 +285,12 @@ fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
         // fs.access checks existence, not the entry type. local already
         // checks every component and rejects symlink traversal.
         if local(root, &path).is_some() {
-            data["types"] = format!("./{}", relative(&path.to_string_lossy())).into();
+            // fillTypes splits only on path.sep. On POSIX a colon or a
+            // backslash may be part of the filename we just checked.
+            let name = path.to_string_lossy();
+            #[cfg(windows)]
+            let name = name.replace('\\', "/");
+            data["types"] = format!("./{name}").into();
         }
     }
     Ok(())
@@ -503,20 +530,8 @@ impl PackageJson {
         if enabled("fillTypes") {
             fill_types(&root, data)?;
         }
-        if enabled("binRefs")
-            && let Some(bins) = data["bin"].as_object()
-        {
-            // JS for-in visits integer keys first, even if they follow
-            // named commands in the input manifest.
-            let mut entries: Vec<_> = bins.iter().collect();
-            entries.sort_by_key(|(key, _)| crate::normalize::object_key_index(key));
-            for target in entries.into_iter().filter_map(|(_, path)| path.as_str()) {
-                // A directories.bin glob may also return directories.
-                // binRefs only reports missing paths and never executes them.
-                if local(&root, Path::new(target)).is_none() {
-                    warn(&id, format!("No bin file found at {target}"));
-                }
-            }
+        if enabled("binRefs") {
+            warn_bin_refs(&root, data, &id, &mut warn);
         }
         // normalize.js runs asyncSteps before syncSteps. Bin names still
         // use the original package name, and filesystem diagnostics precede

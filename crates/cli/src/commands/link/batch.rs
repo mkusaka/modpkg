@@ -13,8 +13,8 @@ fn error(err: io::Error) -> String {
     err.to_string()
 }
 
-// Journal only new registrations and completed manifest saves. Reused
-// links are never recorded. A later error must not remove a replacement.
+// Journal new registrations, repaired command sets and completed manifest
+// saves. A later error must not remove reused links or replacements.
 #[derive(Default)]
 pub(super) struct Changes {
     links: Vec<Registration>,
@@ -23,6 +23,7 @@ pub(super) struct Changes {
 }
 
 struct Registration {
+    created: bool,
     dest: PathBuf,
     source: PathBuf,
     parent: PathBuf,
@@ -54,6 +55,9 @@ impl Registration {
             for path in paths {
                 fs::remove_file(path)?;
             }
+        }
+        if !self.created {
+            return Ok(());
         }
         #[cfg(unix)]
         {
@@ -96,9 +100,9 @@ fn record_link(
     lock: &mut Value,
     project: &Path,
     source: &Path,
+    pkg: Value,
     flags: Flags,
 ) -> Result<String, String> {
-    let pkg = PackageJson::load(source)?.content;
     let name = pkg["name"].as_str().ok_or("Missing package name")?;
     super::check(name)?;
     let slot = format!("node_modules/{name}");
@@ -225,11 +229,20 @@ fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Resul
             "libc",
             "workspaces",
             "bundleDependencies",
+            "peerDependenciesMeta",
         ] {
             fields.remove(field);
         }
+        // An external target is a fresh manifest snapshot. Retain
+        // unknown fields but drop declarations removed by the author.
+        let external = key.starts_with("../");
+        if external {
+            fields.remove("acceptDependencies");
+        }
         for (_, group) in SAVE_TYPES {
-            if let Some(value) = fields.get_mut(group) {
+            if external {
+                fields.remove(group);
+            } else if let Some(value) = fields.get_mut(group) {
                 let deps = value.as_object_mut().ok_or(invalid)?;
                 for name in names.clone() {
                     deps.remove(name);
@@ -263,8 +276,10 @@ impl Changes {
         source: PathBuf,
         parent: PathBuf,
         bins: Option<(serde_json::Value, bool)>,
+        created: bool,
     ) {
         self.links.push(Registration {
+            created,
             dest,
             source,
             parent,
@@ -393,7 +408,7 @@ impl Changes {
         &mut self,
         project: &Path,
         cfg: &Config,
-        owners: &[&Path],
+        owners: &[(&Path, Option<Value>)],
         sources: &[super::LinkInput],
         save: bool,
         isolated: bool,
@@ -455,12 +470,22 @@ impl Changes {
         };
         let mut declared = Vec::new();
         lock["packages"][""] = metadata("", root, Flags::default())?;
-        for &dir in owners {
+        for (dir, peers) in owners {
+            let dir = *dir;
             let key = if dir == project {
                 String::new()
             } else {
-                record_link(&mut lock, project, dir, Flags::default())?
+                let pkg = PackageJson::load(dir)?.content;
+                record_link(&mut lock, project, dir, pkg, Flags::default())?
             };
+            if let Some(policy) = peers {
+                let owner = lock["packages"][&key].as_object_mut().unwrap();
+                if policy.is_null() {
+                    owner.remove("peerDependenciesMeta");
+                } else {
+                    owner.insert("peerDependenciesMeta".into(), policy.clone());
+                }
+            }
             declared.push(key);
         }
         let mut omitted = Vec::new();
@@ -484,15 +509,13 @@ impl Changes {
                 flags.optional &= !optional.is_null();
                 flags.peer &= !owner["peerDependencies"][name].is_null();
             }
-            record_link(&mut lock, project, source, flags)?;
-            if input.omitted {
-                let slot = format!("node_modules/{name}");
+            let omitted_slot = input.omitted.then(|| format!("node_modules/{name}"));
+            let versionless = pkg.content["version"].as_str().is_none_or(str::is_empty);
+            record_link(&mut lock, project, source, pkg.content, flags)?;
+            if let Some(slot) = omitted_slot {
                 // Shrinkwrap.commit drops an inert link without a version.
                 // The source itself was resolved and stays in the table.
-                if !only
-                    && !isolated
-                    && pkg.content["version"].as_str().is_none_or(str::is_empty)
-                {
+                if !only && !isolated && versionless {
                     lock["packages"][&slot] = Value::Null;
                 }
                 omitted.push(slot);
@@ -515,7 +538,8 @@ impl Changes {
                     return Err("EINVALIDLOCATION: invalid workspace path".into());
                 }
                 let table = all.get_or_insert_with(|| lock.clone());
-                record_link(table, project, &path, Flags::default())?;
+                let pkg = PackageJson::load(&path)?.content;
+                record_link(table, project, &path, pkg, Flags::default())?;
             }
             let table = all.as_ref().unwrap_or(&lock);
             self.write_lock(path, table, &manifest, compact, version)?;

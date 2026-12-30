@@ -608,6 +608,21 @@ mod store {
                 assert_eq!(edge.to.as_ref(), Some(expected));
                 assert_eq!(tree.inventory.get(&shared).is_none(), near || direct);
                 assert_eq!(tree.inventory.get(&sibling).is_some(), near && !direct);
+
+                // #findMissingEdges publishes only the ancestor that
+                // provided the dependency, and only to the query view.
+                let dummy = if near { format!("{base}/a@1") } else { base };
+                let items = tree.query_selector_all("*", "").unwrap();
+                let found = items.iter().find(|item| item.node.location == dummy);
+                assert_eq!(found.is_some(), !direct);
+                if let Some(parent) = found {
+                    assert!(!parent.flags.extraneous);
+                    let links = tree.query_selector_all(":link", "").unwrap();
+                    assert_eq!(links.iter().any(|item| item.node.location == dummy), near);
+                    let children = tree.query_selector_all(":root > *", "").unwrap();
+                    assert_eq!(children.len(), 1);
+                    assert_eq!(children[0].node.location, "node_modules/a");
+                }
             }
         }
     }
@@ -632,6 +647,38 @@ mod store {
             json!({"name":"a","optionalDependencies":{"out":"1"}}),
         );
         assert_eq!(arb.load_actual_force().unwrap_err().code, "EINVALIDLOCATION");
+    }
+
+    // npm/cli 7acc3775 #findMissingEdges and query-selector-all.js
+    // hasParent. Dummy parents are queryable but never install targets.
+    #[test]
+    fn display_lookup_parents_participate_in_actual_queries_only() {
+        for linked in [false, true] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            package(root, "", json!({"name":"root","workspaces":["packages/a"]}));
+            package(
+                root,
+                "packages/a",
+                json!({"name":"a","optionalDependencies":{"x":"2"}}),
+            );
+            package(root, "packages/node_modules/x", json!({"version":"2.0.0"}));
+            if linked {
+                fs::create_dir(root.join("node_modules")).unwrap();
+                symlink(root.join("packages/a"), root.join("node_modules/a")).unwrap();
+            }
+            let tree = Arborist::new(root).load_actual_force().unwrap();
+            assert!(tree.inventory.get("packages").is_none());
+            let items = tree.query_selector_all(":link", "").unwrap();
+            let parent = items.iter().find(|n| n.node.location == "packages").unwrap();
+            assert_eq!(parent.flags.extraneous, !linked);
+            assert_eq!(parent.node.package, json!({}));
+            assert_eq!(items.len(), if linked { 3 } else { 2 });
+            let direct = tree.query_selector_all(":root > *", "").unwrap();
+            assert_eq!(direct.len(), usize::from(linked));
+            let all = tree.query_selector_all(":root *", "").unwrap();
+            assert_eq!(all.len(), if linked { 3 } else { 0 });
+        }
     }
 
     #[test]
@@ -1001,4 +1048,36 @@ fn displayed_bins_distinguish_live_manifests_from_lock_records() {
         assert_eq!(tree.root().unwrap().package["bin"], normalized);
         assert_eq!(tree.inventory.get(slot).unwrap().package["bin"], raw);
     }
+}
+
+// npm/cli 7acc3775 #loadFSNode vs #loadNode and node.js syncNormalize.
+// npm 11.21.3 query [_id] sees an unnamed package only in the lock tree.
+#[test]
+fn inspection_ids_distinguish_live_names_from_virtual_folder_names() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let project = json!({"name":"root","version":"1.2.3","dependencies":{"a":"1","b":"2"}});
+    let unnamed = json!({"version":"1.0.0","_id":"wrong"});
+    let named = json!({"name":"b","version":"2.0.0","_id":"wrong"});
+    let a = "node_modules/a";
+    let b = "node_modules/b";
+    package(root, "", project.clone());
+    package(root, a, unnamed.clone());
+    package(root, b, named.clone());
+    let arb = Arborist::new(root);
+    let actual = arb.load_actual_force().unwrap();
+    let lock = modpkg_arborist::Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{"":project,(a):unnamed,(b):named}
+    }))
+    .unwrap();
+    let frozen = arb.load_inspection_tree(lock, Some(project)).unwrap();
+    for (tree, count) in [(&actual, 2), (&frozen, 3)] {
+        assert_eq!(tree.root().unwrap().package["_id"], "root@1.2.3");
+        assert_eq!(tree.inventory.get(b).unwrap().package["_id"], "b@2.0.0");
+        assert_eq!(tree.query_selector_all("[_id]", "").unwrap().len(), count);
+    }
+    assert!(actual.inventory.get(a).unwrap().package.get("_id").is_none());
+    assert_eq!(frozen.inventory.get(a).unwrap().package["_id"], "a@1.0.0");
+    let lock = frozen.loaded_lock_snapshot().unwrap();
+    assert_eq!(lock.packages[a]["_id"], "wrong");
 }

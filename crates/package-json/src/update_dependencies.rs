@@ -1,4 +1,10 @@
 use serde_json::Value;
+use std::sync::LazyLock;
+
+static ENGLISH: LazyLock<icu_collator::CollatorBorrowed<'static>> = LazyLock::new(|| {
+    icu_collator::Collator::try_new(icu_locale_core::locale!("en").into(), Default::default())
+        .expect("compiled English collation data")
+});
 
 pub(super) const TYPES: [&str; 4] = [
     "dependencies",
@@ -30,7 +36,13 @@ pub fn update_dependencies(next: &mut Value, original: &Value, changes: &Value) 
                 .flatten()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
-            items.sort_by_cached_key(|(k, _)| k.to_lowercase());
+            // orderDeps uses localeCompare('en'). Object.keys enumerates
+            // integer indices first even when inserted in a different order.
+            items.sort_by(|(a, _), (b, _)| {
+                crate::normalize::object_key_index(a)
+                    .cmp(&crate::normalize::object_key_index(b))
+                    .then_with(|| ENGLISH.compare(a, b))
+            });
             if items.is_empty() {
                 if let Some(m) = next.as_object_mut() {
                     m.shift_remove(key);
@@ -49,5 +61,24 @@ pub fn update_dependencies(next: &mut Value, original: &Value, changes: &Value) 
                 next["dependencies"][name] = new;
             }
         }
+    }
+}
+
+// npm/package-json v8.0.0 test/update-dependencies.js "deps are alphabetized".
+#[test]
+fn dependency_order_uses_english_collation_for_each_updated_section() {
+    use serde_json::json;
+
+    let deps = json!({
+        "z":"1","a.b":"1","a-b":"1","a_b":"1","A":"1","a":"1",
+        "@s/z":"1","å":"1","á":"1","10":"1","2":"1"
+    });
+    let expected = "2 10 @s/z a A á å a_b a-b a.b z";
+    for section in TYPES {
+        let mut pkg = crate::PackageJson::from_content(json!({})).unwrap();
+        pkg.update(&json!({(section):deps})).unwrap();
+        let values = pkg.content[section].as_object().unwrap();
+        let keys: Vec<_> = values.keys().map(String::as_str).collect();
+        assert_eq!(keys.join(" "), expected, "{section}");
     }
 }

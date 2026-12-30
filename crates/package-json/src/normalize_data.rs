@@ -297,6 +297,13 @@ fn normalize_list(
         }
         if let Some(map) = dependencies.as_object_mut() {
             map.extend(deps);
+        } else if let Some(array) = dependencies.as_array_mut() {
+            // Numeric property assignments can extend a legacy array.
+            // Preserve the dense prefix even for out-of-order names.
+            // Never allocate holes based on an untrusted property index.
+            while let Some(value) = deps.get(&array.len().to_string()) {
+                array.push(value.clone());
+            }
         }
     }
     data.insert(key.into(), Value::Array(valid));
@@ -521,6 +528,23 @@ fn bundle_diagnostics_use_own_properties_of_the_dependency_container() {
     let message = "Non-dependency in bundleDependencies: __proto__";
     assert_eq!(changes, [message, message]);
     assert_eq!(fields["dependencies"], json!({}));
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js fixBundleDependenciesField
+// "non-dependency" assigns '*' to a missing own property by name.
+#[test]
+fn numeric_bundle_names_extend_the_dense_dependency_array() {
+    let mut data = json!({
+        "dependencies":["old"],
+        "bundleDependencies":["2","1","2","01","foo","length","0"]
+    });
+    let fields = data.as_object_mut().unwrap();
+    let mut changes = Vec::new();
+    normalize_list(fields, "bundleDependencies", Some(&mut changes)).unwrap();
+    assert_eq!(fields["dependencies"], json!(["old", "*", "*"]));
+    let prefix = "Non-dependency in bundleDependencies: ";
+    let expected = ["2", "1", "01", "foo"].map(|key| format!("{prefix}{key}"));
+    assert_eq!(changes, expected);
 }
 
 // npm/package-json v8.0.0 test/normalize-data.js fixBundleDependenciesField,

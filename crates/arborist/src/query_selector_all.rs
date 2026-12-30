@@ -8,7 +8,7 @@ use parser::{compound, split, steps, Predicate};
 use serde_json::{json, Value};
 use std::{
     borrow::Cow,
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Component, Path, PathBuf},
 };
 type Set = BTreeSet<usize>;
@@ -152,30 +152,38 @@ impl Tree {
         } else {
             self.calc_dep_flags(Flags::default())
         };
-        // load-actual.js #findMissingEdges creates a dummy parent when
-        // resolving a sibling from a store slot. It does not read that
-        // directory's package.json or turn it into an install candidate.
-        let mut store_parents = BTreeSet::new();
+        // load-actual.js #findMissingEdges creates dummy parents when
+        // resolving a sibling under a workspace or physical store. Keep
+        // them out of the install inventory and never read their manifests.
+        let mut lookup_parents = BTreeMap::new();
         if !virtual_tree {
             for (_, node) in self.inventory.iter() {
-                let Some(slot) = node.store_slot() else {
+                let Some(slot) = node.in_node_modules() else {
                     continue;
                 };
-                if !self.inventory.nodes.contains_key(slot)
-                    && node.edges_out.values().any(|edge| {
-                        edge.to
-                            .as_deref()
-                            .and_then(|loc| self.inventory.get(loc))
-                            .and_then(Node::in_node_modules)
-                            == Some(slot)
-                    })
+                if !node.edges_in.is_empty()
+                    && !self.inventory.nodes.contains_key(slot)
+                    && (self.inventory.display_ancestors || node.sibling_slot() == Some(slot))
                 {
-                    store_parents.insert(slot);
+                    lookup_parents.insert(slot, true);
+                }
+            }
+            if !lookup_parents.is_empty() {
+                // calc-dep-flags.js clears extraneous on all resolveParents
+                // of a required node, including these otherwise empty slots.
+                for (path, data) in &flags {
+                    if !data.extraneous {
+                        for (end, _) in path.match_indices('/') {
+                            if let Some(flag) = lookup_parents.get_mut(&path[..end]) {
+                                *flag = false;
+                            }
+                        }
+                    }
                 }
             }
         }
         Ok(QueryView {
-            store_parents,
+            lookup_parents,
             global_prefix: None,
             virtual_tree,
             tree: self,
@@ -195,7 +203,7 @@ impl Tree {
 
 pub struct QueryView<'a> {
     global_prefix: Option<&'a Path>,
-    store_parents: BTreeSet<&'a str>,
+    lookup_parents: BTreeMap<&'a str, bool>,
     virtual_tree: bool,
     tree: &'a Tree,
     warn: &'a (dyn Fn(&str) + Sync),
@@ -249,23 +257,30 @@ impl<'a> QueryView<'a> {
                 logical_top: node.in_node_modules().is_none_or(|parent| {
                     global && parent.is_empty()
                         || !tree.inventory.nodes.contains_key(parent)
-                            && !self.store_parents.contains(parent)
+                            && !self.lookup_parents.contains_key(parent)
                 }),
                 overridden: tree.overridden(node),
             });
         }
-        for &slot in &self.store_parents {
+        for (&slot, &extraneous) in &self.lookup_parents {
+            index.insert(slot, items.len());
             let mut node = Node::new(slot, json!({}))?;
+            let logical_top = node
+                .in_node_modules()
+                .is_none_or(|parent| !tree.inventory.nodes.contains_key(parent));
             node.manifest_name = crate::node::ManifestName::Absent;
             node.package = json!({});
             items.push(QueryItem {
                 node: Cow::Owned(node),
-                flags: Flags::default(),
+                flags: Flags {
+                    extraneous,
+                    ..Flags::default()
+                },
                 missing: false,
                 bundled: false,
                 advisories: None,
                 logical_bundle: false,
-                logical_top: true,
+                logical_top,
                 overridden: false,
             });
         }
@@ -338,11 +353,21 @@ impl<'a> QueryView<'a> {
                 parents[to].insert(from);
             }
         }
+        let fs_parent = |loc: &str| {
+            if !self.lookup_parents.is_empty() {
+                for (end, _) in loc.rmatch_indices('/') {
+                    if let Some(&id) = index.get(&loc[..end]) {
+                        return Some(id);
+                    }
+                }
+            }
+            tree.resolve_parent_of(loc)
+                .map(|parent| index[parent.location.as_str()])
+        };
         let mut fs_children = HashMap::<usize, Vec<usize>>::new();
         for (loc, node) in tree.inventory.iter() {
             if !loc.is_empty() && items[index[loc]].logical_top {
-                if let Some(parent) = tree.resolve_parent_of(loc) {
-                    let owner = index[parent.location.as_str()];
+                if let Some(owner) = fs_parent(loc) {
                     fs_children.entry(owner).or_default().push(index[loc]);
                 }
             }
@@ -360,10 +385,11 @@ impl<'a> QueryView<'a> {
                         || actual.location.starts_with("node_modules/.store/")
                         || actual.location.contains("/node_modules/.store/"));
                 if items[target].logical_top && !stored {
-                    if let Some(parent) = tree.parent_of(loc).filter(|p| {
-                        tree.resolve_parent_of(&actual.location)
-                            .is_some_and(|owner| owner.location == p.location)
-                    }) {
+                    let owner = fs_parent(&actual.location);
+                    if let Some(parent) = tree
+                        .parent_of(loc)
+                        .filter(|p| owner == Some(index[p.location.as_str()]))
+                    {
                         children[index[parent.location.as_str()]].insert(target);
                     }
                 }

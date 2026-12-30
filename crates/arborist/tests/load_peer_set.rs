@@ -1475,3 +1475,52 @@ fn optional_peer_promotion_walks_the_private_owners_ancestors() {
         }
     }
 }
+
+// npm/cli 7acc3775 #findHoistableNode and place-dep.js pruneDedupable.
+// Two plugins agree on the available releases. A previously valid peer
+// can share the move when it accepts both private pins as well.
+#[test]
+fn optional_peers_can_share_a_search_across_several_pins() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({"name":"root","dependencies":{"b":"1","c":"1","plugin":"1","second":"1"}});
+    for (spec, other, winner) in [
+        (">=2", "2 || 3", "3.0.0"),
+        (">=2", "1 || 2 || 3", "3.0.0"),
+        ("2", "2", "2.0.0"),
+        ("2", "1 || 2 || 3", "2.0.0"),
+    ] {
+        let mut packages = json!({"":root,"node_modules/util":{"version":"1.0.0"}});
+        for (name, request) in [("second", other), ("plugin", spec)] {
+            packages[format!("node_modules/{name}")] = json!({
+                "version":"1.0.0","peerDependencies":{"util":request},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            });
+        }
+        for (owner, version) in [("c", "3.0.0"), ("b", "2.0.0")] {
+            packages[format!("node_modules/{owner}")] = json!({
+                "version":"1.0.0","dependencies":{"util":"2 || 3"}
+            });
+            packages[format!("node_modules/{owner}/node_modules/util")] =
+                json!({"version":version});
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let current = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        for prefer in [false, true] {
+            let tree = Arborist::new(".")
+                .with_prefer_dedupe(prefer)
+                .build_ideal_tree_at(root.clone(), Some(&current), &[], |edge| {
+                    panic!("unexpected request for {}@{}", edge.name, edge.spec)
+                })
+                .unwrap();
+            let provider = tree.inventory.get("node_modules/util").unwrap();
+            assert_eq!(provider.version(), winner);
+            let shared = prefer || winner == "3.0.0";
+            assert_eq!(provider.edges_in.len(), if shared { 4 } else { 3 });
+            for plugin in ["node_modules/plugin", "node_modules/second"] {
+                let node = tree.inventory.get(plugin).unwrap();
+                assert!(tree.edge_valid(&node.edges_out["util"]));
+            }
+        }
+    }
+}

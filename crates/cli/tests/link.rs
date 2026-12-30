@@ -780,7 +780,9 @@ fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
     }
     fs::write(
         source.join("package.json"),
-        r#"{"name":"lib","version":"2.0.0","license":"MIT","funding":"https://example.org"}"#,
+        r#"{"name":"lib","version":"2.0.0","license":"MIT","funding":"https://example.org",
+            "dependencies":{"x":"^1"},"devDependencies":{"foo":"^1"},
+            "peerDependencies":{"bar":"^2"},"peerDependenciesMeta":{"bar":{"optional":true}}}"#,
     )
     .unwrap();
     fs::write(
@@ -839,6 +841,11 @@ fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
         assert_eq!(packages["node_modules/lib"]["resolved"], "../lib");
         assert_eq!(packages["../lib"]["version"], "2.0.0");
         assert_eq!(packages["../lib"]["license"], "MIT");
+        assert_eq!(packages["../lib"]["dependencies"]["x"], "^1");
+        assert_eq!(packages["../lib"]["devDependencies"]["foo"], "^1");
+        assert_eq!(packages["../lib"]["peerDependencies"]["bar"], "^2");
+        let peer = &packages["../lib"]["peerDependenciesMeta"]["bar"];
+        assert_eq!(peer["optional"], true);
         assert_eq!(packages["../lib"]["funding"]["url"], "https://example.org");
         if path == &public {
             assert_eq!(packages[""]["custom"], 7);
@@ -866,6 +873,10 @@ fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
         assert_eq!(target["version"], "3.0.0");
         assert!(target.get("license").is_none());
         assert!(target.get("funding").is_none());
+        assert!(target.get("dependencies").is_none());
+        assert!(target.get("devDependencies").is_none());
+        assert!(target.get("peerDependencies").is_none());
+        assert!(target.get("peerDependenciesMeta").is_none());
     }
 }
 
@@ -1627,4 +1638,152 @@ fn link_dependency_hooks_only_run_for_a_local_change_and_stop_on_failure() {
         }
     }
     assert!(!source.join("events").exists());
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/diff.js treats a missing
+// command as CHANGE even when the symlink and its version are identical.
+#[test]
+fn link_repairs_missing_commands_and_rolls_back_only_the_repair() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let project = home.join("app");
+    let source = home.join("lib");
+    let prefix = home.join("global");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&source).unwrap();
+    fs::write(project.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0","bin":{"tool":"cli.js"}}"#,
+    )
+    .unwrap();
+    fs::write(source.join("cli.js"), "#!/usr/bin/env node\n").unwrap();
+    let run = |flag: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts", "--json", "--save"])
+            .args([flag, "../lib"])
+            .output()
+            .unwrap()
+    };
+    let local = project.join("node_modules");
+    let (global, command, tool) = if cfg!(windows) {
+        (
+            prefix.join("node_modules"),
+            prefix.join("tool.cmd"),
+            "tool.cmd",
+        )
+    } else {
+        (
+            prefix.join("lib/node_modules"),
+            prefix.join("bin/tool"),
+            "tool",
+        )
+    };
+    let bin = local.join(".bin").join(tool);
+    let out = run("--no-bin-links");
+    assert!(out.status.success(), "{out:?}");
+    assert!(!bin.exists() && !command.exists());
+    let hidden = local.join(".package-lock.json");
+    fs::remove_file(&hidden).unwrap();
+    fs::create_dir(&hidden).unwrap();
+    let out = run("--bin-links");
+    assert!(!out.status.success(), "{out:?}");
+    assert!(local.join("lib").is_symlink());
+    assert!(global.join("lib").is_symlink());
+    assert!(bin.symlink_metadata().is_err());
+    assert!(command.symlink_metadata().is_err());
+    fs::remove_dir(hidden).unwrap();
+    for changed in [1, 0] {
+        let out = run("--bin-links");
+        assert!(out.status.success(), "{out:?}");
+        assert!(bin.is_file() && command.is_file());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], 0);
+        assert_eq!(report["changed"], changed);
+        if changed == 1 {
+            let change = &report["change"][0];
+            assert_eq!(change["from"]["name"], "lib");
+            assert_eq!(change["to"], change["from"]);
+        }
+    }
+    // The publisher may add a second executable in a later manifest.
+    // Preserve the first command across both rollback and a clean retry.
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0","bin":{"tool":"cli.js","new-tool":"cli.js"}}"#,
+    )
+    .unwrap();
+    let new_bin = bin.with_file_name(if cfg!(windows) {
+        "new-tool.cmd"
+    } else {
+        "new-tool"
+    });
+    let hidden = local.join(".package-lock.json");
+    fs::remove_file(&hidden).unwrap();
+    fs::create_dir(&hidden).unwrap();
+    let out = run("--bin-links");
+    assert!(!out.status.success(), "{out:?}");
+    assert!(bin.is_file() && command.is_file());
+    assert!(new_bin.symlink_metadata().is_err());
+    fs::remove_dir(hidden).unwrap();
+    let out = run("--bin-links");
+    assert!(out.status.success(), "{out:?}");
+    assert!(bin.is_file() && new_bin.is_file());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["changed"], 1);
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/add-rm-pkg-deps.js adjusts
+// peer metadata in the ideal tree. The on-disk manifest keeps its policy.
+#[test]
+fn link_writes_the_edited_peer_policy_only_to_the_lock() {
+    use serde_json::json;
+    for (flag, section, optional) in [
+        ("--save", "peerDependencies", json!(true)),
+        ("--save-peer", "peerDependencies", json!(false)),
+        ("--save-prod", "dependencies", json!(null)),
+        ("--save-optional", "optionalDependencies", json!(null)),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let project = home.join("app");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(home.join("lib")).unwrap();
+        let app = json!({
+            "name":"app","peerDependencies":{"lib":"^1"},
+            "peerDependenciesMeta":{"lib":{"optional":true}}
+        });
+        let path = project.join("package.json");
+        fs::write(&path, app.to_string()).unwrap();
+        fs::write(
+            home.join("lib/package.json"),
+            r#"{"name":"lib","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mut link = Command::new(env!("CARGO_BIN_EXE_mod"));
+        link.current_dir(&project)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--ignore-scripts", "../lib"]);
+        let prior = json!({"lockfileVersion":3,"requires":true,"packages":{"":app}});
+        fs::write(project.join("package-lock.json"), prior.to_string()).unwrap();
+        let out = link.arg(flag).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let pkg: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let raw = fs::read(project.join("package-lock.json")).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let root = &lock["packages"][""];
+        let meta = "peerDependenciesMeta";
+        assert_eq!(pkg[section]["lib"], "file:../lib");
+        assert_eq!(root[section]["lib"], "file:../lib");
+        assert_eq!(pkg[meta], app[meta]);
+        assert_eq!(root[meta]["lib"]["optional"], optional, "{flag}");
+    }
 }

@@ -11,6 +11,8 @@ repository = "https://github.com/npm/package-json"
 revision = "v8.0.0"
 
 [dependencies]
+icu_collator = "2.4"
+icu_locale_core = "2.4"
 spdx = "0.10"
 url = "2"
 serde = "1"
