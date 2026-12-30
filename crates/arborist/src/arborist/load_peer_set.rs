@@ -962,63 +962,132 @@ fn promotion_range(edge: &Edge, identity: &str) -> bool {
         })
 }
 
+// A direct optional peer cannot anchor a promotion by itself.
+// Dev, optional, and required peer owners all survive the first prune.
+fn direct_peer_owner(edge: &Edge) -> bool {
+    use crate::EdgeType::{Dev, Optional, Peer, Prod};
+    matches!(edge.kind, Prod | Dev | Optional | Peer)
+}
+
 impl Tree {
     // A stale optional root peer can have no non-peer incoming edges
     // until promotion. Before pruning, only consider one nested pin
     // anchored by a valid direct dependency, never an orphaned package.
-    pub(super) fn promote_root_peer_pins(&mut self) -> bool {
+    pub(super) fn promote_root_peer_pins(&mut self, force: bool) -> Result<bool, Error> {
         let Some(root) = self.root() else {
-            return false;
+            return Ok(false);
         };
-        let names: Vec<_> = root
+        // Optional peers of direct plugins can be the only incoming
+        // edges even when the root itself has no peer declaration.
+        let plugins = root
             .edges_out
             .values()
-            .filter(|edge| edge.kind == crate::EdgeType::PeerOptional && edge.to.is_some())
-            .map(|edge| edge.name.clone())
+            .filter(|edge| direct_peer_owner(edge))
+            .filter_map(|edge| self.inventory.get(edge.to.as_deref()?));
+        let slots: indexmap::IndexSet<_> = std::iter::once(root)
+            .chain(plugins)
+            .flat_map(|node| node.edges_out.values())
+            .filter(|edge| edge.kind == crate::EdgeType::PeerOptional)
+            .filter_map(|edge| edge.to.clone())
             .collect();
         let mut moved = false;
-        for name in names {
-            if let Some(peer) = self.root_peer_conflict(&name) {
-                moved |= self.promote_optional_peer(&peer).is_some();
+        for slot in slots {
+            let Some((peer, blocked)) = self.root_peer_conflict(&slot) else {
+                continue;
+            };
+            if blocked {
+                if !force {
+                    return Err(Error::new("ERESOLVE", "could not resolve"));
+                }
+                continue;
             }
+            moved |= self.promote_optional_peer(&peer).is_some();
         }
-        moved
+        Ok(moved)
     }
 
-    fn root_peer_conflict(&self, name: &str) -> Option<Edge> {
+    fn root_peer_conflict(&self, slot: &str) -> Option<(Edge, bool)> {
         let root = self.root()?;
+        let usable = |node: &Node| {
+            node.target.is_none()
+                && !node.inert()
+                && node.errors.is_empty()
+                && node.package["inBundle"] != true
+        };
         let direct = |location: &str| {
             let node = self.inventory.get(location)?;
             let request = root.edges_out.get(&node.name)?;
-            (request.prod()
+            (usable(node)
+                && direct_peer_owner(request)
                 && request.to.as_deref() == Some(location)
                 && self.edge_valid(request))
             .then_some(node)
         };
-        let request = root.edges_out.get(name)?;
-        let slot = request.to.as_deref()?;
         let current = self.inventory.get(slot)?;
+        if current.in_node_modules() != Some("") || !usable(current) {
+            return None;
+        }
+        let name = current.name.as_str();
         let mut others = self
             .inventory
             .query("name", Some(name))
             .filter(|node| node.location != slot);
+        // promote_optional_peer checks the complete child graph for
+        // stable bindings before moving a non-leaf provider.
+        let nested = |candidate: &Node| {
+            let owner = direct(candidate.in_node_modules()?)?;
+            let request = owner.edges_out.get(name)?;
+            (usable(candidate)
+                && request.to.as_deref() == Some(candidate.location.as_str())
+                && !owner.bundles(name)
+                && matches!(request.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+                && self.edge_valid(request))
+            .then_some(request)
+        };
         let candidate = others.next()?;
-        if others.next().is_some() || !candidate.edges_out.is_empty() {
-            return None;
+        let first = nested(candidate)?;
+        if let Some(second) = others.next() {
+            // Two independent branches can offer different releases.
+            // Keep both when neither can reuse the other's version.
+            // Overlapping ranges need a separate deduplication pass.
+            let other = nested(second)?;
+            if others.next().is_some()
+                || current.edges_in.len() != 1
+                || !candidate.edges_out.is_empty()
+                || !second.edges_out.is_empty()
+                || candidate.edges_in.len() != 1
+                || second.edges_in.len() != 1
+                || self.satisfied_by(first, second)
+                || self.satisfied_by(other, candidate)
+            {
+                return None;
+            }
         }
-        direct(candidate.in_node_modules()?)?;
         let mut conflict = None;
+        let mut incompatible = false;
         for (from, key) in &current.edges_in {
             let source = if from.is_empty() { root } else { direct(from)? };
             let peer = source.edges_out.get(key)?;
-            if peer.kind != crate::EdgeType::PeerOptional {
+            if peer.kind != crate::EdgeType::PeerOptional || !promotion_range(peer, name) {
                 return None;
             }
-            if (from.is_empty() || conflict.is_none()) && !self.edge_valid(peer) {
+            if self.edge_valid(peer) {
+                incompatible |= !self.satisfied_by(peer, candidate);
+            } else if from.is_empty() || conflict.is_none() {
                 conflict = Some(peer);
             }
         }
-        conflict.cloned()
+        // A known nested match exposes a conflict with the direct
+        // peer before pruning. A nonmatching pin proves nothing about
+        // what a registry lookup might return.
+        let peer = conflict?;
+        let blocked = incompatible
+            && !root.has_overrides()
+            && candidate.edges_out.is_empty()
+            && candidate.package_name() == name
+            && current.package_name() == name
+            && self.satisfied_by(peer, candidate);
+        Some((peer.clone(), blocked))
     }
 
     // npm/cli #9249: search existing providers before fetching a fresh peer.
@@ -1060,12 +1129,23 @@ impl Tree {
         if alias && direct_peer {
             return None;
         }
+        // A stale alias reached only by one unsatisfied optional peer
+        // has no valid registry request left. It can be discarded, never
+        // relocated. The winner still needs its own exact alias request.
+        let discard_alias = alias
+            && peer.kind == PeerOptional
+            && old.edges_out.is_empty()
+            && old.edges_in.len() == 1
+            && old.edges_in[0].0 == peer.from
+            && !self.edge_valid(peer);
         let provider = |node: &Node| {
             plain(node)
                 && node.name == peer.name
                 && node.package_name() == identity
                 && !node.requested_optional_peer
-                && (!alias || self.registry_package_names(node) == [identity])
+                && (!alias
+                    || discard_alias && std::ptr::eq(node, old)
+                    || self.registry_package_names(node) == [identity])
         };
         let consumer = self.inventory.get(&peer.from)?;
         if !provider(old) || !plain(consumer) {

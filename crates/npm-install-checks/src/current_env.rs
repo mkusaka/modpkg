@@ -6,6 +6,22 @@ pub struct Environment<'a> {
     pub libc: Option<&'a str>,
 }
 
+// current-env.js reads process.arch. Node's configure.py and node.gyp
+// include the MIPS byte order in NODE_ARCH and use loong64 for LoongArch.
+fn node_arch(arch: &str, little_endian: bool) -> &str {
+    match arch {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        "x86" => "ia32",
+        "powerpc" => "ppc",
+        "powerpc64" => "ppc64",
+        "loongarch64" => "loong64",
+        "mips" if little_endian => "mipsel",
+        "mips64" if little_endian => "mips64el",
+        other => other,
+    }
+}
+
 impl Environment<'static> {
     pub fn current() -> Self {
         let os = match std::env::consts::OS {
@@ -14,14 +30,7 @@ impl Environment<'static> {
             "solaris" => "sunos",
             other => other,
         };
-        let cpu = match std::env::consts::ARCH {
-            "x86_64" => "x64",
-            "aarch64" => "arm64",
-            "x86" => "ia32",
-            "powerpc" => "ppc",
-            "powerpc64" => "ppc64",
-            other => other,
-        };
+        let cpu = node_arch(std::env::consts::ARCH, cfg!(target_endian = "little"));
         static CACHE: LibcDetector = LibcDetector::new();
         let libc = CACHE.detect(
             os,
@@ -37,6 +46,42 @@ impl Environment<'static> {
             },
         );
         Self { os, cpu, libc }
+    }
+}
+
+impl Environment<'_> {
+    /// Project current-env.js devEngines using caller-supplied versions.
+    /// Leave deferred probes absent so CLI checks can obtain node and OS
+    /// versions only when a constraint or diagnostic actually needs them.
+    pub fn dev_engines(
+        self,
+        npm_version: Option<&str>,
+        node_version: Option<&str>,
+        os_version: Option<&str>,
+    ) -> serde_json::Value {
+        let env = super::platform_defaults(self);
+        let mut current = serde_json::json!({
+            "cpu": {"name":env.cpu},
+            "libc": {},
+            "os": {"name":env.os},
+            "packageManager": {"name":"npm"},
+            "runtime": {"name":"node"}
+        });
+        // libc() returns undefined outside Linux, but a failed Linux
+        // detection returns null. Only the latter survives JSON.stringify.
+        if env.os == "linux" || env.libc.is_some() {
+            current["libc"]["name"] = env.libc.into();
+        }
+        for (key, version) in [
+            ("os", os_version),
+            ("packageManager", npm_version),
+            ("runtime", node_version),
+        ] {
+            if let Some(version) = version {
+                current[key]["version"] = version.into();
+            }
+        }
+        current
     }
 }
 
@@ -89,4 +134,57 @@ pub fn family_from_report(report: &serde_json::Value) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+// npm/npm-install-checks 510a6fff lib/current-env.js cpu() and
+// nodejs/node v24.12.0 configure.py target architecture detection.
+#[test]
+fn cpu_names_match_the_node_target_architecture() {
+    for (arch, little, expected) in [
+        ("x86_64", true, "x64"),
+        ("aarch64", true, "arm64"),
+        ("powerpc64", true, "ppc64"),
+        ("loongarch64", true, "loong64"),
+        ("mips", false, "mips"),
+        ("mips", true, "mipsel"),
+        ("mips64", true, "mips64el"),
+        ("riscv64", true, "riscv64"),
+    ] {
+        assert_eq!(node_arch(arch, little), expected);
+    }
+}
+
+// npm/npm-install-checks 510a6fff test/check-dev-engines.js "noop options"
+// and "default options", plus lib/current-env.js devEngines projections.
+#[test]
+fn current_dev_engines_distinguish_unavailable_and_unknown_libc() {
+    use serde_json::json;
+
+    let env = Environment {
+        cpu: "arm64",
+        os: "darwin",
+        libc: None,
+    };
+    let current = env.dev_engines(Some("11.0.0"), Some("v24.0.0"), Some("24.0.0"));
+    assert_eq!(
+        current,
+        json!({
+            "cpu":{"name":"arm64"}, "libc":{}, "os":{"name":"darwin","version":"24.0.0"},
+            "packageManager":{"name":"npm","version":"11.0.0"},
+            "runtime":{"name":"node","version":"v24.0.0"}
+        })
+    );
+    for wanted in [json!({}), json!({"runtime":[]})] {
+        let issues = super::check_dev_engines(&wanted, &current, Default::default()).unwrap();
+        assert!(issues.is_empty());
+    }
+    let linux = Environment { os: "linux", ..env };
+    let deferred = linux.dev_engines(None, None, None);
+    assert_eq!(deferred["libc"], json!({"name":null}));
+    assert_eq!(deferred["runtime"], json!({"name":"node"}));
+    let musl = Environment {
+        libc: Some("musl"),
+        ..linux
+    };
+    assert_eq!(musl.dev_engines(None, None, None)["libc"]["name"], "musl");
 }

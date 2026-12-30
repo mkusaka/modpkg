@@ -63,6 +63,25 @@ pub fn timestamp(date: &str) -> Option<i64> {
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
+    // V8 accepts UTC and GMT on legacy dates separated by a space.
+    // ISO timestamps with a literal T must still use Z or a numeric offset.
+    let zoned;
+    let date = if date.as_bytes().get(10) == Some(&b' ')
+        && let Some((local, zone)) = date.rsplit_once(' ')
+        && (zone.eq_ignore_ascii_case("UTC") || zone.eq_ignore_ascii_case("GMT"))
+        && !local.starts_with("00")
+        && local.get(..10).is_some_and(iso_day_fields)
+        && (local.len() == 10 || local.len() >= 16)
+    {
+        zoned = if let Some((day, clock)) = local.split_once(' ') {
+            format!("{day}T{clock}Z")
+        } else {
+            format!("{local}Z")
+        };
+        zoned.as_str()
+    } else {
+        date
+    };
     // V8 accepts a terminal UTC marker on date-only release times. Leave
     // times with a clock intact and avoid the legacy two-digit year rules.
     let date = date
@@ -458,9 +477,17 @@ pub fn pick_manifest_with_key(
     }
     modpkg_npm_normalize_package_bin::normalize(&mut picked);
     let policy = &packument["policyRestrictions"];
-    if let Some(version) = picked["version"].as_str()
-        && truthy(&policy["versions"][version])
-    {
+    // npm looks up restricted[picked.version], independently of the
+    // registry listing key. Missing and null use distinct property names.
+    let forbidden = policy["versions"].as_object().is_some_and(|restricted| {
+        let entry = match picked.get("version") {
+            Some(Value::String(version)) => restricted.get(version),
+            Some(other) => restricted.get(&js_text(other)),
+            None => restricted.get("undefined"),
+        };
+        entry.is_some_and(truthy)
+    });
+    if forbidden {
         let name = packument["name"].as_str().unwrap_or("undefined");
         let message = policy
             .get("message")

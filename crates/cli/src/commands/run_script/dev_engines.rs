@@ -45,14 +45,8 @@ pub(super) fn check_command(
     let (level, color) = nested_log.unwrap_or_else(configured);
     let suppress_warnings = matches!(level, Some("silent" | "error"));
     let launcher = cfg.launcher_node();
-    let env = Environment::current();
-    let mut current = json!({
-        "os":{"name":env.os},
-        "libc":{"name":env.libc},
-        "cpu":{"name":env.cpu},
-        "packageManager":{"name":"npm","version":super::super::script_env::NPM_VERSION},
-        "runtime":{"name":"node"}
-    });
+    let npm = super::super::script_env::NPM_VERSION;
+    let mut current = Environment::current().dev_engines(Some(npm), None, None);
     let needs_version = |key: &str| {
         let spec = &wanted[key];
         spec.get("version").is_some()

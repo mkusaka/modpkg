@@ -174,6 +174,12 @@ fn global_error() -> String {
     "ELINKGLOBAL: link should never be --global.\nPlease re-run this command with --local".into()
 }
 
+struct LinkInput {
+    source: PathBuf,
+    register: bool,
+    omitted: bool,
+}
+
 pub fn link(args: &[String], json: bool) -> Result<(), String> {
     use crate::utils::reify_output::{self, diff};
     let started = std::time::Instant::now();
@@ -198,6 +204,14 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             "-S" => "--save",
             _ => key,
         };
+        if matches!(key, "--color" | "--no-color") {
+            let value = arg.split_once('=').map(|(_, raw)| raw).or_else(|| {
+                it.next_if(|s| matches!(s.as_str(), "always" | "true" | "false"))
+                    .map(String::as_str)
+            });
+            flags.push(format!("{key}={}", value.unwrap_or("true")));
+            continue;
+        }
         let flag = key.strip_prefix("--no-").or_else(|| key.strip_prefix("--"));
         let boolean = matches!(
             flag,
@@ -248,6 +262,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 | "--allow-directory"
                 | "--lockfile-version"
                 | "--loglevel"
+                | "--omit"
+                | "--include"
         );
         match arg.as_str() {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
@@ -262,6 +278,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
             _ if takes_value => flags.push(arg.clone()),
             "--no-audit" | "-s" | "--silent" => flags.push(arg.clone()),
+            "-q" | "--quiet" => flags.push("--loglevel=warn".into()),
             "--global" | "-g" | "--global=true" => return Err(global_error()),
             "--global=false" | "--location=user" | "--location=project" => flags.push(arg.clone()),
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported link option {s}")),
@@ -505,6 +522,18 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             return Err(disabled.into());
         }
 
+        // Link.linkInstall reifies the global prefix first. A dry run
+        // never creates that registration. The local file: request still
+        // resolves through the global path, not the original directory.
+        if dry && !lock_only {
+            for (name, _, is_path) in &plan {
+                if *is_path && !global.join(name).try_exists().map_err(|e| e.to_string())? {
+                    let file = global.join(name).join("package.json");
+                    return Err(crate::utils::error_message::missing_manifest(&file));
+                }
+            }
+        }
+
         // Arborist #add queues named ranges and versions synchronously.
         // Directory manifests finish later and replace that request before
         // reification. Tags also require a manifest, so their order is unknown.
@@ -534,6 +563,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             .collect::<Vec<_>>();
         batch::install(&cfg, project, &prefix, missing, |changes| {
             let mut sources = Vec::new();
+            let omit = cfg.omitted_dependencies();
             for (name, source, is_path) in plan {
                 if !is_path && let Some(Some(request)) = requests.get(&name) {
                     if dry {
@@ -555,7 +585,24 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                         cfg.get("save-bundle") == Some("true"),
                     );
                 }
-                sources.push((source, is_path));
+                // Omission is local. Register the global package and save
+                // the declared edge even when no local link is requested.
+                let omitted = !edits.is_empty()
+                    && !local.join(&name).is_symlink()
+                    && edits.iter().all(|(_, pkg)| {
+                        let owner = &pkg.content;
+                        (omit.contains(&"dev") && !owner["devDependencies"][&name].is_null())
+                            || (omit.contains(&"optional")
+                                && !owner["optionalDependencies"][&name].is_null())
+                            || (omit.contains(&"peer")
+                                && !owner["peerDependencies"][&name].is_null()
+                                && owner["dependencies"][&name].is_null())
+                    });
+                sources.push(LinkInput {
+                    source,
+                    register: is_path,
+                    omitted,
+                });
             }
             let write = (save || !lock_only) && cfg.get("dry-run") != Some("true");
             if write && local.is_dir() {
@@ -567,9 +614,13 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     record(name, added, Some(dir));
                 }
             }
-            for (source, is_path) in &sources {
-                if *is_path {
+            for input in &sources {
+                let source = &input.source;
+                if input.register {
                     place_tracked(source, &global, true, bins, dry, changes)?;
+                }
+                if input.omitted {
+                    continue;
                 }
                 let (name, added) = place_tracked(source, &local, false, bins, dry, changes)?;
                 record(name, added, Some(source));

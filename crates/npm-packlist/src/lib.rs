@@ -321,10 +321,19 @@ fn walk(
     }
     // npm-packlist uses Object.values on any object, including arrays.
     let declared = &pkg["patchedDependencies"];
-    let patches: Vec<_> = declared
-        .as_object()
+    // Object.values enumerates array-index properties before the remaining
+    // keys. Keep declaration order for all other names, including "01".
+    let mut entries: Vec<_> = declared.as_object().into_iter().flatten().collect();
+    entries.sort_by_key(|(key, _)| {
+        if key.starts_with('+') || (key.len() > 1 && key.starts_with('0')) {
+            u32::MAX
+        } else {
+            key.parse::<u32>().unwrap_or(u32::MAX)
+        }
+    });
+    let patches: Vec<_> = entries
         .into_iter()
-        .flat_map(|m| m.values())
+        .map(|(_, value)| value)
         .chain(declared.as_array().into_iter().flatten())
         .filter(|_| kind == Kind::Root)
         .filter_map(Value::as_str)
@@ -375,9 +384,16 @@ fn walk(
     let mut rules = vec![];
     if let Some(files) = whitelist {
         for entry in files {
-            let value = entry
-                .as_str()
-                .ok_or_else(|| io::Error::other("invalid files entry"))?;
+            // processPackage calls startsWith before the glob try/catch.
+            let value = match entry {
+                Value::String(value) => value,
+                Value::Null => {
+                    return Err(io::Error::other(
+                        "Cannot read properties of null (reading 'startsWith')",
+                    ));
+                }
+                _ => return Err(io::Error::other("entry.startsWith is not a function")),
+            };
             let pattern = normalized(value.trim_start_matches('!'));
             if !pattern.is_empty() {
                 // npm-packlist v11 treats malformed globs as matching nothing.

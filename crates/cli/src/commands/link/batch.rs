@@ -115,11 +115,25 @@ fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Resul
     let invalid = "EINVALIDLOCK: incompatible package table";
     let mut lock = if let Some(raw) = raw {
         let text = raw.trim_start_matches('\u{feff}');
-        let old: Value = serde_json::from_str(text).map_err(|e| format!("EJSONPARSE: {e}"))?;
+        let mut old: Value = serde_json::from_str(text).map_err(|e| format!("EJSONPARSE: {e}"))?;
         let version = old["lockfileVersion"].as_u64().ok_or(invalid)?;
-        // A partial link patch cannot reconstruct unrelated dependencies
-        // when converting an existing lock between legacy and modern forms.
-        if !(1..=3).contains(&version) || requested.is_some_and(|v| v != version) {
+        // Shrinkwrap.load upgrades v1 to v3 by default but retains v2.
+        // Migrate the entire dependency graph before applying our edits.
+        if version == 1 && requested != Some(1) {
+            if !old["packages"].is_null()
+                && old["dependencies"].as_object().is_some_and(|d| !d.is_empty())
+            {
+                return Err(invalid.into());
+            }
+            let migrated = Shrinkwrap::from_json(old.clone()).map_err(|e| e.to_string())?;
+            let target = requested.unwrap_or(3);
+            old["lockfileVersion"] = target.into();
+            old["packages"] = Value::Object(migrated.packages);
+            if target == 3 {
+                old.as_object_mut().unwrap().remove("dependencies");
+            }
+        } else if !(1..=3).contains(&version) || requested.is_some_and(|v| v != version) {
+            // Downgrading requires reconstructing unrelated legacy entries.
             return Err(invalid.into());
         }
         old
@@ -160,6 +174,10 @@ fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Resul
             .filter(|_| value["link"] == true)
     });
     for (key, entry) in entries {
+        if entry.is_null() {
+            packages.remove(key);
+            continue;
+        }
         let Some(old) = packages.get_mut(key) else {
             packages.insert(key.clone(), entry.clone());
             continue;
@@ -324,7 +342,7 @@ impl Changes {
         project: &Path,
         cfg: &Config,
         owners: &[&Path],
-        sources: &[(PathBuf, bool)],
+        sources: &[super::LinkInput],
         save: bool,
     ) -> Result<(), String> {
         let path = project.join("package.json");
@@ -391,7 +409,9 @@ impl Changes {
             };
             declared.push(key);
         }
-        for (source, _) in sources {
+        let mut omitted = Vec::new();
+        for input in sources {
+            let source = &input.source;
             let pkg = PackageJson::load(source)?;
             let name = pkg.content["name"].as_str().ok_or("Missing package name")?;
             let mut flags = Flags {
@@ -411,6 +431,9 @@ impl Changes {
                 flags.peer &= !owner["peerDependencies"][name].is_null();
             }
             record_link(&mut lock, project, source, flags)?;
+            if input.omitted {
+                omitted.push(format!("node_modules/{name}"));
+            }
         }
         if public {
             let version = super::super::ci::lockfile_version(cfg)?;
@@ -434,8 +457,13 @@ impl Changes {
             let table = all.as_ref().unwrap_or(&lock);
             self.write_lock(path, table, &manifest, compact, version)?;
         }
-        if !only {
+        if !only && project.join("node_modules").is_dir() {
             lock["packages"].as_object_mut().unwrap().remove("");
+            // The external target remains on disk, even when its symlink
+            // was omitted. Only remove the missing slot from the cache.
+            for slot in omitted {
+                lock["packages"][slot] = Value::Null;
+            }
             let hidden = project.join("node_modules/.package-lock.json");
             // Reify passes formatPackageLock only to saveIdealTree.
             // The hidden write uses meta.save() with its default format.

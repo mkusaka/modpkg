@@ -97,6 +97,32 @@ fn invalid_and_absent_versions() {
             .contains("No matching version found")
     );
 }
+// npm/npm-pick-manifest 32e5062c test/index.js:124-146 and lib/index.js
+// restricted[picked.version] with non-string JSON property keys.
+#[test]
+fn policy_lookup_coerces_the_selected_version_like_a_property_key() {
+    let options = Options::default();
+    for (entry, key) in [
+        (json!({}), "undefined"),
+        (json!({"version":null}), "null"),
+        (json!({"version":false}), "false"),
+        (json!({"version":2}), "2"),
+        (json!({"version":1e-6}), "0.000001"),
+        (json!({"version":["1.0.0"]}), "1.0.0"),
+        (json!({"version":{}}), "[object Object]"),
+    ] {
+        let mut pack = json!({
+            "name": "demo", "versions": {"1.0.0":entry},
+            "policyRestrictions": {"versions": {(key): {}}, "message": "blocked"}
+        });
+        let error = pick_manifest(&pack, "1.0.0", &options).unwrap_err();
+        assert_eq!(error.code, "E403", "{key}");
+        assert!(error.message.ends_with("\nblocked"));
+        pack["policyRestrictions"]["versions"][key] = Value::Null;
+        assert_eq!(pick_manifest(&pack, "1.0.0", &options).unwrap(), entry);
+    }
+}
+
 #[test]
 fn policy_restrictions() {
     let d = Options::default();
@@ -759,6 +785,31 @@ fn non_string_publication_dates_follow_date_parse() {
         p["time"] = json!({"1.1.0":[date]});
         assert_eq!(version(&p, "*", &opts), expected);
     }
+}
+
+// npm/npm-pick-manifest 32e5062c test/index.js "accepts opts.before
+// option to do date-based cutoffs". isBefore uses Date.parse.
+#[test]
+fn space_separated_release_times_accept_utc_and_gmt() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    for (date, utc) in [
+        ("2024-10-01 GMT", "2024-10-01"),
+        ("2024-10-01 11:23 utc", "2024-10-01T11:23:00Z"),
+        ("2024-10-01 11:23:00.010 GMT", "2024-10-01T11:23:00.010Z"),
+        ("2024-10-01 24:00:00 UTC", "2024-10-02"),
+    ] {
+        p["time"] = json!({"1.1.0":date});
+        let cutoff = timestamp(utc).unwrap();
+        let mut opts = Options {
+            before: Some(cutoff),
+            ..Default::default()
+        };
+        assert_eq!(version(&p, "*", &opts), "1.1.0", "{date}");
+        opts.before = Some(cutoff - 1);
+        assert_eq!(version(&p, "*", &opts), "1.0.0", "{date}");
+    }
+    p["time"] = json!({"1.1.0":"2024-10-01T11:23 GMT"});
+    assert_eq!(version(&p, "*", &Options::default()), "1.0.0");
 }
 
 // npm/npm-pick-manifest 32e5062c test/index.js "accepts opts.before

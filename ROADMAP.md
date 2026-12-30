@@ -25,6 +25,21 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on 124c1687](https://github.com/mkusaka/modpkg/actions/runs/52746329517)
+compared 87 pinned projects under three installation modes. All 261 trees
+and public locks matched npm 12.2.3, including 2,548,277 files, 326,645
+directories and 5,984 symlinks. The hidden lock matched in 256 cases.
+Neither client produced one in the remaining five cases.
+
+[The Rust matrix on 5772b91e](https://github.com/mkusaka/modpkg/actions/runs/52762526873)
+passed 6,057 Linux, 5,971 macOS and 5,737 Windows workspace tests. The
+platform CLI comparison groups passed 256, 146 and 140 cases respectively.
+The [combined mapping check](https://github.com/mkusaka/modpkg/actions/runs/52762526873/job/163358378687)
+confirmed passing tests for every mapped group, including the regressions
+for nine known differences and five upstream skips. Those regressions
+document the current limits of compatibility. The same 37 changed files
+landed on main in 812f4f94, preserving an intervening workflow lint edit.
+
 [Linux on 234a7a52](https://github.com/mkusaka/modpkg/actions/runs/52493646626)
 matched all 261 tree and lock rows from 1246887d. Across 2,548,277 files,
 326,645 directories and 5,984 symlinks there were 261 public locks and

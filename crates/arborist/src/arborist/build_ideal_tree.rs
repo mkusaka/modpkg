@@ -302,7 +302,7 @@ impl Arborist {
                 && self.install_strategy == crate::InstallStrategy::Hoisted
                 && tree.original.is_some()
             {
-                mutated = tree.promote_root_peer_pins();
+                mutated = tree.promote_root_peer_pins(self.force_peer_deps)?;
             }
             tree.prune_for_install(true);
         }

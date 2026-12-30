@@ -1104,3 +1104,172 @@ fn link_reports_the_local_addition_once_and_an_empty_diff_on_replay() {
         assert!(silent.stdout.is_empty(), "{silent:?}");
     }
 }
+
+// npm/cli 7acc3775 lib/commands/link.js Link.linkInstall reifies missing
+// registrations before resolving local file: requests from globalTop.
+#[test]
+fn dry_run_needs_a_real_global_registration_for_directory_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let app = home.join("app");
+    let source = home.join("lib");
+    let prefix = home.join("store");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&source).unwrap();
+    fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"lib","version":"1.2.3","funding":"https://example.org"}"#,
+    )
+    .unwrap();
+    let run = |dir: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&app, &["--dry-run", "--json", "../lib"]);
+    assert!(!out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "ENOENT");
+    let summary = report["error"]["summary"].as_str().unwrap();
+    let summary = summary.replace('\\', "/");
+    assert!(summary.contains("node_modules/lib/package.json"));
+    assert!(!prefix.exists());
+    assert!(!app.join("node_modules").exists());
+
+    let registered = run(&source, &[]);
+    assert!(registered.status.success(), "{registered:?}");
+    let out = run(&app, &["--dry-run", "--save", "../lib"]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.starts_with("add lib 1.2.3\n\nadded 1 package in "));
+    assert!(!app.join("node_modules").exists());
+    assert!(!app.join("package-lock.json").exists());
+    let manifest = fs::read_to_string(app.join("package.json")).unwrap();
+    assert_eq!(manifest, r#"{"name":"app"}"#);
+
+    // reify-output.js shows action labels for --long and counts funding
+    // from the installed tree even when the second diff is empty.
+    let out = run(&app, &["--long", "--color", "always", "--fund", "../lib"]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.starts_with("\x1b[32madd\x1b[39m lib 1.2.3\n"));
+    assert!(stdout.contains("1 package is looking for funding"));
+    for (flag, expected) in [("--fund", 1), ("--no-fund", 0)] {
+        let out = run(&app, &["--json", "--quiet", flag, "../lib"]);
+        assert!(out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], 0);
+        assert_eq!(report["funding"], expected);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/shrinkwrap.js load upgrades
+// v1 on write. Keep prior resolutions while adding the new local request.
+#[test]
+fn link_upgrades_legacy_resolutions_before_recording_the_new_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let project = home.join("app");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(home.join("lib")).unwrap();
+    fs::write(
+        home.join("lib/package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        project.join("package.json"),
+        r#"{"name":"app","dependencies":{"other":"^1"}}"#,
+    )
+    .unwrap();
+    let path = project.join("package-lock.json");
+    let legacy = serde_json::json!({
+        "name":"app","lockfileVersion":1,"requires":true,"custom":"keep",
+        "dependencies":{"other":{
+            "version":"1.2.0","integrity":"sha512-value",
+            "resolved":"https://registry.npmjs.org/other/-/other-1.2.0.tgz"
+        }}
+    });
+    fs::write(&path, legacy.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&project)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", home.join("store"))
+        .args(["link", "--offline", "--ignore-scripts", "--save", "../lib"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let lock: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(lock["lockfileVersion"], 3);
+    assert_eq!(lock["custom"], "keep");
+    assert!(lock.get("dependencies").is_none());
+    let packages = &lock["packages"];
+    let other = &packages["node_modules/other"];
+    assert_eq!(other["resolved"], legacy["dependencies"]["other"]["resolved"]);
+    assert_eq!(other["integrity"], "sha512-value");
+    assert_eq!(packages[""]["dependencies"]["other"], "^1");
+    assert_eq!(packages["node_modules/lib"]["resolved"], "../lib");
+}
+
+// npm/cli 7acc3775 Link.linkInstall reifies global and local trees
+// separately. Arborist applies omit to disk while saving the ideal tree.
+#[test]
+fn omitted_links_still_register_globally_and_save_the_public_edge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let source = home.join("lib");
+    fs::create_dir(&source).unwrap();
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for class in ["dev", "optional", "peer"] {
+        let app = home.join(class);
+        let prefix = home.join(format!("global-{class}"));
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        let mut link = Command::new(env!("CARGO_BIN_EXE_mod"));
+        link.current_dir(&app)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts", "--json"])
+            .arg(format!("--save-{class}"))
+            .args(["--omit", class, "../lib"]);
+        let out = link.output().unwrap();
+        assert!(out.status.success(), "{class} {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], 0, "{class} {report}");
+        assert!(!app.join("node_modules").exists());
+        let global = if cfg!(windows) {
+            prefix.join("node_modules/lib")
+        } else {
+            prefix.join("lib/node_modules/lib")
+        };
+        let target = source.canonicalize().unwrap();
+        assert_eq!(global.canonicalize().unwrap(), target);
+        let public = fs::read(app.join("package-lock.json")).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&public).unwrap();
+        assert_eq!(lock["packages"]["../lib"][class], true);
+        assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], "../lib");
+        let out = link.arg(format!("--include={class}")).output().unwrap();
+        assert!(out.status.success(), "{class} {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], 1);
+        let local = app.join("node_modules/lib");
+        assert_eq!(local.canonicalize().unwrap(), target);
+        assert!(app.join("node_modules/.package-lock.json").is_file());
+    }
+}

@@ -49,6 +49,24 @@ fn truthy_files_fields_cannot_fall_back_to_packing_everything() {
     }
 }
 
+// npm/npm-packlist v11.3.0 lib/index.js processPackage distinguishes
+// non-string entries from glob syntax errors, which it silently drops.
+#[test]
+fn invalid_file_entries_fail_before_glob_expansion() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (entry, expected) in [
+        (Value::Null, "Cannot read properties of null (reading 'startsWith')"),
+        (false.into(), "entry.startsWith is not a function"),
+        (0.into(), "entry.startsWith is not a function"),
+        (serde_json::json!({}), "entry.startsWith is not a function"),
+        (serde_json::json!([]), "entry.startsWith is not a function"),
+    ] {
+        let pkg = serde_json::json!({"files":["index.js", entry]});
+        let error = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap_err();
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
 // npm/npm-packlist v11.3.0 test/package-json-main.js "follows npm package
 // ignoring rules" and processPackage's strict main/browser rules.
 #[test]
@@ -533,6 +551,30 @@ fn patch_warnings_follow_positive_rules_in_declaration_order() {
             assert_eq!(*kind, "patched-dependencies");
             assert!(text.starts_with(&format!("excluding \"src/{name}.patch\"")));
         }
+    }
+}
+
+// npm/npm-packlist v11.3.0 test/patched-dependencies.js, with package
+// names that Object.values enumerates before ordinary string properties.
+#[test]
+fn patch_warnings_visit_numeric_package_names_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "files": ["src"],
+        "patchedDependencies": {
+            "z": "src/z", "10": "src/ten", "01": "src/zero-one", "2": "src/two"
+        }
+    });
+    materialize(
+        tmp.path(),
+        &serde_json::json!({"package.json":pkg.to_string(), "src":{"keep":""}}),
+    );
+    let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+    let expected = ["two", "ten", "z", "zero-one"];
+    assert_eq!(report.warnings.len(), expected.len());
+    for ((kind, text), name) in report.warnings.iter().zip(expected) {
+        assert_eq!(*kind, "patched-dependencies");
+        assert!(text.starts_with(&format!("excluding \"src/{name}\"")));
     }
 }
 

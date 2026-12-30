@@ -12,4 +12,4 @@ revision = "510a6fffb802181b1589ead4ddcd9209e35a222c"
 
 [dependencies]
 modpkg-node-semver = {path="../node-semver"}
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }

@@ -19,6 +19,18 @@ impl std::fmt::Display for DevEngineIssue {
     }
 }
 
+// Both devEngines and individual engine declarations use Object.keys.
+// An array index is always unrecognized, so the smallest such key wins
+// even when a regular property listed earlier would otherwise fail first.
+fn first_index(object: &serde_json::Map<String, Value>) -> Option<u32> {
+    object
+        .keys()
+        .filter(|key| !key.starts_with('+') && (key.len() == 1 || !key.starts_with('0')))
+        .filter_map(|key| key.parse::<u32>().ok())
+        .filter(|&index| index != u32::MAX)
+        .min()
+}
+
 fn check_dependency(
     engine: &str,
     wanted: &Value,
@@ -28,6 +40,9 @@ fn check_dependency(
     let properties = wanted
         .as_object()
         .ok_or_else(|| format!("Invalid non-object value for \"{engine}\""))?;
+    if let Some(prop) = first_index(properties) {
+        return Err(format!("Invalid property \"{prop}\" for \"{engine}\""));
+    }
     for prop in properties.keys() {
         if !matches!(prop.as_str(), "name" | "version" | "onFail") {
             return Err(format!("Invalid property \"{prop}\" for \"{engine}\""));
@@ -90,6 +105,9 @@ pub fn check_dev_engines(
     let entries = wanted
         .as_object()
         .ok_or("Invalid non-object value for \"devEngines\"")?;
+    if let Some(engine) = first_index(entries) {
+        return Err(format!("Invalid property \"devEngines.{engine}\""));
+    }
     let mut issues = vec![];
     for (engine, required) in entries {
         if !matches!(
@@ -121,4 +139,30 @@ pub fn check_dev_engines(
         }
     }
     Ok(issues)
+}
+
+// npm/npm-install-checks 510a6fff test/check-dev-engines.js "unrecognized
+// property" and "current name does not match, wanted has extra attribute".
+#[test]
+fn invalid_properties_follow_javascript_key_order() {
+    use serde_json::json;
+
+    let current = json!({"runtime":{"name":"node"}});
+    for (wanted, message) in [
+        (
+            json!({"runtime":null,"extra":true,"10":true,"2":true}),
+            r#"Invalid property "devEngines.2""#,
+        ),
+        (
+            json!({"runtime":{"name":"other","extra":true,"10":true,"0":true}}),
+            r#"Invalid property "0" for "runtime""#,
+        ),
+        (
+            json!({"runtime":{"extra":true,"01":true,"+1":true,"4294967295":true}}),
+            r#"Invalid property "extra" for "runtime""#,
+        ),
+    ] {
+        let error = check_dev_engines(&wanted, &current, Options::default()).unwrap_err();
+        assert_eq!(error, message);
+    }
 }
