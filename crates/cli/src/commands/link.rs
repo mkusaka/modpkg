@@ -204,6 +204,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     | "ignore-scripts"
                     | "strict-allow-scripts"
                     | "install-links"
+                    | "format-package-lock"
                     | "package-lock"
                     | "package-lock-only"
                     | "force"
@@ -233,7 +234,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         }
         let takes_value = matches!(
             key,
-            "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
+            "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout" | "--allow-directory"
         );
         match arg.as_str() {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
@@ -329,6 +330,13 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let global_lock_error = "ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages";
     if lock_only && register {
         return Err(global_lock_error.into());
+    }
+    // Both Link.linkPkg and the local phase of Link.linkInstall add file:
+    // directories. Existing global names do not bypass the directory policy.
+    let block_directory = cfg.get("allow-directory") == Some("none");
+    let disabled = r#"EALLOWDIRECTORY: Fetching packages of type "directory" have been disabled"#;
+    if register && block_directory {
+        return Err(disabled.into());
     }
     if register && (prefix.is_symlink() || base.is_symlink()) {
         return Err("EINVALIDLOCATION: symlink prefix".into());
@@ -458,8 +466,15 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             plan.push((name, source, is_path));
         }
 
-        if lock_only && save && cfg.get("dry-run") != Some("true") {
-            return Err("EUSAGE: link cannot save a lockfile without placing links".into());
+        if block_directory {
+            // Preserve registry resolution failures before the local policy
+            // error, without publishing a package we cannot link locally.
+            for (name, _, _) in &plan {
+                if let Some(Some(request)) = requests.get(name) {
+                    super::global::install_for(&cfg, &base, &request.raw, true, Some(project))?;
+                }
+            }
+            return Err(disabled.into());
         }
 
         // Arborist #add queues named ranges and versions synchronously.
@@ -519,17 +534,20 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     place_tracked(dir, &local, false, bins, dry, changes)?;
                 }
             }
-            for (source, is_path) in sources {
-                if is_path {
-                    place_tracked(&source, &global, true, bins, dry, changes)?;
+            for (source, is_path) in &sources {
+                if *is_path {
+                    place_tracked(source, &global, true, bins, dry, changes)?;
                 }
-                let (name, _) = place_tracked(&source, &local, false, bins, dry, changes)?;
+                let (name, _) = place_tracked(source, &local, false, bins, dry, changes)?;
                 linked.push(name);
             }
-            if !dry {
-                for (_, pkg) in edits {
+            if save && cfg.get("dry-run") != Some("true") {
+                let mut owners = Vec::new();
+                for (dir, pkg) in edits {
                     changes.save(pkg)?;
+                    owners.push(dir.as_path());
                 }
+                changes.save_links(project, &cfg, &owners, &sources)?;
             }
             Ok(())
         })?;

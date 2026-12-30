@@ -13,6 +13,47 @@ fn prepare(root: &Path, input: Value) -> Value {
     PackageJson::prepare(root).unwrap().content
 }
 
+// npm/package-json v8.0.0 test/prepare.js "gypfile", "authors", "readme"
+// and "bin", combined to check asyncSteps before syncSteps in lib/normalize.js.
+#[test]
+fn preparation_changes_follow_step_execution_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = json!({"name":"demo","version":"1.2.3","bin":"tool","man":[true,null,{}]});
+    write(root, "package.json", &pkg.to_string());
+    write(root, "README.md", "body");
+    write(root, "AUTHORS", "test");
+    write(root, "binding.gyp", "{}");
+    let steps = ["_id", "bin", "gypfile", "authors", "readme", "mans"];
+    let mut changes = Vec::new();
+    let result = PackageJson::prepare_with_changes(
+        root,
+        root,
+        Some(&steps),
+        Some(&mut changes),
+        |_, msg| panic!("{msg}"),
+    )
+    .unwrap();
+    let expected = [
+        r#""scripts.install" was set to "node-gyp rebuild""#,
+        r#""gypfile" was set to "true""#,
+        r#""contributors" was auto-populated with the contents of the "AUTHORS" file"#,
+        r#""readme" was set to the contents of README.md"#,
+        r#""readmeFilename" was set to README.md"#,
+        r#"removed invalid "man [true]""#,
+        r#"removed invalid "man [null]""#,
+        r#"removed invalid "man [[object Object]]""#,
+        r#"empty "man" was removed"#,
+        r#""bin" was converted to an object"#,
+        r#""_id" was set to demo@1.2.3"#,
+    ];
+    assert_eq!(changes, expected);
+    assert!(result.content.get("man").is_none());
+    assert_eq!(result.content["bin"], json!({"demo":"tool"}));
+    let plain = PackageJson::prepare_with_steps(root, root, Some(&steps), |_, _| {}).unwrap();
+    assert_eq!(result.content, plain.content);
+}
+
 // npm/package-json v8.0.0 lib/normalize.js gypfile and scriptpath steps.
 #[test]
 fn gyp_inference_preserves_array_script_positions() {

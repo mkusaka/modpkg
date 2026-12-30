@@ -256,3 +256,99 @@ fn case_colliding_workspace_slots_invalidate_cached_flags() {
         assert!(!flags["packages/1"].extraneous);
     }
 }
+
+// npm/cli 7acc3775 load-virtual.js #loadNode and node.js #loadDeps.
+// npm 11.21.3 retains dev edges loaded before a store parent attaches.
+#[test]
+fn virtual_store_dev_edges_follow_parent_construction_order() {
+    use serde_json::json;
+
+    let slot = "node_modules/.store/outer@1";
+    let target = "node_modules/.store/outer@1/node_modules/outer";
+    for parent in ["before", "after", "absent"] {
+        let mut packages = json!({"":{"name":"root","dependencies":{"outer":"1"}}});
+        if parent == "before" {
+            packages[slot] = json!({});
+        }
+        packages[target] = json!({
+            "name":"outer","version":"1.0.0","devDependencies":{"x":"1"}
+        });
+        if parent == "after" {
+            packages[slot] = json!({});
+        }
+        packages["node_modules/outer"] = json!({"link":true,"resolved":target});
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let tree = Arborist::new(".")
+            .load_inspection_tree(lock.unwrap(), None)
+            .unwrap();
+        let node = tree.inventory.get(target).unwrap();
+        assert_eq!(node.edges_out.contains_key("x"), parent != "before");
+    }
+}
+
+// npm/cli 7acc3775 load-virtual.js #loadNode and node.js resolveParent.
+// Only loadActual's #findMissingEdges synthesizes missing store parents.
+#[test]
+fn virtual_store_siblings_require_a_parent_record() {
+    use serde_json::json;
+
+    for folder in [".store", ".pnpm"] {
+        let slot = format!("node_modules/{folder}/outer@1");
+        let outer = format!("{slot}/node_modules/outer");
+        let sibling = format!("{slot}/node_modules/x");
+        for (parent, hoisted) in [(true, true), (false, true), (false, false)] {
+            let mut packages = json!({"":{"name":"root","dependencies":{"outer":"1"}}});
+            if parent {
+                packages[&slot] = json!({});
+            }
+            packages[&outer] = json!({"name":"outer","version":"1.0.0","dependencies":{"x":"1"}});
+            packages[&sibling] = json!({"version":"1.0.0"});
+            if hoisted {
+                packages["node_modules/x"] = json!({"version":"1.0.0"});
+            }
+            packages["node_modules/outer"] = json!({"link":true,"resolved":outer});
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            let tree = Arborist::new(".")
+                .load_inspection_tree(lock.unwrap(), None)
+                .unwrap();
+            let expected = if parent {
+                Some(sibling.as_str())
+            } else {
+                hoisted.then_some("node_modules/x")
+            };
+            let node = tree.inventory.get(&outer).unwrap();
+            assert_eq!(node.edges_out["x"].to.as_deref(), expected, "{folder}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js PackageJson.syncNormalize. Checked with
+// npm 11.21.3 loadVirtual for all, partial and no production overlap.
+#[test]
+fn virtual_bundle_keys_precede_optional_dependency_normalization() {
+    use serde_json::json;
+
+    for (deps, bundled, remaining) in [
+        (json!({"a":"1"}), json!(["a"]), Value::Null),
+        (json!({"a":"1","b":"2"}), json!(["a","b"]), json!({"b":"2"})),
+        (json!({}), json!([]), Value::Null),
+    ] {
+        let package = json!({
+            "name":"foo","version":"1.0.0","dependencies":deps,
+            "optionalDependencies":{"a":"3"},"bundledDependencies":true
+        });
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{"":package,"node_modules/foo":package}
+        }))
+        .unwrap();
+        let arb = Arborist::new(".");
+        let tree = arb.load_inspection_tree(lock, None).unwrap();
+        for location in ["", "node_modules/foo"] {
+            let node = tree.inventory.get(location).unwrap();
+            assert_eq!(node.package["bundleDependencies"], bundled);
+            assert!(node.package.get("bundledDependencies").is_none());
+            assert_eq!(node.package["dependencies"], remaining);
+            assert_eq!(node.edges_out["a"].spec, "3");
+        }
+    }
+}

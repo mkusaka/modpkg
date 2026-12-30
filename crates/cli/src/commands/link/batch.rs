@@ -1,6 +1,9 @@
 //! Reify all missing registry requests under a temporary prefix before
 //! installing any of them. The caller links only the published paths.
+use super::super::install::SAVE_TYPES;
 use super::{Config, PackageJson, directory, global_base};
+use modpkg_arborist::{Flags, Node, Shrinkwrap};
+use serde_json::{Value, json};
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
@@ -27,7 +30,7 @@ struct Registration {
 
 struct Saved {
     path: PathBuf,
-    before: String,
+    before: Option<String>,
     written: String,
 }
 
@@ -69,12 +72,101 @@ impl Saved {
         if !meta.is_file() || fs::read_to_string(&self.path)? != self.written {
             return Err(io::Error::other("manifest changed"));
         }
+        let Some(before) = self.before else {
+            return fs::remove_file(self.path);
+        };
         let mut temp = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
-        temp.write_all(self.before.as_bytes())?;
+        temp.write_all(before.as_bytes())?;
         temp.as_file().set_permissions(meta.permissions())?;
         temp.persist(self.path)?;
         Ok(())
     }
+}
+
+// Build metadata from the already reviewed directories. Do not walk
+// arbitrary installed symlinks to reconstruct this small change.
+fn metadata(location: &str, pkg: Value, flags: Flags) -> Result<Value, String> {
+    Node::new(location, pkg)
+        .and_then(|node| Shrinkwrap::meta_from_node(&node, flags))
+        .map_err(|e| e.to_string())
+}
+
+fn record_link(
+    lock: &mut Value,
+    project: &Path,
+    source: &Path,
+    flags: Flags,
+) -> Result<String, String> {
+    let pkg = PackageJson::load(source)?.content;
+    let name = pkg["name"].as_str().ok_or("Missing package name")?;
+    super::check(name)?;
+    let slot = format!("node_modules/{name}");
+    let spec = super::file_spec(project, source)?;
+    let key = spec.strip_prefix("file:").unwrap();
+    lock["packages"][key] = metadata(key, pkg, flags)?;
+    lock["packages"][slot] = json!({"resolved":key,"link":true});
+    Ok(key.to_owned())
+}
+
+// Keep unrelated resolutions, integrity hashes and custom fields. Only the
+// slots changed by link and their declared edges have been re-evaluated.
+fn merge_lock(raw: &str, patch: &Value) -> Result<Value, String> {
+    let invalid = "EINVALIDLOCK: expected a v3 package table";
+    let text = raw.trim_start_matches('\u{feff}');
+    let mut lock: Value = serde_json::from_str(text).map_err(|e| format!("EJSONPARSE: {e}"))?;
+    if lock["lockfileVersion"] != 3 {
+        return Err(invalid.into());
+    }
+    for key in ["name", "version", "requires"] {
+        if let Some(value) = patch.get(key) {
+            lock[key] = value.clone();
+        }
+    }
+    let entries = patch["packages"].as_object().unwrap();
+    let packages = lock["packages"].as_object_mut().ok_or(invalid)?;
+    let names = entries.iter().filter_map(|(key, value)| {
+        key.strip_prefix("node_modules/")
+            .filter(|_| value["link"] == true)
+    });
+    for (key, entry) in entries {
+        let Some(old) = packages.get_mut(key) else {
+            packages.insert(key.clone(), entry.clone());
+            continue;
+        };
+        if old["link"] != entry["link"] {
+            *old = entry.clone();
+            continue;
+        }
+        let fields = old.as_object_mut().ok_or(invalid)?;
+        for flag in ["dev", "optional", "peer", "devOptional", "extraneous"] {
+            fields.remove(flag);
+        }
+        for (_, group) in SAVE_TYPES {
+            if let Some(value) = fields.get_mut(group) {
+                let deps = value.as_object_mut().ok_or(invalid)?;
+                for name in names.clone() {
+                    deps.remove(name);
+                }
+                if deps.is_empty() {
+                    fields.remove(group);
+                }
+            }
+        }
+        for (field, value) in entry.as_object().ok_or(invalid)? {
+            if SAVE_TYPES
+                .iter()
+                .any(|(_, group)| *group == field.as_str())
+                && let Some(old) = fields.get_mut(field)
+            {
+                old.as_object_mut()
+                    .ok_or(invalid)?
+                    .extend(value.as_object().ok_or(invalid)?.clone());
+            } else {
+                fields.insert(field.clone(), value.clone());
+            }
+        }
+    }
+    Ok(lock)
 }
 
 impl Changes {
@@ -104,9 +196,147 @@ impl Changes {
         if written.trim() != before.trim() {
             self.saved.push(Saved {
                 path,
-                before,
+                before: Some(before),
                 written,
             });
+        }
+        Ok(())
+    }
+
+    // Journal both lockfiles alongside package.json. A failed hidden lock
+    // must undo the matching public lock, owner saves and new registrations.
+    fn write_lock(
+        &mut self,
+        path: PathBuf,
+        lock: &Value,
+        manifest: &[u8],
+        compact: bool,
+    ) -> Result<(), String> {
+        use io::Write;
+        let invalid = || format!("EINVALIDLOCK: {}", path.display());
+        let before = match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => Some(fs::read_to_string(&path).map_err(error)?),
+            Ok(_) => return Err(invalid()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(err) => return Err(error(err)),
+        };
+        let merged;
+        let lock = if let Some(raw) = &before {
+            merged = merge_lock(raw, lock)?;
+            &merged
+        } else {
+            lock
+        };
+        let previous = before.as_deref().unwrap_or_default();
+        let written = if compact {
+            Shrinkwrap::render_compact(lock)
+        } else {
+            Shrinkwrap::render_formatted(lock, manifest, previous.as_bytes())
+        }
+        .map_err(|e| e.to_string())?;
+        if previous == written {
+            return Ok(());
+        }
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".link-lock-");
+        #[cfg(unix)]
+        if before.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
+        }
+        let mut temp = builder.tempfile_in(path.parent().unwrap()).map_err(error)?;
+        temp.write_all(written.as_bytes()).map_err(error)?;
+        if before.is_some() {
+            let meta = path.symlink_metadata().map_err(error)?;
+            if !meta.is_file() || fs::read_to_string(&path).map_err(error)? != previous {
+                return Err(invalid());
+            }
+            temp.as_file()
+                .set_permissions(meta.permissions())
+                .map_err(error)?;
+            temp.persist(&path).map_err(|e| error(e.error))?;
+        } else {
+            temp.persist_noclobber(&path).map_err(|e| error(e.error))?;
+        }
+        self.saved.push(Saved {
+            path,
+            before,
+            written,
+        });
+        Ok(())
+    }
+
+    pub(super) fn save_links(
+        &mut self,
+        project: &Path,
+        cfg: &Config,
+        owners: &[&Path],
+        sources: &[(PathBuf, bool)],
+    ) -> Result<(), String> {
+        let path = project.join("package.json");
+        if path.is_symlink() {
+            return Err("Refusing symlinked package.json".into());
+        }
+        let manifest = fs::read(path).map_err(error)?;
+        let root = PackageJson::load(project)?.content;
+        let only = cfg.get("package-lock-only") == Some("true");
+        let public = only || cfg.get("package-lock") != Some("false");
+        let compact = cfg.get("format-package-lock") == Some("false");
+        let mut lock = json!({"lockfileVersion":3,"requires":true,"packages":{}});
+        if public {
+            for field in ["name", "version"] {
+                if root[field].as_str().is_some_and(|s| !s.is_empty()) {
+                    lock[field] = root[field].clone();
+                }
+            }
+        }
+
+        let mut declared = Vec::new();
+        lock["packages"][""] = metadata("", root, Flags::default())?;
+        for &dir in owners {
+            let key = if dir == project {
+                String::new()
+            } else {
+                record_link(&mut lock, project, dir, Flags::default())?
+            };
+            declared.push(key);
+        }
+        for (source, _) in sources {
+            let pkg = PackageJson::load(source)?;
+            let name = pkg.content["name"].as_str().ok_or("Missing package name")?;
+            let mut flags = Flags {
+                dev: true,
+                optional: true,
+                peer: true,
+                ..Flags::default()
+            };
+            for key in &declared {
+                let owner = &mut lock["packages"][key];
+                let optional = owner["optionalDependencies"][name].clone();
+                if !optional.is_null() {
+                    owner["dependencies"][name] = optional.clone();
+                }
+                flags.dev &= !owner["devDependencies"][name].is_null();
+                flags.optional &= !optional.is_null();
+                flags.peer &= !owner["peerDependencies"][name].is_null();
+            }
+            record_link(&mut lock, project, source, flags)?;
+        }
+        if public {
+            let shrink = project.join("npm-shrinkwrap.json");
+            let path = match shrink.symlink_metadata() {
+                Ok(_) => shrink,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    project.join("package-lock.json")
+                }
+                Err(err) => return Err(error(err)),
+            };
+            self.write_lock(path, &lock, &manifest, compact)?;
+        }
+        if !only {
+            lock["packages"].as_object_mut().unwrap().remove("");
+            let hidden = project.join("node_modules/.package-lock.json");
+            self.write_lock(hidden, &lock, &manifest, compact)?;
         }
         Ok(())
     }

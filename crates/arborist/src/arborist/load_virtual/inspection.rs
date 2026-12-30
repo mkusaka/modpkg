@@ -22,7 +22,18 @@ fn refreshed_node(
         Some(Value::Null) => ManifestName::Null,
         Some(_) => ManifestName::Declared,
     };
-    let mut node = Node::with_target_mode(location, package, target, legacy)?;
+    let mut node = Node::without_edges(location, package, target, legacy)?;
+    // #resolveLinks catches failures from the package setter. It has
+    // already replaced the manifest and attached every earlier edge.
+    // A later alias only copies the package. Install validation still
+    // goes through with_target_mode and rejects malformed declarations.
+    if node.target.is_none() {
+        if let Err(error) = node.inspect_as_top() {
+            if error.code != "EINVALIDSPEC" {
+                return Err(error);
+            }
+        }
+    }
     node.manifest_name = name;
     match name {
         ManifestName::Absent => {
@@ -750,4 +761,47 @@ fn inspection_discards_the_last_missing_workspace_request() {
     let pinned = arb.load_inspection_tree(lock, None).unwrap();
     assert!(pinned.root().unwrap().edges_out["member"].workspace());
     assert!(!pinned.flags_suspect(true).unwrap());
+}
+
+// npm/cli 7acc3775 load-virtual.js #resolveLinks and node.js set package.
+// npm 11.21.3 preserves the prefix of live edges after a bad spec.
+#[cfg(test)]
+#[test]
+fn live_workspace_refresh_keeps_edges_created_before_a_bad_spec() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = json!({"name":"root","workspaces":["packages/*"]});
+    let target = "packages/member";
+    let path = tmp.path().join(target);
+    fs::create_dir_all(&path).unwrap();
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    for bad in [json!(null), json!(23), json!(false), json!({})] {
+        let live = json!({
+            "name":"member","version":"2.0.0","dependencies":{"a":"1","x":bad,"b":"1"}
+        });
+        fs::write(path.join("package.json"), live.to_string()).unwrap();
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":root,
+                (target):{"name":"member","version":"1.0.0","dependencies":{"old":"1"}},
+                "node_modules/alias":{"link":true,"resolved":target},
+                "node_modules/member":{"link":true,"resolved":target}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(tmp.path())
+            .load_inspection_tree(lock, Some(root.clone()))
+            .unwrap();
+        let node = tree.inventory.get(target).unwrap();
+        assert_eq!(node.version(), "2.0.0");
+        assert_eq!(node.package["dependencies"], live["dependencies"]);
+        assert_eq!(node.edges_out.len(), 1);
+        assert!(node.edges_out.contains_key("a"));
+        let alias = tree.inventory.get("node_modules/member").unwrap();
+        assert!(alias.edges_out.is_empty());
+        assert_eq!(alias.version(), "2.0.0");
+        assert_eq!(Node::new(target, live).unwrap_err().code, "EINVALIDSPEC");
+    }
 }

@@ -4030,6 +4030,32 @@ def outdated_output(root, command, registry):
     return results
 
 
+def saved_local_link(root, command):
+    """Compare npm/cli 7acc3775 Link.linkInstall with a fresh local sibling."""
+    app = root / "app"
+    source = root / "lib"
+    prefix = root / "prefix"
+    (prefix / "lib/node_modules").mkdir(parents=True)
+    for path in (app, source):
+        path.mkdir()
+        initial = {"name": path.name, "version": "1.0.0"}
+        (path / "package.json").write_text(json.dumps(initial, indent=2) + "\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false",
+               npm_config_prefix=str(prefix), npm_config_ignore_scripts="true",
+               npm_config_fund="false", npm_config_audit="false")
+    subprocess.run([*command, "link", "--save", "../lib"], cwd=app, env=env,
+                   timeout=40, capture_output=True, check=True)
+    for link in (app / "node_modules/lib", prefix / "lib/node_modules/lib"):
+        assert link.is_symlink() and link.resolve() == source, link
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    public = (app / "package-lock.json").read_bytes()
+    hidden = (app / "node_modules/.package-lock.json").read_bytes()
+    assert json.loads(public)["packages"][""]["dependencies"]["lib"] == "file:../lib"
+    assert "" not in json.loads(hidden)["packages"]
+    return snapshot(app), public, hidden, (source / "package.json").read_bytes()
+
+
 def frozen_optional_file_peer(root, command):
     """npm/cli 7acc3775 load-virtual.js refreshes the linked package in ci."""
     snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
@@ -4916,6 +4942,12 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
             assert found[key] == report, (key, found[key], report)
         print("Matched npm outdated explicit flags and report formats")
 
+    def compare_saved_link(root):
+        expected = saved_local_link(root / "npm", oracle)
+        found = saved_local_link(root / "mod", [binary])
+        assert found == expected, (found, expected)
+        print("Matched local link publication, manifest and both lockfiles")
+
     def compare_optional_peer(root):
         root.mkdir()
         expected = frozen_optional_file_peer(root / "npm-optional-peer", oracle)
@@ -4955,6 +4987,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
         (compare_init, "init"),
         (compare_funding, "fund"),
         (compare_optional_peer, "optional-peer"),
+        (compare_saved_link, "saved-link"),
     ))
     # Keep each pair serial, with separate HOME and prefix directories
     # for each client. These cases need neither the registry nor its log.

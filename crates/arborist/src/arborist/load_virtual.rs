@@ -14,6 +14,28 @@ enum VirtualLoad {
 }
 
 impl VirtualLoad {
+    fn package(self, package: Value) -> Result<Value, Error> {
+        if self == Self::Strict
+            || !package.is_object()
+            || (package.get("bundleDependencies").is_none()
+                && package.get("bundledDependencies").is_none()
+                && !package["optionalDependencies"].is_object())
+        {
+            return Ok(package);
+        }
+        // PackageJson.syncNormalize expands bundle declarations against
+        // the original production keys before optionalDedupe removes any.
+        // Keep the lock itself unchanged for checkRootEdges and installs.
+        let mut pkg = modpkg_package_json::PackageJson::from_content(package)
+            .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
+        pkg.normalize_steps(
+            &["bundledDependencies", "bundleDependencies", "optionalDedupe"],
+            None,
+        )
+        .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
+        Ok(pkg.content)
+    }
+
     fn link(self, meta: &Value) -> bool {
         // #loadFromShrinkwrap tests truthiness. Install validation and
         // the in-memory resolver still require a literal boolean.
@@ -168,7 +190,7 @@ impl Arborist {
         let root = manifest
             .or_else(|| lock.packages.get("").cloned())
             .unwrap_or_else(|| json!({}));
-        let mut root_node = Node::for_install("", root, self.legacy_peer_deps)?;
+        let mut root_node = Node::for_install("", mode.package(root)?, self.legacy_peer_deps)?;
         if let Some(name) = folder {
             root_node.name = name;
             if !crate::node::truthy(&root_node.package["name"]) {
@@ -211,7 +233,8 @@ impl Arborist {
             if mode.link(meta) {
                 links.push((location, meta));
             } else {
-                let mut node = Node::for_install(location, meta.clone(), self.legacy_peer_deps)?;
+                let package = mode.package(meta.clone())?;
+                let mut node = Node::for_install(location, package, self.legacy_peer_deps)?;
                 // #loadNode fills a falsy name from the package folder
                 // before inventory indexing or the creation of aliases.
                 // Keep the original lock and strict install inputs intact.
@@ -282,6 +305,7 @@ impl Arborist {
                 }
             }
         }
+        inventory.virtual_inspection = mode != VirtualLoad::Strict;
         let mut tree = Tree::from_inventory(inventory, self.legacy_peer_deps);
         tree.original = Some(lock);
         tree.resolve_edges();

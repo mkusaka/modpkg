@@ -126,6 +126,8 @@ pub struct Inventory {
     owner: OnceLock<Arc<PathBuf>>,
     /// Physical base for synthetic global link specs, independent of graph identity.
     pub(crate) global_root: Option<Arc<PathBuf>>,
+    /// A virtual inspection has no filesystem scan to synthesize missing store parents.
+    pub(crate) virtual_inspection: bool,
 }
 
 impl Inventory {
@@ -425,6 +427,7 @@ impl Inventory {
         Self {
             owner: self.owner.clone(),
             global_root: self.global_root.clone(),
+            virtual_inspection: self.virtual_inspection,
             ..Self::default()
         }
     }

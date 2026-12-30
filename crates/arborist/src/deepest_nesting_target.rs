@@ -34,7 +34,7 @@ impl Tree {
             }
             // load-actual.js #findMissingEdges uses a dummy parent for
             // store siblings. Keep that step before the hoisted fallback.
-            if node.sibling_slot() == Some(parent) {
+            if !self.inventory.virtual_inspection && node.sibling_slot() == Some(parent) {
                 return Some(parent);
             }
         }

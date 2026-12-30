@@ -595,7 +595,7 @@ pub(super) fn package_id(data: &Value) -> Result<String, String> {
 
 // JavaScript template interpolation for pkgId and the invalid version error.
 // Nullish fields and null elements of arrays contribute empty strings.
-fn field_label(value: &Value) -> Result<std::borrow::Cow<'_, str>, String> {
+pub(super) fn field_label(value: &Value) -> Result<std::borrow::Cow<'_, str>, String> {
     Ok(match value {
         Value::Object(obj) if obj.contains_key("toString") => {
             return Err("Cannot convert object to primitive value".into());

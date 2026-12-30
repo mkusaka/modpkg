@@ -23,7 +23,11 @@ fn decode_git_range(value: &str) -> Result<String, Error> {
         .map_err(|_| malformed())
 }
 
-fn set_git_attrs(res: &mut PackageSpec, fragment: &str) -> Result<(), Error> {
+fn set_git_attrs(
+    res: &mut PackageSpec,
+    fragment: &str,
+    warn: &mut dyn FnMut(&str),
+) -> Result<(), Error> {
     if fragment.is_empty() {
         return Ok(());
     }
@@ -57,7 +61,10 @@ fn set_git_attrs(res: &mut PackageSpec, fragment: &str) -> Result<(), Error> {
                 }
                 res.git_subdir = Some(format!("/{value}"));
             }
-            (_, Some(_)) => (),
+            (name, Some(_)) => {
+                let name = name.unwrap_or_default();
+                warn(&format!(r#"ignoring unknown key "{name}""#));
+            }
             (_, None) => {
                 if res.git_range.is_some() {
                     return Err(error(
@@ -78,7 +85,11 @@ fn set_git_attrs(res: &mut PackageSpec, fragment: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn from_hosted_git(res: &mut PackageSpec, spec: &str) -> Result<bool, Error> {
+pub(super) fn from_hosted_git(
+    res: &mut PackageSpec,
+    spec: &str,
+    warn: &mut dyn FnMut(&str),
+) -> Result<bool, Error> {
     let Some(host) = modpkg_hosted_git_info::from_url(spec) else {
         return Ok(false);
     };
@@ -86,7 +97,7 @@ pub(super) fn from_hosted_git(res: &mut PackageSpec, spec: &str) -> Result<bool,
     res.kind = Kind::Git;
     res.save_spec = Some(host.to_string());
     res.fetch_spec = host.fetch_spec();
-    set_git_attrs(res, host.committish.as_deref().unwrap_or_default())?;
+    set_git_attrs(res, host.committish.as_deref().unwrap_or_default(), warn)?;
     Ok(true)
 }
 
@@ -108,7 +119,12 @@ fn scp_address(address: &str, fragment: &str) -> bool {
     })
 }
 
-pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Result<(), Error> {
+pub(super) fn from_url(
+    res: &mut PackageSpec,
+    spec: &str,
+    scheme: &str,
+    warn: &mut dyn FnMut(&str),
+) -> Result<(), Error> {
     res.save_spec = Some(spec.into());
     let (base, fragment) = spec.split_once('#').unwrap_or((spec, ""));
     if let Some(address) = base.strip_prefix("git+ssh://")
@@ -116,7 +132,7 @@ pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Resul
     {
         res.kind = Kind::Git;
         res.fetch_spec = Some(address.into());
-        return set_git_attrs(res, fragment);
+        return set_git_attrs(res, fragment, warn);
     }
     let normalized;
     let spec = if spec.starts_with("git+file://") {
@@ -133,7 +149,7 @@ pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Resul
         }
         "git" | "git+http" | "git+https" | "git+rsync" | "git+ftp" | "git+file" | "git+ssh" => {
             res.kind = Kind::Git;
-            set_git_attrs(res, parsed.fragment().unwrap_or_default())?;
+            set_git_attrs(res, parsed.fragment().unwrap_or_default(), warn)?;
             parsed.set_fragment(None);
             let fetch = parsed
                 .as_str()
@@ -169,6 +185,27 @@ pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Resul
 mod tests {
     use crate::{Kind, npa};
     use std::path::Path;
+
+    // npm/npm-package-arg e63b9418 test/basic.js:262,274 and lib/npa.js
+    // setGitAttrs. Unknown keys warn in order without consuming the next ref.
+    #[test]
+    fn unknown_git_attributes_warn_without_discarding_known_fields() {
+        let base = Path::new(".");
+        let mut warnings = Vec::new();
+        let mut warn = |msg: &str| warnings.push(msg.to_owned());
+        let url = "git+https://example.test/a.git#mode:x::semver:1::other:y";
+        let spec = crate::resolve_with_warnings(Some("a"), url, base, &mut warn).unwrap();
+        assert_eq!(spec.git_range.as_deref(), Some("1"));
+        let hosted = "github:user/repo#mode:x::path:dist";
+        let spec = crate::npa_with_warnings(hosted, base, &mut warn).unwrap();
+        assert_eq!(spec.git_subdir.as_deref(), Some("/dist"));
+        let scp = "git+ssh://user@example.test:repo.git#mode:x::branch";
+        let spec = crate::npa_with_warnings(scp, base, &mut warn).unwrap();
+        assert_eq!(spec.git_committish.as_deref(), Some("branch"));
+        let mode = r#"ignoring unknown key "mode""#;
+        let other = r#"ignoring unknown key "other""#;
+        assert_eq!(warnings, [mode, other, mode, mode]);
+    }
 
     // Extend npm/npm-package-arg e63b9418 test/basic.js:202-222 with
     // the boundaries of fromURL's SCP capture and isPortNumber regex.

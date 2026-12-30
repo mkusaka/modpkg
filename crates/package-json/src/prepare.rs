@@ -139,15 +139,30 @@ fn head(root: &Path, boundary: &Path) -> Option<String> {
     None
 }
 
-fn manual_pages(root: &Path, data: &mut Value) -> Result<(), String> {
+fn manual_pages(
+    root: &Path,
+    data: &mut Value,
+    mut changes: Option<&mut Vec<String>>,
+) -> Result<(), String> {
     let mut pages = Vec::new();
+    let declared = crate::normalize::present(&data["man"])
+        || crate::normalize::present(&data["directories"]["man"]);
     if let Some(value) = data.get("man").filter(|v| crate::normalize::present(v)) {
-        for name in value
+        for item in value
             .as_array()
             .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
-            .iter()
-            .filter_map(Value::as_str)
         {
+            let Some(name) = item.as_str() else {
+                if let Some(log) = changes.as_deref_mut() {
+                    let label = if item.is_null() {
+                        "null".into()
+                    } else {
+                        crate::normalize::field_label(item)?
+                    };
+                    log.push(format!(r#"removed invalid "man [{label}]""#));
+                }
+                continue;
+            };
             // normalizePackageMan keeps each string, even a reference
             // normalized to the empty string by secureAndUnixifyPath.
             let mut path = relative(name);
@@ -199,6 +214,9 @@ fn manual_pages(root: &Path, data: &mut Value) -> Result<(), String> {
         }
     }
     if pages.is_empty() {
+        if declared && let Some(log) = changes {
+            log.push(r#"empty "man" was removed"#.into());
+        }
         data.as_object_mut().unwrap().shift_remove("man");
     } else {
         data["man"] = json!(pages);
@@ -262,7 +280,7 @@ fn package_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-fn infer_gypfile(data: &mut Value, files: &[String]) {
+fn infer_gypfile(data: &mut Value, files: &[String], changes: Option<&mut Vec<String>>) {
     if !crate::normalize::present(&data["scripts"]["install"])
         && !crate::normalize::present(&data["scripts"]["preinstall"])
         && data["gypfile"] != false
@@ -279,6 +297,10 @@ fn infer_gypfile(data: &mut Value, files: &[String]) {
             scripts.insert("install".into(), "node-gyp rebuild".into());
         }
         data["gypfile"] = true.into();
+        if let Some(log) = changes {
+            log.push(r#""scripts.install" was set to "node-gyp rebuild""#.into());
+            log.push(r#""gypfile" was set to "true""#.into());
+        }
     }
 }
 
@@ -342,7 +364,7 @@ impl PackageJson {
     pub fn infer_init_metadata(&mut self, root: &Path) -> Result<(), String> {
         let data = &mut self.content;
         let files = package_files(root)?;
-        infer_gypfile(data, &files);
+        infer_gypfile(data, &files, None);
         fill_types(root, data)?;
         if data["description"].as_str().is_none_or(str::is_empty) {
             let readme = match data["readme"].as_str().filter(|s| !s.is_empty()) {
@@ -387,6 +409,18 @@ impl PackageJson {
         dir: &Path,
         boundary: &Path,
         steps: Option<&[&str]>,
+        warn: impl FnMut(&str, String),
+    ) -> Result<Self, String> {
+        Self::prepare_with_changes(dir, boundary, steps, None, warn)
+    }
+
+    /// Report filesystem changes before synchronous normalization changes.
+    /// Missing binaries and builtin names are warnings, not manifest edits.
+    pub fn prepare_with_changes(
+        dir: &Path,
+        boundary: &Path,
+        steps: Option<&[&str]>,
+        mut changes: Option<&mut Vec<String>>,
         mut warn: impl FnMut(&str, String),
     ) -> Result<Self, String> {
         let enabled = |key: &str| steps.is_none_or(|names| names.contains(&key));
@@ -420,7 +454,7 @@ impl PackageJson {
         let data = &mut pkg.content;
         // Inspect the original install hooks before script cleanup.
         if enabled("gypfile") {
-            infer_gypfile(data, &files);
+            infer_gypfile(data, &files, changes.as_deref_mut());
         }
         if enabled("authors")
             && !crate::normalize::present(&data["contributors"])
@@ -428,6 +462,12 @@ impl PackageJson {
         {
             let names = authors.lines().filter_map(author_line).collect();
             data["contributors"] = Value::Array(names);
+            if let Some(log) = changes.as_deref_mut() {
+                log.push(
+                    r#""contributors" was auto-populated with the contents of the "AUTHORS" file"#
+                        .into(),
+                );
+            }
         }
         if enabled("readme") && !crate::normalize::present(&data["readme"]) {
             if let Some(name) = readme_file(&files)
@@ -435,19 +475,23 @@ impl PackageJson {
             {
                 data["readme"] = text.into();
                 data["readmeFilename"] = name.clone().into();
+                if let Some(log) = changes.as_deref_mut() {
+                    log.push(format!(r#""readme" was set to the contents of {name}"#));
+                    log.push(format!(r#""readmeFilename" was set to {name}"#));
+                }
             }
             if !crate::normalize::present(&data["readme"]) {
                 data["readme"] = "ERROR: No README data found!".into();
             }
         }
         if enabled("mans") {
-            manual_pages(&root, data)?;
+            manual_pages(&root, data, changes.as_deref_mut())?;
         }
         if enabled("binDir") || enabled("bin") || enabled("binRefs") {
             // Only binDir enables directory expansion. binRefs also
             // normalizes declared targets before checking for missing files.
             let directory = enabled("binDir").then_some(root.as_path());
-            crate::normalize::normalize_bin(data, directory, None)?;
+            crate::normalize::normalize_bin(data, directory, changes.as_deref_mut())?;
         }
         let data = &mut pkg.content;
         if enabled("gitHead")
@@ -486,10 +530,10 @@ impl PackageJson {
                 .filter(|s| !matches!(*s, "bin" | "binDir" | "binRefs"))
                 .collect();
             if !selected.is_empty() {
-                pkg.normalize_steps_with_warnings(&selected, None, warn)?;
+                pkg.normalize_steps_with_warnings(&selected, changes, warn)?;
             }
         } else {
-            pkg.normalize_steps(SYNC, None)?;
+            pkg.normalize_steps(SYNC, changes)?;
         }
         if pkg.original.is_none() {
             pkg.filename.clear();

@@ -59,7 +59,52 @@ impl fmt::Display for Error {
     }
 }
 
+/// Plain-object input to npm-package-arg. The caller's base takes
+/// precedence over the object's `where` field (represented by `base`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PackageRequest<'a> {
+    pub name: Option<&'a str>,
+    pub raw_spec: Option<&'a str>,
+    pub raw: &'a str,
+    pub base: Option<&'a Path>,
+}
+
+impl PackageRequest<'_> {
+    pub fn parse(&self, base: Option<&Path>) -> Result<PackageSpec, Error> {
+        let base = base
+            .filter(|p| !p.as_os_str().is_empty())
+            .or(self.base)
+            .unwrap_or_else(|| Path::new(""));
+        match (self.name, self.raw_spec) {
+            (Some(name), Some(spec)) if !name.is_empty() && !spec.is_empty() => {
+                resolve(Some(name), spec, base)
+            }
+            _ => npa(self.raw, base),
+        }
+    }
+}
+
 impl PackageSpec {
+    /// Attach or replace the package name without changing the original
+    /// request. As in Result.setName, validate before mutating any field.
+    pub fn set_name(&mut self, name: &str) -> Result<&mut Self, Error> {
+        let valid = validate(name);
+        if !valid.valid_for_old_packages {
+            return Err(error(
+                "EINVALIDPACKAGENAME",
+                format!(
+                    "Invalid package name \"{name}\" of package \"{}\": {}.",
+                    self.raw,
+                    valid.errors.join("; ")
+                ),
+            ));
+        }
+        self.name = Some(name.into());
+        self.scope = name.split_once('/').map(|(scope, _)| scope.to_owned());
+        self.escaped_name = Some(name.replace('/', "%2f"));
+        Ok(self)
+    }
+
     /// npm-package-arg accepts previously parsed requests. A changed working
     /// directory can affect file specs, so resolve again against the new base.
     pub fn reparse(&self, base: Option<&Path>) -> Result<std::borrow::Cow<'_, Self>, Error> {
@@ -70,11 +115,14 @@ impl PackageSpec {
         }) else {
             return Ok(std::borrow::Cow::Borrowed(self));
         };
-        let spec = match self.name.as_deref() {
-            Some(name) if !self.raw_spec.is_empty() => resolve(Some(name), &self.raw_spec, base),
-            _ => npa(&self.raw, base),
-        }?;
-        Ok(std::borrow::Cow::Owned(spec))
+        PackageRequest {
+            name: self.name.as_deref(),
+            raw_spec: Some(&self.raw_spec),
+            raw: &self.raw,
+            base: self.base.as_deref(),
+        }
+        .parse(Some(base))
+        .map(std::borrow::Cow::Owned)
     }
 }
 
@@ -140,10 +188,24 @@ fn scp(s: &str) -> bool {
 }
 
 pub fn npa(arg: &str, base: &Path) -> Result<PackageSpec, Error> {
-    parse(arg, base, false)
+    npa_with_warnings(arg, base, |_| {})
 }
 
-fn parse(arg: &str, base: &Path, in_alias: bool) -> Result<PackageSpec, Error> {
+/// Collect npm-package-arg diagnostics without logging from the parser.
+pub fn npa_with_warnings(
+    arg: &str,
+    base: &Path,
+    mut warn: impl FnMut(&str),
+) -> Result<PackageSpec, Error> {
+    parse(arg, base, false, &mut warn)
+}
+
+fn parse(
+    arg: &str,
+    base: &Path,
+    in_alias: bool,
+    warn: &mut dyn FnMut(&str),
+) -> Result<PackageSpec, Error> {
     let split = arg
         .match_indices('@')
         .find(|(index, _)| *index > 0)
@@ -164,15 +226,24 @@ fn parse(arg: &str, base: &Path, in_alias: bool) -> Result<PackageSpec, Error> {
     } else {
         (None, arg)
     };
-    resolve_inner(name, spec, base, arg, in_alias)
+    resolve_inner(name, spec, base, arg, in_alias, warn)
 }
 
 pub fn resolve(name: Option<&str>, spec: &str, base: &Path) -> Result<PackageSpec, Error> {
+    resolve_with_warnings(name, spec, base, |_| {})
+}
+
+pub fn resolve_with_warnings(
+    name: Option<&str>,
+    spec: &str,
+    base: &Path,
+    mut warn: impl FnMut(&str),
+) -> Result<PackageSpec, Error> {
     // npm-package-arg e63b9418: Result checks the name for truthiness
     // before both constructing raw and calling setName.
     let name = name.filter(|n| !n.is_empty());
     let raw = name.map_or_else(|| spec.to_owned(), |n| format!("{n}@{spec}"));
-    resolve_inner(name, spec, base, &raw, false)
+    resolve_inner(name, spec, base, &raw, false, &mut warn)
 }
 
 fn resolve_inner(
@@ -181,28 +252,15 @@ fn resolve_inner(
     base: &Path,
     raw: &str,
     in_alias: bool,
+    warn: &mut dyn FnMut(&str),
 ) -> Result<PackageSpec, Error> {
-    if let Some(n) = name {
-        let valid = validate(n);
-        if !valid.valid_for_old_packages {
-            return Err(error(
-                "EINVALIDPACKAGENAME",
-                format!(
-                    "Invalid package name \"{n}\" of package \"{raw}\": {}.",
-                    valid.errors.join("; ")
-                ),
-            ));
-        }
-    }
     let mut res = PackageSpec {
         kind: Kind::Tag,
         registry: None,
         base: None,
-        name: name.map(str::to_owned),
-        scope: name
-            .and_then(|n| n.split_once('/'))
-            .map(|(s, _)| s.to_owned()),
-        escaped_name: name.map(|n| n.replace('/', "%2f")),
+        name: None,
+        scope: None,
+        escaped_name: None,
         raw: raw.into(),
         raw_spec: spec.into(),
         save_spec: None,
@@ -213,6 +271,9 @@ fn resolve_inner(
         sub_spec: None,
         hosted: None,
     };
+    if let Some(name) = name {
+        res.set_name(name)?;
+    }
     let scheme = protocol(spec).unwrap_or_default().to_ascii_lowercase();
     if scheme == "file"
         || scheme.len() == 1
@@ -225,7 +286,7 @@ fn resolve_inner(
         if in_alias {
             return Err(error("EINVALIDALIAS", "nested aliases not supported"));
         }
-        let sub = parse(&spec[4..], base, true)?;
+        let sub = parse(&spec[4..], base, true, warn)?;
         if sub.registry != Some(true) {
             return Err(error(
                 "EINVALIDALIAS",
@@ -238,9 +299,9 @@ fn resolve_inner(
         res.kind = Kind::Alias;
         res.registry = Some(true);
         res.sub_spec = Some(Box::new(sub));
-    } else if !git::from_hosted_git(&mut res, spec)? {
+    } else if !git::from_hosted_git(&mut res, spec, warn)? {
         if !scheme.is_empty() {
-            git::from_url(&mut res, spec, &scheme)?;
+            git::from_url(&mut res, spec, &scheme, warn)?;
         } else if slash(spec) || file_type(spec) {
             from_file(&mut res, base)?;
         } else {
@@ -565,6 +626,57 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/npm-package-arg e63b9418 test/basic.js "parsed object",
+    // "parsed object w/o where arg" and "`where` is reused".
+    #[test]
+    fn plain_object_requests_resolve_fields_before_falling_back_to_raw() {
+        let here = Path::new("here");
+        let other = Path::new("whatnot");
+        let mut arg = PackageRequest {
+            name: Some("foo"),
+            raw_spec: Some("1.2.3"),
+            raw: "./foo/bar",
+            base: Some(here),
+        };
+        for base in [None, Some(other)] {
+            assert_eq!(arg.parse(base).unwrap().to_string(), "foo@1.2.3");
+        }
+        arg.raw_spec = Some("");
+        for base in [None, Some(Path::new(""))] {
+            let expected = npa("./foo/bar", here).unwrap();
+            assert_eq!(arg.parse(base).unwrap(), expected);
+        }
+        arg.name = None;
+        arg.raw_spec = Some("1.2.3");
+        let expected = npa("./foo/bar", other).unwrap();
+        assert_eq!(arg.parse(Some(other)).unwrap(), expected);
+    }
+
+    // npm/npm-package-arg e63b9418 lib/npa.js Result.setName and
+    // test/basic.js invalid/name, applied to an already resolved URL.
+    #[test]
+    fn setting_a_name_updates_scoped_fields_atomically() {
+        let raw = "https://example.test/demo.tgz";
+        let mut request = npa(raw, Path::new(".")).unwrap();
+        let named = request.set_name("@scope/demo").unwrap();
+        assert_eq!(named.scope.as_deref(), Some("@scope"));
+        assert_eq!(named.escaped_name.as_deref(), Some("@scope%2fdemo"));
+        assert_eq!(named.to_string(), format!("@scope/demo@{raw}"));
+
+        let before = request.clone();
+        let error = request.set_name("invalid/name").unwrap_err();
+        assert_eq!(error.code, "EINVALIDPACKAGENAME");
+        assert!(error.message.contains(raw));
+        assert_eq!(request, before);
+
+        request.set_name("demo").unwrap();
+        assert_eq!(request.name.as_deref(), Some("demo"));
+        assert!(request.scope.is_none());
+        assert_eq!(request.escaped_name.as_deref(), Some("demo"));
+        assert_eq!(request.raw, raw);
+        assert_eq!(request.fetch_spec.as_deref(), Some(raw));
+    }
 
     // Extend npm/npm-package-arg e63b9418 test/basic.js, file:/../path/to/foo
     // and file:////path/to/foo, across the relative URL compatibility boundary.

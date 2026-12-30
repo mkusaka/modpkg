@@ -335,6 +335,7 @@ fn link_saves_only_on_explicit_opt_in_or_a_selected_save_type() {
         ("save=true", &[], Some("dependencies")),
         ("save=true", &["--no-save"], None),
         ("save-peer=true", &[], Some("peerDependencies")),
+        ("", &["--save-optional"], Some("optionalDependencies")),
         ("save-dev=true", &["--save-dev=false"], None),
         ("", &["-E", "-B"], None),
         ("", &["--save-exact", "--save"], Some("dependencies")),
@@ -364,7 +365,44 @@ fn link_saves_only_on_explicit_opt_in_or_a_selected_save_type() {
             lib.canonicalize().unwrap()
         );
         let raw = fs::read_to_string(app.join("package.json")).unwrap();
+        // npm/cli 7acc3775 lib/commands/link.js Link.linkInstall and
+        // workspaces/arborist/lib/arborist/reify.js saveIdealTree.
+        let public = app.join("package-lock.json");
+        assert_eq!(public.is_file(), section.is_some(), "{args:?}");
         if let Some(section) = section {
+            let lock: serde_json::Value =
+                serde_json::from_slice(&fs::read(public).unwrap()).unwrap();
+            let hidden = app.join("node_modules/.package-lock.json");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = |path: &std::path::Path| {
+                    fs::metadata(path).unwrap().permissions().mode() & 0o777
+                };
+                let expected = mode(&app.join(".npmrc"));
+                assert_eq!(mode(&app.join("package-lock.json")), expected);
+                assert_eq!(mode(&hidden), expected);
+            }
+            let hidden: serde_json::Value =
+                serde_json::from_slice(&fs::read(hidden).unwrap()).unwrap();
+            assert_eq!(lock["name"], "app");
+            assert_eq!(lock["version"], "1.0.0");
+            assert_eq!(lock["lockfileVersion"], 3);
+            let packages = &lock["packages"];
+            assert_eq!(packages[""][section]["lib"], "file:../lib");
+            assert_eq!(packages["../lib"]["version"], "1.0.0");
+            assert_eq!(
+                packages["node_modules/lib"],
+                serde_json::json!({"resolved":"../lib","link":true})
+            );
+            for key in ["../lib", "node_modules/lib"] {
+                assert_eq!(hidden["packages"][key], packages[key]);
+            }
+            assert!(hidden["packages"].get("").is_none());
+            if section == "optionalDependencies" {
+                assert_eq!(packages[""]["dependencies"]["lib"], "file:../lib");
+                assert_eq!(packages["../lib"]["optional"], true);
+            }
             let pkg: serde_json::Value = serde_json::from_str(&raw).unwrap();
             assert_eq!(pkg[section]["lib"], "file:../lib", "{args:?} {pkg}");
             if args.contains(&"--save-bundle") {
@@ -586,8 +624,180 @@ fn link_lock_only_never_registers_or_places_a_package() {
     assert!(out.status.success(), "{out:?}");
     assert!(!root.join("node_modules").exists());
     assert!(!root.join("package-lock.json").exists());
+    let out = link(&["--package-lock-only", "--save", "lib"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!root.join("node_modules").exists());
+    let public = root.join("package-lock.json");
+    let saved = fs::read(&public).unwrap();
+    let lock: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(lock["packages"]["node_modules/lib"]["link"], true);
+    fs::remove_file(public).unwrap();
     let out = link(&["--no-package-lock", "--save", "lib"]);
     assert!(out.status.success(), "{out:?}");
     assert!(root.join("node_modules/lib/package.json").is_file());
     assert!(!root.join("package-lock.json").exists());
+}
+
+// npm/cli 7acc3775 lib/commands/link.js adds file: requests for both bare
+// registrations and already installed globals. build-ideal-tree.js applies
+// allowDirectory to those requests before placing the resulting links.
+#[test]
+fn directory_policy_applies_to_both_link_phases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let app = home.join("app");
+    let lib = home.join("lib");
+    let prefix = home.join("store");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&lib).unwrap();
+    let manifest = r#"{"name":"app","version":"1.0.0"}"#;
+    fs::write(app.join("package.json"), manifest).unwrap();
+    fs::write(lib.join("package.json"), r#"{"name":"lib"}"#).unwrap();
+    let link = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .env("npm_config_cache", home.join("cache"))
+            .env("npm_config_registry", "https://registry.invalid/")
+            .args(["link", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["--allow-directory=none"][..],
+        &["--allow-directory", "none", "../lib"],
+    ] {
+        let out = link(args);
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("EALLOWDIRECTORY"), "{err}");
+        assert!(!prefix.exists());
+    }
+    fs::write(app.join(".npmrc"), "allow-directory=none\n").unwrap();
+    let modules = if cfg!(windows) {
+        prefix.join("node_modules")
+    } else {
+        prefix.join("lib/node_modules")
+    };
+    fs::create_dir_all(modules.join("lib")).unwrap();
+    let installed = modules.join("lib/package.json");
+    let original = r#"{"name":"lib","version":"1.0.0"}"#;
+    fs::write(&installed, original).unwrap();
+    for (name, code) in [("lib", "EALLOWDIRECTORY"), ("missing", "ENOTCACHED")] {
+        let out = link(&["--save", name]);
+        assert!(!out.status.success(), "{name} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(code), "{err}");
+        assert!(!app.join("node_modules").exists());
+        let saved = fs::read_to_string(app.join("package.json")).unwrap();
+        assert_eq!(saved, manifest);
+    }
+    let out = link(&["--allow-directory=root", "lib"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(app.join("node_modules/lib/package.json").is_file());
+    assert_eq!(fs::read_to_string(installed).unwrap(), original);
+}
+
+// npm/cli 7acc3775 lib/commands/link.js uses prune:false when reifying
+// the local prefix. Exercise that behavior and mod's transaction guarantees.
+#[test]
+fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let project = home.join("app");
+    let prefix = home.join("global");
+    let local = project.join("node_modules");
+    let manifest = project.join("package.json");
+    let public = project.join("package-lock.json");
+    let hidden = local.join(".package-lock.json");
+    let source = home.join("lib");
+    let old = r#"{"name":"app","dependencies":{"other":"^1"}}"#;
+    let lock = r#"{
+        "lockfileVersion":3,"custom":"keep","packages":{
+            "":{"name":"app","dependencies":{"other":"^1"},"custom":7},
+            "node_modules/other":{"version":"1.2.0","integrity":"sha512-value","custom":8}
+        }
+    }"#;
+    fs::create_dir_all(&hidden).unwrap();
+    fs::create_dir_all(local.join("other")).unwrap();
+    fs::create_dir(&source).unwrap();
+    fs::write(&manifest, old).unwrap();
+    fs::write(&public, lock).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&public, fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"lib","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        local.join("other/package.json"),
+        r#"{"name":"other","version":"1.2.0"}"#,
+    )
+    .unwrap();
+    let link = || {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts", "--save", "../lib"])
+            .output()
+            .unwrap()
+    };
+    let out = link();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EINVALIDLOCK"));
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), old);
+    assert_eq!(fs::read_to_string(&public).unwrap(), lock);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(public.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+    }
+    assert!(hidden.is_dir());
+    assert!(local.join("lib").symlink_metadata().is_err());
+    let global = if cfg!(windows) {
+        prefix.join("node_modules/lib")
+    } else {
+        prefix.join("lib/node_modules/lib")
+    };
+    assert!(global.symlink_metadata().is_err());
+    fs::remove_dir(&hidden).unwrap();
+    let mut before: serde_json::Value = serde_json::from_str(lock).unwrap();
+    before["packages"].as_object_mut().unwrap().remove("");
+    fs::write(&hidden, before.to_string()).unwrap();
+    let out = link();
+    assert!(out.status.success(), "{out:?}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(public.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+    }
+    for path in [&public, &hidden] {
+        let after: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let packages = &after["packages"];
+        assert_eq!(after["custom"], "keep");
+        assert_eq!(
+            packages["node_modules/other"],
+            before["packages"]["node_modules/other"]
+        );
+        assert_eq!(packages["node_modules/lib"]["resolved"], "../lib");
+        assert_eq!(packages["../lib"]["version"], "2.0.0");
+        if path == &public {
+            assert_eq!(packages[""]["custom"], 7);
+            assert_eq!(packages[""]["dependencies"]["other"], "^1");
+            assert_eq!(packages[""]["dependencies"]["lib"], "file:../lib");
+        } else {
+            assert!(packages.get("").is_none());
+        }
+    }
 }

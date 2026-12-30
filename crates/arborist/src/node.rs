@@ -190,6 +190,17 @@ impl Node {
 
     pub(crate) fn with_target_mode(
         location: &str,
+        package: Value,
+        target: Option<String>,
+        legacy_peer_deps: bool,
+    ) -> Result<Self, Error> {
+        let mut node = Self::without_edges(location, package, target, legacy_peer_deps)?;
+        node.read_deps(node.target.is_none(), false)?;
+        Ok(node)
+    }
+
+    pub(crate) fn without_edges(
+        location: &str,
         mut package: Value,
         target: Option<String>,
         legacy_peer_deps: bool,
@@ -233,7 +244,7 @@ impl Node {
         if package["name"].is_null() {
             package["name"] = name.clone().into();
         }
-        let mut node = Self {
+        Ok(Self {
             errors: Vec::new(),
             name,
             version: package["version"].as_str().map(str::to_owned),
@@ -253,9 +264,7 @@ impl Node {
             manifest_name: ManifestName::Declared,
             manifest_resolution: ManifestResolution::Declared,
             edges_in: Vec::new(),
-        };
-        node.read_deps(node.target.is_none(), false)?;
-        Ok(node)
+        })
     }
 
     pub(crate) fn ignore_peers(&mut self) {
@@ -323,9 +332,11 @@ impl Node {
             }
             // npm tests whether the node has a package parent. A linked
             // directory can live inside another package without occupying
-            // a child slot. Linked-store payloads remain transitive.
+            // a child slot. Only the actual scan sets isInStore. A virtual
+            // node built before its store parent still reads dev edges.
             if kind == Dev
-                && (!inspect_top && self.in_node_modules().is_some() || self.is_in_store())
+                && !inspect_top
+                && (self.in_node_modules().is_some() || self.is_in_store())
             {
                 continue;
             }
