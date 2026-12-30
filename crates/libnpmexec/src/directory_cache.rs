@@ -56,7 +56,7 @@ fn same_requests(old: &serde_json::Value, packages: &[String]) -> io::Result<boo
 fn cache_links(locals: &[Directory], dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let mut seen = std::collections::HashSet::new();
-    for local in locals {
+    for local in locals.iter().filter(|p| !p.omitted) {
         let name = local.pkg["name"].as_str().ok_or_else(invalid)?;
         for (bin, file) in modpkg_bin_links::bins(&local.pkg) {
             if !local.root.join(&file).is_file() || !seen.insert(bin.clone()) {
@@ -162,7 +162,9 @@ pub(super) fn prepare(
             dependencies[*name] = json!(format!("file:{value}"));
             let node = Node::new(&value, local.pkg.clone()).map_err(io::Error::other)?;
             entries[&value] = Shrinkwrap::meta_from_node(&node, flags).map_err(io::Error::other)?;
-            entries[format!("node_modules/{name}")] = json!({"resolved":value,"link":true});
+            if !local.omitted || local.pkg["version"].as_str().is_some_and(|v| !v.is_empty()) {
+                entries[format!("node_modules/{name}")] = json!({"resolved":value,"link":true});
+            }
         }
         let mut pkg = json!({});
         pkg[section] = dependencies.clone();
@@ -191,8 +193,16 @@ pub(super) fn prepare(
             _ => return Err(invalid()),
         };
         let modules = install.join("node_modules");
-        directory(&modules)?;
-        for (name, source) in links {
+        let active = locals.iter().any(|p| !p.omitted);
+        if active {
+            directory(&modules)?;
+        }
+        let mut omitted = Vec::new();
+        for ((name, source), local) in links.into_iter().zip(locals) {
+            if local.omitted {
+                omitted.push(format!("node_modules/{name}"));
+                continue;
+            }
             if let Some((scope, _)) = name.split_once('/') {
                 directory(&modules.join(scope))?;
             }
@@ -204,7 +214,7 @@ pub(super) fn prepare(
         }
         // --no-bin-links still records live links. Do not create wrappers
         // or replace any launcher left by an earlier invocation.
-        let has_bins = |p: &Directory| !modpkg_bin_links::bins(&p.pkg).is_empty();
+        let has_bins = |p: &Directory| !p.omitted && !modpkg_bin_links::bins(&p.pkg).is_empty();
         if !options.no_bin_links && locals.iter().any(has_bins) {
             let bins = modules.join(".bin");
             directory(&bins)?;
@@ -213,7 +223,7 @@ pub(super) fn prepare(
                 path
             } else {
                 generated = tempfile::tempdir()?;
-                for local in locals {
+                for local in locals.iter().filter(|p| !p.omitted) {
                     local.expose(generated.path()).map_err(io::Error::other)?;
                 }
                 #[cfg(unix)]
@@ -271,7 +281,20 @@ pub(super) fn prepare(
         if options.skip_lock {
             lock.as_object_mut().unwrap().shift_remove("name");
         }
-        write_lock(&modules, ".package-lock.json", &lock)?;
+        if active {
+            if omitted.is_empty() {
+                write_lock(&modules, ".package-lock.json", &lock)?;
+            } else {
+                // A skipped link's source remains on disk. Only its missing
+                // node_modules slot is absent from the installation cache.
+                let mut hidden = lock.clone();
+                let table = hidden["packages"].as_object_mut().unwrap();
+                for slot in omitted {
+                    table.shift_remove(&slot);
+                }
+                write_lock(&modules, ".package-lock.json", &hidden)?;
+            }
+        }
         if options.skip_lock {
             return Ok(());
         }

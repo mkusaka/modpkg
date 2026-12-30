@@ -516,10 +516,22 @@ pub fn exec(
                 context,
                 |pkg| {
                     use modpkg_arborist::add_rm_pkg_deps::SaveType;
-                    if options.save_type == Some(SaveType::Optional) {
-                        return Ok(());
+                    let omit = cfg.omitted_dependencies();
+                    let skip = match options.save_type {
+                        Some(SaveType::Optional) => {
+                            let skip = omit.contains(&"optional");
+                            return Ok(!skip && super::link::optional_compatible(pkg, &cfg));
+                        }
+                        Some(SaveType::Dev) => omit.contains(&"dev"),
+                        Some(SaveType::Peer) => omit.contains(&"peer"),
+                        _ => false,
+                    };
+                    if skip {
+                        super::link::check_link_target(pkg, &cfg)?;
+                    } else {
+                        super::link::check_directory(pkg, &cfg)?;
                     }
-                    super::link::check_directory(pkg, &cfg)
+                    Ok(!skip)
                 },
             )?
         };
@@ -607,6 +619,7 @@ fn command_options(
         save_type,
         bundle: cfg.get("save-bundle") == Some("true"),
         skip_lock: cfg.get("package-lock") == Some("false"),
+        no_bin_links: cfg.get("bin-links") == Some("false"),
         compact: cfg.get("format-package-lock") == Some("false"),
         omit_registry_resolved: cfg.get("omit-lockfile-registry-resolved") == Some("true"),
         lockfile_version: super::ci::lockfile_version(cfg)?,

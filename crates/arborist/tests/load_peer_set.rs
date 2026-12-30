@@ -1807,6 +1807,19 @@ fn updating_the_private_owner_rechecks_the_optional_peer() {
     }
 }
 
+fn sibling_peer_package(edge: &modpkg_arborist::Edge, plugin: &str, optional: bool) -> Value {
+    let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+    if edge.name == "a" {
+        pkg["dependencies"] = json!({(plugin):"1","j":"1"});
+    } else if edge.name == plugin {
+        pkg["peerDependencies"] = json!({"j":"2"});
+        if optional {
+            pkg["peerDependenciesMeta"] = json!({"j":{"optional":true}});
+        }
+    }
+    pkg
+}
+
 // npm/cli 7acc3775 build-ideal-tree.js #loadPeerSet and place-dep.js.
 // npm 11.21.3 puts j@1 inside a and j@2 beside the plugin regardless
 // of whether the plugin sorts before or after its ordinary provider.
@@ -1826,13 +1839,7 @@ fn a_leaf_provider_and_a_conflicting_peer_can_split() {
                 .with_force_peer_deps(force)
                 .with_legacy_peer_deps(legacy)
                 .build_ideal_tree_at(root.clone(), None, &[], |edge| {
-                    let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
-                    if edge.name == "a" {
-                        pkg["dependencies"] = json!({(plugin):"1","j":"1"});
-                    } else if edge.name == plugin {
-                        pkg["peerDependencies"] = json!({"j":"2"});
-                    }
-                    Ok(pkg)
+                    Ok(sibling_peer_package(edge, plugin, false))
                 });
             if strict && !force {
                 assert_eq!(result.unwrap_err().code, "ERESOLVE");
@@ -1899,5 +1906,98 @@ fn split_peer_groups_keep_their_own_children_and_flags() {
                 assert_eq!(edge.to.as_deref(), Some("node_modules/c"));
             }
         }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet and #fixDepFlags. A conflicting
+// optional peer is extraneous on first install, absent on replay.
+#[test]
+fn a_displaced_optional_peer_is_only_requested_on_first_install() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({"name":"root","dependencies":{"a":"1"}});
+    for plugin in ["b", "x"] {
+        for strict in [false, true] {
+            let arb = Arborist::new(".").with_strict_peer_deps(strict);
+            let tree = arb
+                .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                    Ok(sibling_peer_package(edge, plugin, true))
+                })
+                .unwrap();
+            let lock = tree.lockfile_v3().unwrap();
+            let top = "node_modules/j";
+            let nested = "node_modules/a/node_modules/j";
+            assert_eq!(
+                lock["packages"][top],
+                json!({"version":"2.0.0","extraneous":true})
+            );
+            assert_eq!(lock["packages"][nested]["version"], "1.0.0");
+            let flags = tree.calc_dep_flags(Default::default())[top];
+            assert!(flags.optional && flags.peer && flags.extraneous);
+            let hidden = tree.hidden_lockfile().unwrap();
+            assert_eq!(hidden["packages"][top], lock["packages"][top]);
+            for (optional, peer) in [(false, false), (true, false), (false, true)] {
+                let options = modpkg_arborist::ReifyOptions {
+                    omit: modpkg_arborist::Flags {
+                        optional,
+                        peer,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let inert = tree.inert(options).unwrap();
+                assert_eq!(inert.contains(top), optional || peer);
+                assert!(!inert.contains(nested));
+            }
+            let lock = Shrinkwrap::from_json(lock).unwrap();
+            let prior = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let replay = arb
+                .build_ideal_tree_at(root.clone(), Some(&prior), &[], |_| {
+                    panic!("an absent optional peer must not trigger a lookup")
+                })
+                .unwrap();
+            assert!(replay.inventory.get(top).is_none());
+            assert_eq!(replay.inventory.get(nested).unwrap().version(), "1.0.0");
+        }
+    }
+}
+
+// npm/cli 7acc3775 #8726: npm 11.21.3 --no-save retains the invalid
+// optional peer at the root even under --strict-peer-deps.
+#[test]
+fn no_save_hoists_the_optional_consumer_without_splitting_its_provider() {
+    let root = json!({"name":"root","dependencies":{"a":"1"}});
+    for plugin in ["b", "x"] {
+        for strict in [false, true] {
+            let tree = Arborist::new(".")
+                .with_save(false)
+                .with_strict_peer_deps(strict)
+                .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                    Ok(sibling_peer_package(edge, plugin, true))
+                })
+                .unwrap();
+            let top = "node_modules/j";
+            let node = tree.inventory.get(&format!("node_modules/{plugin}")).unwrap();
+            assert_eq!(node.edges_out["j"].to.as_deref(), Some(top));
+            assert!(!tree.edge_valid(&node.edges_out["j"]));
+            assert_eq!(tree.inventory.get(top).unwrap().version(), "1.0.0");
+            assert_eq!(tree.inventory.query("name", Some("j")).count(), 1);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet. The displaced request is a real
+// resolution failure, unlike an optional peer missing from the outset.
+#[test]
+fn an_unresolvable_displaced_optional_peer_reports_the_registry_error() {
+    let root = json!({"name":"root","dependencies":{"a":"1"}});
+    for plugin in ["b", "x"] {
+        let result = Arborist::build_ideal_tree(root.clone(), |edge| {
+            if edge.name == "j" && edge.spec == "2" {
+                return Err(modpkg_arborist::Error::new("ETARGET", "missing j@2"));
+            }
+            Ok(sibling_peer_package(edge, plugin, true))
+        });
+        assert_eq!(result.unwrap_err().code, "ETARGET");
     }
 }

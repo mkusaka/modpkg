@@ -487,7 +487,12 @@ impl Arborist {
                             && edge.kind == crate::EdgeType::PeerOptional
                             && edge.to.is_none()
                             && tree.has_pending_request(&edge)));
-                if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_installable(&edge) {
+                let displaced = peers.take_displaced(&edge);
+                if !explicit
+                    && !displaced
+                    && (edge.to.is_some() || edge.peer())
+                    && tree.edge_installable(&edge)
+                {
                     if let Some(to) = edge.to {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
                         if edge.kind == crate::EdgeType::Workspace
@@ -591,6 +596,7 @@ impl Arborist {
                     other => other,
                 };
                 let manifest = match fetched {
+                    Err(e) if displaced => return Err(e),
                     Err(e)
                         if (edge.to.is_none() || tree.shadowed_optional_failure(&edge, &edge))
                             && tree.optional_failure_candidate(&edge)
@@ -723,7 +729,7 @@ impl Arborist {
                 {
                     updated.push(placed.clone());
                 }
-                if explicit && edge.kind == crate::EdgeType::PeerOptional {
+                if displaced || explicit && edge.kind == crate::EdgeType::PeerOptional {
                     tree.inventory.nodes[&placed].requested_optional_peer = true;
                 }
                 mutated = true;
@@ -801,6 +807,7 @@ impl Arborist {
                     &from,
                     first_peer,
                     self.strict_peer_deps && !self.force_peer_deps,
+                    &mut peers,
                     &mut peer_queue,
                     &mut pending,
                 )?

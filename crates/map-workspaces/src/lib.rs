@@ -676,8 +676,19 @@ fn map_with_reader(
         // @npmcli/package-json parses through json-parse-even-better-errors,
         // which consumes a single leading UTF-8 byte order mark.
         let source = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-        let pkg = serde_json::from_slice(source)
+        // read-package.js reads the manifest in UTF-8 text mode. Invalid
+        // bytes become U+FFFD before JSON parsing, as in PackageJson::load.
+        let text = String::from_utf8_lossy(source);
+        let pkg: Value = serde_json::from_str(&text)
             .map_err(|e| error("EJSONPARSE", format!("{}: {e}", manifest.display())))?;
+        // normalize() rejects missing content and cannot inspect dependency
+        // fields on primitives. Arrays still reach the folder-name fallback.
+        if !pkg.is_object() && !pkg.is_array() {
+            return Err(error(
+                "EJSONPARSE",
+                format!("{}: expected a package object", manifest.display()),
+            ));
+        }
         seen.entry(get_package_name(&pkg, path))
             .or_default()
             .insert(path.clone());
@@ -802,6 +813,44 @@ mod tests {
         lock["packages"][""]["workspaces"] = json!(["z", "*"]);
         let expected = ["z", "two", "ten", "last", "padded", "limit"];
         assert_eq!(names(&lock), expected);
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces calls pkgJson.normalize,
+    // whose lib/read-package.js decodes UTF-8 before validating the JSON.
+    #[test]
+    fn workspace_manifest_decodes_invalid_utf8_before_json_parsing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("w")).unwrap();
+        let manifest = root.join("w/package.json");
+        let pkg = json!({"workspaces":["w"]});
+        let bytes = b"\xef\xbb\xbf{\"name\":\"workspace\",\"description\":\"\xff\"}";
+        fs::write(&manifest, bytes).unwrap();
+        let result = map_workspaces(&pkg, root, &[]).unwrap();
+        assert_eq!(result["workspace"], root.join("w"));
+        fs::write(manifest, b"{\xff}").unwrap();
+        let error = map_workspaces(&pkg, root, &[]).unwrap_err();
+        assert_eq!(error.code, "EJSONPARSE");
+    }
+
+    // npm/cli 7acc3775 @npmcli/package-json/lib/normalize.js, missing
+    // content and the bundleDependencies property check during discovery.
+    #[test]
+    fn primitive_workspace_manifests_do_not_create_folder_named_packages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("w")).unwrap();
+        let manifest = root.join("w/package.json");
+        let pkg = json!({"workspaces":["w"]});
+        for value in ["null", "false", "true", "0", "3", r#""abc""#] {
+            fs::write(&manifest, value).unwrap();
+            assert!(map_workspaces(&pkg, root, &[]).is_err(), "{value}");
+        }
+        for value in ["{}", "[]"] {
+            fs::write(&manifest, value).unwrap();
+            let result = map_workspaces(&pkg, root, &[]).unwrap();
+            assert_eq!(result["w"], root.join("w"));
+        }
     }
 
     // npm/cli 7acc3775 mapWorkspaces.virtual selects lock keys via minimatch.

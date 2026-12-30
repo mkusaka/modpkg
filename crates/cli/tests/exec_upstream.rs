@@ -1319,3 +1319,100 @@ fn directory_exec_saves_the_requested_section_and_target_flags() {
         assert!(!root.join("node_modules").exists());
     }
 }
+
+#[test]
+fn directory_exec_without_bin_links_never_exposes_the_source_command() {
+    // npm/cli 7acc3775 libnpmexec reifies a directory even when Arborist's
+    // binLinks option prevents publication of any launchers.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lib = root.join("lib");
+    fs::create_dir(&lib).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0","bin":{"cli-no-links":"index.js"}}"#,
+    )
+    .unwrap();
+    let source = lib.join("index.js");
+    let script = "#!/usr/bin/env node\nrequire('fs').writeFileSync('unexpected', 'yes')";
+    fs::write(&source, script).unwrap();
+    let args = [
+        "exec",
+        "--yes",
+        "--ignore-scripts",
+        "--no-bin-links",
+        "--package=./lib",
+        "--call",
+        "echo invoked > marker",
+    ];
+    run(root, &args, true);
+    assert!(root.join("marker").is_file());
+    let mut entries = fs::read_dir(root.join("cache/_npx")).unwrap();
+    let install = entries.next().unwrap().unwrap().path();
+    let modules = install.join("node_modules");
+    assert!(modules.join("lib/package.json").is_file());
+    assert!(!modules.join(".bin").exists());
+    let args = ["exec", "--yes", "--no-bin-links", "--", "./lib"];
+    let out = run(root, &args, false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("Missing installed executable"), "{err}");
+    assert!(!modules.join(".bin").exists());
+    assert!(!root.join("unexpected").exists());
+    assert_eq!(fs::read_to_string(source).unwrap(), script);
+}
+
+#[test]
+fn directory_exec_omits_inactive_links_without_discarding_the_source_metadata() {
+    // npm/cli 7acc3775 build-ideal-tree.js #checkEngineAndPlatform marks
+    // incompatible optional packages inert, even with --force.
+    for mixed in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::create_dir(root.join("bad")).unwrap();
+        fs::create_dir(root.join("good")).unwrap();
+        let bad = r#"{"name":"bad","version":"1.0.0","engines":{"npm":"<1"}}"#;
+        fs::write(root.join("bad/package.json"), bad).unwrap();
+        let good = r#"{"name":"good","version":"1.0.0"}"#;
+        fs::write(root.join("good/package.json"), good).unwrap();
+        let mut args = vec!["exec", "--yes", "--ignore-scripts", "--engine-strict"];
+        if mixed {
+            args.extend(["--save-optional", "--force", "--package=./good"]);
+        } else {
+            args.extend(["--save-dev", "--omit=dev"]);
+        }
+        args.extend(["--package=./bad", "--call", "echo invoked > marker"]);
+        if !mixed {
+            // Node.shouldOmit keeps the external target in the engine check.
+            let out = run(root, &args, false);
+            assert!(String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"));
+            assert!(!root.join("marker").exists());
+            args.retain(|arg| *arg != "--engine-strict");
+        }
+        let out = run(root, &args, true);
+        let err = String::from_utf8_lossy(&out.stderr);
+        let warnings = err.matches("EBADENGINE").count();
+        assert_eq!(warnings, usize::from(!mixed), "{err}");
+        assert!(root.join("marker").is_file());
+        let mut entries = fs::read_dir(root.join("cache/_npx")).unwrap();
+        let install = entries.next().unwrap().unwrap().path();
+        let modules = install.join("node_modules");
+        let bytes = fs::read(install.join("package-lock.json")).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(lock["packages"]["node_modules/bad"]["link"], true);
+        assert!(!modules.join("bad").exists());
+        if mixed {
+            assert!(modules.join("good/package.json").is_file());
+            let bytes = fs::read(modules.join(".package-lock.json")).unwrap();
+            let hidden: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let table = &hidden["packages"];
+            assert!(table.get("node_modules/bad").is_none());
+            assert_eq!(table["../../../bad"]["optional"], true);
+            assert_eq!(table["node_modules/good"]["link"], true);
+        } else {
+            assert!(!modules.exists());
+            assert_eq!(lock["packages"]["../../../bad"]["dev"], true);
+        }
+    }
+}

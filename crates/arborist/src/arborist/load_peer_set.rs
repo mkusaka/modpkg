@@ -10,9 +10,18 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 #[derive(Default)]
 pub(super) struct PeerSet {
     manifests: HashMap<(String, String), Value>,
+    displaced: HashMap<String, String>,
 }
 
 impl PeerSet {
+    // An optional peer that conflicted with a real sibling must
+    // still be resolved after moving that sibling out of its way.
+    pub(super) fn take_displaced(&mut self, edge: &Edge) -> bool {
+        edge.kind == crate::EdgeType::PeerOptional
+            && edge.to.is_none()
+            && self.displaced.remove(&edge.from).as_ref() == Some(&edge.name)
+    }
+
     pub(super) fn take(&mut self, edge: &Edge) -> Option<Value> {
         if !edge.peer() || edge.from.is_empty() {
             return None;
@@ -215,7 +224,7 @@ impl Tree {
         location: &str,
     ) -> Option<BTreeMap<String, String>> {
         use crate::can_place_dep::child_location;
-        use crate::EdgeType::{Optional, Peer, Prod};
+        use crate::EdgeType::{Optional, Prod};
 
         let root = self.root()?;
         let consumer = self.inventory.get(location)?;
@@ -250,7 +259,6 @@ impl Tree {
                 .all(|edge| edge.name == peer.name || pending(edge))
             || !provider.edges_out.values().all(pending)
             || provider.in_node_modules() != Some("")
-            || peer.kind != Peer
             || peer.to != request.to
             || !matches!(request.kind, Prod | Optional)
             || !matches!(sibling.kind, Prod | Optional)
@@ -270,10 +278,15 @@ impl Tree {
         {
             return None;
         }
-        let mut moves = BTreeMap::from([(
-            provider.location.clone(),
-            child_location(&owner.location, &provider.name),
-        )]);
+        let mut moves = BTreeMap::new();
+        // #8726: no-save still hoists the consumer but leaves its
+        // advisory peer invalid unless an explicit edit requests repair.
+        if !peer.optional() || !self.trust_optional_peers {
+            moves.insert(
+                provider.location.clone(),
+                child_location(&owner.location, &provider.name),
+            );
+        }
         if consumer.in_node_modules() == Some(owner.location.as_str()) {
             moves.insert(location.to_owned(), child_location("", &consumer.name));
         } else if consumer.in_node_modules() != Some("") {
@@ -291,6 +304,7 @@ impl Tree {
         parent: &str,
         start: usize,
         strict: bool,
+        group: &mut PeerSet,
         peers: &mut VecDeque<String>,
         pending: &mut super::deps_queue::DepsQueue,
     ) -> Result<bool, Error> {
@@ -309,10 +323,22 @@ impl Tree {
             let Some(moves) = self.split_ordinary_provider(source, &peers[start]) else {
                 return Ok(false);
             };
-            if strict {
+            let consumer = &self.inventory.nodes[&peers[start]];
+            let optional = consumer
+                .edges_out
+                .values()
+                .find(|edge| edge.kind == crate::EdgeType::PeerOptional)
+                .map(|edge| edge.name.clone());
+            if strict && optional.is_none() {
                 return Err(Error::new("ERESOLVE", "could not resolve"));
             }
-            return Ok(self.relocate_peer_set(moves, peers, pending));
+            if !self.relocate_peer_set(moves, peers, pending) {
+                return Ok(false);
+            }
+            if let Some(name) = optional.filter(|_| !self.trust_optional_peers) {
+                group.displaced.insert(peers[start].clone(), name);
+            }
+            return Ok(true);
         }
         if peers.len() - start == 2 {
             for (inner, outer) in [(start, start + 1), (start + 1, start)] {

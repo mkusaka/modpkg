@@ -39,6 +39,7 @@ pub(super) fn manifest(dir: &Path) -> Result<Value, String> {
 }
 
 pub(super) struct Directory {
+    pub omitted: bool,
     pub root: PathBuf,
     pub pkg: Value,
 }
@@ -55,7 +56,11 @@ impl Directory {
             );
         }
         let pkg = manifest(&dir)?;
-        Ok(Self { root: dir, pkg })
+        Ok(Self {
+            omitted: false,
+            root: dir,
+            pkg,
+        })
     }
 
     pub fn command(&self, name: &str) -> Result<Option<PathBuf>, String> {

@@ -21,6 +21,12 @@ pub struct GitHost {
 }
 
 impl GitHost {
+    // Custom host extractors can supply an empty reference. JS templates
+    // treat it as absent for both optional suffixes and HEAD defaults.
+    fn reference(&self) -> Option<&str> {
+        self.committish.as_deref().filter(|s| !s.is_empty())
+    }
+
     fn path(&self) -> String {
         if self.provider == "gist" {
             return self.project.clone();
@@ -40,11 +46,11 @@ impl GitHost {
             .as_ref()
             .filter(|_| self.provider != "gist")
             .map_or_else(String::new, |a| format!("{a}@"));
-        let hash = self
-            .committish
-            .as_ref()
-            .filter(|_| !no_committish)
-            .map_or_else(String::new, |c| format!("#{c}"));
+        let hash = if no_committish {
+            String::new()
+        } else {
+            self.hash()
+        };
         let prefix = if no_git_plus { "" } else { "git+" };
         match representation {
             "shortcut" => format!("{}:{path}{hash}", self.provider),

@@ -249,7 +249,7 @@ pub fn exec_local_with_context(
         (call, args),
         cache.map(|path| (path, cache::CommandOptions::default())),
         context,
-        |_| Ok(()),
+        |_| Ok(true),
     )
 }
 
@@ -262,7 +262,7 @@ pub fn exec_local_with_options(
     (call, args): (Option<&str>, &[String]),
     cache: Option<(&Path, cache::CommandOptions)>,
     context: ExecContext<'_>,
-    check: impl Fn(&Value) -> Result<(), String>,
+    include: impl Fn(&Value) -> Result<bool, String>,
 ) -> Result<i32, String> {
     let ExecContext {
         interactive,
@@ -277,9 +277,9 @@ pub fn exec_local_with_options(
     let mut shims = None;
     for package in packages {
         if let Some(dir) = local::path(root, package) {
-            let local = local::Directory::open(dir)?;
-            check(&local.pkg)?;
-            if !no_bins && (call.is_some() || interactive.is_some()) {
+            let mut local = local::Directory::open(dir)?;
+            local.omitted = !include(&local.pkg)?;
+            if !local.omitted && !no_bins && (call.is_some() || interactive.is_some()) {
                 if shims.is_none() {
                     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
                     opts.bin_paths.insert(0, tmp.path().to_owned());
@@ -324,12 +324,12 @@ pub fn exec_local_with_options(
             } else if packages.is_empty()
                 && let Some(dir) = local::path(root, command)
             {
-                let local = local::Directory::open(dir)?;
+                let mut local = local::Directory::open(dir)?;
                 let bin = get_bin_from_manifest(&local.pkg)?;
                 let path = local
                     .command(&bin)?
                     .ok_or("could not determine executable to run")?;
-                check(&local.pkg)?;
+                local.omitted = !include(&local.pkg)?;
                 if let Some((dir, options)) = cache {
                     let sources = std::slice::from_ref(&local);
                     directory_cache::prepare(dir, sources, None, options)
@@ -338,13 +338,14 @@ pub fn exec_local_with_options(
                         return Err("ECOMPROMISED".into());
                     }
                 }
-                if no_bins {
+                if no_bins || local.omitted {
                     return Err("Missing installed executable".into());
                 }
                 name = bin;
                 run_script::command(&path, true, &mut opts)?
             } else if let Some(cmd) = directories
                 .iter()
+                .filter(|local| !local.omitted)
                 .find_map(|local| local.command(command).transpose())
             {
                 if no_bins {

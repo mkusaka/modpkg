@@ -278,9 +278,15 @@ fn check_link_requirements(dir: &Path, cfg: &Config) -> Result<(), String> {
 }
 
 pub(super) fn check_directory(pkg: &serde_json::Value, cfg: &Config) -> Result<(), String> {
-    super::run_script::engines::check(pkg, cfg, false, false)?;
-    check_host_platform(pkg, cfg)?;
+    check_link_target(pkg, cfg)?;
     super::run_script::engines::check(pkg, cfg, false, false)
+}
+
+// Node.shouldOmit excludes a project's link but not its external target.
+// Even an omitted dev or peer link has one required engine check.
+pub(super) fn check_link_target(pkg: &serde_json::Value, cfg: &Config) -> Result<(), String> {
+    super::run_script::engines::check(pkg, cfg, false, false)?;
+    check_host_platform(pkg, cfg)
 }
 
 pub(super) fn check_host_platform(pkg: &serde_json::Value, cfg: &Config) -> Result<(), String> {
@@ -301,10 +307,9 @@ pub(super) fn check_host_platform(pkg: &serde_json::Value, cfg: &Config) -> Resu
 
 // The optional branch ignores --force and --engine-strict. Incompatible
 // targets stay in the public lock without creating a local link.
-fn incompatible_optional(dir: &Path, cfg: &Config) -> Result<bool, String> {
+pub(super) fn optional_compatible(pkg: &serde_json::Value, cfg: &Config) -> bool {
     use modpkg_npm_install_checks::{check_engine, check_platform};
 
-    let pkg = PackageJson::load(dir)?.content;
     let node = if pkg["engines"]["node"].is_string() {
         super::run_script::engines::node_runtime()
     } else {
@@ -312,8 +317,7 @@ fn incompatible_optional(dir: &Path, cfg: &Config) -> Result<bool, String> {
     };
     let npm = Some(super::script_env::NPM_VERSION);
     let platform = super::ci::options(cfg, false).platform.unwrap();
-    let unsupported = check_engine(&pkg, npm, node, false).is_err();
-    Ok(unsupported || check_platform(&pkg, false, platform).is_err())
+    check_engine(pkg, npm, node, false).is_ok() && check_platform(pkg, false, platform).is_ok()
 }
 
 fn global_error() -> String {
@@ -826,9 +830,17 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                         .iter()
                         .all(|(_, _, pkg)| infer(pkg, &name) == SaveType::Optional)
                 };
-                let omitted = omitted || (optional && incompatible_optional(&source, &cfg)?);
-                if !omitted && !optional {
-                    check_link_requirements(&source, &cfg)?;
+                let omitted = if optional && !omitted {
+                    !optional_compatible(&PackageJson::load(&source)?.content, &cfg)
+                } else {
+                    omitted
+                };
+                if !optional {
+                    if omitted {
+                        check_link_target(&PackageJson::load(&source)?.content, &cfg)?;
+                    } else {
+                        check_link_requirements(&source, &cfg)?;
+                    }
                 }
                 sources.push(LinkInput {
                     source,

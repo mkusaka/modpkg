@@ -40,7 +40,7 @@ impl GitHost {
         format!("https://{}/{}", self.domain, self.path())
     }
     fn revision(&self) -> String {
-        encode(self.committish.as_deref().unwrap_or("HEAD"))
+        encode(self.reference().unwrap_or("HEAD"))
     }
     fn tree(&self) -> &str {
         if self.provider == "bitbucket" {
@@ -50,7 +50,7 @@ impl GitHost {
         }
     }
     fn suffix(&self) -> String {
-        self.committish.as_ref().map_or_else(String::new, |c| {
+        self.reference().map_or_else(String::new, |c| {
             if self.provider == "gist" {
                 format!("/{}", encode(c))
             } else {
@@ -59,8 +59,7 @@ impl GitHost {
         })
     }
     pub fn hash(&self) -> String {
-        self.committish
-            .as_ref()
+        self.reference()
             .map_or_else(String::new, |v| format!("#{v}"))
     }
     pub fn repository_path(&self) -> String {
@@ -173,6 +172,25 @@ impl GitHost {
             "sourcehut" => format!("{}/blob/{rev}/{path}", self.web_base()),
             _ => format!("{}/raw/{rev}/{path}", self.web_base()),
         }
+    }
+}
+
+// npm/hosted-git-info v10.1.1 lib/index.js hash and lib/hosts.js
+// maybeJoin, maybeEncode and the revision fallback in URL templates.
+#[test]
+fn empty_committish_omits_suffixes_and_uses_head_for_files() {
+    for spec in ["github:a/b", "gist:abc"] {
+        let plain = crate::from_url(spec).unwrap();
+        let mut empty = plain.clone();
+        empty.committish = Some(String::new());
+        assert_eq!(empty.hash(), "");
+        assert_eq!(empty.to_string(), spec);
+        assert_eq!(empty.docs(), plain.docs());
+        assert_eq!(empty.browse(None, None), plain.browse(None, None));
+        assert_eq!(empty.file("a"), plain.file("a"));
+        assert!(empty.tarball().ends_with("/tar.gz/HEAD"));
+        let ssh = plain.render("ssh", false, false);
+        assert_eq!(empty.render("ssh", false, false), ssh);
     }
 }
 
