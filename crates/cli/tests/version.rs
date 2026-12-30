@@ -1242,7 +1242,11 @@ fn version_string_options_use_nopt_negation_and_separator_rules() {
     ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        fs::write(root.join("package.json"), r#"{"name":"p","version":"1.0.0"}"#).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"p","version":"1.0.0"}"#,
+        )
+        .unwrap();
         let mut args = vec!["preminor", "--no-git-tag-version"];
         args.extend_from_slice(flags);
         assert_eq!(run(root, &args, true), expected);

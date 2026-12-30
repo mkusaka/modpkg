@@ -1256,7 +1256,11 @@ mod tests {
             } else {
                 all.to_vec()
             };
-            assert_eq!(cached.into_keys().collect::<Vec<_>>(), expected, "{pattern}");
+            assert_eq!(
+                cached.into_keys().collect::<Vec<_>>(),
+                expected,
+                "{pattern}"
+            );
             if pattern == "packages/**/.hidden/*" {
                 assert!(disk.is_empty());
             } else {
@@ -1420,7 +1424,10 @@ mod tests {
             let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
             let cached = map_virtual(&lock, root).unwrap();
             for result in [disk, cached] {
-                assert_eq!(result.into_keys().collect::<Vec<_>>(), ["pkg{a}1", "pkg{a}2"]);
+                assert_eq!(
+                    result.into_keys().collect::<Vec<_>>(),
+                    ["pkg{a}1", "pkg{a}2"]
+                );
             }
         }
     }

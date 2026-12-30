@@ -915,8 +915,12 @@ mod projection {
         use serde_json::json;
 
         for (prod, optional, expected) in [
-            (json!(["1","2"]), json!(["3"]), Some(json!([null,"2"]))),
-            (json!(["1","2"]), json!({"1":"3"}), Some(json!(["1",null]))),
+            (json!(["1", "2"]), json!(["3"]), Some(json!([null, "2"]))),
+            (
+                json!(["1", "2"]),
+                json!({"1":"3"}),
+                Some(json!(["1", null])),
+            ),
             (json!(["1"]), json!(["3"]), None),
             (
                 json!({"0":"1","1":"2","00":"4"}),

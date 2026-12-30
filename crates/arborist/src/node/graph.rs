@@ -120,7 +120,10 @@ impl Node {
                     crate::consistent_resolve::consistent_resolve(Some(source), base, None, false)
                 }
                 Kind::File | Kind::Directory => {
-                    let raw = spec.raw_spec.strip_prefix("file:").unwrap_or(&spec.raw_spec);
+                    let raw = spec
+                        .raw_spec
+                        .strip_prefix("file:")
+                        .unwrap_or(&spec.raw_spec);
                     let local = !raw.starts_with('~')
                         && !raw.contains('%')
                         && Path::new(raw)

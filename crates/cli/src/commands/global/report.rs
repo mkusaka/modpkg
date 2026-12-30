@@ -102,7 +102,11 @@ impl Report {
             if !location.is_empty() {
                 self.funding(node.package_name(), node.version.as_deref(), &node.package);
             }
-            pending.extend(node.edges_out.values().filter_map(|edge| edge.to.as_deref()));
+            pending.extend(
+                node.edges_out
+                    .values()
+                    .filter_map(|edge| edge.to.as_deref()),
+            );
         }
     }
 

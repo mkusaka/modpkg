@@ -145,7 +145,10 @@ fn normalize_inspected_legacy(root: &Path, document: &mut Value) {
                 parent[key] = Value::Object(names);
             }
         }
-        let Some(children) = parent.get_mut("dependencies").and_then(Value::as_object_mut) else {
+        let Some(children) = parent
+            .get_mut("dependencies")
+            .and_then(Value::as_object_mut)
+        else {
             continue;
         };
         for (name, child) in children {
@@ -514,11 +517,11 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             let raw = dep["version"].as_str().unwrap_or_default();
             let relative;
             let source = if raw.starts_with("./")
-                && crate::spec_from_lock::spec_from_lock(name, dep, Path::new("."))
-                    .is_some_and(|spec| {
+                && crate::spec_from_lock::spec_from_lock(name, dep, Path::new(".")).is_some_and(
+                    |spec| {
                         matches!(spec.kind, Kind::Directory | Kind::File) && spec.raw_spec == raw
-                    })
-            {
+                    },
+                ) {
                 relative = format!("file:{raw}");
                 relative.as_str()
             } else {
@@ -630,7 +633,10 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             previous.retain(|name| !deps.contains_key(*name));
         }
         if !bundle_roots.is_empty() {
-            bundled_children.entry(parent).or_default().extend(bundle_roots);
+            bundled_children
+                .entry(parent)
+                .or_default()
+                .extend(bundle_roots);
         }
     }
     let mut archive_children: HashMap<String, Vec<(String, String)>> = HashMap::new();
@@ -1294,7 +1300,10 @@ mod tests {
         let parsed = Shrinkwrap::from_json(data.clone()).unwrap();
         let alias = "lib/node_modules/alias";
         assert_eq!(parsed.packages[alias]["name"], "second");
-        assert_eq!(parsed.packages["lib/node_modules/extra"]["version"], "2.0.0");
+        assert_eq!(
+            parsed.packages["lib/node_modules/extra"]["version"],
+            "2.0.0"
+        );
         fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
         let inspected = Shrinkwrap::load_for_inspection(root).unwrap();
         assert_eq!(inspected.packages[alias]["version"], "npm:second@1.0.0");

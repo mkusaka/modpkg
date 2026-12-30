@@ -439,8 +439,7 @@ impl FilteredDiff {
                         omitted_transfers.insert(loc);
                         continue;
                     }
-                    if desired.is_some()
-                        && node.in_node_modules() == Some(owner.location.as_str())
+                    if desired.is_some() && node.in_node_modules() == Some(owner.location.as_str())
                     {
                         replaced.insert(loc);
                     }

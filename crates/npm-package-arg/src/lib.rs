@@ -306,7 +306,11 @@ fn parse(
                 (None, arg)
             }
         };
-        if in_alias && spec.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("npm:")) {
+        if in_alias
+            && spec
+                .get(..4)
+                .is_some_and(|p| p.eq_ignore_ascii_case("npm:"))
+        {
             if let Some(name) = name {
                 validate_name(name, arg)?;
             }

@@ -495,7 +495,10 @@ fn edited_manifest_does_not_validate_discarded_lock_edges() {
         let lock = Shrinkwrap::from_json(document.clone()).unwrap();
         let tree = Arborist::load_from_shrinkwrap(lock, Some(live.clone())).unwrap();
         assert_eq!(tree.flags_suspect(true).unwrap(), changed, "{field}");
-        assert_eq!(tree.virtual_flags().unwrap()["node_modules/x"].dev, !changed);
+        assert_eq!(
+            tree.virtual_flags().unwrap()["node_modules/x"].dev,
+            !changed
+        );
 
         // With no manifest the lock entry itself constructs the root.
         let lock = Shrinkwrap::from_json(document).unwrap();

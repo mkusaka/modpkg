@@ -493,7 +493,10 @@ fn workspace_only_optional_peers_do_not_create_a_root_install() {
             }
             let mut tree = graph(packages);
             let promote = !optional || required_root == Some(true);
-            assert_eq!(tree.hoist_with_changes().unwrap(), (usize::from(promote), 2, 0));
+            assert_eq!(
+                tree.hoist_with_changes().unwrap(),
+                (usize::from(promote), 2, 0)
+            );
             assert_eq!(tree.inventory.get("node_modules/plugin").is_some(), promote);
             for member in ["packages/a", "packages/b"] {
                 let node = tree.inventory.get(member).unwrap();

@@ -669,7 +669,10 @@ fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> 
     use modpkg_cli::display::array_index;
     use std::io::{BufWriter, Write};
     if !scripts.contains_key("0") {
-        println!("{}", terminal_json(&format!("{:#}", Value::Object(scripts))));
+        println!(
+            "{}",
+            terminal_json(&format!("{:#}", Value::Object(scripts)))
+        );
         return Ok(());
     }
     let invalid = || "Invalid array length".to_owned();
@@ -754,7 +757,10 @@ fn workspace_failure(
     if !silent {
         let id = package_id(pkg)?;
         let log = |key: &str, message: &str| workspace_error(color, key, message);
-        log("", &format!("Lifecycle script `{event}` failed with error:"));
+        log(
+            "",
+            &format!("Lifecycle script `{event}` failed with error:"),
+        );
         if let Some((syscall, path, _)) = missing {
             log("code", "ENOENT");
             log("syscall", syscall);
@@ -1180,7 +1186,9 @@ fn run_at(
     // implicit events read a property before the hasOwnProperty check.
     if pkg.get("scripts").is_some_and(Value::is_null) {
         if matches!(event, "env" | "restart") {
-            return Err(format!("Cannot read properties of null (reading '{event}')"));
+            return Err(format!(
+                "Cannot read properties of null (reading '{event}')"
+            ));
         }
         return Err(NULL_SCRIPTS.into());
     }

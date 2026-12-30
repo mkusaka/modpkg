@@ -2595,7 +2595,11 @@ fn workspace_update_reports_unknown_project_settings_once() {
             .unwrap();
         assert_eq!(out.status.success(), success, "{flag}: {out:?}");
         let stderr = String::from_utf8(out.stderr).unwrap();
-        assert_eq!(stderr.matches("unknown-init-key").count(), count, "{stderr}");
+        assert_eq!(
+            stderr.matches("unknown-init-key").count(),
+            count,
+            "{stderr}"
+        );
         assert!(!stderr.contains("private-value"), "{stderr}");
         assert_eq!(root.join("member/package.json").exists(), success);
         assert_eq!(root.join("package-lock.json").exists(), success);

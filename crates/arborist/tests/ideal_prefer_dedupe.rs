@@ -375,7 +375,11 @@ fn duplicate_plugins_keep_their_only_required_peer_provider() {
 fn duplicate_plugins_retain_providers_for_non_prod_owners() {
     use modpkg_arborist::{Flags, Shrinkwrap};
 
-    for field in ["devDependencies", "optionalDependencies", "peerDependencies"] {
+    for field in [
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
         let plugin = json!({"version":"1.0.0","peerDependencies":{"host":"1"}});
         let packages = json!({
             "":{(field):{"a":"1","b":"1"}},
@@ -461,6 +465,9 @@ fn advisory_provider_survives_a_rejected_plugin_move() {
     for owner in ["a", "b"] {
         let path = format!("node_modules/{owner}/node_modules/plugin");
         let plugin = tree.inventory.get(&path).unwrap();
-        assert_eq!(plugin.edges_out["host"].to.as_deref(), Some("node_modules/host"));
+        assert_eq!(
+            plugin.edges_out["host"].to.as_deref(),
+            Some("node_modules/host")
+        );
     }
 }

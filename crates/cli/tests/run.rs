@@ -3295,7 +3295,10 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
         assert!(out.status.success(), "{args:?}: {out:?}");
         let path = root.join("observed");
         let row = fs::read_to_string(&path).unwrap();
-        assert_eq!(row, r#"["","true","true","true","true","true"]"#, "{args:?}");
+        assert_eq!(
+            row, r#"["","true","true","true","true","true"]"#,
+            "{args:?}"
+        );
         fs::remove_file(path).unwrap();
     }
 }

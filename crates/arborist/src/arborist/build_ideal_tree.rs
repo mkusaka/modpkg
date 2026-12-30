@@ -998,8 +998,10 @@ impl Tree {
                 && host.placement_edge(&edge.name).is_none()
                 && !host.bundles(&edge.name)
                 && host.edges_out.get(&child.name).is_some_and(|request| {
-                    matches!(request.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
-                        && request.to.as_deref() == Some(child.location.as_str())
+                    matches!(
+                        request.kind,
+                        crate::EdgeType::Prod | crate::EdgeType::Optional
+                    ) && request.to.as_deref() == Some(child.location.as_str())
                         && self.edge_valid(request)
                 })
         };
@@ -1162,8 +1164,8 @@ impl Tree {
             let mut node = Node::new(&loc, serde_json::json!({}))?;
             node.errors.push(err);
             self.inventory.add(node);
-            let advisory = (edge.kind == crate::EdgeType::PeerOptional)
-                .then_some((edge.from, edge.name));
+            let advisory =
+                (edge.kind == crate::EdgeType::PeerOptional).then_some((edge.from, edge.name));
             failed.push((loc, advisory));
         }
         if failed.is_empty() {

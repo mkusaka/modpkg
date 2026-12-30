@@ -39,12 +39,10 @@ pub(crate) struct PeerConstraint {
 impl PeerConstraint {
     pub fn for_node(node: &Node) -> impl Iterator<Item = Self> + '_ {
         let peers = node.edges_out.values().filter(|e| e.peer());
-        peers.map(move |edge| {
-            Self {
-                edge: edge.clone(),
-                blocked_at_root: false,
-                accept: edge.accept(node).map(str::to_owned),
-            }
+        peers.map(move |edge| Self {
+            edge: edge.clone(),
+            blocked_at_root: false,
+            accept: edge.accept(node).map(str::to_owned),
         })
     }
 

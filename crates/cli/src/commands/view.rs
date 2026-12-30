@@ -154,9 +154,7 @@ fn select(
         let Some((mut result, expanded)) = queryable::view(&Value::Object(data), fields)? else {
             continue;
         };
-        if !pretty
-            && let Some(obj) = result.as_object_mut()
-        {
+        if !pretty && let Some(obj) = result.as_object_mut() {
             for item in obj.values_mut() {
                 cleanup(item)?;
             }

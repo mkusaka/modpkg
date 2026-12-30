@@ -1084,7 +1084,10 @@ fn linked_diff_ranks_a_shared_slot_by_its_first_stack_visit() {
             .map(|path| path.rsplit('/').next().unwrap())
             .collect();
         assert_eq!(order, ["real", "leaf", "other"]);
-        assert_eq!(plan.links["node_modules/real"], plan.links["node_modules/alias"]);
+        assert_eq!(
+            plan.links["node_modules/real"],
+            plan.links["node_modules/alias"]
+        );
     }
 }
 
@@ -1139,8 +1142,16 @@ fn linked_diff_interleaves_local_and_workspace_targets_in_lock_order() {
 #[test]
 fn linked_aliases_expand_the_shared_store_slot_only_once() {
     for (deps, keep, skip) in [
-        (json!({"alias":"npm:real@1","other":"1","real":"1"}), "x", "y"),
-        (json!({"real":"1","other":"1","alias":"npm:real@1"}), "y", "x"),
+        (
+            json!({"alias":"npm:real@1","other":"1","real":"1"}),
+            "x",
+            "y",
+        ),
+        (
+            json!({"real":"1","other":"1","alias":"npm:real@1"}),
+            "y",
+            "x",
+        ),
     ] {
         let tree = load(json!({
             "":{"name":"r","version":"1.0.0","dependencies":deps},

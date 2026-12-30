@@ -52,9 +52,7 @@ fn files_matcher(entry: &str) -> Option<GlobMatcher> {
     }
     // A literal brace without alternatives is not a one-item
     // selection. Keep existing character classes and ranges intact.
-    if pattern.contains(['{', '}'])
-        && !pattern.contains([',', '[', ']'])
-        && !pattern.contains("..")
+    if pattern.contains(['{', '}']) && !pattern.contains([',', '[', ']']) && !pattern.contains("..")
     {
         pattern = pattern.replace('{', "[{]").replace('}', "[}]");
     }

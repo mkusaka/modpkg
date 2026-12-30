@@ -524,7 +524,9 @@ fn deeply_nested_peer_failures_stop_at_the_optional_boundary() {
             };
             let tree = result.unwrap();
             let inventory = &tree.inventory;
-            let host = inventory.get("node_modules/group/node_modules/host").unwrap();
+            let host = inventory
+                .get("node_modules/group/node_modules/host")
+                .unwrap();
             assert_eq!(host.inert(), inert);
             let base = if strategy == Nested {
                 "node_modules/group/node_modules/host/node_modules"
@@ -654,7 +656,11 @@ fn a_failed_private_peer_does_not_replace_the_root_pin() {
             ("dependencies", "dependencies", None),
             ("optionalDependencies", "dependencies", None),
             ("optionalDependencies", "devDependencies", Some("dev")),
-            ("optionalDependencies", "optionalDependencies", Some("optional")),
+            (
+                "optionalDependencies",
+                "optionalDependencies",
+                Some("optional"),
+            ),
             ("optionalDependencies", "peerDependencies", Some("peer")),
         ] {
             if strategy == Hoisted && flag.is_some() {

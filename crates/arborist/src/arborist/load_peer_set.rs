@@ -3030,8 +3030,14 @@ fn a_stale_alias_does_not_authorize_a_different_peer_request() {
     let conflict = tree.root_peer_conflict(slot, &[], &Default::default());
     assert!(conflict.is_none());
     assert!(tree.promote_peer_pin(&peer, true).is_none());
-    assert_eq!(tree.inventory.get(slot).unwrap().package_name(), "removed-old");
-    assert_eq!(tree.inventory.get(nested).unwrap().package_name(), "@org/other");
+    assert_eq!(
+        tree.inventory.get(slot).unwrap().package_name(),
+        "removed-old"
+    );
+    assert_eq!(
+        tree.inventory.get(nested).unwrap().package_name(),
+        "@org/other"
+    );
 }
 
 // #findHoistableNode's pre-prune shortcut can ignore a stale alias

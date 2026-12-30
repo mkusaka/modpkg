@@ -166,7 +166,10 @@ fn legacy_reserved_names_keep_the_lowercase_diagnostic() {
         let expected = format!("{reserved} is not a valid package name");
         let full = validate(&name);
         assert_eq!(full.errors, [expected]);
-        assert_eq!(full.warnings, ["name can no longer contain capital letters"]);
+        assert_eq!(
+            full.warnings,
+            ["name can no longer contain capital letters"]
+        );
         assert_eq!(validate_legacy(&name).unwrap_err(), full.errors);
     }
     let errors = validate_legacy("favİcon.ico").unwrap_err();

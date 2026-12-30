@@ -2229,7 +2229,10 @@ fn optional_peer_promotion_rechecks_the_stale_providers_hoisted_leaf() {
             assert_eq!(tree.registry_package_names(provider), [name]);
             assert_eq!(tree.inventory.get(support).is_some(), share || pinned);
             if let Some(leaf) = tree.inventory.get(support) {
-                assert_eq!(leaf.edges_in.len(), usize::from(share) + usize::from(pinned));
+                assert_eq!(
+                    leaf.edges_in.len(),
+                    usize::from(share) + usize::from(pinned)
+                );
             }
         }
     }

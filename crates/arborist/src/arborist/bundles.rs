@@ -730,8 +730,8 @@ mod tests {
             assert!(node.bundles("1"));
             assert!(!node.bundles("01"));
             let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
-            assert_eq!(meta["bundleDependencies"], json!(["0","1"]));
-            assert_eq!(meta["dependencies"], json!([null,"2"]));
+            assert_eq!(meta["bundleDependencies"], json!(["0", "1"]));
+            assert_eq!(meta["dependencies"], json!([null, "2"]));
         }
     }
 
