@@ -38,6 +38,160 @@ def archive(package="demo", version="1.0.0", source=b"module.exports = 42;", fil
     return buf.getvalue()
 
 
+# Temporary staging-only diagnostic for the existing case-variant reify holdout.
+# It reports returned and persisted/reloaded ownership separately, with no network
+# or lifecycle invocation. Keep the existing full Nextest failure and comparator.
+def case_variant_stock_diagnostic():
+    def report(kind, **values):
+        print("CASE_VARIANT_DIAGNOSTIC " + json.dumps({"kind": kind, **values}, ensure_ascii=True), flush=True)
+
+    def raw(data):
+        if data is None:
+            return None
+        return {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                "base64": base64.b64encode(data).decode(), "utf8": data.decode(errors="replace")}
+
+    def snapshot(root):
+        def walk(folder):
+            for item in sorted(folder.iterdir()):
+                info = item.lstat()
+                rel = item.relative_to(root).as_posix()
+                mode = info.st_mode & 0o7777
+                if item.is_symlink():
+                    yield rel, {"type": "link", "mode": mode, "target": os.readlink(item)}
+                elif item.is_dir():
+                    yield rel, {"type": "dir", "mode": mode}
+                    yield from walk(item)
+                elif item.is_file():
+                    data = item.read_bytes()
+                    yield rel, {"type": "file", "mode": mode, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+                else:
+                    raise RuntimeError("unexpected ordinary fixture entry")
+
+        fields = ["package.json", "package-lock.json", "node_modules/.package-lock.json",
+                  "target/package.json", "target/file", "node_modules/abbrev/package.json"]
+        contents = {name: raw((root / name).read_bytes()) if (root / name).is_file()
+                    and not (root / name).is_symlink() else None for name in fields}
+        deps = json.loads(contents["package.json"]["utf8"])["dependencies"]
+        target_ok = (root / "target/file").read_bytes() == b"do not delete me please" and (
+            root / "target/package.json").read_bytes() == b'{"name":"ABBREV","version":"1.0.0"}'
+        names = sorted(p.name for p in (root / "node_modules").iterdir() if p.name.lower() == "abbrev")
+        child = root / "node_modules/abbrev"
+        installed = contents["node_modules/abbrev/package.json"]
+        installed_pkg = json.loads(installed["utf8"]) if installed else {}
+        physical_ok = (names == ["abbrev"] and child.is_dir() and not child.is_symlink()
+                       and installed_pkg.get("name") == "abbrev" and installed_pkg.get("version") == "1.1.1")
+        return {"raw": contents, "dep_order": list(deps.items()), "files": dict(walk(root)),
+                "sentinel_target_unchanged": target_ok, "physical_lowercase_directory": physical_ok}
+
+    def run(arm, label, cmd, cwd, env):
+        try:
+            result = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, timeout=25)
+            data = {"status": result.returncode, "stdout": raw(result.stdout), "stderr": raw(result.stderr)}
+        except subprocess.TimeoutExpired as err:
+            data = {"status": None, "timeout": True, "stdout": raw(err.stdout), "stderr": raw(err.stderr)}
+        report("process", arm=arm, step=label, **data)
+        return data
+
+    source = Path(oracle[1]).parents[1]
+    node_version = subprocess.check_output([oracle[0], "--version"], text=True).strip()
+    if node_version != "v24.24.0":
+        report("refused", reason="expected pinned Node 24.24.0", observed=node_version)
+        return False
+    # Source-authored synthetic payload matching the original Rust test's two
+    # regular files. No upstream artifact retrieval or protected data. The fresh
+    # index metadata is not an assertion of authentic historic registry bytes.
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as tar:
+        for name, data in [("package/package.json", b'{"version":"1.1.1","name":"abbrev"}'),
+                           ("package/test", b"test file")]:
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            entry.mode = 0o644
+            entry.mtime = 0
+            tar.addfile(entry, io.BytesIO(data))
+    archive_bytes = gzip.compress(stream.getvalue(), mtime=0)
+    dist = {"tarball": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+            "integrity": "sha512-" + base64.b64encode(hashlib.sha512(archive_bytes).digest()).decode(),
+            "shasum": hashlib.sha1(archive_bytes).hexdigest()}
+    packument = json.dumps({"name": "abbrev", "versions": {"1.1.1": {"name": "abbrev", "version": "1.1.1", "dist": dist}},
+                           "dist-tags": {"latest": "1.1.1"}}, separators=(",", ":")).encode()
+    report("source", node=node_version, npm="12.2.3", synthetic=True, registry_access="offline-only",
+           archive={"sha256": hashlib.sha256(archive_bytes).hexdigest(), "size": len(archive_bytes), **dist},
+           packument=raw(packument))
+    seed_script = "const fs=require('node:fs'), crypto=require('node:crypto'), cacache=require(process.argv[2]);\nconst dir=process.argv[3], full=fs.readFileSync(process.argv[4]), min=fs.readFileSync(process.argv[5]), tar=fs.readFileSync(process.argv[6]);\nconst base='https://registry.npmjs.org/abbrev', url=base+'/-/abbrev-1.1.1.tgz';\nconst sri='sha512-'+crypto.createHash('sha512').update(tar).digest('base64');\nconst opts=(url,accept,ctype)=>({metadata:{time:Date.now(),url,reqHeaders:accept?{accept}:{},resHeaders:{'cache-control':'public, max-age=31557600','content-type':ctype,date:new Date().toUTCString(),...(accept?{vary:'accept'}:{})},options:{compress:true}}});\n;(async()=>{const rows=[];for(const [key,bytes,options] of [\n['make-fetch-happen:request-cache:'+base,min,opts(base,'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*','application/vnd.npm.install-v1+json')],\n['make-fetch-happen:request-cache:'+base,full,opts(base,'application/json','application/json')],\n['make-fetch-happen:request-cache:'+url,tar,{...opts(url,null,'application/octet-stream'),integrity:sri}],\n['pacote:tarball:'+url,tar,{integrity:sri}]\n]){const integrity=String(await cacache.put(dir,key,bytes,options));const recovered=await cacache.get.byDigest(dir,integrity);if(!recovered.equals(bytes))throw Error('local exact body mismatch'); rows.push({key,integrity,size:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')});}console.log(JSON.stringify(rows));})().catch(e=>{console.error(e);process.exitCode=1});"
+    arborist_script = "const fs=require('node:fs');const Arb=require(process.argv[2]);const root=process.argv[3],cache=process.argv[4],cmd=process.argv[5];\nconst opts={path:root,cache,offline:true,preferOffline:true,registry:'https://registry.npmjs.org/',audit:false,ignoreScripts:true,fund:false,packageLock:true,fetchRetries:0};\nconst view=tree=>({rootDependencyOrder:Object.entries(tree.package.dependencies||{}),edgesOut:[...tree.edgesOut].map(([key,e])=>({key,name:e.name,spec:e.spec,rawSpec:e.rawSpec,type:e.type,valid:e.valid,error:e.error,to:e.to&&e.to.location,toName:e.to&&e.to.name,toVersion:e.to&&e.to.version})),children:[...tree.children].map(([key,n])=>({key,name:n.name,location:n.location,version:n.version,resolved:n.resolved,isLink:n.isLink,edgesIn:[...n.edgesIn].map(e=>({name:e.name,spec:e.spec,type:e.type,valid:e.valid,from:e.from.location}))})),inventory:[...tree.inventory].map(([key,n])=>({key,name:n.name,location:n.location,version:n.version,resolved:n.resolved,isLink:n.isLink}))});\n;(async()=>{let ret=null;if(cmd==='reify-first'||cmd==='reify-add'){const a=new Arb(opts);let tree=await a.reify(cmd==='reify-add'?{add:['abbrev@latest']}:{ });ret=view(tree)};const reloaded=view(await new Arb(opts).loadActual());const forced=view(await new Arb({...opts,forceActual:true}).loadActual({forceActual:true}));console.log(JSON.stringify({returned:ret,reloaded,forced}));})().catch(e=>{console.error(e);process.exitCode=1});"
+    okay = True
+    with tempfile.TemporaryDirectory(prefix="modpkg-case-variant-diagnostic-") as work:
+        base = Path(work)
+        seed = base / "seed.cjs"
+        seed.write_text(seed_script, encoding="utf-8")
+        arb = base / "arborist.cjs"
+        arb.write_text(arborist_script, encoding="utf-8")
+        body = base / "packument.json"
+        body.write_bytes(packument)
+        payload = base / "abbrev.tgz"
+        payload.write_bytes(archive_bytes)
+        for arm in ("npm-cli", "npm-arborist-direct", "candidate-cli"):
+            home = base / arm / "home"
+            cache = base / arm / "cache"
+            root = base / arm / "project"
+            home.mkdir(parents=True)
+            cache.mkdir()
+            root.mkdir()
+            (root / "package.json").write_bytes(b'{"dependencies":{"ABBREV":"file:target","abbrev":"1"}}')
+            (root / "target").mkdir()
+            (root / "target/package.json").write_bytes(b'{"name":"ABBREV","version":"1.0.0"}')
+            (root / "target/file").write_bytes(b"do not delete me please")
+            (root / "node_modules").mkdir()
+            (root / "node_modules/ABBREV").symlink_to("../target")
+            env = {"PATH": os.environ["PATH"], "HOME": str(home), "USERPROFILE": str(home),
+                   "LC_ALL": "C.UTF-8", "TZ": "UTC", "TERM": "dumb", "NO_COLOR": "1",
+                   "npm_config_offline": "true", "npm_config_registry": "https://registry.npmjs.org/",
+                   "npm_config_cache": str(cache), "npm_config_fetch_retries": "0", "npm_config_ignore_scripts": "true",
+                   "npm_config_audit": "false", "npm_config_fund": "false", "npm_config_update_notifier": "false",
+                   "npm_config_userconfig": str(home / "absent-user.npmrc"),
+                   "npm_config_globalconfig": str(home / "absent-global.npmrc"), "npm_config_prefix": str(home / "prefix")}
+            report("initial", arm=arm, **snapshot(root))
+            seeded = run(arm, "seed", [oracle[0], str(seed), str(source / "node_modules/cacache"), str(cache / "_cacache"), str(body), str(body), str(payload)], root, env)
+            if seeded["status"] != 0:
+                okay = False
+                continue
+            introspect = [oracle[0], str(arb), str(source / "node_modules/@npmcli/arborist"), str(root), str(cache / "_cacache")]
+            for step, args in enumerate((["install"], ["install", "abbrev@latest"]), 1):
+                if arm == "npm-arborist-direct":
+                    result = run(arm, f"{step}-reify-and-fresh", introspect + ["reify-first" if step == 1 else "reify-add"], root, env)
+                else:
+                    command = oracle if arm == "npm-cli" else [binary]
+                    result = run(arm, f"{step}-install", command + args + ["--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--json"], root, env)
+                observation = snapshot(root)
+                report("persisted", arm=arm, step=step, **observation)
+                if result["status"] != 0 or not observation["sentinel_target_unchanged"] or not observation["physical_lowercase_directory"]:
+                    okay = False
+                    break
+                if arm != "npm-arborist-direct":
+                    graph = run(arm, f"{step}-stock-fresh", introspect + ["reload"], root, env)
+                    # Fresh stock graph may be invalid despite a successful install. Its raw
+                    # edge validity is diagnostic, never normalized to match native output.
+                    if graph["status"] != 0:
+                        okay = False
+                    run(arm, f"{step}-cli-ls", command + ["ls", "--all", "--long", "--json", "--offline"], root, env)
+    report("complete", status="core_processes_and_physical_controls_ok" if okay else "diagnostic_failed", no_graph_parity_claim=True)
+    return okay
+
+
+# Only the already-existing Linux pinned-oracle comparator, with no change to
+# its original run body or workflow configuration. Keep any diagnostic failure
+# distinct, then run the original comparator unchanged.
+_case_variant_diagnostic_ok = True
+if sys.platform.startswith("linux") and "--options-only" not in sys.argv[3:]:
+    try:
+        _case_variant_diagnostic_ok = case_variant_stock_diagnostic()
+    except Exception as diagnostic_error:  # Record failure, then run the untouched original comparator.
+        _case_variant_diagnostic_ok = False
+        print("CASE_VARIANT_DIAGNOSTIC " + json.dumps({"kind": "refused", "error": str(diagnostic_error)}), flush=True)
+
+
 data = archive()
 exec_bins = {
     "exec-tool": {"example": "lib/index.js"},
@@ -4790,3 +4944,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     srv.shutdown()
     unknown_cli_options(Path(d) / "cli-options", oracle, binary)
     print("pkg get, clean install, offline replay, lock mismatch and workspace edits passed")
+
+# This diagnostic cannot hide a failure or turn any existing check green.
+if not _case_variant_diagnostic_ok:
+    raise RuntimeError("Case-variant staging diagnostic failed; see CASE_VARIANT_DIAGNOSTIC raw records")
