@@ -114,6 +114,9 @@ impl Arborist {
                 }
             }
         }
+        if let Some(project) = actual.root().filter(|_| changed) {
+            editor.finish_empty_v2_prune(project);
+        }
         *baseline = Some(tree);
         Ok(changed.then_some(editor))
     }
@@ -230,7 +233,25 @@ impl Arborist {
         };
         if removals.is_empty() && !matches!(policy, CachePolicy::Selected(Some(_))) {
             if let Some(editor) = lock {
-                editor.save(None, None)?;
+                // Dropping an uninstalled optional peer changes the public
+                // graph even if it removes no files. Rebuild a missing
+                // private lock only from verified matching physical nodes;
+                // do not replace an existing or unusable cache here.
+                let modules = root.join("node_modules");
+                let missing_hidden = modules.symlink_metadata().is_ok_and(|m| m.is_dir())
+                    && modules
+                        .join(".package-lock.json")
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+                let cache = (tree.inventory.iter().len() > 1 && missing_hidden)
+                    .then(|| baseline.as_ref()?.pruned_hidden(&tree, &removals))
+                    .flatten();
+                if let Some(hidden) = cache {
+                    let reference = fs::read(root.join("package.json")).map_err(io_error)?;
+                    retire(&root, &[], Some(&editor), Some((hidden, reference)))?;
+                } else {
+                    editor.save(None, None)?;
+                }
             }
             return Ok((removals, tree));
         }

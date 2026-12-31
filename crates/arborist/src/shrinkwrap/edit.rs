@@ -333,6 +333,39 @@ impl LockfileEditor {
         Ok(())
     }
 
+    /// A saved prune of the last extraneous v2 package emits a root-only
+    /// lock, not an empty legacy dependency table. An explicit root name
+    /// must agree with the public header and the current project manifest.
+    pub(crate) fn finish_empty_v2_prune(&mut self, root: &Node) {
+        if self.original_version != Some(2)
+            || !root.edges_out.is_empty()
+            || self.data["packages"]
+                .as_object()
+                .is_none_or(|p| p.len() != 1)
+            || !self.data["packages"][""].is_object()
+            || self.data["dependencies"]
+                .as_object()
+                .is_none_or(|d| !d.is_empty())
+        {
+            return;
+        }
+        self.data
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("dependencies");
+        let Some(name) = root.package["name"].as_str().filter(|n| !n.is_empty()) else {
+            return;
+        };
+        if self.data["packages"][""].get("name").is_none()
+            && self.data["name"] == name
+            && root.package["version"].is_string()
+            && self.data["packages"][""]["version"] == root.package["version"]
+            && self.data["version"] == root.package["version"]
+        {
+            self.data["packages"][""]["name"] = name.into();
+        }
+    }
+
     pub fn delete(&mut self, location: &str) {
         self.data["packages"]
             .as_object_mut()

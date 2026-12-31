@@ -44,7 +44,11 @@ fn prune_lockfile() {
             lock["packages"]["node_modules/once"] = once.clone();
             lock["dependencies"]["once"] = once;
         }
-        let expected = lock.clone();
+        let mut expected = lock.clone();
+        if !omit {
+            expected["packages"][""]["name"] = root["name"].clone();
+            expected.as_object_mut().unwrap().remove("dependencies");
+        }
         for (name, version) in [("abbrev", "1.1.1"), ("wrappy", "1.0.2")] {
             if name == "wrappy" && !omit {
                 continue;
@@ -103,18 +107,42 @@ fn prune_optional_peer() {
     let arb = Arborist::new(dir);
     arb.prune(ReifyOptions::default(), true).unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), lock.to_string());
+    let hidden = dir.join("node_modules/.package-lock.json");
+    assert!(!hidden.exists());
     let no_save = Arborist::new(dir).with_save(false);
     no_save.prune(ReifyOptions::default(), false).unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), lock.to_string());
+    assert!(!hidden.exists());
     arb.prune(ReifyOptions::default(), false).unwrap();
     let actual = arb.load_actual().unwrap();
     assert!(actual.inventory.get("node_modules/dedent").is_some());
     let peer = "node_modules/babel-plugin-macros";
     assert!(actual.inventory.get(peer).is_none());
     let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-    let mut expected = lock;
+    let mut expected = lock.clone();
     expected["packages"].as_object_mut().unwrap().remove(peer);
     assert_eq!(saved, expected);
+    let mut cache: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+    assert_eq!(cache["packages"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        cache["packages"]["node_modules/dedent"],
+        saved["packages"]["node_modules/dedent"]
+    );
+    assert!(cache["packages"]
+        .as_object_mut()
+        .unwrap()
+        .remove(peer)
+        .is_none());
+
+    // A matching lock version alone is not enough: changed dependency
+    // declarations at the physical package must not be published as trusted.
+    fs::remove_file(&hidden).unwrap();
+    let mut stale = pkg;
+    stale["peerDependencies"]["babel-plugin-macros"] = "^2".into();
+    fs::write(dep.join("package.json"), stale.to_string()).unwrap();
+    fs::write(dir.join("package-lock.json"), lock.to_string()).unwrap();
+    arb.prune(ReifyOptions::default(), false).unwrap();
+    assert!(!hidden.exists());
 }
 
 fn write(dir: &std::path::Path, pkg: Value) {
