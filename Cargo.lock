@@ -1528,6 +1528,7 @@ dependencies = [
  "icu_locale_core",
  "ignore",
  "modpkg-arborist",
+ "modpkg-map-workspaces",
  "serde_json",
  "tempfile",
  "walkdir",

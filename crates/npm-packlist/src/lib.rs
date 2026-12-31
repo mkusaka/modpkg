@@ -312,7 +312,14 @@ fn walk(
             let pattern = normalized(value.trim_start_matches('!'));
             if !pattern.is_empty() {
                 // npm-packlist v11 treats malformed globs as matching nothing.
-                if let Ok(glob) = GlobBuilder::new(&pattern).literal_separator(true).build() {
+                // npm-packlist expands files with glob's dot:true. Share
+                // just the group syntax, not workspace hidden-path rules.
+                let pattern = modpkg_map_workspaces::normalize_glob_groups(&pattern);
+                if let Ok(glob) = GlobBuilder::new(&pattern)
+                    .literal_separator(true)
+                    .empty_alternates(true)
+                    .build()
+                {
                     rules.push((glob.compile_matcher(), !value.starts_with('!')));
                 }
             }

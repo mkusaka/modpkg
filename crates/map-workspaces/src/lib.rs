@@ -186,10 +186,10 @@ fn one_of_arms(rest: &str) -> Option<(Vec<&str>, &str)> {
     None
 }
 
-// globset understands brace alternatives. Translate minimatch's one-of
-// extglob within one segment. Multiple arms keep surrounding wildcards
-// separate so adjacent stars cannot turn into a globstar.
-fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
+/// Translate supported minimatch one-of and optional groups for globset,
+/// without changing the caller's traversal or hidden-file policy. Multiple
+/// arms keep adjacent segment stars from becoming a recursive globstar.
+pub fn normalize_glob_groups(source: &str) -> std::borrow::Cow<'_, str> {
     if !source.contains("@(") && !source.contains("?(") {
         return source.into();
     }
@@ -331,7 +331,7 @@ fn virtual_root_match(input: &str, full: &GlobMatcher, translated: bool) -> bool
 impl Pattern {
     fn new(source: &str) -> Result<Self, Error> {
         let input = source;
-        let source = one_of_segments(input);
+        let source = normalize_glob_groups(input);
         let mut pattern = source.trim_end_matches('/');
         // Consecutive terminal globstars have only one parent boundary.
         while let Some(prefix) = pattern.strip_suffix("/**") {

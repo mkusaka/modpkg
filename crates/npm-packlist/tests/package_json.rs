@@ -309,3 +309,78 @@ fn anonymous_string_bin_cannot_override_files_but_an_explicit_bin_can() {
         assert_eq!(packed, expected);
     }
 }
+
+// npm-packlist v11.3.0 expands the files array with dot:true before its
+// ordinary inclusion/exclusion pass. A selected directory includes children.
+#[test]
+fn files_groups_expand_without_adopting_workspace_dot_rules() {
+    let paths = [
+        "src/a.js",
+        "src/b.js",
+        "src/c.js",
+        "src/.a.js",
+        "src/.c.js",
+        "src/a.ts",
+        "src/b.tx",
+        "src/a/index",
+        "src/b/index",
+    ];
+    let cases: &[(&[&str], &[&str])] = &[
+        (&["src/@(a|b).js"], &["src/a.js", "src/b.js"]),
+        (&["src/@(.a|b).js"], &["src/.a.js", "src/b.js"]),
+        (
+            &["src/*.@(js|ts)"],
+            &[
+                "src/.a.js",
+                "src/.c.js",
+                "src/a.js",
+                "src/a.ts",
+                "src/b.js",
+                "src/c.js",
+            ],
+        ),
+        (&["src/@(a|b).js", "!src/b.js"], &["src/a.js"]),
+        (&["src/@(a|b)"], &["src/a/index", "src/b/index"]),
+        (&["src/{a,b}.js"], &["src/a.js", "src/b.js"]),
+    ];
+    for &(rules, expected) in cases {
+        let mut actual = fixture(json!({"files":rules}), &paths, &[]);
+        actual.sort();
+        let mut want = vec!["package.json"];
+        want.extend_from_slice(expected);
+        want.sort();
+        assert_eq!(actual, want, "{rules:?}");
+    }
+
+    let paths = [
+        "src/prefix.js",
+        "src/prefix-a.js",
+        "src/prefix-b.js",
+        "src/prefix-c.js",
+        "src/.js",
+        "src/a.js",
+        "src/b.js",
+        "src/plain.js",
+        "src/alternate-plain.js",
+        "src/other-plain.js",
+    ];
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "src/prefix?(-a|-b).js",
+            &["src/prefix.js", "src/prefix-a.js", "src/prefix-b.js"],
+        ),
+        ("src/@(a|).js", &["src/.js", "src/a.js"]),
+        (
+            "src/{,alternate-}plain.js",
+            &["src/alternate-plain.js", "src/plain.js"],
+        ),
+    ];
+    for &(rule, expected) in cases {
+        let mut actual = fixture(json!({"files":[rule]}), &paths, &[]);
+        actual.sort();
+        let mut want = vec!["package.json"];
+        want.extend_from_slice(expected);
+        want.sort();
+        assert_eq!(actual, want, "{rule}");
+    }
+}
