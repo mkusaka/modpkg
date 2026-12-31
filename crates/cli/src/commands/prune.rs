@@ -122,7 +122,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
             let flags = tree.calc_dep_flags(modpkg_arborist::Flags::default());
             if removed.iter().all(|loc| {
                 flags
-                    .get(loc)
+                    .get(loc.as_str())
                     .is_some_and(|f| !f.extraneous && f.should_omit(options.omit))
             }) {
                 super::dedupe::actions::order(&mut report, root, &tree, &tree);
