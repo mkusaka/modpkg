@@ -146,6 +146,79 @@ class Replay(unittest.TestCase):
                         self.replay(1, baseline=self.base)
                     self.assertTrue(swapped)
 
+    def test_unchanged_executable_uses_consistent_handle_metadata(self):
+        # Model the actual CPython 3.12 Windows stat/fstat discrepancy:
+        # pathname stat may expose creation time and file-extension execute
+        # bits, while fstat reports the handle's change time and mode.
+        from types import SimpleNamespace
+
+        for name in ("mod.exe", "bun"):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.write_bytes(b"unchanged executable")
+                stat_path = Path.stat
+
+                def incompatible_path_stat(candidate, *args, **kwargs):
+                    info = stat_path(candidate, *args, **kwargs)
+                    if candidate != path:
+                        return info
+                    return SimpleNamespace(st_dev=info.st_dev, st_ino=info.st_ino,
+                                           st_mode=info.st_mode ^ 0o111, st_size=info.st_size,
+                                           st_mtime_ns=info.st_mtime_ns,
+                                           st_ctime_ns=info.st_ctime_ns - 10_000_000)
+
+                with patch.object(Path, "stat", incompatible_path_stat):
+                    program = bench["NativeExecutable"](path)
+                    program.check()
+                    program.check(contents=True)
+                self.assertEqual(program.digest, hashlib.sha256(path.read_bytes()).hexdigest())
+                with path.open("rb") as source:
+                    self.assertEqual(program.stamp, program.identity(os.fstat(source.fileno())))
+
+    def test_same_bytes_replacement_with_preserved_mtime_is_not_accepted(self):
+        cls = bench["NativeExecutable"]
+        program = cls(self.mod)
+        before = self.mod.stat()
+        replacement = self.root / "replacement"
+        replacement.write_bytes(self.mod.read_bytes())
+        os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.replace(replacement, self.mod)
+        with self.assertRaisesRegex(ValueError, "executable changed"):
+            program.check()
+
+    def test_path_replacement_after_final_hash_is_detected(self):
+        cls = bench["NativeExecutable"]
+        program = cls(self.mod)
+        original_open = Path.open
+        replacement = self.root / "replacement"
+        replacement.write_bytes(self.mod.read_bytes())
+        target = self.mod
+        swapped = False
+
+        class ReplaceAfterClose:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                return self.stream
+
+            def __exit__(self, *args):
+                nonlocal swapped
+                self.stream.close()
+                os.replace(replacement, target)
+                swapped = True
+
+        def open_then_replace(candidate, *args, **kwargs):
+            stream = original_open(candidate, *args, **kwargs)
+            if candidate == target and not swapped:
+                return ReplaceAfterClose(stream)
+            return stream
+
+        with patch.object(Path, "open", open_then_replace):
+            with self.assertRaisesRegex(ValueError, "executable changed"):
+                program.check(contents=True)
+        self.assertTrue(swapped)
+
     def test_final_content_hash_catches_a_change_even_without_a_stamp_change(self):
         cls = bench["NativeExecutable"]
         program = cls(self.mod)

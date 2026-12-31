@@ -256,21 +256,34 @@ class NativeExecutable:
         with path.open("rb") as source:
             self.stamp = self.identity(os.fstat(source.fileno()))
             self.digest = hashlib.file_digest(source, "sha256").hexdigest()
+            self.require_stamp(source)
         self.check()
 
     @staticmethod
     def identity(info):
+        if not stat.S_ISREG(info.st_mode) or not info.st_ino:
+            raise ValueError("Benchmark executable file identity unavailable")
         return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
-    def check(self, *, contents=False):
-        # Keep hashes and metadata checks outside the measured child.
-        if self.identity(self.path.stat()) != self.stamp:
+    def require_stamp(self, source):
+        if self.identity(os.fstat(source.fileno())) != self.stamp:
             raise ValueError(f"Benchmark executable changed during replay: {self.path}")
-        if contents:
-            with self.path.open("rb") as source:
-                if (self.identity(os.fstat(source.fileno())) != self.stamp
-                        or hashlib.file_digest(source, "sha256").hexdigest() != self.digest):
+
+    def check(self, *, contents=False):
+        # Resolve the path afresh, but compare handle metadata throughout.
+        # CPython 3.12 on Windows exposes different ctime and mode semantics
+        # through pathname stat and fstat for the very same file. Do not
+        # discard either field from the identity or hash a different file.
+        # Handles are closed before the measured child starts.
+        with self.path.open("rb") as source:
+            self.require_stamp(source)
+            if contents:
+                if hashlib.file_digest(source, "sha256").hexdigest() != self.digest:
                     raise ValueError(f"Benchmark executable changed during replay: {self.path}")
+                self.require_stamp(source)
+        if contents:
+            # Reopen after hashing so an atomic replacement of the path
+            # cannot be hidden by the still-open descriptor of the old file.
             self.check()
 
 
