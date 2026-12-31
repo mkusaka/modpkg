@@ -50,6 +50,35 @@ pub fn seed(
     time: u64,
     metadata: Value,
 ) -> Result<bool> {
+    seed_variants(
+        cache,
+        key,
+        None,
+        SeedEntry {
+            integrity,
+            size,
+            time,
+            metadata,
+        },
+    )
+}
+
+/// One observed response for a fresh HTTP request-cache bucket.
+pub struct SeedEntry<'a> {
+    pub integrity: &'a modpkg_ssri::Integrity,
+    pub size: usize,
+    pub time: u64,
+    pub metadata: Value,
+}
+
+/// Publish one or two genuine response variants together. A competing writer,
+/// previous entry or tombstone always wins. The full entry stays latest.
+pub fn seed_variants(
+    cache: &Path,
+    key: &str,
+    earlier: Option<SeedEntry<'_>>,
+    latest: SeedEntry<'_>,
+) -> Result<bool> {
     let path = bucket_path(cache, key)?;
     crate::util::mkdir(cache)?;
     crate::util::check_parent(cache, &path, true)?;
@@ -58,12 +87,12 @@ pub fn seed(
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let item = json!({
-        "key": key, "integrity": integrity.to_string(), "size": size,
-        "time": time, "metadata": metadata
-    });
     let mut tmp = tempfile::NamedTempFile::new_in(crate::util::staging(cache)?)?;
-    tmp.write_all(line(&item)?.as_bytes())?;
+    for row in earlier.into_iter().chain(std::iter::once(latest)) {
+        let item = json!({"key":key,"integrity":row.integrity.to_string(),"size":row.size,
+            "time":row.time,"metadata":row.metadata});
+        tmp.write_all(line(&item)?.as_bytes())?;
+    }
     match tmp.into_temp_path().persist_noclobber(&path) {
         Ok(()) => Ok(true),
         Err(e) if crate::publication_conflict(&e.error, &path) => Ok(false),

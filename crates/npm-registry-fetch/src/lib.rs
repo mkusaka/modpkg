@@ -596,10 +596,7 @@ fn request_with_headers<T>(
             if full_json {
                 request = request.header("accept", metadata::FULL_JSON);
             } else if options.install_metadata && !remote {
-                request = request.header(
-                    "accept",
-                    "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*",
-                );
+                request = request.header("accept", metadata::COMPACT_ACCEPT);
             }
             if remote {
                 // Never forward credentials, registry defaults or metadata on redirects.
@@ -708,8 +705,12 @@ fn request_with_headers<T>(
                 && metadata::cacheable(response.headers());
             let mut policy = metadata::CachePolicy::new(cacheable, response.headers());
             policy.unchanged = unchanged;
-            if full_json && status == 200 {
-                policy.consider_npm(response.headers());
+            if status == 200 {
+                if full_json {
+                    policy.consider_npm(response.headers());
+                } else if metadata_request && options.install_metadata {
+                    policy.consider_compact(response.headers());
+                }
             }
             // ureq transparently handles gzip. For deflate, discard the wire
             // Content-Length before verifying the archive against its SRI.

@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub(crate) use write::line;
-pub use write::{EntryOptions, compact, delete, insert, seed};
+pub use write::{EntryOptions, SeedEntry, compact, delete, insert, seed, seed_variants};
 pub const HTTP_KEY: &str = "make-fetch-happen:request-cache:";
 
 fn bucket(cache: &Path, index: &str, key: &str) -> Result<PathBuf> {

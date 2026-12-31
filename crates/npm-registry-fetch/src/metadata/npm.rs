@@ -1,16 +1,25 @@
-//! Create-only full-document interoperability with npm/cli's
-//! make-fetch-happen/lib/cache/{entry,policy,key}.js. The official installer
-//! and view both request application/json. Never invent an install-v1 entry.
+//! Create-only interoperability with npm/cli's make-fetch-happen request cache.
+//! Install and view request a full document. A compact exec entry may only
+//! contain the bytes from its own, separately negotiated public response.
 use super::{Config, HeaderMap, Integrity, SystemTime, UNIX_EPOCH, Value};
 use crate::{checked_url, endpoint, in_registry, public_metadata};
-use modpkg_cacache::entry_index::{HTTP_KEY, seed};
+use modpkg_cacache::entry_index::{HTTP_KEY, SeedEntry, seed_variants};
 use serde_json::json;
 use std::io;
 
 pub(crate) const FULL_JSON: &str = "application/json";
+pub(crate) const COMPACT_ACCEPT: &str =
+    "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*";
+const COMPACT_TYPE: &str = "application/vnd.npm.install-v1+json";
+
+pub(super) struct Compact {
+    pub(super) seed: Seed,
+    pub(super) bytes: Vec<u8>,
+}
 
 pub(super) struct Seed {
     control: String,
+    content_type: String,
     received: u64,
     time: u64,
     expires: u64,
@@ -30,7 +39,15 @@ impl Seed {
         Self::at(headers, now_millis()?)
     }
 
+    pub(super) fn from_compact_headers(headers: &HeaderMap) -> Option<Self> {
+        Self::at_variant(headers, now_millis()?, true)
+    }
+
     fn at(headers: &HeaderMap, received: u64) -> Option<Self> {
+        Self::at_variant(headers, received, false)
+    }
+
+    fn at_variant(headers: &HeaderMap, received: u64, compact: bool) -> Option<Self> {
         // Only direct, anonymous 200 responses with an explicit unexpired
         // lifetime reach this point. Skip uncertain variants and encodings.
         if [
@@ -50,7 +67,10 @@ impl Seed {
             return None;
         }
         let mut types = headers.get_all("content-type").iter();
-        if types.next()?.to_str().ok()? != FULL_JSON || types.next().is_some() {
+        let content_type = types.next()?.to_str().ok()?;
+        if (content_type != FULL_JSON && !(compact && content_type == COMPACT_TYPE))
+            || types.next().is_some()
+        {
             return None;
         }
         let mut controls = headers.get_all("cache-control").iter();
@@ -81,6 +101,7 @@ impl Seed {
         let time = super::response_time(headers, received)?;
         let expires = time.checked_add(lifetime? * 1000)?;
         (received < expires).then(|| Self {
+            content_type: content_type.into(),
             control: control.to_owned(),
             received,
             time,
@@ -96,27 +117,62 @@ impl Seed {
         digest: &Integrity,
         size: usize,
     ) -> io::Result<bool> {
-        // A slow body or a clock change may have invalidated this seed
-        // since the response headers arrived.
-        if !eligible(c, url, pack)
-            || !now_millis().is_some_and(|now| (self.received..self.expires).contains(&now))
-        {
+        self.publish_variants(c, url, pack, digest, size, None)
+    }
+
+    fn fresh(&self) -> bool {
+        now_millis().is_some_and(|now| (self.received..self.expires).contains(&now))
+    }
+
+    fn record(&self, url: &str, compact: bool) -> Value {
+        json!({
+            "time": self.time, "url": url,
+            "reqHeaders": {"accept": if compact { COMPACT_ACCEPT } else { FULL_JSON }},
+            "resHeaders": {"content-type": self.content_type, "cache-control": self.control},
+            "options": {"compress": true},
+            "modpkg": if compact { "compact-json-v1" } else { "full-json-v1" }
+        })
+    }
+
+    pub(super) fn publish_variants(
+        &self,
+        c: &Config,
+        url: &str,
+        pack: &Value,
+        digest: &Integrity,
+        size: usize,
+        compact: Option<Compact>,
+    ) -> io::Result<bool> {
+        // A slow body or clock change can invalidate either observation.
+        if !eligible(c, url, pack) || !self.fresh() {
             return Ok(false);
         }
-        let metadata = json!({
-            "time": self.time, "url": url,
-            "reqHeaders": {"accept": FULL_JSON},
-            "resHeaders": {"content-type": FULL_JSON, "cache-control": self.control},
-            "options": {"compress": true},
-            "modpkg": "full-json-v1"
-        });
-        seed(
+        let compact = compact.filter(|source| source.seed.fresh());
+        let earlier = compact
+            .as_ref()
+            .map(|source| -> io::Result<_> {
+                let sri = Integrity::parse(
+                    &modpkg_ssri::from_data(&source.bytes, "sha512")?.to_string(),
+                )?;
+                modpkg_cacache::write(&c.cache(), &sri, &source.bytes)?;
+                Ok((sri, source))
+            })
+            .transpose()?;
+        seed_variants(
             &c.cache(),
             &format!("{HTTP_KEY}{url}"),
-            digest,
-            size,
-            self.received,
-            metadata,
+            earlier.as_ref().map(|(sri, s)| SeedEntry {
+                integrity: sri,
+                size: s.bytes.len(),
+                time: s.seed.received,
+                metadata: s.seed.record(url, true),
+            }),
+            SeedEntry {
+                integrity: digest,
+                size,
+                time: self.received,
+                metadata: self.record(url, false),
+            },
         )
     }
 }
@@ -134,7 +190,7 @@ pub(super) fn valid_name(name: &str) -> bool {
     }
 }
 
-fn eligible(c: &Config, url: &str, pack: &Value) -> bool {
+pub(super) fn eligible(c: &Config, url: &str, pack: &Value) -> bool {
     let (Some(name), Some(versions)) = (pack["name"].as_str(), pack["versions"].as_object()) else {
         return false;
     };
@@ -178,6 +234,32 @@ mod tests {
         headers.insert("content-type", FULL_JSON.parse().unwrap());
         headers.insert("cache-control", "public, max-age=60".parse().unwrap());
         headers
+    }
+
+    #[test]
+    fn explicitly_negotiated_compact_can_use_vendor_type_but_full_cannot() {
+        let mut input = headers();
+        input.insert("content-type", COMPACT_TYPE.parse().unwrap());
+        let mut policy = CachePolicy::new(cacheable(&input), &input);
+        policy.consider_npm(&input);
+        assert!(policy.npm.is_none());
+        policy.consider_compact(&input);
+        let seed = policy.npm.unwrap();
+        let meta = seed.record("https://reg.example/demo", true);
+        assert_eq!(meta["resHeaders"]["content-type"], COMPACT_TYPE);
+        assert_eq!(meta["reqHeaders"]["accept"], COMPACT_ACCEPT);
+        for (name, value) in [
+            ("vary", "Accept"),
+            ("cache-control", "private, max-age=60"),
+            ("content-type", "text/json"),
+            ("set-cookie", "flag=1"),
+        ] {
+            let mut headers = input.clone();
+            headers.insert(name, value.parse().unwrap());
+            let mut guarded = CachePolicy::new(cacheable(&headers), &headers);
+            guarded.consider_compact(&headers);
+            assert!(guarded.npm.is_none(), "{name}");
+        }
     }
 
     #[test]

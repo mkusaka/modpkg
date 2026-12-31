@@ -96,6 +96,26 @@ pub fn manifest(config: &Config, name: &str, spec: &str) -> Result<Value, String
         .select(true)
 }
 
+/// Select an explicitly requested exact exec package from compact metadata
+/// before the regular full-manifest installation. The two documents never
+/// substitute for one another.
+pub fn exact_exec_manifest(config: &Config, name: &str, spec: &str) -> Result<Value, String> {
+    let mut f = RegistryFetcher::new(config, name, spec, None)?.with_full_metadata();
+    // A cutoff requires the full listing with publication times. Preserve
+    // the existing resolver for anything other than a plain exact version.
+    if config.offline()
+        || f.options.before.is_some()
+        || !resolve(Some(name), spec, Path::new(".")).is_ok_and(|p| p.kind == Kind::Version)
+    {
+        return f.select(true);
+    }
+    let pack = modpkg_npm_registry_fetch::metadata::exec_packument(&f.url, config, &|doc| {
+        from_packument(doc, name, spec, &f.options).map(|_| ())
+    })?;
+    f.metadata = Some(Arc::new(pack));
+    f.select(true)
+}
+
 /// Resolve a version using the same metadata snapshot that was audited.
 pub fn from_packument(
     pack: &Value,

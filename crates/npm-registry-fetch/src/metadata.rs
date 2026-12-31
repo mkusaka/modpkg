@@ -3,8 +3,8 @@
 mod npm;
 use super::{Config, Url};
 use modpkg_ssri::Integrity;
-pub(super) use npm::FULL_JSON;
 use npm::Seed;
+pub(super) use npm::{COMPACT_ACCEPT, FULL_JSON};
 use serde_json::Value;
 use std::{
     path::Path,
@@ -30,6 +30,12 @@ impl CachePolicy {
     pub(super) fn consider_npm(&mut self, headers: &HeaderMap) {
         if self.cacheable && self.expires.is_some() {
             self.npm = Seed::from_headers(headers);
+        }
+    }
+
+    pub(super) fn consider_compact(&mut self, headers: &HeaderMap) {
+        if self.cacheable && self.expires.is_some() {
+            self.npm = Seed::from_compact_headers(headers);
         }
     }
 
@@ -207,7 +213,10 @@ fn read_packument(path: &Path, url: &str, c: &Config) -> std::io::Result<Value> 
             modpkg_cacache::entry_index::read_http(&cache, url, |meta| {
                 // An invalidated private pointer must not be resurrected
                 // by the create-only npm copy of our own response.
-                meta["modpkg"] != "full-json-v1" && public_record(meta, url)
+                !matches!(
+                    meta["modpkg"].as_str(),
+                    Some("full-json-v1" | "compact-json-v1")
+                ) && public_record(meta, url)
             })?
         }
         Err(e) => return Err(e),
@@ -332,9 +341,68 @@ pub fn search(url: &Url, c: &Config) -> Result<Value, String> {
     let shared = super::public_metadata(base.as_str(), c).map_err(|e| e.to_string())?;
     fetch(url.as_str(), c, shared, false, Document::Search)
 }
-enum Document {
+type CompactSelector<'a> = dyn Fn(&Value) -> Result<(), String> + 'a;
+
+#[derive(Clone, Copy)]
+enum Document<'a> {
     Packument,
+    Exec(&'a CompactSelector<'a>),
     Search,
+}
+
+/// A cold, explicitly requested exec package is resolved against the compact
+/// representation first. Selection, not speculative cache warming, drives
+/// the request. Ordinary fetchers continue to request only their own format.
+pub fn exec_packument(
+    url: &str,
+    c: &Config,
+    select: &CompactSelector<'_>,
+) -> Result<Value, String> {
+    let shared = super::public_metadata(url, c).map_err(|e| e.to_string())?;
+    fetch(url, c, shared, false, Document::Exec(select))
+}
+
+fn missing(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn compact_preflight(
+    url: &str,
+    c: &Config,
+    select: &CompactSelector<'_>,
+) -> Result<Option<npm::Compact>, String> {
+    let options = super::GetOptions {
+        install_metadata: true,
+        ..Default::default()
+    };
+    let response = super::request_with_headers(
+        url,
+        c,
+        false,
+        None,
+        &options,
+        super::ExtraHeaders::Json(None),
+        super::buffered,
+    );
+    let (bytes, policy) = match response {
+        Ok(r) => r,
+        // pacote falls back to full metadata when a registry lacks corgi.
+        Err(e)
+            if e.get_ref()
+                .and_then(|e| e.downcast_ref::<super::errors::HttpError>())
+                .is_some_and(|e| e.status.as_u16() == 404) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let pack = serde_json::from_slice(&bytes).map_err(|e| format!("EJSONPARSE: {e}"))?;
+    select(&pack)?;
+    Ok(policy
+        .npm
+        .filter(|_| npm::eligible(c, url, &pack))
+        .map(|seed| npm::Compact { seed, bytes }))
 }
 
 fn fetch(
@@ -342,7 +410,7 @@ fn fetch(
     c: &Config,
     shared: bool,
     refresh: bool,
-    document: Document,
+    document: Document<'_>,
 ) -> Result<Value, String> {
     let path = index_path(url, c).map_err(|e| e.to_string())?;
     if shared && (c.offline() || c.prefer_offline()) {
@@ -373,6 +441,23 @@ fn fetch(
     {
         return Ok(pack);
     }
+    let compact = if let Document::Exec(select) = document
+        && shared
+        && missing(&path)
+        && Url::parse(url).ok().is_some_and(|parsed| {
+            (parsed.scheme() == "https" || parsed.host_str() == Some("127.0.0.1"))
+                && package_name(&parsed, c).is_some()
+        })
+        && modpkg_cacache::entry_index::bucket_path(
+            &c.cache(),
+            &format!("{}{url}", modpkg_cacache::entry_index::HTTP_KEY),
+        )
+        .is_ok_and(|bucket| missing(&bucket))
+    {
+        compact_preflight(url, c, select)?
+    } else {
+        None
+    };
     let cached = pointer.as_deref().and_then(|raw| {
         let (digest, options) = raw.split_once(ETAG)?;
         let tag = entity_tag(options.split('?').next()?)?;
@@ -380,7 +465,7 @@ fn fetch(
     });
     let get = |tag| {
         let extra = match document {
-            Document::Packument => super::ExtraHeaders::Json(tag),
+            Document::Packument | Document::Exec(_) => super::ExtraHeaders::Json(tag),
             Document::Search => super::ExtraHeaders::Search(tag),
         };
         super::request_with_headers(
@@ -439,7 +524,11 @@ fn fetch(
         if let Some(seed) = policy.npm {
             // The native cache already succeeded. Never fail the install
             // because a shared npm index is unavailable or read-only.
-            let _ = seed.publish(c, url, &pack, &digest, bytes.len());
+            if compact.is_some() {
+                let _ = seed.publish_variants(c, url, &pack, &digest, bytes.len(), compact);
+            } else {
+                let _ = seed.publish(c, url, &pack, &digest, bytes.len());
+            }
         }
     } else if shared && path.is_file() {
         // A later private/no-store response must not leave a stale pointer.

@@ -501,10 +501,29 @@ fn cached(
         },
         reify,
     };
-    let manifest = |name: &str, spec: &str| {
+    // Subdependencies, implicit commands, nonexact ranges and unapproved
+    // lifecycle installs do not acquire an extra metadata representation.
+    let compact_roots = if !implicit && cache.reify.ignore_scripts && !cfg.offline() {
+        specs
+            .iter()
+            .map(|raw| {
+                let p = modpkg_npm_package_arg::npa(raw, &dir).ok()?;
+                (p.kind == modpkg_npm_package_arg::Kind::Version).then_some((p.name?, p.raw_spec))
+            })
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let manifest = |name: &str, spec: &str, root: bool| {
         modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(name))
             .map_err(|e| Error::new("EREGISTRY", e.to_string()))?;
-        modpkg_pacote::registry::manifest(cfg, name, spec).map_err(|e| Error::new("EFETCH", e))
+        let get = if root && compact_roots.iter().any(|(n, s)| n == name && s == spec) {
+            modpkg_pacote::registry::exact_exec_manifest
+        } else {
+            modpkg_pacote::registry::manifest
+        };
+        get(cfg, name, spec).map_err(|e| Error::new("EFETCH", e))
     };
     // libnpmexec resolves an implicit command before downloading archives.
     // Reuse its manifest for the root edge. Explicit --package requests
@@ -512,7 +531,7 @@ fn cached(
     let mut selected = if implicit {
         let spec = modpkg_npm_package_arg::npa(&specs[0], &dir).map_err(|e| e.to_string())?;
         let name = spec.name.ok_or("Expected a registry package")?;
-        let pkg = manifest(&name, &spec.raw_spec).map_err(|e| e.to_string())?;
+        let pkg = manifest(&name, &spec.raw_spec, true).map_err(|e| e.to_string())?;
         modpkg_libnpmexec::get_bin_from_manifest(&pkg)?;
         Some((name, spec.raw_spec, pkg))
     } else {
@@ -527,7 +546,7 @@ fn cached(
             {
                 return Ok(pkg);
             }
-            manifest(&edge.name, &edge.spec)
+            manifest(&edge.name, &edge.spec, edge.from.is_empty())
         },
         (
             |node, dest| {

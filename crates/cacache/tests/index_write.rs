@@ -279,3 +279,51 @@ fn directory_in_place_of_bucket_is_an_error() {
     assert!(insert(cache, "foo", Some(SRI), Default::default()).is_err());
     assert!(find(cache, "foo").is_err());
 }
+
+#[test]
+fn new_http_variants_share_one_create_only_bucket_and_keep_the_last_record_current() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let key = "make-fetch-happen:request-cache:https://registry.example.test/fixture";
+    let first =
+        modpkg_ssri::Integrity::parse(&from_data(b"compact", "sha512").unwrap().to_string())
+            .unwrap();
+    let last =
+        modpkg_ssri::Integrity::parse(&from_data(b"full", "sha512").unwrap().to_string()).unwrap();
+    let publish = || {
+        seed_variants(
+            cache,
+            key,
+            Some(SeedEntry {
+                integrity: &first,
+                size: 7,
+                time: 1,
+                metadata: json!({"accept":"compact"}),
+            }),
+            SeedEntry {
+                integrity: &last,
+                size: 4,
+                time: 2,
+                metadata: json!({"accept":"full"}),
+            },
+        )
+    };
+    assert!(publish().unwrap());
+    let bucket = bucket_path(cache, key).unwrap();
+    let initial = fs::read(&bucket).unwrap();
+    let records = bucket_entries(&bucket).unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["integrity"], first.to_string());
+    assert_eq!(records[1]["integrity"], last.to_string());
+    assert_eq!(
+        find(cache, key).unwrap().unwrap()["metadata"]["accept"],
+        "full"
+    );
+    assert!(!publish().unwrap());
+    assert_eq!(fs::read(&bucket).unwrap(), initial);
+    delete(cache, key, false).unwrap();
+    assert!(find(cache, key).unwrap().is_none());
+    let tombstone = fs::read(&bucket).unwrap();
+    assert!(!publish().unwrap());
+    assert_eq!(fs::read(bucket).unwrap(), tombstone);
+}
