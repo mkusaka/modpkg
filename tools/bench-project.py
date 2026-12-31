@@ -6,7 +6,8 @@ Example: python3 tools/bench-project.py target/release/mod /oracle/bin/npm-cli.j
 Supply a local checkout and an npm cache previously populated for this lock
 and platform. Only the two pinned registry-only input files are copied.
 Install scripts are disabled. The seed and checkout are never used as output
-directories. With --baseline, alternate two native clients after the npm
+directories. --prime-bun explicitly primes a private Bun cache online, then
+compares only offline installs with npm and mod. With --baseline, alternate two native clients after the npm
 reference in each offline round. With --cold, measured runs use fresh empty caches and permit
 registry requests after an offline parity check. Times include command startup and exclude snapshots and staging.
 """
@@ -89,11 +90,13 @@ def install_timeout(project):
     return 300 if sys.platform == "win32" and project == "actions/checkout" else 180
 
 
-def trial(command, files, state, project, *, timeout=180):
+def trial(command, files, state, project, *, timeout=180, bun=False):
     cache, env = state
     for name, data in files.items():
         (project / name).write_bytes(data)
     args = [*command, "ci", "--cache", str(cache), "--ignore-scripts", "--no-audit", "--no-fund"]
+    if bun:
+        args = [*command, "install", "--no-save", "--ignore-scripts", "--cache-dir", str(cache)]
     if env["npm_config_offline"] == "true":
         args.append("--offline")
     helper = [sys.executable, HERE / "measure-command.py"]
@@ -112,13 +115,15 @@ def trial(command, files, state, project, *, timeout=180):
         raise ValueError("Invalid project peak memory")
     # Compare process counters with logical bytes in the completed output.
     # Reuse the snapshot metadata outside the measured command.
-    entries = TREE["snapshot"](project, module_totals=sample)
+    entries = TREE["snapshot"](project, module_totals=sample, allow_missing_hidden=bun)
     if type(sample.get("write_bytes")) is int:
         sample["write_minus_module_bytes"] = sample["write_bytes"] - sample["node_modules_bytes"]
     for name, data in files.items():
         if (project / name).read_bytes() != data:
             raise ValueError(f"Changed benchmark input: {name}")
-    if TREE["HIDDEN"] not in entries:
+    if bun and any(os.path.lexists(project / key) for key in ("bun.lock", "bun.lockb")):
+        raise ValueError("Bun created a lock in the pinned npm project")
+    if not bun and TREE["HIDDEN"] not in entries:
         raise ValueError("Missing hidden lock")
     return sample, entries
 
@@ -179,12 +184,22 @@ def paired_changes(samples, runs, reference):
     }
 
 
-def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None):
+def compare_entries(name, pair, expected, entries):
+    reference = expected
+    if name == "bun" and TREE["HIDDEN"] not in entries:
+        reference = {key: value for key, value in expected.items() if key != TREE["HIDDEN"]}
+    if entries != reference:
+        changed = sorted(key for key in entries.keys() | reference.keys()
+                         if entries.get(key) != reference.get(key))
+        raise ValueError(f"{name} pair {pair}: {len(changed)} mismatches: {changed[:10]}")
+
+
+def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None, prime_bun=None):
     if not 1 <= runs <= 10:
         raise ValueError("Expected 1 to 10 measured pairs")
-    pkg = json.loads((npm.parent.parent / "package.json").read_text(encoding="utf-8"))
-    if npm.name != "npm-cli.js" or pkg.get("name") != "npm" or pkg.get("version") != NPM:
-        raise ValueError(f"Expected npm {NPM} bin/npm-cli.js")
+    TREE["pinned_npm"](npm)
+    if prime_bun is not None and (baseline is not None or cold):
+        raise ValueError("Bun comparison needs offline measured rounds without a native baseline")
     files = inputs(project, checkout)
     seed = cache / "_cacache"
     if seed.is_symlink() or not seed.is_dir():
@@ -202,10 +217,30 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         states = {name: isolated(root / name, seed) for name in commands}
+        seeded_bun = None
+        if prime_bun is not None:
+            # An explicitly requested online prime creates a private Bun cache
+            # here. Never mutate a caller's cache or import its absolute links.
+            commands["bun"] = [prime_bun]
+            cache_dir, offline_env = isolated(root / "bun", None)
+            online_env = dict(offline_env)
+            for key, value in os.environ.items():
+                if key.lower() in ("http_proxy", "https_proxy", "all_proxy", "no_proxy",
+                                   "ssl_cert_file", "node_extra_ca_certs"):
+                    online_env[key] = value
+            with tempfile.TemporaryDirectory(dir=root) as directory:
+                _, seeded_bun = trial(commands["bun"], files, (cache_dir, online_env),
+                                      Path(directory), timeout=timeout, bun=True)
+            offline_env["npm_config_offline"] = "true"
+            states["bun"] = cache_dir, offline_env
         for pair in range(runs + 1):
             # Warm up every client against the same offline npm reference.
             # Keep native candidates adjacent, alternating which runs first.
-            if baseline is None:
+            if prime_bun is not None:
+                labels = ("npm", "mod", "bun")
+                start = (max(1, pair) - 1) % len(labels)
+                order = labels[start:] + labels[:start]
+            elif baseline is None:
                 order = ("mod", "npm") if pair and pair % 2 == 0 else ("npm", "mod")
             else:
                 order = ("npm", "baseline", "mod") if pair % 2 else ("npm", "mod", "baseline")
@@ -214,14 +249,16 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                     # Establish the same offline reference in both modes. For
                     # measured cold pairs do not reuse any home, cache or install.
                     state = isolated(root / f"{name}-{pair}", None) if cold and pair else states[name]
-                    sample, entries = trial(commands[name], files, state, Path(directory), timeout=timeout)
+                    sample, entries = trial(commands[name], files, state, Path(directory),
+                                            timeout=timeout, bun=name == "bun")
                 if expected is None:
                     expected = entries
-                if entries != expected:
-                    changed = sorted(k for k in entries.keys() | expected.keys()
-                                     if entries.get(k) != expected.get(k))
-                    raise ValueError(f"{name} pair {pair}: {len(changed)} mismatches: {changed[:10]}")
+                    if seeded_bun is not None:
+                        compare_entries("bun", "online-prime", expected, seeded_bun)
+                compare_entries(name, pair, expected, entries)
                 if pair:
+                    if prime_bun is not None:
+                        sample["npm_hidden_lock"] = TREE["HIDDEN"] in entries
                     samples.append(dict(runner=name, pair=pair, **sample))
     medians = {name: statistics.median(row["elapsed_ms"] for row in samples
                                        if row["runner"] == name) for name in commands}
@@ -240,6 +277,17 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
         with baseline.open("rb") as stream:
             result["baseline_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
         result["median_mod_minus_baseline"] = paired_changes(samples, runs, "baseline")
+    if prime_bun is not None:
+        with prime_bun.open("rb") as stream:
+            result["bun_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        result["bun_version"] = subprocess.check_output(
+            [prime_bun, "--version"], text=True, timeout=10).strip()
+        result["bun_unmeasured_registry_primes"] = 1
+        payload = {key: v for key, v in expected.items()
+                   if key.startswith("node_modules/") and key != TREE["HIDDEN"]}
+        result["common_payload_entries"] = len(payload)
+        result["common_payload_sha256"] = TREE["tree_digest"](payload)
+        result["median_mod_minus_bun"] = paired_changes(samples, runs, "bun")
     return result
 
 
@@ -264,11 +312,15 @@ def main():
     parser.add_argument("--runs", type=int, choices=range(1, 11), default=3)
     mode = parser.add_mutually_exclusive_group()
     parser.add_argument("--baseline", type=Path, help="Second native binary for paired offline trials")
+    parser.add_argument("--prime-bun", type=Path,
+                        help="Seed this Bun executable once online, then compare offline output and resources")
     mode.add_argument("--cold", action="store_true",
                         help="Allow registry requests with an empty cache per measured command")
     mode.add_argument("--both", action="store_true",
                       help="Measure both states and require the same executable, tree and locks")
     args = parser.parse_args()
+    if args.prime_bun and (args.both or args.cold or args.baseline):
+        parser.error("--prime-bun requires offline trials without --both, --cold or --baseline")
     if args.cold and args.baseline:
         parser.error("--baseline requires offline trials")
     if args.both:
@@ -281,7 +333,8 @@ def main():
         return
     result = replay(args.mod.resolve(strict=True), args.npm.resolve(strict=True),
                     args.project, args.checkout, args.cache, args.runs, cold=args.cold,
-                    baseline=args.baseline.resolve(strict=True) if args.baseline else None)
+                    baseline=args.baseline.resolve(strict=True) if args.baseline else None,
+                    prime_bun=args.prime_bun.resolve(strict=True) if args.prime_bun else None)
     print(json.dumps(result, sort_keys=True))
 
 

@@ -2774,3 +2774,28 @@ packages and a root with a non-default flag combination. On the pinned
 npm 12.2.3 Arborist, the same expected flags held for all 1,001, 1,001
 and 201 nodes respectively. These are allocation observations, not a
 release install-time or cross-platform speed claim.
+
+
+### Pinned real-project offline comparison with Bun
+
+On an isolated runner, start with the same reviewed checkout and populated npm
+cache used by the pinned project replay. For example:
+
+```sh
+python3 tools/bench-project.py target/release/mod /oracle/bin/npm-cli.js \
+  typicode/lowdb /checkouts/lowdb /seeds/lowdb-cache --runs 3 --prime-bun /path/to/bun
+```
+
+`--prime-bun` explicitly permits **one unmeasured online install** to stage a
+private Bun cache from this project's pinned registry lock; lifecycle scripts
+are disabled. No existing Bun cache or user configuration is used. A separate
+fresh offline warmup is followed by measured offline installs in new project
+directories for npm, mod and Bun. Choose a multiple of three measured rounds
+so every runner occupies every position equally. The npm reference must match
+the initial Bun prime and the offline trees before any times are reported.
+Bun may omit the npm private hidden lock, but no new Bun lock or changed root
+inputs are accepted. Native and npm must match both locks exactly. The
+result records the common installed payload digest, hidden-lock presence in
+each sample and the Bun executable/version. It reports within-round paired
+differences relative to npm and Bun. This compares frozen archive installs
+with scripts disabled, not each manager's defaults or application test time.

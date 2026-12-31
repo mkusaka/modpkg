@@ -340,6 +340,66 @@ Path('node_modules/.package-lock.json').write_bytes(b'{}')
         self.assertEqual(changes[counter], 0)
         self.assertIn("node_modules/.package-lock.json", tree)
 
+    def test_bun_uses_one_online_prime_then_private_offline_rotations(self):
+        bun = self.root / "bun"
+        bun.write_bytes(b"test bun")
+        phases = []
+
+        def measure(command, **kwargs):
+            if command == [bun, "--version"]:
+                return "1.5.0\n"
+            if command[2] != bun:
+                return self.measure(command, **kwargs)
+            env, cwd = kwargs["env"], kwargs["cwd"]
+            self.assertTrue(set(("install", "--ignore-scripts", "--no-save", "--cache-dir")) <= set(command))
+            offline = "--offline" in command
+            self.assertEqual(env["npm_config_offline"], "true" if offline else "false")
+            self.assertNotIn("NPM_TOKEN", env)
+            if offline:
+                self.assertNotIn("HTTPS_PROXY", env)
+            cache = Path(command[command.index("--cache-dir") + 1])
+            self.assertNotEqual(cache, self.cache)
+            marker = cache / "bun-private-seed"
+            self.assertEqual(marker.exists(), offline)
+            marker.touch()
+            phases.append(offline)
+            self.calls.append("bun")
+            (cwd / "node_modules/dep").mkdir(parents=True)
+            (cwd / "node_modules/dep/index.js").write_bytes(b"fixture")
+            return json.dumps({"elapsed_ms": 8, "max_rss_bytes": 900}).encode()
+
+        with patch("subprocess.check_output", side_effect=measure):
+            result = self.replay(3, prime_bun=bun)
+        self.assertEqual(phases, [False, True, True, True, True])
+        self.assertEqual([r["runner"] for r in result["samples"]],
+                         ["npm", "mod", "bun", "mod", "bun", "npm", "bun", "npm", "mod"])
+        self.assertTrue(all(r["npm_hidden_lock"] == (r["runner"] != "bun") for r in result["samples"]))
+        self.assertEqual(result["common_payload_entries"], 2)
+        self.assertEqual(len(result["common_payload_sha256"]), 64)
+        self.assertEqual(result["bun_unmeasured_registry_primes"], 1)
+        self.assertEqual(result["bun_version"], "1.5.0")
+        self.assertEqual(result["bun_sha256"], hashlib.sha256(b"test bun").hexdigest())
+        self.assertIn("median_mod_minus_bun", result)
+        self.assertEqual(self.seed.read_bytes(), b"original")
+        with patch("subprocess.check_output") as child:
+            for kwargs in ({"cold": True}, {"baseline": self.base}):
+                with self.assertRaisesRegex(ValueError, "offline measured"):
+                    self.replay(prime_bun=bun, **kwargs)
+            child.assert_not_called()
+
+    def test_bun_seed_and_replay_may_omit_only_private_lock(self):
+        hidden = bench["TREE"]["HIDDEN"]
+        ref = {"package.json": (1,"manifest"), "package-lock.json": (1,"lock"),
+               "node_modules/pkg/index.js": (1,"payload"), hidden: (1,"private")}
+        no_hidden = {k:v for k,v in ref.items() if k != hidden}
+        for stage in ("online-prime", 0, 1):
+            bench["compare_entries"]("bun", stage, ref, no_hidden)
+            for changed in ("package.json", "package-lock.json", "node_modules/pkg/index.js", hidden):
+                with self.subTest(stage=stage, changed=changed), self.assertRaisesRegex(ValueError, "mismatches"):
+                    bench["compare_entries"]("bun", stage, ref, {**no_hidden, changed:(1,"changed")})
+            with self.assertRaisesRegex(ValueError, "mismatches"):
+                bench["compare_entries"]("mod", stage, ref, no_hidden)
+
     def test_never_retries_offline_failure(self):
         miss = subprocess.CalledProcessError(1, "npm ci --offline")
         with patch("subprocess.check_output", side_effect=miss) as measure:
