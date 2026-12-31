@@ -335,6 +335,23 @@ during clean installation. Both runners passed the following checks.
 | typicode/lowdb | 819 | 27 passing tests |
 | homebridge/homebridge-plugin-template | 33,446 | Lint, build, 12 matching output files and plugin registration |
 
+### Additional offline project checks (opt-in)
+
+[The bounded project checker](tools/locked-project-checks.py) compares native
+and npm installs, both locks, and unchanged sources on three more pinned projects:
+25 Navigation tests, 44 RSS tests plus four outputs from its locked local
+Eleventy renderer, and Azure/cli's authored TypeScript build. The renderer is
+not the RSS sample's unversioned npx command. Azure/cli has no real test script.
+
+```sh
+python3 tools/locked-project-checks.py target/debug/mod "$oracle" --allow-downloads
+```
+
+Downloads are restricted to setup; each measured run uses a separate offline
+cache. To reuse prepared inputs without any download, pass `--archives DIR`
+and `--seed-cache DIR` instead. Repeat `--project` with `navigation`, `rss` or
+`azure` to select a subset. This checker is not part of the default CI run.
+
 ## Full installation comparison
 
 Use Linux, Python 3.12+, Node 24.24.0 and npm 12.2.3. Set `oracle` as above.
