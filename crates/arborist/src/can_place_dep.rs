@@ -30,6 +30,7 @@ pub(crate) fn child_location(parent: &str, name: &str) -> String {
 
 // A virtual peer's source is not necessarily in the ideal inventory yet.
 // Carry its accepted range with the request, including for peers of peers.
+#[derive(Clone)]
 pub(crate) struct PeerConstraint {
     pub edge: Edge,
     accept: Option<String>,

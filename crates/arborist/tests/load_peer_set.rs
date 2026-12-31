@@ -319,7 +319,9 @@ fn range_and_tag_aliases_reuse_the_scoped_manifest_chosen_for_peers() {
                 ("holder", _) => json!({"name":"holder","version":"1.0.0","dependencies":{
                     "plugin-a":"1","plugin-b":"1","shared":declared}}),
                 ("plugin-a" | "plugin-b", _) => json!({"name":edge.name,"version":"1.0.0","peerDependencies":{"shared":"^1"}}),
-                ("shared","npm:dual@2.0.0") => json!({"name":"dual","version":"2.0.0"}),
+                // The registry always supplies a tarball resolution. Even this
+                // conflicting ancestor therefore passes a raw dist-tag check.
+                ("shared","npm:dual@2.0.0") => json!({"name":"dual","version":"2.0.0","resolved":"https://registry.npmjs.org/dual/-/dual-2.0.0.tgz"}),
                 ("shared", spec) if spec == declared => {
                     assert_eq!(edge.from, "node_modules/holder");
                     owner_fetches += 1;

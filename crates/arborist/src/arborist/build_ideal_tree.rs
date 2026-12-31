@@ -465,7 +465,22 @@ impl Arborist {
                             && edge.kind == crate::EdgeType::PeerOptional
                             && edge.to.is_none()
                             && tree.has_pending_request(&edge)));
-                if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_installable(&edge) {
+                // A broad alias request can accept an ancestor's tarball even
+                // when the already placed sibling peer cannot use its version.
+                let chosen_alias = peers.take_declared_alias(&edge);
+                let accepts_provider = chosen_alias.as_ref().is_none_or(|(_, constraints)| {
+                    edge.to
+                        .as_deref()
+                        .and_then(|loc| tree.inventory.get(loc))
+                        .is_some_and(|provider| {
+                            constraints.iter().all(|p| p.satisfied_by(provider))
+                        })
+                });
+                if !explicit
+                    && accepts_provider
+                    && (edge.to.is_some() || edge.peer())
+                    && tree.edge_installable(&edge)
+                {
                     if let Some(to) = edge.to {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
                         if edge.kind == crate::EdgeType::Workspace
@@ -550,7 +565,11 @@ impl Arborist {
                     mutated = true;
                     continue;
                 }
-                let fetched = peers.take(&edge).map_or_else(|| fetch(&edge), Ok);
+                let (chosen, sibling_peers) = chosen_alias.map_or_else(
+                    || (peers.take(&edge), Vec::new()),
+                    |(manifest, constraints)| (Some(manifest), constraints),
+                );
+                let fetched = chosen.map_or_else(|| fetch(&edge), Ok);
                 let fetched = match fetched {
                     Ok(ref pkg)
                         if !pkg["version"].is_string()
@@ -655,6 +674,7 @@ impl Arborist {
                 } else {
                     self.install_strategy
                 };
+                constraints.extend(sibling_peers);
                 let previous_size = tree.inventory.iter().len();
                 let placement = tree.place_dep_request(
                     &edge,

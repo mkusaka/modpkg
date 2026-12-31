@@ -12,7 +12,7 @@ pub(super) struct PeerSet {
     manifests: HashMap<(String, String), Value>,
     // Mutable ranges and tags must retain the chosen manifest for this
     // owner's subsequent placement without sharing it with another branch.
-    declared_aliases: HashMap<(String, String, String), Value>,
+    declared_aliases: HashMap<(String, String, String), (Value, Vec<PeerConstraint>)>,
 }
 
 impl PeerSet {
@@ -25,6 +25,13 @@ impl PeerSet {
                 .manifests
                 .remove(&(edge.name.clone(), edge.spec.clone()));
         }
+        None
+    }
+
+    pub(super) fn take_declared_alias(
+        &mut self,
+        edge: &Edge,
+    ) -> Option<(Value, Vec<PeerConstraint>)> {
         if !self.declared_aliases.is_empty()
             && edge.kind == crate::EdgeType::Prod
             && edge.spec.starts_with("npm:")
@@ -92,14 +99,18 @@ impl PeerSet {
                         let manifest = self
                             .declared_aliases
                             .get(&key)
-                            .cloned()
+                            .map(|(manifest, _)| manifest.clone())
                             .map_or_else(|| fetch(edge), Ok)?;
                         let candidate = Node::new(&location, manifest.clone())?;
                         if candidate.package_name() == target
                             && candidate.dep_valid(&edge.spec)
                             && request.satisfied_by(&candidate)
                         {
-                            self.declared_aliases.entry(key).or_insert(manifest);
+                            self.declared_aliases
+                                .entry(key)
+                                .or_insert_with(|| (manifest, Vec::new()))
+                                .1
+                                .push(request.clone());
                             Some(candidate)
                         } else {
                             None
