@@ -412,7 +412,7 @@ pub fn run(
     crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     super::script_env::report_legacy(&cfg, args);
     crate::base_cmd::warn_force(&cfg);
-    run_selected(input, command, selection, &pos, cfg, None)
+    run_with_exit(input, command, selection, &pos, cfg, None, exit)
 }
 
 // npm checks the owner on each npm.exec. The install-test wrappers first
@@ -440,6 +440,21 @@ pub(super) fn run_selected(
     pos: &[String],
     cfg: modpkg_config::Config,
     history: Option<NoticeHistory>,
+) -> Result<i32, String> {
+    // Composite commands always supply a script. Only direct listing can
+    // set the outer handler's JSON output state.
+    let mut exit = crate::utils::exit_handler::ExitHandler::default();
+    run_with_exit(input, command, selection, pos, cfg, history, &mut exit)
+}
+
+fn run_with_exit(
+    input: &[String],
+    command: &str,
+    selection: super::workspaces::Selection,
+    pos: &[String],
+    cfg: modpkg_config::Config,
+    history: Option<NoticeHistory>,
+    exit: &mut crate::utils::exit_handler::ExitHandler,
 ) -> Result<i32, String> {
     crate::base_cmd::validate_extension_source(&cfg)?;
     let selection = selection.script_targets(input, &cfg)?;
