@@ -36,3 +36,22 @@ The hermetic `pure_dev_leaf` integration tests exercise the public API with
 checked-in tarballs. Transaction tests additionally inject failure after the
 package, launcher and hidden lock are moved, check restoration of the original
 inodes, and reject a launcher replaced after planning.
+
+To run the actual CLI gate with a fresh npm reference (Linux), supply the
+pinned checkout and a **tarball-only** private seed. The seed is copied per
+runner, never mutated. Include both controls:
+
+```sh
+python3 tools/check-project-leaf-removal.py --mod "$MOD" --npm-cli "$NPM" \
+  --checkout "$LOWDB" --seed "$CACHE/_cacache" --scratch "$SCRATCH"
+python3 tools/check-project-leaf-removal.py --mod "$MOD" --npm-cli "$NPM" \
+  --checkout "$LOWDB" --seed "$CACHE/_cacache" --scratch "$SCRATCH" --dirty
+```
+
+The clean check rejects an older binary even when all output bytes match if
+unrelated file inodes were discarded. Both arms must reject the offline
+reversal with an unchanged full snapshot and the same live entries, inode
+numbers, modes, modification and change timestamps. The default dirty check
+fails on any difference. `--dirty --observe-dirty` is a separate diagnostic
+that reports `"parity": false` for the known README difference; never count
+that observation as passing full parity.
