@@ -477,3 +477,34 @@ fn dev_flags_follow_nested_links_from_the_first_target() {
         );
     }
 }
+
+#[test]
+fn sparse_visits_normalize_only_reached_packages_across_word_boundaries() {
+    let mut packages = json!({"": {"name":"project", "dependencies":{}}});
+    let reachable = [0, 62, 63, 64, 126, 127, 128, 192];
+    for i in 0..200 {
+        let name = format!("leaf-{i:03}");
+        packages[format!("node_modules/{name}")] = json!({"version":"1.0.0"});
+        if reachable.contains(&i) {
+            packages[""]["dependencies"][&name] = json!("1.0.0");
+        }
+    }
+    let root = Flags {
+        dev: true,
+        dev_optional: true,
+        ..Flags::default()
+    };
+    let tree = graph(packages);
+    let flags = tree.calc_dep_flags(root);
+    assert_eq!(flags[""], root);
+    for i in 0..200 {
+        let f = flags[format!("node_modules/leaf-{i:03}").as_str()];
+        let absent = !reachable.contains(&i);
+        assert!(f.dev);
+        assert_eq!(
+            (f.optional, f.dev_optional, f.extraneous, f.peer),
+            (absent, absent, absent, absent),
+            "leaf-{i:03}"
+        );
+    }
+}

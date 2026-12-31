@@ -2,7 +2,6 @@
 //! does not mutate the original lock metadata.
 use crate::{EdgeType, Tree};
 use indexmap::IndexMap;
-use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Flags {
@@ -75,16 +74,25 @@ impl Tree {
             .iter()
             .map(|(loc, _)| (loc, Flags::RESET))
             .collect();
-        if !flags.contains_key("") {
+        let Some((root_index, _, root_flags)) = flags.get_full_mut("") else {
             return flags;
-        }
-        flags.insert("", root);
-        let mut seen = HashSet::new();
+        };
+        *root_flags = root;
+        // The flag map keeps a stable order throughout the walk. Use its
+        // dense indices instead of hashing and retaining every path again.
+        let bit = |index: usize| 1u64 << (index % 64);
+        // Do not size this to the whole inventory: a project with isolated
+        // or extraneous packages may only reach its first few entries.
+        let mut seen = Vec::<u64>::new();
         let mut queue = vec![""];
         while let Some(location) = queue.pop() {
-            seen.insert(location);
+            let (index, _, &current) = flags.get_full(location).unwrap();
+            let word = index / 64;
+            if word >= seen.len() {
+                seen.resize(word + 1, 0);
+            }
+            seen[word] |= bit(index);
             let node = &self.inventory.nodes[location];
-            let current = flags[location];
             if !current.extraneous && !location.is_empty() && node.in_node_modules() != Some("") {
                 // npm walks resolveParent, not the textual prefixes of a
                 // relative path. The parent of ".." is "../..", and a link
@@ -100,10 +108,14 @@ impl Tree {
             if let Some(target) = node.target.as_deref() {
                 // A detached link can outlive its target during pruning.
                 // Like a null Link.target in Arborist it has no child to visit.
-                let Some(target_flags) = flags.get_mut(target) else {
+                let Some((index, _, target_flags)) = flags.get_full_mut(target) else {
                     continue;
                 };
-                if target_flags.unset(current) || !seen.contains(target) {
+                if target_flags.unset(current)
+                    || seen
+                        .get(index / 64)
+                        .is_none_or(|word| word & bit(index) == 0)
+                {
                     queue.push(target)
                 }
                 continue;
@@ -148,10 +160,14 @@ impl Tree {
                 }
             }
         }
-        seen.remove("");
-        for location in seen {
-            let f = &mut flags[location];
-            f.dev_optional &= !(f.dev || f.optional);
+        seen[root_index / 64] &= !bit(root_index);
+        for (chunk, mut bits) in seen.into_iter().enumerate() {
+            while bits != 0 {
+                let index = chunk * 64 + bits.trailing_zeros() as usize;
+                let (_, f) = flags.get_index_mut(index).unwrap();
+                f.dev_optional &= !(f.dev || f.optional);
+                bits &= bits - 1;
+            }
         }
         flags
     }

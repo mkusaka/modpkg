@@ -689,7 +689,43 @@ fn retained_locations() {
     assert_eq!(borrowed, formatted);
 }
 
+// Compare dense and sparse flag walks over the same installed inventory.
+// Setup and every-node semantic checks are outside the allocation window.
+fn flag_walk() {
+    use modpkg_arborist::Flags;
+    const COUNT: usize = 1000;
+    for (case, reachable) in [("flags_dense", COUNT), ("flags_sparse", 1)] {
+        let mut packages = json!({"": {"name":"project", "version":"1.0.0", "dependencies":{}}});
+        for i in 0..COUNT {
+            let name = format!("pkg-{i}");
+            packages[format!("node_modules/{name}")] = json!({"version":"1.0.0"});
+            if i < reachable {
+                packages[""]["dependencies"][&name] = json!("1.0.0");
+            }
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let flags = measure(case, COUNT + 1, COUNT + 1, || {
+            tree.calc_dep_flags(Flags::default())
+        });
+        assert_eq!(flags.len(), COUNT + 1);
+        assert_eq!(flags[""], Flags::default());
+        for i in 0..COUNT {
+            let f = flags[format!("node_modules/pkg-{i}").as_str()];
+            let absent = i >= reachable;
+            assert_eq!(
+                (f.dev, f.optional, f.dev_optional, f.extraneous, f.peer),
+                (absent, absent, absent, absent, absent)
+            );
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--walk-flags") {
+        flag_walk();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--retained-locations") {
         retained_locations();
         return;

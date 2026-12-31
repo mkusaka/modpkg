@@ -2735,3 +2735,32 @@ pairs, half scoped and half nested. Both expressions accepted exactly
 across 10,000 allocations and 5,000 reallocations. Comparing the slice
 after the exact directory prefix requested no storage. These measurements
 exclude graph construction and disk access.
+
+
+### Dependency flag walk: reached locations
+
+The dependency flag walk already owns an ordered map of all inventory
+locations. Track visits with bits at those stable indices, rather than
+hashing every reached path again. Only visited non-root flags receive
+the final dev/optional overlap adjustment. The visited words grow up to
+the highest reached index, not the total number of installed packages.
+
+On Linux x86-64, three paired runs of the same stable development probe
+on 1,000 installed packages at the baseline and with this change produced
+identical counters within each build. Counts below cover the flag walk only,
+not fixture generation, loading the inventory or checking the results.
+
+| Packages reachable from the root | Allocations before / after | Reallocations before / after | Requested bytes before / after | Retained bytes before / after |
+| --- | ---: | ---: | ---: | ---: |
+| All 1,000 | 13 / 4 | 9 / 10 | 152,924 / 83,360 | 50,480 / 50,480 |
+| First package only | 4 / 4 | 0 / 0 | 50,580 / 50,528 | 50,480 / 50,480 |
+
+Reproduce both cases with
+`cargo run --locked -p modpkg-arborist --example inventory-alloc -- --walk-flags`.
+Both check all five returned flags for every location. The
+`sparse_visits_normalize_only_reached_packages_across_word_boundaries`
+test additionally uses separated reached locations, interleaved extraneous
+packages and a root with a non-default flag combination. On the pinned
+npm 12.2.3 Arborist, the same expected flags held for all 1,001, 1,001
+and 201 nodes respectively. These are allocation observations, not a
+release install-time or cross-platform speed claim.
