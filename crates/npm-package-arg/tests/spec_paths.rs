@@ -190,3 +190,35 @@ fn canonical_drive_archive_round_trips_through_arborist_file_specs() {
     assert_eq!(restored.save_spec, spec.save_spec);
     assert_eq!(restored.kind, Kind::File);
 }
+
+// npm-package-arg e63b9418 checks the URL pathname for the home shorthand
+// after URL parsing removes leading current-directory components.
+#[test]
+fn leading_current_directories_preserve_home_resolution() {
+    let home = std::env::home_dir().unwrap();
+    for (input, saved, suffix) in [
+        ("./~/pkg", "file:~/pkg", "pkg"),
+        ("file:./~/pkg", "file:~/pkg", "pkg"),
+        ("file:/./~/pkg", "file:~/pkg", "pkg"),
+        ("file:././~/pkg", "file:~/pkg", "pkg"),
+        ("file:./~", "file:~", ""),
+        ("file:./~/pkg.tgz", "file:~/pkg.tgz", "pkg.tgz"),
+    ] {
+        let spec = npa(input, base()).unwrap();
+        assert_eq!(spec.raw_spec, input);
+        assert_eq!(spec.save_spec.as_deref(), Some(saved), "{input}");
+        assert_eq!(
+            Path::new(spec.fetch_spec.as_deref().unwrap()),
+            home.join(suffix),
+            "{input}"
+        );
+        assert_eq!(spec.fetch_spec, npa(saved, base()).unwrap().fetch_spec);
+    }
+    // A retained empty URL segment prevents the tilde from being the first segment.
+    let ordinary = npa("file:.//~/pkg", base()).unwrap();
+    assert_eq!(
+        Path::new(ordinary.fetch_spec.as_deref().unwrap()),
+        base().join("~").join("pkg")
+    );
+    assert_eq!(ordinary.save_spec.as_deref(), Some("file:~/pkg"));
+}

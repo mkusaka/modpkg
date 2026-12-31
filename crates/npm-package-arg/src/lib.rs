@@ -446,10 +446,23 @@ fn from_file_with(
     #[cfg(windows)]
     let source = unc.as_deref().unwrap_or(source);
     let path = Path::new(source);
-    let (fetch, save) = if let Ok(tail) = path.strip_prefix("~") {
+    // A file URL drops leading "./" components before testing for "/~".
+    // Do not strip a second separator: ".//~/pkg" has no home shorthand.
+    let mut home_source = source;
+    while let Some(rest) = home_source
+        .strip_prefix('.')
+        .and_then(|s| s.strip_prefix(std::path::is_separator))
+    {
+        home_source = rest;
+    }
+    let home_path = Path::new(home_source);
+    let (fetch, save) = if let Ok(tail) = home_path.strip_prefix("~") {
         let home =
             std::env::home_dir().ok_or_else(|| error("EINVALIDFILE", "Missing home directory"))?;
-        (normalize(&home.join(tail)), home_save(path, source))
+        (
+            normalize(&home.join(tail)),
+            home_save(home_path, home_source),
+        )
     } else {
         let resolved = normalize(&base.join(path));
         let save = if path.has_root() {
