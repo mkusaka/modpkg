@@ -1817,3 +1817,60 @@ fn exec_applies_configured_include_root_before_rejecting_an_empty_selection() {
         fs::remove_file(&marker).unwrap();
     }
 }
+
+// npm/cli 7acc3775 workspaces/libnpmexec/test/local.js
+// "npm exec sequential workspace runs with same-named local bins".
+// Exercise both selector orders, plus a third workspace with only a root bin.
+#[test]
+fn sequential_workspace_exec_keeps_same_named_bins_local_to_each_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let bin = json!({"shared-bin":"cli.cjs"});
+    let pkg = json!({"name":"host","workspaces":["a","b","c"],"bin":bin});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let script = |label: &str| format!("#!/usr/bin/env node\nconsole.log('{label}')");
+    fs::write(root.join("cli.cjs"), script("root")).unwrap();
+    for name in ["a", "b", "c"] {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        let mut pkg = json!({"name":name,"version":"1.0.0"});
+        if name != "c" {
+            pkg["bin"] = bin.clone();
+            fs::write(dir.join("cli.cjs"), script(name)).unwrap();
+        }
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let all = ["exec", "--workspaces", "--silent", "--", "shared-bin"];
+    let out = run(root, &all, true);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.lines().collect::<Vec<_>>(), ["a", "b", "root"]);
+    let reverse = ["exec", "-w", "b", "-w", "a", "--silent", "--", "shared-bin"];
+    let out = run(root, &reverse, true);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.lines().collect::<Vec<_>>(), ["b", "a"]);
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/test/local.js "local file system path".
+// Pacote's DirFetcher.manifest normalizes the source before npx cache setup.
+#[test]
+fn directory_exec_rejects_empty_content_before_creating_a_cache_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::create_dir(root.join("source")).unwrap();
+    let file = root.join("source/package.json");
+    for content in ["null", "false", "0", r#""""#] {
+        fs::write(&file, content).unwrap();
+        for args in [
+            &["exec", "--", "./source"][..],
+            &["exec", "--package=./source", "--", "probe"],
+        ] {
+            let out = run(root, args, false);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("Can not normalize without content"), "{err}");
+            assert!(!err.contains("EJSONPARSE"), "{err}");
+            assert!(!root.join("cache/_npx").exists());
+            assert_eq!(fs::read_to_string(&file).unwrap(), content);
+        }
+    }
+}

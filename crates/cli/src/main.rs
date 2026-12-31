@@ -130,7 +130,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         warn_non_ascii_dash(&args[..end]);
     }
     let usage = utils::cmd_list::usage_requested(&args[..end]);
-    exit.configure(&mut args, end)?;
+    exit.configure(&mut args, end, utils::cmd_list::invocation_directory())?;
     if exit.versions {
         return commands::version::version(&[], exit.json, exit.silent);
     }

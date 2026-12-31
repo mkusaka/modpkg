@@ -209,3 +209,41 @@ fn cache_add_usage_honors_project_json_and_cli_negation() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/cache.js "cache npx ls: some entries"
+// and "cache npx info: valid entry with _npx directory package".
+#[test]
+fn npx_inspection_decodes_manifest_and_lock_as_utf8_without_rewriting_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("fixture");
+    let entry = cache.join("_npx/abcd");
+    fs::create_dir_all(&entry).unwrap();
+    let pkg = b"\xef\xbb\xbf{\"name\":\"app\",\"_npx\":{\"packages\":[\"./local-\xff\"]}}";
+    let lock = b"{\"lockfileVersion\":3,\"packages\":{\"\":{\"description\":\"\xff\"}}}";
+    fs::write(entry.join("package.json"), pkg).unwrap();
+    fs::write(entry.join("package-lock.json"), lock).unwrap();
+    let inspect = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["cache", "npx"])
+            .args(args)
+            .args(["--offline", "--no-color", "--cache"])
+            .arg(&cache)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
+    };
+    assert_eq!(inspect(&["ls"]), "abcd: ./local-\u{fffd}\n");
+    let info = inspect(&["info", "ab"]);
+    let title = "valid npx cache entry with key abcd\n";
+    assert!(info.starts_with(title), "{info}");
+    let details = "packages:\n- ./local-\u{fffd}\n\n";
+    assert!(info.ends_with(details), "{info}");
+    let read = |name: &str| fs::read(entry.join(name)).unwrap();
+    assert_eq!(read("package.json"), pkg.as_slice());
+    assert_eq!(read("package-lock.json"), lock.as_slice());
+}

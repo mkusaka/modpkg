@@ -106,6 +106,10 @@ fn directory_errno() -> i32 {
     if cfg!(windows) { -4068 } else { -21 }
 }
 
+fn exists_errno() -> i32 {
+    if cfg!(windows) { -4075 } else { -17 }
+}
+
 fn non_directory_errno() -> i32 {
     if cfg!(windows) { -4052 } else { -20 }
 }
@@ -217,11 +221,17 @@ impl ExitHandler {
         self.silent = cfg.get("loglevel") == Some("silent");
     }
 
-    pub fn configure(&mut self, args: &mut Vec<String>, end: usize) -> Result<(), String> {
+    pub fn configure(
+        &mut self,
+        args: &mut Vec<String>,
+        end: usize,
+        invocation: Option<&std::path::Path>,
+    ) -> Result<(), String> {
         self.shellout = args
             .first()
             .is_some_and(|s| matches!(s.as_str(), "exec" | "x" | "explore"));
-        self.diagnostics.configure(args, end, &mut self.timers)
+        self.diagnostics
+            .configure(args, end, invocation, &mut self.timers)
     }
     pub fn finish(&mut self, result: Result<(), String>) -> i32 {
         self.finish_with_notice_output(result, &mut std::io::stderr())
@@ -252,6 +262,7 @@ impl ExitHandler {
             match message.split_once(": ") {
                 _ if error_message::missing_file(message).is_some() => missing_errno(),
                 _ if error_message::non_directory_file(message).is_some() => non_directory_errno(),
+                _ if error_message::existing_mkdir(message).is_some() => exists_errno(),
                 _ if error_message::directory_error(message).is_some() => directory_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
                 Some(("Z_BUF_ERROR", _)) => -5,
@@ -457,6 +468,9 @@ impl ExitHandler {
                             .bytes()
                             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
                 });
+            let existing = error_message::existing_mkdir(message)
+                .map(|path| format!("{summary}\nFile exists: {path}"));
+            let summary = existing.as_deref().unwrap_or(summary);
             let error = merge_error([], code, summary, &detail);
             println!("{}", serde_json::to_string_pretty(&error).unwrap());
         }
@@ -487,6 +501,19 @@ impl ExitHandler {
                 eprintln!("mod error code EJSONPARSE");
                 for line in summary.lines().chain(detail.lines()) {
                     eprintln!("mod error JSON.parse {line}");
+                }
+                return;
+            }
+            if let Some(path) = error_message::existing_mkdir(&text) {
+                let (summary, detail) = error_message::describe(&text);
+                eprintln!("mod error code EEXIST");
+                eprintln!("mod error syscall mkdir");
+                eprintln!("mod error path {path}");
+                eprintln!("mod error errno {}", exists_errno());
+                eprintln!("mod error {summary}");
+                eprintln!("mod error File exists: {path}");
+                for line in detail.lines() {
+                    eprintln!("mod error {line}");
                 }
                 return;
             }

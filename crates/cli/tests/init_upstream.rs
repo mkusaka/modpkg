@@ -660,3 +660,41 @@ fn named_hosted_initializers_reach_policy_with_the_alias_intact() {
     assert!(!root.join("package.json").exists());
     assert!(!root.join("node_modules").exists());
 }
+
+// npm/cli 7acc3775 test/lib/commands/init.js "workspaces". Both init.js
+// branches await recursive mkdir before invoking the template or creator.
+#[test]
+fn workspace_mkdir_distinguishes_a_file_from_a_blocked_parent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = r#"{"name":"owner"}"#;
+    fs::write(root.join("package.json"), owner).unwrap();
+    let file = root.join("blocked");
+    fs::write(&file, "keep").unwrap();
+    for (target, code) in [("blocked", "EEXIST"), ("blocked/new", "ENOTDIR")] {
+        for creator in [None, Some("demo")] {
+            let mut args = vec!["-y", "-w", target, "--json", "--no-color"];
+            args.extend(creator);
+            let out = invoke(root, &args, false);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("mod error syscall mkdir"), "{err}");
+            let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let error = &result["error"];
+            assert_eq!(error["code"], code, "{error}");
+            let summary = error["summary"].as_str().unwrap();
+            if code == "EEXIST" {
+                let (first, path) = summary.split_once("\nFile exists: ").unwrap();
+                assert_eq!(first, format!("EEXIST: file already exists, mkdir '{path}'"));
+                assert_eq!(fs::read_to_string(path).unwrap(), "keep");
+                assert!(err.contains("mod error File exists: "), "{err}");
+            } else {
+                assert!(summary.starts_with("ENOTDIR: not a directory, mkdir '"));
+                assert_eq!(error["detail"], "");
+            }
+            assert_eq!(fs::read_to_string(&file).unwrap(), "keep");
+            assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), owner);
+            assert!(!root.join("node_modules").exists());
+            assert!(!root.join("package-lock.json").exists());
+        }
+    }
+}

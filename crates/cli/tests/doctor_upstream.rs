@@ -81,7 +81,13 @@ fn silent_status() {
 }
 #[test]
 fn color_failure() {
-    let (out, _) = ping_check(&["connection", "--color"], "404 Not Found", false);
+    // npm/cli 7acc3775 test/lib/commands/doctor.js "ping 404 in color"
+    // explicitly sets color to always. A Boolean follows stdout.isTTY.
+    let (plain, _) = ping_check(&["connection", "--color"], "404 Not Found", false);
+    assert!(plain.starts_with("Connecting to the registry\nNot ok\n"));
+    assert!(plain.contains("404") && !plain.contains('\x1b'), "{plain}");
+    let args = ["connection", "--color=always"];
+    let (out, _) = ping_check(&args, "404 Not Found", false);
     assert!(
         out.starts_with("Connecting to the registry\n\x1b[31mNot ok\x1b[39m\n\x1b[36m")
             && out.contains("404"),

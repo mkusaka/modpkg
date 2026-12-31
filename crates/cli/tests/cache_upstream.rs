@@ -840,3 +840,27 @@ fn npx_inspection_reports_regular_files_as_invalid_entries() {
     assert!(text.contains("location: "));
     assert_eq!(fs::read_to_string(file).unwrap(), "not a package");
 }
+
+// npm/cli 7acc3775 cache.js npxInfo uses npm.chalk. The color
+// definition in workspaces/config distinguishes a TTY from "always".
+#[test]
+fn npx_info_only_forces_color_for_always_on_a_pipe() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("cache/_npx/abcd")).unwrap();
+    for flag in ["--color", "--color=true", "--no-color", "--color=always"] {
+        let out = command(root)
+            .args(["cache", "npx", "info", "abcd", flag])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        if flag == "--color=always" {
+            assert!(text.starts_with("\x1b[31minvalid\x1b[39m npx cache entry"));
+            assert!(text.contains("\x1b[34mabcd\x1b[39m"));
+        } else {
+            assert!(!text.contains('\x1b'), "{flag}: {text:?}");
+            assert!(text.starts_with("invalid npx cache entry with key abcd"));
+        }
+    }
+}

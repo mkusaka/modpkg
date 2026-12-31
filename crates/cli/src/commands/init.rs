@@ -762,7 +762,24 @@ fn initialize_packages(
     }
     let mut initialized = false;
     for path in workspaces {
-        fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&path).map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists && path.is_file() {
+                return format!("EEXIST: file already exists, mkdir '{}'", path.display());
+            }
+            if e.kind() == io::ErrorKind::NotADirectory {
+                return format!("ENOTDIR: not a directory, mkdir '{}'", path.display());
+            }
+            // Node's recursive mkdir retries missing parents on Windows.
+            #[cfg(windows)]
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists
+            ) && let Some(file) = path.ancestors().skip(1).find(|p| p.is_file())
+            {
+                return format!("ENOTDIR: not a directory, mkdir '{}'", file.display());
+            }
+            e.to_string()
+        })?;
         if !initialize(&path)? {
             continue;
         }
@@ -790,13 +807,18 @@ fn initialize_packages(
             .map_err(|e| e.to_string())?
             .to_string_lossy()
             .replace('\\', "/");
-        if root.content.get("workspaces").is_none() {
-            root.content["workspaces"] = serde_json::json!([])
-        }
-        root.content["workspaces"]
-            .as_array_mut()
-            .ok_or("(pkgJson.content.workspaces || []) is not iterable")?
-            .push(rel.into());
+        // A creator may have replaced this field since the initial map.
+        // setWorkspace spreads the fresh value and validates the resulting
+        // list with PackageJson.update before writing any owner changes.
+        use serde_json::Value;
+        let mut entries = match root.content["workspaces"].take() {
+            Value::Array(items) => items,
+            Value::String(s) => s.chars().map(|c| Value::String(c.to_string())).collect(),
+            value if !modpkg_package_json::has_content(&value) => Vec::new(),
+            _ => return Err("(pkgJson.content.workspaces || []) is not iterable".into()),
+        };
+        entries.push(rel.into());
+        root.update(&serde_json::json!({"workspaces":entries}))?;
         root.save().map_err(|e| e.to_string())?;
     }
     Ok(initialized)
@@ -860,6 +882,44 @@ mod tests {
         assert_eq!(owner["custom"], true);
         let workspaces = serde_json::json!(["other/*", "member"]);
         assert_eq!(owner["workspaces"], workspaces);
+    }
+
+    // npm/cli 7acc3775 init.js setWorkspace and @npmcli/package-json
+    // lib/update-workspaces.js validate a creator's freshly written list.
+    #[test]
+    fn workspace_registration_validates_the_reloaded_list() {
+        use serde_json::json;
+        for (raw, expected) in [
+            (json!(null), Some(json!(["member"]))),
+            (json!(false), Some(json!(["member"]))),
+            (json!("ab"), Some(json!(["a", "b", "member"]))),
+            (json!(["keep", 1]), None),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let file = root.join("package.json");
+            fs::write(&file, r#"{"name":"root"}"#).unwrap();
+            let paths = vec![root.join("member")];
+            let changed = json!({"name":"new","workspaces":raw}).to_string();
+            let init = |path: &Path| {
+                fs::write(path.join("package.json"), r#"{"name":"member"}"#).unwrap();
+                fs::write(&file, &changed).unwrap();
+                Ok(true)
+            };
+            let result = initialize_packages(root, root, paths, true, false, |_| {}, init);
+            if let Some(items) = expected {
+                assert!(result.unwrap());
+                let pkg = PackageJson::load(root).unwrap();
+                assert_eq!(pkg.content, json!({"name":"new","workspaces":items}));
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    "EWORKSPACESINVALID: workspaces should be an array of strings."
+                );
+                assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+                assert!(root.join("member/package.json").is_file());
+            }
+        }
     }
 
     #[test]

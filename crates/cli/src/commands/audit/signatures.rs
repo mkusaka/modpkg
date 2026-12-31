@@ -6,6 +6,7 @@ use modpkg_config::Config;
 use modpkg_pacote::registry::attestations::{SigstoreVerifier, Verification};
 use std::{
     collections::{BTreeMap, HashSet},
+    io::IsTerminal,
     time::Instant,
 };
 
@@ -421,7 +422,7 @@ fn audit_with_provider(
     }
     results.render(
         json,
-        matches!(cfg.get("color"), Some("always" | "true")),
+        cfg.color_for_tty(std::io::stdout().is_terminal()),
         cfg.get("include-attestations") == Some("true"),
         start,
     )

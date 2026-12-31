@@ -33,7 +33,7 @@ pub(super) fn path(root: &Path, raw: &str) -> Option<PathBuf> {
 }
 
 pub(super) fn manifest(dir: &Path) -> Result<Value, String> {
-    let mut package = PackageJson::load(dir)?;
+    let mut package = PackageJson::load_for_normalize(dir)?;
     package.normalize()?;
     Ok(package.content)
 }

@@ -151,6 +151,12 @@ pub fn directory_error(message: &str) -> Option<(Option<&str>, &str)> {
     }
 }
 
+pub fn existing_mkdir(message: &str) -> Option<&str> {
+    message
+        .strip_prefix("EEXIST: file already exists, mkdir '")?
+        .strip_suffix('\'')
+}
+
 pub fn non_directory_file(message: &str) -> Option<(&str, &str, &str)> {
     let detail = message.strip_prefix("ENOTDIR: ")?;
     if let Some(path) = detail.strip_prefix(
@@ -159,7 +165,8 @@ pub fn non_directory_file(message: &str) -> Option<(&str, &str, &str)> {
         return Some(("open", path.strip_suffix('\'')?, detail));
     }
     let (syscall, path) = detail.strip_prefix("not a directory, ")?.split_once(" '")?;
-    matches!(syscall, "open" | "lstat").then_some((syscall, path.strip_suffix('\'')?, message))
+    matches!(syscall, "open" | "lstat" | "mkdir")
+        .then_some((syscall, path.strip_suffix('\'')?, message))
 }
 
 pub fn describe(message: &str) -> (&str, String) {
@@ -168,6 +175,14 @@ pub fn describe(message: &str) -> (&str, String) {
         .and_then(|rest| rest.split_once("\ncommand "))
     {
         return ("command failed", format!("{signal}\n{command}"));
+    }
+    if existing_mkdir(message).is_some() {
+        return (
+            message,
+            "Remove the existing file and try again, or run mod\n\
+             with --force to overwrite files recklessly."
+                .into(),
+        );
     }
     if let Some((_, summary)) = directory_error(message) {
         return (summary, String::new());

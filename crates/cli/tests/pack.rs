@@ -511,16 +511,24 @@ fn explicit_workspace_root() {
 
     // Pack.execWorkspaces warns with one argument when the user names
     // a package instead of asking for the selected workspace set.
-    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-        .current_dir(cwd)
-        .args(["pack", "--workspaces", "--dry-run", "--ignore-scripts"])
-        .args(["--color=always", "--loglevel=warn", "./child"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let err = String::from_utf8_lossy(&out.stderr);
-    let title = "\x1b[94mIgnoring workspaces for specified package(s)\x1b[39m";
-    assert!(err.contains(title), "{err}");
+    // npm/cli 7acc3775 accepts the same color option before the command.
+    for (before, after) in [
+        (&["--color", "always"][..], &[][..]),
+        (&[][..], &["--color=always"][..]),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(cwd)
+            .args(before)
+            .args(["pack", "--workspaces", "--dry-run", "--ignore-scripts"])
+            .args(after)
+            .args(["--loglevel=warn", "./child"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let title = "\x1b[94mIgnoring workspaces for specified package(s)\x1b[39m";
+        assert!(err.contains(title), "{err}");
+    }
     assert!(!cwd.join("child-1.0.0.tgz").exists());
 }
 
@@ -1284,6 +1292,90 @@ fn invalid_bins_in_a_later_pack_request_prevent_earlier_side_effects() {
             assert!(!first.join("marker").exists());
             assert!(!root.join("first-1.0.0.tgz").exists());
             assert!(!root.join("last-1.0.0.tgz").exists());
+        }
+    }
+}
+
+// npm/cli 7acc3775 pack.js and workspaces/libnpmpack/lib/index.js read
+// separate manifests. getContents uses the old identity for the report.
+#[test]
+fn earlier_pack_hooks_can_replace_the_next_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let first = root.join("first");
+    let last = root.join("last");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&last).unwrap();
+    let start = json!({
+        "name":"first","version":"1.0.0",
+        "scripts":{"prepack":"node refresh.cjs"}
+    });
+    fs::write(first.join("package.json"), start.to_string()).unwrap();
+    let hook = r#"const fs = require('fs')
+fs.copyFileSync('../replacement.json', '../last/package.json')"#;
+    fs::write(first.join("refresh.cjs"), hook).unwrap();
+    let before = json!({
+        "name":"last","version":"1.0.0",
+        "scripts":{"prepack":"echo stale > marker"}
+    });
+    let after = json!({"name":"last","version":"2.0.0"});
+    fs::write(last.join("package.json"), before.to_string()).unwrap();
+    fs::write(root.join("replacement.json"), after.to_string()).unwrap();
+    let args = [
+        "--json",
+        "--offline",
+        "--ignore-scripts=false",
+        "--no-foreground-scripts",
+        "./first",
+        "./last",
+    ];
+    let report: Value = serde_json::from_str(&run(root, &args, true)).unwrap();
+    assert_eq!(report["last"]["id"], "last@1.0.0");
+    assert_eq!(report["last"]["filename"], "last-1.0.0.tgz");
+    assert!(root.join("first-1.0.0.tgz").is_file());
+    assert!(root.join("last-2.0.0.tgz").is_file());
+    assert!(!root.join("last-1.0.0.tgz").exists());
+    assert!(!last.join("marker").exists());
+
+    // The first archive is already on disk when the second read fails.
+    // pack.js has not yet flushed any successful reports or stale hooks.
+    fs::remove_file(root.join("first-1.0.0.tgz")).unwrap();
+    fs::remove_file(root.join("last-2.0.0.tgz")).unwrap();
+    fs::write(last.join("package.json"), before.to_string()).unwrap();
+    fs::write(root.join("replacement.json"), "null").unwrap();
+    let report: Value = serde_json::from_str(&run(root, &args, false)).unwrap();
+    let error = json!({"summary":"Can not normalize without content","detail":""});
+    assert_eq!(report, json!({"error":error}));
+    assert!(root.join("first-1.0.0.tgz").is_file());
+    assert!(!root.join("last-1.0.0.tgz").exists());
+    assert!(!root.join("last-2.0.0.tgz").exists());
+    assert!(!last.join("marker").exists());
+}
+
+// npm/cli 7acc3775 workspaces/libnpmpack/test/index.js
+// "writes tarball to file when dryRun === false" uses path.resolve.
+#[test]
+fn pack_resolves_cancelled_destination_segments_before_opening_the_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"name":"demo","version":"1.0.0"}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    fs::create_dir(root.join("dist")).unwrap();
+    let dest = root.join("dist/demo-1.0.0.tgz");
+    for spec in [".", "./input.tgz"] {
+        let args = [
+            "--ignore-scripts",
+            "--pack-destination",
+            "missing/../dist",
+            spec,
+        ];
+        assert_eq!(run(root, &args, true).trim(), "demo-1.0.0.tgz");
+        assert!(!root.join("missing").exists());
+        let input = root.join("input.tgz");
+        if spec == "." {
+            fs::rename(&dest, input).unwrap();
+        } else {
+            assert_eq!(fs::read(&dest).unwrap(), fs::read(input).unwrap());
         }
     }
 }

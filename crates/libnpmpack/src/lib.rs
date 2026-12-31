@@ -111,6 +111,9 @@ fn write_tarball(dir: &Path, filename: &str, bytes: &[u8]) -> io::Result<()> {
 
 fn output_directory(dir: &Path, filename: &str) -> io::Result<PathBuf> {
     use io::ErrorKind;
+    // libnpmpack resolves the destination lexically before writeFile.
+    // A missing component cancelled by ".." is never looked up.
+    let dir = modpkg_npm_package_arg::node_resolve(dir)?;
     let kind = match dir.canonicalize() {
         Ok(directory) if directory.is_dir() => return Ok(directory),
         Ok(_) => ErrorKind::NotADirectory,
@@ -119,7 +122,7 @@ fn output_directory(dir: &Path, filename: &str) -> io::Result<PathBuf> {
             _ => return Err(error),
         },
     };
-    let path = std::path::absolute(dir.join(filename))?;
+    let path = dir.join(filename);
     let message = if kind == ErrorKind::NotADirectory {
         "ENOTDIR: not a directory"
     } else {
@@ -183,7 +186,10 @@ impl Package {
     }
 
     fn load_directory(dir: &Path, explicit_pack: bool) -> io::Result<Self> {
-        let root = dir.canonicalize()?;
+        Self::load_canonical(dir.canonicalize()?, explicit_pack)
+    }
+
+    fn load_canonical(root: PathBuf, explicit_pack: bool) -> io::Result<Self> {
         let manifest = read_manifest(&root)?.content;
         // pacote.manifest normalizes bins for every argument before the
         // first prepack hook. Keep the raw fields for the subsequent packlist.

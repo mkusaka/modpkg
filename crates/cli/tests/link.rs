@@ -2348,7 +2348,11 @@ fn link_resolves_relative_file_urls_from_the_invocation_directory() {
         r#"{"name":"space","version":"1.0.0"}"#,
     )
     .unwrap();
-    for spec in ["file://../lib space", "file:///../lib space"] {
+    for spec in [
+        "../absent/../lib space",
+        "file://../lib space",
+        "file:///../lib space",
+    ] {
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(&app)
             .env("npm_config_cache", root.join("cache"))
@@ -2358,6 +2362,7 @@ fn link_resolves_relative_file_urls_from_the_invocation_directory() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
+        assert!(!root.join("absent").exists());
         let dest = app.join("node_modules/space");
         assert_eq!(dest.canonicalize().unwrap(), lib.canonicalize().unwrap());
     }

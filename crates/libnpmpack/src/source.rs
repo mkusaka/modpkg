@@ -228,6 +228,36 @@ impl Source {
         self.pack_with_reporter(options, workspace_paths, PackReporter::default())
     }
 
+    /// npm/cli pack.js reports the identity from the argument preflight,
+    /// but libnpmpack reads its own manifest after previous package hooks.
+    pub fn pack_after_hooks(
+        self,
+        options: &Options,
+        workspace_paths: &[std::path::PathBuf],
+        reporter: PackReporter<'_>,
+    ) -> Result<Value, String> {
+        let Self::Directory(original) = self else {
+            return self.pack_with_reporter(options, workspace_paths, reporter);
+        };
+        let read_error = |e| local_error(&original.root, e, true);
+        let root = original.root.canonicalize().map_err(read_error)?;
+        if root != original.root {
+            return Err("Package directory changed during pack".into());
+        }
+        let explicit = !workspace_paths.contains(&root);
+        let mut current = Package::load_canonical(root, explicit).map_err(read_error)?;
+        let filename = original.filename();
+        current.script_notice = original.script_notice;
+        current.script_context = original.script_context;
+        let package = Self::Directory(current);
+        let mut contents = package.pack_with_reporter(options, workspace_paths, reporter)?;
+        contents["id"] = format!("{}@{}", original.name, original.version).into();
+        contents["name"] = original.name.into();
+        contents["version"] = original.version.into();
+        contents["filename"] = filename.into();
+        Ok(contents)
+    }
+
     /// Share a command-scoped reporter across multiple local packages.
     pub fn pack_with_reporter(
         self,

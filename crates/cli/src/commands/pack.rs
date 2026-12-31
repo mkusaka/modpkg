@@ -270,7 +270,12 @@ pub fn pack(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
             script_notice: (options.foreground && !silent).then_some(&run_notice),
             warning: (!suppress_warnings).then_some(&warning),
         };
-        tarballs.push(package.pack_with_reporter(&options, &workspace_paths, reporter)?);
+        let report = if tarballs.is_empty() || options.ignore_scripts {
+            package.pack_with_reporter(&options, &workspace_paths, reporter)?
+        } else {
+            package.pack_after_hooks(&options, &workspace_paths, reporter)?
+        };
+        tarballs.push(report);
     }
     // npm only announces tarballs after all packing and hooks succeed.
     let mut results = Vec::new();

@@ -3,7 +3,7 @@ use super::super::{ping, script_env::NPM_VERSION};
 use modpkg_config::Config;
 use modpkg_node_semver::{SemVer, satisfies};
 use serde_json::Value;
-use std::{env, path::Path, process::Command};
+use std::{env, io::IsTerminal, path::Path, process::Command};
 
 pub(super) type Check = Result<String, String>;
 
@@ -188,7 +188,7 @@ fn checkup(
     let mut report = Report {
         emit,
         silent,
-        color: matches!(cfg.get("color"), Some("true" | "always")),
+        color: cfg.color_for_tty(std::io::stdout().is_terminal()),
         info: matches!(cfg.get("loglevel"), Some("info" | "verbose" | "silly")),
         failed: false,
     };

@@ -1,7 +1,7 @@
 //! npm/cli cache.js npx subcommands. Resolve keys only against directory entries.
 use super::{Config, Kind, Path, Value, npa};
 use modpkg_arborist::{Arborist, Shrinkwrap};
-use std::{fs, path::PathBuf};
+use std::{fs, io::IsTerminal, path::PathBuf};
 
 fn read_json(path: &Path) -> Option<Value> {
     if !path.symlink_metadata().ok()?.is_file() {
@@ -9,7 +9,9 @@ fn read_json(path: &Path) -> Option<Value> {
     }
     let bytes = fs::read(path).ok()?;
     let raw = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    serde_json::from_slice(raw).ok()
+    // Both read-package.js and Arborist shrinkwrap.js read as UTF-8.
+    // Only this read-only inspection can substitute replacement characters.
+    serde_json::from_str(&String::from_utf8_lossy(raw)).ok()
 }
 
 fn read_object(path: &Path) -> Option<Value> {
@@ -228,7 +230,7 @@ pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), Stri
         // Object.keys enumerates canonical array indices before other keys.
         selected.sort_by_key(|id| modpkg_cli::display::array_index(id).unwrap_or(u32::MAX));
     }
-    let color = matches!(cfg.get("color"), Some("true" | "always"));
+    let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     for id in selected {
         let path = root.join(id);
         if action == "rm" {

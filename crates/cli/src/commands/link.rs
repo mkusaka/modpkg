@@ -549,10 +549,11 @@ pub fn link(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let caller = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
     specs.retain(|s| {
-        if super::workspaces::resolved_filter(caller, s) == project {
+        let path = super::workspaces::resolved_filter(caller, s);
+        if path == project {
             return false;
         }
-        !path_arg(s) || caller.join(s).canonicalize().ok() != project.canonicalize().ok()
+        !path_arg(s) || path.canonicalize().ok() != project.canonicalize().ok()
     });
     // BaseCommand.setWorkspaces excludes the owner for Arborist commands.
     // Link.linkPkg registers only workspacePaths, even with root inclusion.
@@ -683,7 +684,9 @@ pub fn link(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
                 let spec = npa(arg, caller).map_err(super::install::argument_error)?;
                 PathBuf::from(spec.fetch_spec.ok_or("EINVALIDFILE")?)
             } else if is_path {
-                caller.join(arg)
+                // Resolve dot segments before checking a local directory, as
+                // in npa(a).fetchSpec. Cancelled components need not exist.
+                super::workspaces::resolved_filter(caller, arg)
             } else {
                 let spec = npa(arg, project).map_err(super::install::argument_error)?;
                 let name = registry_name(&spec)?.to_owned();
@@ -743,12 +746,7 @@ pub fn link(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
                     if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
                         return e.to_string();
                     }
-                    let dir = if arg.starts_with("file:") {
-                        source.clone()
-                    } else {
-                        super::workspaces::resolved_filter(caller, arg)
-                    };
-                    let file = dir.join("package.json");
+                    let file = source.join("package.json");
                     if e.kind() == ErrorKind::NotADirectory {
                         crate::utils::error_message::non_directory_manifest(&file)
                     } else {

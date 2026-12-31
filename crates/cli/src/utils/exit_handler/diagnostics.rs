@@ -44,6 +44,7 @@ impl Diagnostics {
         &mut self,
         args: &mut Vec<String>,
         end: usize,
+        invocation: Option<&Path>,
         timers: &mut Timers,
     ) -> Result<(), String> {
         self.arborist = None;
@@ -174,7 +175,15 @@ impl Diagnostics {
             directory = cache.map(|d| d.join("_logs"));
         }
         if let Some(dir) = directory {
-            self.directory = Some(std::path::absolute(dir).map_err(|e| e.to_string())?);
+            // nopt resolves path options against the invocation directory,
+            // before --prefix selects a project. Keep timing and debug files
+            // together even if the command already changed directories.
+            let dir = match invocation {
+                Some(root) if dir.is_relative() => root.join(dir),
+                _ => dir,
+            };
+            let dir = modpkg_npm_package_arg::node_resolve(&dir).map_err(|e| e.to_string())?;
+            self.directory = Some(dir);
             self.command = args
                 .first()
                 .filter(|s| has_command && !s.is_empty())

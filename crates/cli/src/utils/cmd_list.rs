@@ -2140,7 +2140,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
     let inspect = inspect_tree || family == Some("outdated");
     if let Some(index) = leading_color
-        && !matches!(family, Some("exec" | "init" | "link" | "version"))
+        && !matches!(family, Some("exec" | "init" | "link" | "pack" | "version"))
         && !install
         && !read
         && !inspect

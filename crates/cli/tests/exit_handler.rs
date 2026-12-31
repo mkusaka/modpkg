@@ -183,7 +183,7 @@ fn ordinary_outcomes() {
     let mut h = ExitHandler::default();
     let mut args = vec!["exec".into(), "--call".into(), "--timing".into()];
     h.options(&args);
-    h.configure(&mut args, 3).unwrap();
+    h.configure(&mut args, 3, None).unwrap();
     assert_eq!(args[2], "--timing");
     assert_eq!(h.finish(Ok(())), 0);
     assert_eq!(h.finish(Err("foo bar".into())), 1);
@@ -246,7 +246,7 @@ fn timing_errors() {
     let mut h = ExitHandler::default();
     h.options(&args);
     let end = args.len();
-    h.configure(&mut args, end).unwrap();
+    h.configure(&mut args, end, None).unwrap();
     assert_eq!(
         h.finish(Err(
             "ECODE: Unknown error at https://user:pass@registry.invalid/".into()
@@ -306,7 +306,7 @@ fn timed_handler(root: &std::path::Path, enabled: bool) -> ExitHandler {
         root.display().to_string(),
     ];
     let end = args.len();
-    handler.configure(&mut args, end).unwrap();
+    handler.configure(&mut args, end, None).unwrap();
     assert!(args.is_empty());
     handler
 }
@@ -545,7 +545,7 @@ fn command_error(test: &str, command: &str, message: &str, status: Option<i32>) 
             args.extend(["-c".into(), "exit".into()]);
         }
         let end = args.len();
-        handler.configure(&mut args, end).unwrap();
+        handler.configure(&mut args, end, None).unwrap();
         if let Some(code) = status {
             handler.status = code;
         }
@@ -787,4 +787,39 @@ fn silent_nested_failure_keeps_the_outer_report_in_charge() {
     assert!(out.status.success(), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("ENESTED"));
+}
+
+// npm/cli 7acc3775 test/lib/cli/exit-handler.js "timing with no error".
+// nopt validatePath resolves logs-dir before npm selects a local prefix.
+#[test]
+fn timing_and_debug_logs_resolve_against_the_invocation_directory() {
+    for option in [Some("absent/../logs"), None] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = root.join("app");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::write(app.join("package.json"), "{}").unwrap();
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_cache", "cache")
+            .env("npm_config_offline", "true")
+            .args(["--prefix", "app", "run", "--timing"])
+            .args(["--if-present", "missing"]);
+        let logs = if let Some(path) = option {
+            cmd.args(["--logs-dir", path]);
+            "logs"
+        } else {
+            "cache/_logs"
+        };
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = file(&root.join(logs), "-timing.json");
+        let data: Value = serde_json::from_str(&text).unwrap();
+        let debug = data["metadata"]["logfiles"][0].as_str().unwrap();
+        assert!(std::path::Path::new(debug).is_file());
+        assert!(!app.join(logs).exists());
+        assert!(!root.join("absent").exists());
+    }
 }
