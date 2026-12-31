@@ -492,3 +492,48 @@ fn registry_funding() {
     opened(d, &["ntl", "--registry", &url], "http://example.com/pacote");
     assert_eq!(server.join().unwrap()[0].0, "GET /ntl");
 }
+
+// npm/cli@7acc3775 fund.js urlMessage and open-url.js outputMsg buffer
+// the unescaped title. display.js serializes each report exactly once.
+#[test]
+fn selected_json_title_preserves_quotes_and_report_uses_js_numbers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let kind = "O'Brien \"team\"\n公益";
+    let url = "https://example.com/fund";
+    let funding = json!({"type":kind,"url":url});
+    let pkg = json!({"name":"mint","version":42.0,"funding":funding});
+    fs::write(d.join("package.json"), pkg.to_string()).unwrap();
+    let output = run(d, &[".", "--json", "--no-browser"], true);
+    let chosen: Value = serde_json::from_str(&output).unwrap();
+    let title = format!("{kind} funding available at the following URL");
+    assert_eq!(chosen, json!({"title":title,"url":url}));
+    let info = report(d);
+    assert_eq!(info["version"], 42);
+    assert_eq!(info["funding"], funding);
+}
+
+// npm/cli@7acc3775 fund.js exec and open-url.js read config.get('json')
+// after nopt binds operands, including separated false and later resets.
+#[test]
+fn funding_json_uses_the_effective_project_and_command_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "", "app", json!({}));
+    let expected = report(root);
+    let value = |args: &[&str]| serde_json::from_str::<Value>(&run(root, args, true)).unwrap();
+    assert_eq!(value(&["--json=true"]), expected);
+    assert_eq!(value(&["--no-json", "--json"]), expected);
+    fs::write(root.join(".npmrc"), "json=true\n").unwrap();
+    assert_eq!(value(&[]), expected);
+    for args in [["--json", "false"], ["--json", "--no-json"]] {
+        assert_eq!(run(root, &args, true), "app@1.0.0");
+    }
+    let out = cmd(root)
+        .args(["fund", ".", "--offline", "--no-browser"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "ENOFUND");
+}

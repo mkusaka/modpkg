@@ -1,8 +1,10 @@
 //! npm/cli lib/commands/version.js, local package.
 mod update_workspaces;
 use super::pkg::inspect_default;
+use crate::utils::exit_handler::ExitHandler;
 use crate::utils::{cmd_list::version_value, error_message::terminal_lines};
 use modpkg_arborist::{Arborist, Error, Shrinkwrap};
+use modpkg_config::typed_field::js_space;
 use modpkg_libnpmversion::Options;
 use modpkg_package_json::PackageJson;
 use serde_json::json;
@@ -39,7 +41,7 @@ fn config_files(args: &[String]) -> Result<std::collections::BTreeMap<String, St
     Ok(paths)
 }
 
-pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> {
+pub fn version(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
     let prefix = selection
         .workspace_prefix
@@ -57,7 +59,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         allow_same_version: cfg.get("allow-same-version") == Some("true"),
         sign_git_tag: cfg.get("sign-git-tag") == Some("true"),
         sign_git_commit: cfg.get("sign-git-commit") == Some("true"),
-        silent,
+        silent: exit.silent,
         preid: cfg.get("preid").unwrap_or_default().to_owned(),
         ignore_scripts: cfg.get("ignore-scripts") == Some("true"),
         commit_hooks: cfg.get("commit-hooks") != Some("false"),
@@ -78,7 +80,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     ) && cfg.get("allow-scripts").is_some_and(|v| !v.is_empty());
     let mut save = cfg.get("save") == Some("true")
         && cfg.source("save") != Some(modpkg_config::Source::Default);
-    let mut json = json || cfg.get("json") == Some("true");
+    let mut json = exit.json || cfg.get("json") == Some("true");
     let mut requested = None;
     let mut typed = super::script_env::TypedOptions::default();
     let mut iter = selection.args.iter().peekable();
@@ -105,7 +107,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         if crate::utils::cmd_list::install_choice(flag) {
             let value =
                 inline.or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str));
-            typed.record(&flag[2..], value.map(str::trim));
+            typed.record(&flag[2..], value.map(|s| s.trim_matches(js_space)));
             continue;
         }
         if crate::utils::cmd_list::reset_install_choice(flag) {
@@ -117,6 +119,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             let value = inline
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or_else(|| format!("EUSAGE: expected value for {arg}"))?;
+            let value = value.trim_matches(js_space);
             cli_flags.insert("message".into(), value.to_owned());
             value.clone_into(&mut options.message);
             continue;
@@ -126,6 +129,9 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             if width == 2 {
                 iter.next();
             }
+            // parse-field.js trims after nopt has decided which operand
+            // belongs to the option. Use the same value for release hooks.
+            let value = value.trim_matches(js_space);
             cli_flags.insert(key[2..].to_owned(), value.to_owned());
             match key {
                 "--preid" => value.clone_into(&mut options.preid),
@@ -169,6 +175,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                     | "if-present"
                     | "update-notifier"
                     | "progress"
+                    | "unicode"
                     | "color"
                     | "bin-links"
                     | "strict-npmrc"
@@ -208,9 +215,15 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                 iter.next_if(|s| {
                     matches!(s.as_str(), "true" | "false")
                         || name == Some("color") && *s == "always"
+                        || matches!(name, Some("production" | "optional")) && *s == "null"
                 })
                 .map(String::as_str)
             });
+            // nopt consumes the null alternative even after --no-.
+            if let (Some(key @ ("production" | "optional")), Some("null")) = (name, value) {
+                cli_flags.insert(key.into(), "null".into());
+                continue;
+            }
             let enabled = match value {
                 None | Some("true") => positive,
                 Some("false") => !positive,
@@ -270,7 +283,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     }
     // npm.js checks the project before listing versions or invoking the
     // release hooks. Keep the Git options independent of npmrc force.
-    if silent {
+    if exit.silent {
         cli_flags
             .entry("loglevel".into())
             .or_insert_with(|| "silent".into());
@@ -287,7 +300,8 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             modpkg_config::Config::load_with_cli(root, &cli_flags).map_err(|e| e.to_string())?;
         &overrides
     };
-    options.silent = diagnostics.get("loglevel") == Some("silent");
+    exit.configure_output(diagnostics);
+    options.silent = exit.silent;
     // Only an explicit shell selection changes release hook startup.
     if diagnostics.source("script-shell") == Some(modpkg_config::Source::Cli) {
         options.script_shell = diagnostics.script_shell().map(Into::into);
@@ -425,6 +439,11 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                 Err(error) if member => return Err(error),
                 Err(_) => continue,
             };
+            // Version.list only catches readFile and JSON.parse. A parsed
+            // null reaches the property read outside that catch.
+            if pkg.is_null() {
+                return Err("Cannot read properties of null (reading 'name')".into());
+            }
             if listed_field(&pkg["name"]) && listed_field(&pkg["version"]) {
                 // Version.list tests truthiness before ToPropertyKey.
                 let name = modpkg_package_json::field_label(&pkg["name"])?;

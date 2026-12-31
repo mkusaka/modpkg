@@ -26,8 +26,8 @@ impl Layout {
     fn pipe(&self) -> &'static str {
         if self.unicode { "│ " } else { "| " }
     }
-    fn collect(&mut self, name: &str, pkg: &Value) -> Option<usize> {
-        let title = printable(name, pkg);
+    fn collect(&mut self, name: &str, pkg: &Value) -> Result<Option<usize>, String> {
+        let title = printable(name, pkg)?;
         let url = sources(&pkg["funding"])
             .first()
             .and_then(|s| s["url"].as_str());
@@ -53,17 +53,17 @@ impl Layout {
                 children: vec![],
             });
         }
-        let children = pkg["dependencies"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(name, child)| self.collect(name, child))
-            .collect();
+        let mut children = Vec::new();
+        for (name, child) in pkg["dependencies"].as_object().into_iter().flatten() {
+            if let Some(index) = self.collect(name, child)? {
+                children.push(index);
+            }
+        }
         if duplicate.is_some() {
-            return None;
+            return Ok(None);
         }
         self.items[current].children = children;
-        Some(current)
+        Ok(Some(current))
     }
     fn render(&self, i: usize, prefix: &str, out: &mut String) {
         let item = &self.items[i];
@@ -92,14 +92,16 @@ impl Layout {
         }
     }
 }
-pub(super) fn human(info: &Value, unicode: bool, color: bool) -> String {
+pub(super) fn human(info: &Value, unicode: bool, color: bool) -> Result<String, String> {
     let mut tree = Layout {
         unicode,
         color,
         ..Default::default()
     };
-    tree.collect(info["name"].as_str().unwrap_or_default(), info);
+    let name = modpkg_package_json::field_label(&info["name"])?;
     let mut output = String::new();
-    tree.render(0, "", &mut output);
-    output
+    if let Some(root) = tree.collect(&name, info)? {
+        tree.render(root, "", &mut output);
+    }
+    Ok(output)
 }

@@ -894,6 +894,9 @@ pub(super) fn install_with_config(
     // owner can generate local dependencies. The remaining hooks run only
     // after successful reification and publication of any lockfile.
     let owner_hooks = if run_hooks {
+        // run-script normalizes the owner even when there is no preinstall
+        // command. Preserve ID coercion errors on the no-script fast path.
+        modpkg_package_json::check_id_fields(&project_manifest)?;
         let selected = selection.workspace_prefix.is_some();
         let scripts =
             super::ci::script_arborist_for_selection(&cfg, script_command, history, selected)?;

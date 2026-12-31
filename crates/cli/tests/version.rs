@@ -188,7 +188,7 @@ fn only_tag_when_explicit_and_clean() {
     // preid are resolved even before the version subcommand.
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(root)
-        .args(["-m=next %s", "--preid", "beta"])
+        .args(["-m=\u{feff}next %s\u{feff}", "--preid", "beta"])
         .args(["--tag-version-prefix", "r-"])
         .args(["version", "preminor", "--git-tag-version", "--force"])
         .arg("--loglevel=warn")
@@ -1138,6 +1138,10 @@ fn excess_version_arguments_print_command_usage_before_mutating_packages() {
     for args in [
         &["patch", "minor"][..],
         &["--workspace=child", "--", "patch", "minor"],
+        // A literal --json is a second release operand. Removing it
+        // before dispatch would authorize the first operand to mutate.
+        &["patch", "--", "--json"],
+        &["--workspace=child", "--", "patch", "--json"],
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
@@ -1146,6 +1150,7 @@ fn excess_version_arguments_print_command_usage_before_mutating_packages() {
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
         let error = String::from_utf8_lossy(&out.stderr);
         assert!(error.contains("EUSAGE"), "{error}");
         assert!(error.contains("mod version"), "{error}");
@@ -1319,6 +1324,13 @@ fn version_string_options_use_nopt_negation_and_separator_rules() {
             "1.1.0-true.0",
         ),
         (&["--preid", "--"], "v1.1.0-true.0", "1.1.0-true.0"),
+        // workspaces/config/lib/parse-field.js uses String.trim() on
+        // both inline and separate operands after nopt scans the argv.
+        (
+            &["--preid", "\u{feff}beta", "--tag-version-prefix= rel- "],
+            "rel-1.1.0-beta.0",
+            "1.1.0-beta.0",
+        ),
         // lib/utils/format.js escapes controls at display time only.
         (
             &["--tag-version-prefix=v\x07\x1b[2J\r\n>>", "--preid=rc"],
@@ -1464,7 +1476,8 @@ fn version_accepts_shared_preferences_and_exports_only_lifecycle_options() {
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     let probe = r#"const e = process.env
 const row = [e.npm_config_foreground_scripts, e.npm_config_update_notifier,
-  e.npm_config_if_present, e.npm_config_prefer_offline, e.npm_config_bin_links]
+  e.npm_config_if_present, e.npm_config_prefer_offline, e.npm_config_bin_links,
+  e.npm_config_unicode]
 require('fs').writeFileSync('observed', JSON.stringify(row))"#;
     fs::write(root.join("probe.cjs"), probe).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
@@ -1472,6 +1485,9 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
         .env("HOME", root)
         .env("USERPROFILE", root)
         .env_remove("npm_config_if_present")
+        .env_remove("npm_config_unicode")
+        .env_remove("NPM_CONFIG_UNICODE")
+        .env("LC_ALL", "C")
         .args([
             "--foreground-scripts",
             "true",
@@ -1480,6 +1496,11 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
             "--no-git-tag-version",
             "--no-progress",
             "--no-update-notifier",
+            "--unicode",
+            "true",
+            "--production",
+            "null",
+            "--no-optional=null",
             "--if-present",
             "--prefer-offline",
             "--no-bin-links",
@@ -1487,7 +1508,7 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    let expected = json!(["true", "", null, "true", ""]);
+    let expected = json!(["true", "", null, "true", "", "true"]);
     assert_eq!(read(root, "observed"), expected);
     assert_eq!(read(root, "package.json")["version"], "1.0.1");
 }
@@ -1513,6 +1534,8 @@ fn version_report_colors_values_only_for_forced_human_output() {
         &["version", "--color=always"][..],
         &["--color", "always", "version"],
         &["version", "--color", "always"],
+        &["version", "--json", "false", "--color=always"],
+        &["version", "--no-json", "--json=false", "--color=always"],
     ] {
         let text = report(args);
         assert!(text.contains("fixture: \x1b[32m'3.2.1'\x1b[39m"), "{text}");
@@ -1523,4 +1546,24 @@ fn version_report_colors_values_only_for_forced_human_output() {
     let data = report(&["version", "--json", "--color=always"]);
     let result: Value = serde_json::from_str(&data).unwrap();
     assert_eq!(result["fixture"], "3.2.1");
+}
+
+// npm/cli@7acc3775 test/lib/commands/version.js, "failure reading
+// package.json". A parsed null differs from a failed read or parse.
+#[test]
+fn version_list_distinguishes_null_from_other_falsy_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("package.json");
+    for raw in ["null", "false", "0", r#""""#, "\u{feff}{}"] {
+        fs::write(&path, raw).unwrap();
+        let out = run(tmp.path(), &["--json"], raw != "null");
+        let body: Value = serde_json::from_str(&out).unwrap();
+        if raw == "null" {
+            let summary = "Cannot read properties of null (reading 'name')";
+            assert_eq!(body, json!({"error":{"summary":summary,"detail":""}}));
+        } else {
+            assert!(body["npm"].is_string(), "{body}");
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+    }
 }

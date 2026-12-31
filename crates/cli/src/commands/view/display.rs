@@ -150,7 +150,7 @@ pub(super) fn summary(
         emit(blue(&interpolated(Some(site))?));
     }
     if truthy(&row["deprecated"]) {
-        let warning = if cfg.get("unicode") == Some("true") {
+        let warning = if cfg.unicode() {
             " ⚠️ "
         } else {
             "!!"

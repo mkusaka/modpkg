@@ -14,10 +14,17 @@ fn local_manifest(root: &Path) -> Result<Value, String> {
     use std::io::ErrorKind;
     let file = root.join("package.json");
     let path = file.display();
+    let directory = "EISDIR: illegal operation on a directory, read";
     let bytes = std::fs::read(&file).map_err(|err| match err.kind() {
         ErrorKind::NotFound => format!("ENOENT: no such file or directory, open '{path}'"),
         ErrorKind::NotADirectory => format!("ENOTDIR: not a directory, open '{path}'"),
-        ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory, read".to_owned(),
+        ErrorKind::IsADirectory => directory.to_owned(),
+        // Windows can refuse to open a directory before readFile gets
+        // to the read syscall. Keep ordinary access failures distinct.
+        #[cfg(windows)]
+        ErrorKind::PermissionDenied if file.symlink_metadata().is_ok_and(|m| m.is_dir()) => {
+            directory.to_owned()
+        }
         _ => err.to_string(),
     })?;
     let data = String::from_utf8_lossy(&bytes);

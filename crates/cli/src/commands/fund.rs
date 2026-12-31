@@ -1,4 +1,5 @@
 //! npm/cli lib/commands/fund.js.
+use crate::utils::exit_handler::ExitHandler;
 use crate::utils::open_url;
 use modpkg_arborist::Arborist;
 use modpkg_libnpmfund::{is_valid_funding, normalize_funding, read_tree_with_options};
@@ -18,12 +19,15 @@ fn sources(funding: &Value) -> Vec<&Value> {
         .filter(|v| is_valid_funding(v) && !v.is_array())
         .collect()
 }
-fn printable(name: &str, pkg: &Value) -> String {
-    let version = pkg["version"]
-        .as_str()
-        .map(|v| format!("@{v}"))
-        .unwrap_or_default();
-    format!("{name}{version}").escape_default().to_string()
+// libnpmfund omits falsy versions, but preserves the JSON type of
+// truthy ones. Only fund.js getPrintableName interpolates that value.
+fn printable(name: &str, pkg: &Value) -> Result<String, String> {
+    let mut title = name.to_owned();
+    if let Some(version) = pkg.get("version") {
+        title.push('@');
+        title.push_str(&modpkg_package_json::field_label(version)?);
+    }
+    Ok(title.escape_debug().to_string())
 }
 // npm converts the validated Number to a string before parseInt(..., 10).
 // At the ECMAScript exponential thresholds only the leading digit remains.
@@ -39,7 +43,7 @@ fn source_number(raw: &str) -> Option<u128> {
         .filter(|n| *n != 0)
 }
 
-pub fn fund(args: &[String], json: bool) -> Result<(), String> {
+pub fn fund(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let package_args = super::workspaces::package_args(args)?;
     let (cfg, fields) = super::config::parse_project_options(
         &package_args,
@@ -47,6 +51,8 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
         None,
         None,
     )?;
+    exit.configure_output(&cfg);
+    let json = exit.json;
     super::config::log_discovery(&cfg);
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;
@@ -134,7 +140,13 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
             };
             let prefix = if typed {
                 let label = modpkg_package_json::field_label(&source["type"])?;
-                format!("{} funding", label.escape_debug())
+                if json && selected.is_some() {
+                    // open-url.js buffers the unescaped title. Let JSON
+                    // encode quotes and control characters exactly once.
+                    format!("{label} funding")
+                } else {
+                    format!("{} funding", label.escape_debug())
+                }
             } else {
                 "Funding".into()
             };
@@ -147,7 +159,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
             if let Some(url) = open_url::open(&cfg, url, false)? {
                 if json {
                     let result = json!({"title": title, "url": url});
-                    println!("{}", serde_json::to_string_pretty(&result).unwrap());
+                    print_json(&result)?;
                 } else {
                     println!("{title}:\n{url}");
                 }
@@ -166,16 +178,16 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
         .and_then(|scope| scope.member_dependencies(&tree));
     let info = read_tree_with_options(&tree, root.to_str(), false, selected.as_ref())?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&info).unwrap());
+        print_json(&info)?;
     } else {
-        println!(
-            "{}",
-            display::human(
-                &info,
-                cfg.get("unicode") == Some("true"),
-                cfg.color_for_tty(std::io::stdout().is_terminal())
-            )
-        );
+        let color = cfg.color_for_tty(std::io::stdout().is_terminal());
+        println!("{}", display::human(&info, cfg.unicode(), color)?);
     }
+    Ok(())
+}
+
+fn print_json(value: &Value) -> Result<(), String> {
+    let text = modpkg_cli::display::pretty_json(value).map_err(|e| e.to_string())?;
+    println!("{}", crate::utils::error_message::terminal_json(&text));
     Ok(())
 }

@@ -4147,6 +4147,30 @@ fn invalid_owner_bins_fail_before_install_can_publish_a_lock() {
     }
 }
 
+// npm/cli@7acc3775 install.js invokes preinstall before constructing
+// Arborist. PackageJson.normalize interpolates pkgId even for a missing hook.
+#[test]
+fn bare_install_checks_owner_id_before_reify_without_a_preinstall_script() {
+    for raw in [r#"{"toString":null}"#, r#"[{"toString":false}]"#] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = format!(r#"{{"name":"app","version":{raw}}}"#);
+        fs::write(root.join("package.json"), &pkg).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["install", "--offline", "--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = "Cannot convert object to primitive value";
+        assert_eq!(body, json!({"error":{"summary":summary,"detail":""}}));
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+        assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), pkg);
+    }
+}
+
 // npm/cli 7acc3775 ci.js and install.js runRootScript, config set-envs.js.
 // Worker counts are bounded independently of the value exported to scripts.
 #[test]
@@ -4295,19 +4319,33 @@ fn ci_checks_the_lock_before_normalizing_an_empty_owner() {
     let tmp = fixture();
     let root = tmp.path();
     let manifest = root.join("package.json");
-    fs::write(&manifest, "null").unwrap();
     let folder = root.file_name().unwrap().to_str().unwrap();
-    failure(
-        root,
-        &[],
-        &format!("Invalid: lock file's {folder}@1.0.0 does not satisfy {folder}@"),
-    );
+    // load-virtual.js uses the lock's version when syncSteps fails.
+    // build-ideal-tree.js #initTree falls back to an empty owner.
+    let invalid_id = r#"{"name":"app","version":{"toString":0},"bin":[1]}"#;
+    let invalid_bin = r#"{"name":"app","version":"1.0.0","bin":[1]}"#;
+    for raw in ["null", invalid_id, invalid_bin] {
+        fs::write(&manifest, raw).unwrap();
+        failure(
+            root,
+            &[],
+            &format!("Invalid: lock file's {folder}@1.0.0 does not satisfy {folder}@"),
+        );
+    }
     let lock = root.join("package-lock.json");
     let empty = r#"{"lockfileVersion":3,"packages":{"":{}}}"#;
     fs::write(&lock, empty).unwrap();
-    for raw in ["null", "false", "0", r#""""#] {
+    let empty_owner = "Can not normalize without content";
+    for (raw, message) in [
+        ("null", empty_owner),
+        ("false", empty_owner),
+        ("0", empty_owner),
+        (r#""""#, empty_owner),
+        (invalid_id, "Cannot convert object to primitive value"),
+        (invalid_bin, "ERR_INVALID_ARG_TYPE"),
+    ] {
         fs::write(&manifest, raw).unwrap();
-        failure(root, &[], "Can not normalize without content");
+        failure(root, &[], message);
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
             .args(["ci", "--offline", "--dry-run", "--ignore-scripts"])

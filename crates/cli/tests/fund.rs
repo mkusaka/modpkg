@@ -189,3 +189,76 @@ fn fund_uses_the_first_inventory_match_among_equal_versions() {
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["error"]["code"], "EINVALIDTAGNAME");
 }
+
+// npm/cli@7acc3775 fund.js passes the effective unicode setting to archy.
+// definitions.js uses LC_ALL, LC_CTYPE and LANG in that order.
+#[test]
+fn funding_branches_use_locale_unless_overridden() {
+    use std::{fs, process::Command};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("node_modules/dep")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","dependencies":{"dep":"*"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("node_modules/dep/package.json"),
+        r#"{"name":"dep","version":"1.0.0","funding":"https://example.org/fund"}"#,
+    )
+    .unwrap();
+    for (locale, flag, branch) in [
+        ("C", None, "`-- "),
+        ("C.UTF-8", None, "└── "),
+        ("C", Some("--unicode"), "└── "),
+        ("C.UTF-8", Some("--no-unicode"), "`-- "),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("npm_config_unicode")
+            .env_remove("NPM_CONFIG_UNICODE")
+            .env("LC_ALL", "")
+            .env("LC_CTYPE", locale)
+            .env("LANG", "C.UTF-8")
+            .args(["fund", "--no-color"])
+            .args(flag)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let expected = format!("{branch}https://example.org/fund");
+        assert!(text.contains(&expected), "{text:?}");
+    }
+}
+
+// npm/cli@7acc3775 lib/commands/fund.js getPrintableName uses template
+// interpolation. The JSON report still carries the raw package fields.
+#[test]
+fn funding_names_keep_unicode_and_interpolate_versions_only_for_text() {
+    use serde_json::{Value, json};
+    use std::{fs, process::Command};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let run = |mode: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["fund", "--no-color", mode])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for (version, expected) in [(json!(42), "42"), (json!(["a", 2]), "a,2")] {
+        let pkg = json!({"name":"café","version":version});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        assert_eq!(run("--no-json").trim(), format!("café@{expected}"));
+        let report: Value = serde_json::from_str(&run("--json")).unwrap();
+        assert_eq!(report["name"], "café");
+        assert_eq!(report["version"], version);
+    }
+}

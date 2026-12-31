@@ -2,6 +2,7 @@
 use crate::utils::error_message::terminal_lines;
 use crate::utils::exit_handler::ExitHandler;
 use modpkg_arborist::{Arborist, EdgeType, printable::compare_english};
+use modpkg_config::typed_field::js_space;
 use modpkg_npm_package_arg::resolve;
 use modpkg_npm_pick_manifest::pick_manifest;
 use modpkg_npm_registry_fetch::metadata::latest_packument;
@@ -20,6 +21,27 @@ struct Entry {
 fn text<'a>(d: &'a Value, k: &str) -> &'a str {
     d[k].as_str().unwrap_or("")
 }
+
+// outdated.js passes stripVTControlCharacters(s).length to text-table.
+// Exclude CSI sequences (including SGR) from padding only. The display
+// layer must still escape unsafe controls before writing the actual cell.
+fn width(s: &str) -> usize {
+    use regex_automata::meta::Regex;
+    use std::sync::LazyLock;
+    static CSI: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:\x1b\[|\u{9b})[0-?]*[ -/]*[@-~]").expect("valid CSI expression")
+    });
+    let units = s.encode_utf16().count();
+    if !s.contains(['\x1b', '\u{9b}']) {
+        return units;
+    }
+    let hidden: usize = CSI
+        .find_iter(s)
+        .map(|m| s[m.range()].encode_utf16().count())
+        .sum();
+    units - hidden
+}
+
 fn table(rows: &[Entry], long: bool, color: bool) {
     let mut header = vec![
         "Package",
@@ -63,8 +85,6 @@ fn table(rows: &[Entry], long: bool, color: bool) {
         }
         lines.push(line);
     }
-    // npm measures UTF-16 column widths before display escapes controls.
-    let width = |s: &str| s.encode_utf16().count();
     let mut widths = vec![0; lines[0].len()];
     for row in &lines {
         for (w, (s, _)) in widths.iter_mut().zip(row) {
@@ -93,7 +113,7 @@ fn table(rows: &[Entry], long: bool, color: bool) {
             }
             line.push_str("  ");
         }
-        println!("{}", line.trim_end());
+        println!("{}", line.trim_end_matches(js_space));
     }
 }
 

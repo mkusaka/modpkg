@@ -256,14 +256,26 @@ impl Arborist {
         self.validated_install_tree(Shrinkwrap::load(&self.path)?)
     }
 
+    /// load-virtual.js falls back to the locked root when normalization
+    /// fails. Do not reread the same invalid owner as raw JSON.
+    pub fn load_virtual_without_owner(&self) -> Result<Tree, Error> {
+        let lock = Shrinkwrap::load(&self.path)?;
+        self.validate_install_lock(&lock)?;
+        self.read_virtual(lock, None)
+    }
+
     // Disk and CLI snapshot installs must honor the same per-invocation
     // directory grants. A lock entry alone never authorizes a sibling.
-    fn validated_install_tree(&self, lock: Shrinkwrap) -> Result<Tree, Error> {
+    fn validate_install_lock(&self, lock: &Shrinkwrap) -> Result<(), Error> {
         lock.validate_install_locations(self.legacy_peer_deps, |location| {
             self.directories
                 .as_ref()
                 .is_some_and(|dirs| dirs.allows_location(&self.path, location))
-        })?;
+        })
+    }
+
+    fn validated_install_tree(&self, lock: Shrinkwrap) -> Result<Tree, Error> {
+        self.validate_install_lock(&lock)?;
         // load-virtual.js falls back to the locked root if normalization
         // cannot start. A falsy owner must not hide the locked version.
         let manifest = super::reify::read_manifest(&self.path)

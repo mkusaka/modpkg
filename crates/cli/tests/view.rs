@@ -8,6 +8,10 @@ use std::{
     process::{Command, Output},
 };
 fn invoke(d: &Path, args: &[&str]) -> Output {
+    command(d).args(args).output().unwrap()
+}
+
+fn command(d: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
     for key in std::env::vars_os().map(|(k, _)| k) {
         if key
@@ -23,10 +27,8 @@ fn invoke(d: &Path, args: &[&str]) -> Output {
         .env("HOME", d)
         .env("PREFIX", d)
         .env("MODPKG_LAUNCHER_NODE_VERSION", "v24.4.0")
-        .env("npm_config_cache", d.join("cache"))
-        .args(args)
-        .output()
-        .unwrap()
+        .env("npm_config_cache", d.join("cache"));
+    command
 }
 
 // npm/cli 7acc3775 view.js and outdated.js set process.exitCode after
@@ -1319,6 +1321,11 @@ fn outdated_preserves_typed_versions_and_formats_text_by_mode() {
     assert!(row.ends_with("a,b"), "{table}");
 
     // npm/cli 7acc3775 outdated.js #pretty, "should display outdated deps".
+    // text-table pads by the visible UTF-16 length of current.
+    let styled = run(json!("\x1b[33m1.0.0\x1b[39m"), "--no-color");
+    let row = styled.lines().nth(1).unwrap();
+    let prefix = "dep        \x1b[33m1.0.0\x1b[39m   2.0.0   2.0.0  ";
+    assert!(row.starts_with(prefix), "{styled:?}");
     // An array can print like the wanted version without being strictly equal.
     let color = run(json!(["2.0.0"]), "--color=always");
     assert!(color.contains("\x1b[31mdep\x1b[39m"), "{color:?}");
@@ -1484,6 +1491,19 @@ fn pretty_view_includes_coerced_values_in_every_metadata_section() {
         "\npublished by 42 <true>\n",
     );
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    // definitions.js chooses unicode from LC_ALL before LC_CTYPE and LANG.
+    for (locale, warning) in [("C", "!!"), ("en_US.UTF-8", " ⚠️ ")] {
+        let out = command(root)
+            .env("LC_ALL", locale)
+            .env("LC_CTYPE", "C")
+            .env("LANG", "C.UTF-8")
+            .args(["view", "mint", "--offline", "--no-color"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let actual = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(actual, expected.replace("!!", warning));
+    }
 }
 
 // npm/cli@7acc3775 lib/commands/view.js readJson reads the local root
@@ -1502,6 +1522,16 @@ fn local_view_preserves_raw_read_and_parse_errors() {
     assert!(summary.starts_with("ENOENT: no such file or directory, open '"));
     assert!(summary.ends_with("package.json'"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("syscall open"));
+    fs::create_dir(&file).unwrap();
+    let out = invoke_local();
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let summary = "EISDIR: illegal operation on a directory, read";
+    assert_eq!(report["error"]["code"], "EISDIR");
+    assert_eq!(report["error"]["summary"], summary);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("syscall read"));
+    fs::remove_dir(&file).unwrap();
+
     fs::write(&file, "").unwrap();
     let out = invoke_local();
     assert!(!out.status.success());

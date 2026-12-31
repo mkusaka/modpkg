@@ -132,7 +132,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
     let usage = utils::cmd_list::usage_requested(&args[..end]);
     exit.configure(&mut args, end, utils::cmd_list::invocation_directory())?;
     if exit.versions {
-        return commands::version::version(&[], exit.json, exit.silent);
+        return commands::version::version(&[], exit);
     }
     match args.as_slice() {
         [] => {
@@ -245,6 +245,12 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             exit.status = commands::audit::audit(tail, exit)?;
             return Ok(());
         }
+        if cmd == "version" {
+            return commands::version::version(tail, exit);
+        }
+        if cmd == "fund" {
+            return commands::fund::fund(tail, exit);
+        }
         if cmd == "cache" {
             return commands::cache::cache(tail, exit);
         }
@@ -317,7 +323,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if a == "trust" => commands::trust::trust(rest, json)?,
         [a, rest @ ..] if a == "unpublish" => commands::unpublish::unpublish(rest)?,
         [a, rest @ ..] if a == "publish" => commands::publish::publish(rest, json)?,
-        [a, rest @ ..] if a == "fund" => commands::fund::fund(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "repo" | "docs" | "bugs") => {
             commands::repo::repo(a, rest, json)?
         }
@@ -337,9 +342,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if a == "doctor" => commands::doctor::doctor(rest, json)?,
         [a, rest @ ..] if a == "edit" => commands::edit::edit(rest)?,
         [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
-        [a, rest @ ..] if matches!(a.as_str(), "version") => {
-            commands::version::version(rest, json, exit.silent)?
-        }
         [a, rest @ ..] if matches!(a.as_str(), "dist-tag") => {
             commands::dist_tag::dist_tag(rest, json)?
         }
