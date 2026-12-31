@@ -178,6 +178,12 @@ impl PackageJson {
     }
 
     pub fn save(&mut self) -> io::Result<()> {
+        self.save_with_creation_mode(false)
+    }
+
+    fn save_with_creation_mode(&mut self, init_project: bool) -> io::Result<()> {
+        #[cfg(not(unix))]
+        let _ = init_project;
         if self.filename.as_os_str().is_empty() {
             return Err(io::Error::other("No package.json to save to"));
         }
@@ -196,7 +202,8 @@ impl PackageJson {
         // Node creates a new package.json with 0666 filtered by the process
         // umask. Other destinations and existing files keep private staging.
         #[cfg(unix)]
-        if self.original.is_none()
+        if init_project
+            && self.original.is_none()
             && self
                 .filename
                 .file_name()

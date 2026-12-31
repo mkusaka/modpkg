@@ -49,6 +49,20 @@ impl PackageJson {
     /// Sort known fields on disk. Preserve unknown field order and leave the
     /// caller's in-memory manifest unchanged, including nested object order.
     pub fn save_sorted(&mut self) -> io::Result<()> {
+        self.save_sorted_with_creation_mode(false)
+    }
+
+    /// Write an ordinary user project created by npm init. Generic saves
+    /// (including internal package manager cache manifests) stay private.
+    pub fn save_for_init(&mut self, sort: bool) -> io::Result<()> {
+        if sort {
+            self.save_sorted_with_creation_mode(true)
+        } else {
+            self.save_with_creation_mode(true)
+        }
+    }
+
+    fn save_sorted_with_creation_mode(&mut self, init_project: bool) -> io::Result<()> {
         let mut sorted = self.content.clone();
         let map = sorted
             .as_object_mut()
@@ -61,7 +75,7 @@ impl PackageJson {
         }
         map.extend(remaining);
         let previous = std::mem::replace(&mut self.content, sorted);
-        let result = self.save();
+        let result = self.save_with_creation_mode(init_project);
         self.content = previous;
         result
     }

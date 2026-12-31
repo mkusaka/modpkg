@@ -428,7 +428,7 @@ pub fn finish(
             return Ok(None);
         }
     }
-    if yes { pkg.save() } else { pkg.save_sorted() }.map_err(|e| e.to_string())?;
+    pkg.save_for_init(!yes).map_err(|e| e.to_string())?;
     if yes && !silent {
         writeln!(out, "Wrote to {msg}").map_err(|e| e.to_string())?;
     }
