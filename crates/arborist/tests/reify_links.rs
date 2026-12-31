@@ -193,6 +193,104 @@ fn move_aside_symlink_clutter() {
     assert_eq!(after["version"], "1.1.1");
 }
 
+// The upstream reify snapshots observe the returned tree before the
+// separate package.json save. Unlike the CLI fresh-load test, this checks
+// the native reify API's in-memory graph for both original and explicit-add
+// requests. The CLI test separately checks the ordered persisted manifest.
+#[test]
+fn reify_case_variant_returned_graph_keeps_lowercase_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let arb = Arborist::new(path);
+    let mut manifest = json!({"dependencies":{"ABBREV":"file:target","abbrev":"1"}});
+    write(path, manifest.clone());
+    let original = json!({"name":"ABBREV","version":"1.0.0"});
+    write(&path.join("target"), original.clone());
+    let sentinel = "do not delete me please";
+    fs::write(path.join("target/file"), sentinel).unwrap();
+    let modules = path.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    let link = modules.join("ABBREV");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../target", &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(path.join("target"), &link).unwrap();
+    let mut previous = None;
+    for spec in ["1", "^1.1.1"] {
+        // The explicit request updates the same lowercase key in the
+        // in-memory declaration, keeping its position after ABBREV.
+        manifest["dependencies"]["abbrev"] = spec.into();
+        let updates = if previous.is_some() {
+            vec!["abbrev".to_owned()]
+        } else {
+            Vec::new()
+        };
+        let ideal = arb
+            .build_ideal_tree_at(manifest.clone(), previous.as_ref(), &updates, |edge| {
+                assert_eq!(edge.name, "abbrev");
+                Ok(abbrev())
+            })
+            .unwrap();
+        let (returned, _) = arb
+            .reify_incremental(
+                ideal,
+                ReifyOptions {
+                    ignore_scripts: true,
+                    ..Default::default()
+                },
+                unpack,
+            )
+            .unwrap();
+        let owner = returned.root().unwrap();
+        assert_eq!(
+            owner.package["dependencies"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["ABBREV", "abbrev"]
+        );
+        assert_eq!(owner.edges_out.len(), 1);
+        let edge = &owner.edges_out["abbrev"];
+        assert_eq!(edge.name, "abbrev");
+        assert_eq!(edge.kind, modpkg_arborist::EdgeType::Prod);
+        assert_eq!(edge.spec, spec);
+        assert_eq!(edge.raw_spec, spec);
+        assert_eq!(edge.to.as_deref(), Some("node_modules/abbrev"));
+        assert!(returned.edge_valid(edge));
+        assert_eq!(returned.edge_error(edge), None);
+        let provider = returned.inventory.get("node_modules/abbrev").unwrap();
+        assert_eq!(provider.edges_in, [(String::new(), "abbrev".to_owned())]);
+        assert_eq!(provider.version(), "1.1.1");
+        assert!(provider.target.is_none());
+        assert_eq!(provider.package["resolved"], abbrev()["resolved"]);
+        let dest = modules.join("abbrev");
+        assert!(dest.symlink_metadata().unwrap().is_dir());
+        assert!(!link.is_symlink());
+        let names: Vec<_> = fs::read_dir(&modules)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().eq_ignore_ascii_case("abbrev"))
+            .collect();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].to_str(), Some("abbrev"));
+        assert_eq!(
+            fs::read_to_string(path.join("target/file")).unwrap(),
+            sentinel
+        );
+        assert_eq!(
+            fs::read_to_string(path.join("target/package.json")).unwrap(),
+            original.to_string()
+        );
+        let installed: Value =
+            serde_json::from_slice(&fs::read(dest.join("package.json")).unwrap()).unwrap();
+        assert_eq!(installed["name"], "abbrev");
+        assert_eq!(installed["version"], "1.1.1");
+        previous = Some(returned);
+    }
+}
+
 #[test]
 fn adding_an_unresolvable_optional_dep_is_ok() {
     let dir = tempfile::tempdir().unwrap();

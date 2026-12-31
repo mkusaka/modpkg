@@ -2937,6 +2937,7 @@ fn collide_case_variant_dep_names() {
     let sentinel = "do not delete me please";
     fs::write(target.join("file"), sentinel).unwrap();
     let meta = cached_package(root, "abbrev", json!({"version":"1.1.1"}));
+    let integrity = meta["integrity"].clone();
     seed_peer_packument(root, "abbrev", &[meta]);
     let modules = root.join("node_modules");
     fs::create_dir_all(&modules).unwrap();
@@ -2946,9 +2947,28 @@ fn collide_case_variant_dep_names() {
     #[cfg(windows)]
     std::os::windows::fs::symlink_dir(&target, &link).unwrap();
     let arb = modpkg_arborist::Arborist::new(root);
-    for (args, spec) in [
-        (&["install"][..], "1"),
-        (&["install", "abbrev@latest"][..], "^1.1.1"),
+    let mut previous_hidden = None;
+    // npm 12.2.3 reify returns the lowercase, valid pre-save edge in both
+    // steps. The explicit add then sorts the persisted dependency map with
+    // English collation. A fresh load follows the last, uppercase file
+    // declaration and reports INVALID, not a valid registry request.
+    for (args, spec, saved, request, request_spec, error) in [
+        (
+            &["install"][..],
+            "1",
+            r#"{"dependencies":{"ABBREV":"file:target","abbrev":"1"}}"#,
+            "abbrev",
+            "1",
+            None,
+        ),
+        (
+            &["install", "abbrev@latest"][..],
+            "^1.1.1",
+            r#"{"dependencies":{"abbrev":"^1.1.1","ABBREV":"file:target"}}"#,
+            "ABBREV",
+            "file:target",
+            Some("INVALID"),
+        ),
     ] {
         invoke(root, args);
         let path = modules.join("abbrev");
@@ -2966,20 +2986,64 @@ fn collide_case_variant_dep_names() {
         let installed = read(root, "node_modules/abbrev/package.json");
         assert_eq!(installed["name"], "abbrev");
         assert_eq!(installed["version"], "1.1.1");
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            saved
+        );
+        // The public lock orders the same two declarations independently of
+        // the first unsaved manifest. Neither lock may claim an uppercase
+        // link or replace the actually installed lowercase registry payload.
+        let public = read(root, "package-lock.json");
+        let hidden_bytes = fs::read(modules.join(".package-lock.json")).unwrap();
+        let hidden: serde_json::Value = serde_json::from_slice(&hidden_bytes).unwrap();
+        if let Some(previous) = previous_hidden.as_ref() {
+            assert_eq!(&hidden_bytes, previous);
+        }
+        previous_hidden = Some(hidden_bytes);
+        let dependencies = public["packages"][""]["dependencies"].as_object().unwrap();
+        assert_eq!(
+            dependencies
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str().unwrap()))
+                .collect::<Vec<_>>(),
+            [("abbrev", spec), ("ABBREV", "file:target")]
+        );
+        assert_eq!(public["packages"].as_object().unwrap().len(), 2);
+        assert_eq!(hidden["packages"].as_object().unwrap().len(), 1);
+        let provider = &hidden["packages"]["node_modules/abbrev"];
+        assert_eq!(&public["packages"]["node_modules/abbrev"], provider);
+        assert_eq!(provider["version"], "1.1.1");
+        assert_eq!(provider["integrity"], integrity);
+        assert_eq!(
+            provider["resolved"],
+            "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz"
+        );
+        let check_reloaded = |tree: &modpkg_arborist::Tree| {
+            let owner = tree.root().unwrap();
+            assert_eq!(owner.edges_out.len(), 1);
+            let edge = &owner.edges_out[request];
+            assert_eq!(edge.name, request);
+            assert_eq!(edge.kind, modpkg_arborist::EdgeType::Prod);
+            assert_eq!(edge.spec, request_spec);
+            assert_eq!(edge.raw_spec, request_spec);
+            assert_eq!(edge.to.as_deref(), Some("node_modules/abbrev"));
+            assert_eq!(tree.edge_valid(edge), error.is_none());
+            assert_eq!(tree.edge_error(edge), error);
+            let dep = tree.inventory.get("node_modules/abbrev").unwrap();
+            assert_eq!(dep.edges_in, [(String::new(), request.to_owned())]);
+            assert_eq!(dep.version(), "1.1.1");
+            assert!(dep.target.is_none());
+        };
         let tree = arb.load_actual().unwrap();
-        let owner = tree.root().unwrap();
-        assert_eq!(owner.edges_out.len(), 1);
-        let edge = &owner.edges_out["abbrev"];
-        assert_eq!(edge.spec, spec);
-        assert_eq!(edge.to.as_deref(), Some("node_modules/abbrev"));
-        assert!(tree.edge_valid(edge));
+        check_reloaded(&tree);
         let dep = tree.inventory.get("node_modules/abbrev").unwrap();
-        assert_eq!(dep.edges_in.len(), 1);
-        assert_eq!(dep.version(), "1.1.1");
         assert_eq!(
             dep.package["resolved"],
             "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz"
         );
+        // Stock npm reports the same upper INVALID edge whether or not the
+        // hidden lock is used. Do not make a stale cache or trust exception.
+        check_reloaded(&arb.load_actual_force().unwrap());
     }
 }
 
