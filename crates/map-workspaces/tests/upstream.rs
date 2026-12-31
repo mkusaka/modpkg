@@ -328,3 +328,68 @@ fn one_of_extglobs_match_the_same_workspace_segments_on_disk_and_in_locks() {
     snapshot("discovery", disk, &expected, cwd);
     snapshot("lockfile", virtual_map, &expected, cwd);
 }
+
+// Pinned minimatch and glob, as used by @npmcli/map-workspaces 5efc5e30.
+#[test]
+fn nested_workspace_unions_and_empty_arms_match_disk_and_virtual_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path();
+    let mut lock = json!({"packages":{"":{}}});
+    for name in [
+        ".dot",
+        ".skip",
+        "apps",
+        "other",
+        "packages",
+        "pkg",
+        "pkg-core",
+        "pkg-extra",
+        "tools",
+    ] {
+        let dir = cwd.join(name);
+        fs::create_dir(&dir).unwrap();
+        let pkg = json!({"name":name});
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        lock["packages"][name] = pkg;
+    }
+    for (pattern, expected) in [
+        (
+            "@(apps|@(packages|tools))",
+            &["apps", "packages", "tools"][..],
+        ),
+        ("@(@(apps|tools)|packages)", &["apps", "packages", "tools"]),
+        (
+            "@(apps|@(@(tools|packages)|.dot))",
+            &[".dot", "apps", "packages", "tools"],
+        ),
+        ("pkg@(|-core|-extra)", &["pkg", "pkg-core", "pkg-extra"]),
+        ("pkg@(-core|-extra|)", &["pkg", "pkg-core", "pkg-extra"]),
+        ("@(|x).dot", &[".dot"]),
+        ("@(apps|@(tools|))", &["apps", "tools"]),
+    ] {
+        lock["packages"][""]["workspaces"] = json!([pattern]);
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let out = std::process::Command::new("node").arg("-e").arg(r#"
+                const map = require('node:module').createRequire(process.argv[1])('@npmcli/map-workspaces')
+                const lockfile = JSON.parse(process.argv[2])
+                const opts = { cwd: process.cwd(), pkg: lockfile.packages[''], lockfile }
+                map(opts).then(disk => console.log(JSON.stringify([
+                  [...disk.keys()], [...map.virtual(opts).keys()]
+                ]))).catch(error => { console.error(error); process.exitCode = 1 })
+            "#).arg(std::path::absolute(oracle).unwrap()).arg(lock.to_string())
+                .current_dir(cwd).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let rows: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(rows, json!([expected, expected]), "{pattern}");
+        }
+        let disk = map_workspaces(&lock["packages"][""], cwd, &[]).unwrap();
+        let cached = map_virtual(&lock, cwd).unwrap();
+        for result in [disk, cached] {
+            assert_eq!(
+                result.keys().map(String::as_str).collect::<Vec<_>>(),
+                expected,
+                "{pattern}"
+            );
+        }
+    }
+}

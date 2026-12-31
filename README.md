@@ -102,8 +102,10 @@ authorize reading the sibling. This supports leaf packages without binaries.
 External dependency trees, executable links and external build scripts
 remain unsupported in this layout.
 
-Workspace discovery supports one-of patterns such as `@(apps|packages)/*`.
-Nested extended globs and empty alternatives remain unsupported. There
+Workspace discovery supports one-of patterns such as `@(apps|packages)/*`,
+whole-arm nested unions such as `@(apps|@(packages|tools))`, and empty
+alternatives such as `pkg@(-core|)`. Other nested operators and
+concatenation inside nested arms are not covered by this support. There
 are also gaps in binary patches, workspace selection, diagnostics and
 traversal order. Deep `ls` output can expand a shared package
 under a different parent. A locked optional peer conflict can be retained

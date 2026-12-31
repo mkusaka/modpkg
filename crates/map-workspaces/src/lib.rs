@@ -34,6 +34,7 @@ fn error(code: &'static str, message: impl Into<String>) -> Error {
 fn compile(pattern: &str) -> Result<GlobMatcher, Error> {
     GlobBuilder::new(pattern)
         .literal_separator(true)
+        .empty_alternates(true)
         .backslash_escape(false)
         .build()
         .map(|g| g.compile_matcher())
@@ -73,8 +74,10 @@ impl Segment {
         if let Some(body) = source.strip_prefix('{')
             && let Some((choices, suffix)) = body.split_once('}')
         {
-            for choice in choices.split(',').filter(|p| explicit_dot(p)) {
-                dotted.push(compile(&format!("{choice}{suffix}"))?);
+            for choice in choices.split(',') {
+                if explicit_dot(choice) || choice.is_empty() && explicit_dot(suffix) {
+                    dotted.push(compile(&format!("{choice}{suffix}"))?);
+                }
             }
         }
         Ok(Self::Pattern { matcher, dotted })
@@ -131,6 +134,46 @@ struct Pattern {
     parts: Vec<Segment>,
 }
 
+// Nested one-of groups that occupy whole arms are unions, not products.
+// Flatten those arms in one pass without enumerating nested combinations.
+fn one_of_arms(rest: &str) -> Option<(Vec<&str>, &str)> {
+    let bytes = rest.as_bytes();
+    let (mut depth, mut start, mut index) = (1, 0, 0);
+    let mut after_group = false;
+    let mut arms = Vec::new();
+    while index < bytes.len() {
+        match bytes[index] {
+            b'@' if bytes.get(index + 1) == Some(&b'(') => {
+                if start != index || after_group {
+                    return None;
+                }
+                depth += 1;
+                index += 2;
+                start = index;
+                continue;
+            }
+            byte @ (b'|' | b')') => {
+                if !after_group {
+                    arms.push(&rest[start..index]);
+                }
+                after_group = byte == b')';
+                if after_group {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((arms, &rest[index + 1..]));
+                    }
+                }
+                start = index + 1;
+            }
+            b'(' | b'[' | b']' | b'{' | b'}' | b',' => return None,
+            _ if after_group => return None,
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
 // globset understands brace alternatives. Translate minimatch's one-of
 // extglob within one segment. Multiple arms keep surrounding wildcards
 // separate so adjacent stars cannot turn into a globstar.
@@ -147,14 +190,12 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
             result.push_str(segment);
             continue;
         };
-        let Some((body, suffix)) = rest.split_once(')') else {
+        let Some((arms, suffix)) = one_of_arms(rest) else {
             result.push_str(segment);
             continue;
         };
-        let symbols: &[u8] = if body.contains('|') { b"-_.*?" } else { b"-_." };
-        if body.contains(['(', ')', '[', ']', '{', '}', ','])
-            || segment.contains("**")
-            || body.split('|').any(str::is_empty)
+        let symbols: &[u8] = if arms.len() > 1 { b"-_.*?" } else { b"-_." };
+        if segment.contains("**")
             || !prefix
                 .bytes()
                 .chain(suffix.bytes())
@@ -164,12 +205,17 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
             continue;
         }
         result.push_str(prefix);
-        if body.contains('|') {
+        if arms.len() > 1 {
             result.push('{');
-            result.push_str(&body.replace('|', ","));
+            for (index, arm) in arms.iter().enumerate() {
+                if index != 0 {
+                    result.push(',');
+                }
+                result.push_str(arm);
+            }
             result.push('}');
         } else {
-            result.push_str(body);
+            result.push_str(arms[0]);
         }
         result.push_str(suffix);
     }
