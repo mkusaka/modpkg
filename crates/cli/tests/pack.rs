@@ -695,6 +695,58 @@ fn separated_pack_flags_and_destination() {
 }
 
 #[test]
+fn pack_consumes_shared_audit_and_funding_flags_without_effect_on_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let source = cwd.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(
+        cwd.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","devDependencies":{"tool":"file:tool-1.0.0.tgz"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"tool","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let tgz = cwd.join("tool-1.0.0.tgz");
+    let mut expected = None;
+    for shared in [
+        vec!["--no-audit", "--no-fund"],
+        vec!["--audit=false", "--fund=false"],
+        vec!["--audit", "false", "--fund", "false"],
+        vec!["--no-audit=false", "--no-fund", "false"],
+    ] {
+        let mut args = vec!["./source", "--offline"];
+        args.extend(shared);
+        args.extend(["--ignore-scripts", "--cache", "cache"]);
+        assert_eq!(run(cwd, &args, true).trim(), "tool-1.0.0.tgz");
+        let data = fs::read(&tgz).unwrap();
+        assert_eq!(expected.get_or_insert_with(|| data.clone()), &data);
+        fs::remove_file(&tgz).unwrap();
+        args.push("--dry-run");
+        assert_eq!(run(cwd, &args, true).trim(), "tool-1.0.0.tgz");
+        assert!(!tgz.exists());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(cwd)
+        .args([
+            "pack",
+            "./source",
+            "--offline",
+            "--no-audit",
+            "--fund=not-a-bool",
+            "--ignore-scripts",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EUSAGE"));
+    assert!(!tgz.exists());
+}
+
+#[test]
 fn reject_unknown_pack_flags_before_creating_archives() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

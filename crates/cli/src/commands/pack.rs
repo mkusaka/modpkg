@@ -41,7 +41,10 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         let key = flag
             .strip_prefix("--no-")
             .or_else(|| flag.strip_prefix("--"));
-        if let Some(name @ ("unicode" | "offline" | "prefer-offline" | "prefer-online")) = key {
+        if let Some(
+            name @ ("unicode" | "offline" | "prefer-offline" | "prefer-online" | "audit" | "fund"),
+        ) = key
+        {
             let value =
                 super::config::boolean_operand(inline, &mut iter)? != flag.starts_with("--no-");
             registry_args.push(format!("--{name}={value}"));
