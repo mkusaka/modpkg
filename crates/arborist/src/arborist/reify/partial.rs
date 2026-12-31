@@ -1,5 +1,8 @@
 //! Small dependency transitions in registry trees. Every retained
 //! payload must match a private SRI-verified snapshot before skipping extraction.
+#[cfg(target_os = "linux")]
+mod pure_prune;
+
 use super::{
     check_supported, io_error, read_manifest, valid_part, Arborist, Error, Flags, IndexSet, Node,
     Tree, VerifiedContent,
@@ -748,6 +751,7 @@ fn probe_volume(stage: &Path) -> Option<()> {
 }
 
 pub(super) struct Plan {
+    launcher: Option<String>,
     nested: Option<(String, String)>,
     create: BTreeSet<String>,
     edits: BTreeMap<String, Edit>,
@@ -762,7 +766,10 @@ impl Plan {
         inert: &IndexSet<String>,
         verify: &super::VerifyContent<'_>,
         batch_size: usize,
+        bin_links: bool,
     ) -> Option<Self> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = bin_links;
         let root = &tree.root()?.package;
         if arb.frozen_locations.is_some()
             || arb.patch_policy.is_some()
@@ -773,6 +780,13 @@ impl Plan {
             || !root["packageExtensions"].is_null()
         {
             return None;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(prune) = bin_links
+            .then(|| pure_prune::prepare(arb, tree, flags, inert, verify, batch_size))
+            .flatten()
+        {
+            return Some(prune);
         }
         // Reuse the preflight result while the same immutable tree is borrowed.
         let (mut hoisted, subtree) = match checked_hoists(tree, root) {
@@ -932,6 +946,7 @@ impl Plan {
             }
         }
         Some(Self {
+            launcher: None,
             nested: subtree.map(|(parent, child)| (parent.name.clone(), child.name.clone())),
             create,
             edits,
@@ -991,7 +1006,11 @@ impl Plan {
     ) -> Result<(), Error> {
         let mut expected = BTreeSet::new();
         for (name, edit) in &self.edits {
-            if !top_level(name) {
+            if !top_level(name)
+                && !(self.launcher.as_ref() == Some(name)
+                    && *edit == Edit::Retire
+                    && name.strip_prefix(".bin/").is_some_and(valid_part))
+            {
                 return Err(Error::new("ESTALE", "Invalid incremental package name"));
             }
             if *edit == Edit::Add {
@@ -1111,11 +1130,38 @@ impl Plan {
                         Edit::Retire => (name.as_str(), &live, &backup, None),
                     },
                 };
+                #[cfg(target_os = "linux")]
+                if self.launcher.as_ref() == Some(name) {
+                    let descriptor = rustix::fs::openat(
+                        from,
+                        leaf,
+                        OFlags::PATH | OFlags::NOFOLLOW,
+                        Mode::empty(),
+                    )
+                    .map_err(|e| io_error(e.into()))?;
+                    let file = fs::File::from(descriptor);
+                    let md = file.metadata().map_err(io_error)?;
+                    if !md.is_symlink() || md.nlink() != 1 {
+                        return Err(stale());
+                    }
+                    return Ok((leaf, from, to, anchor, file));
+                }
                 pin(from, leaf, true).map(|file| (leaf, from, to, anchor, file))
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let nested_intact =
             || nested.is_none() || packages.iter().all(|&(n, _, to, _, _)| complete(to, n));
+        // A normal incremental install creates an empty .bin in its private stage
+        // when the live root has one. The verified prune retains the live directory.
+        // Never discard an actual staged launcher or a redirected directory.
+        if self.launcher.is_some() {
+            let path = staged.join(".bin");
+            if path.symlink_metadata().is_ok_and(|md| md.is_dir())
+                && names(&path).is_some_and(|ns| ns.is_empty())
+            {
+                expected.insert(".bin".to_owned());
+            }
+        }
         if installed_packages(staged, None).as_ref() != Some(&expected)
             || !intact()
             || self
@@ -1288,7 +1334,7 @@ mod tests {
             }
             let arb = Arborist::new(&root);
             let flags = graph.calc_dep_flags(Flags::default());
-            let plan = Plan::prepare(&arb, graph, &flags, &IndexSet::new(), &|_| None, 1);
+            let plan = Plan::prepare(&arb, graph, &flags, &IndexSet::new(), &|_| None, 1, true);
             assert!(plan.is_none());
             // Avoid directory enumeration by TempDir cleanup in either case.
             for scope in scopes {
@@ -1929,6 +1975,7 @@ mod tests {
         fs::create_dir(&package).unwrap();
         fs::write(package.join("asset"), "payload").unwrap();
         let plan = Plan {
+            launcher: None,
             nested: None,
             create: BTreeSet::new(),
             edits: BTreeMap::from([(
@@ -1938,6 +1985,90 @@ mod tests {
             stamps: BTreeMap::from([(current.clone(), stamp(&current).unwrap())]),
         };
         (root, current, staged, plan)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pure_prune_restores_owned_launcher_package_and_hidden_lock_on_finish_error() {
+        use std::os::unix::fs::symlink;
+        let (_root, current, stage, mut plan) = fixture(false);
+        let bin = current.join(".bin");
+        fs::create_dir(&bin).unwrap();
+        let link = bin.join("tool");
+        symlink("../development/asset", &link).unwrap();
+        let unrelated = current.join("unrelated");
+        fs::write(&unrelated, "user bytes").unwrap();
+        let name = ".bin/tool".to_owned();
+        plan.launcher = Some(name.clone());
+        plan.edits.insert(name, Edit::Retire);
+        let paths = [
+            current.clone(),
+            current.join(LOCK),
+            current.join("development"),
+            current.join("development/asset"),
+            bin,
+            link.clone(),
+            unrelated.clone(),
+        ];
+        plan.stamps = paths
+            .iter()
+            .map(|p| (p.clone(), stamp(p).unwrap()))
+            .collect();
+        let identities = || {
+            paths
+                .each_ref()
+                .map(|p| p.symlink_metadata().unwrap().ino())
+        };
+        let before = identities();
+        let result = plan.publish(&current, &stage, || {
+            assert!(!current.join("development").exists());
+            assert!(link.symlink_metadata().is_err());
+            assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"next");
+            Err(Error::new("EINTR", "deliberate finish error"))
+        });
+        assert_eq!(result.unwrap_err().code, "EINTR");
+        assert_eq!(identities(), before);
+        assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            Path::new("../development/asset")
+        );
+        assert_eq!(fs::read(&link).unwrap(), b"payload");
+        assert_eq!(fs::read(&unrelated).unwrap(), b"user bytes");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pure_prune_refuses_replaced_launcher_before_touching_live_entries() {
+        use std::os::unix::fs::symlink;
+        let (_root, current, stage, mut plan) = fixture(false);
+        let bin = current.join(".bin");
+        fs::create_dir(&bin).unwrap();
+        let link = bin.join("tool");
+        symlink("../development/asset", &link).unwrap();
+        let name = ".bin/tool".to_owned();
+        plan.launcher = Some(name.clone());
+        plan.edits.insert(name, Edit::Retire);
+        plan.stamps = [current.clone(), current.join(LOCK), bin, link.clone()]
+            .into_iter()
+            .map(|p| {
+                let value = stamp(&p).unwrap();
+                (p, value)
+            })
+            .collect();
+        let replacement = stage.join("new-link");
+        symlink("../other/asset", &replacement).unwrap();
+        fs::rename(replacement, &link).unwrap();
+        let result = plan.publish(&current, &stage, || {
+            panic!("stale plan reached publication")
+        });
+        assert_eq!(result.unwrap_err().code, "ESTALE");
+        assert_eq!(fs::read_link(link).unwrap(), Path::new("../other/asset"));
+        assert_eq!(
+            fs::read(current.join("development/asset")).unwrap(),
+            b"payload"
+        );
+        assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
     }
 
     #[test]

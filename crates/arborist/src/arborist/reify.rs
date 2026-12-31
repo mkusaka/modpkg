@@ -1561,7 +1561,17 @@ impl Arborist {
                     && workspaces.is_empty()
                     && !creating_manifest()
             })
-            .and_then(|verify| partial::Plan::prepare(self, &tree, &flags, &inert, verify, limit));
+            .and_then(|verify| {
+                partial::Plan::prepare(
+                    self,
+                    &tree,
+                    &flags,
+                    &inert,
+                    verify,
+                    limit,
+                    !options.no_bin_links,
+                )
+            });
         #[cfg(target_os = "macos")]
         let partial = partial.filter(|plan| plan.supported(&current, &stage.0));
         let mut skipped_patches = Vec::new();
