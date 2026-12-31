@@ -114,29 +114,36 @@ fn search_date(value: &Value) -> Option<Value> {
             Some(ms.trunc() as i64)
         }
         Value::Bool(true) => Some(1),
-        Value::Array(_) => {
-            // Date converts arrays to strings first. A nested singleton
-            // containing 2024 supplies a year, not epoch milliseconds.
-            let mut item = value;
-            while let Value::Array(items) = item {
-                let [single] = items.as_slice() else {
-                    return Some(Value::Null);
-                };
-                item = single;
-            }
-            match item {
-                Value::String(s) => modpkg_config::typed_field::timestamp(s),
-                Value::Number(n) => {
-                    let mut buffer = ryu_js::Buffer::new();
-                    modpkg_config::typed_field::timestamp(buffer.format(n.as_f64()?))
-                }
-                _ => None,
-            }
-        }
+        Value::Array(items) => array_date(items),
         Value::Object(_) => None,
         _ => return None,
     };
     Some(millis.and_then(date_iso).map_or(Value::Null, Value::String))
+}
+
+// Date first coerces an array to its comma-joined string. A numeric
+// element supplies a year, not epoch milliseconds. Walk nested arrays
+// iteratively to avoid recursing on registry input.
+fn array_date(items: &[Value]) -> Option<i64> {
+    let mut pending = vec![items.iter().enumerate()];
+    let mut date = String::new();
+    while let Some(iter) = pending.last_mut() {
+        let Some((index, item)) = iter.next() else {
+            pending.pop();
+            continue;
+        };
+        if index > 0 {
+            date.push(',');
+        }
+        match item {
+            Value::Array(inner) => pending.push(inner.iter().enumerate()),
+            Value::String(s) => date.push_str(s),
+            Value::Number(n) => date.push_str(ryu_js::Buffer::new().format(n.as_f64()?)),
+            Value::Null => {}
+            _ => return None,
+        }
+    }
+    modpkg_config::typed_field::timestamp(&date)
 }
 
 // TimeClip allows dates beyond chrono's calendar. The Gregorian calendar
@@ -157,29 +164,33 @@ fn date_iso(ms: i64) -> Option<String> {
     Some(format!("{year:+07}{}", &iso[4..]))
 }
 
-fn results(
-    mut response: Value,
-    detailed: bool,
-) -> Result<impl Iterator<Item = Result<Value, String>>, String> {
+fn results(mut response: Value, detailed: bool) -> impl Iterator<Item = Result<Value, String>> {
     // npm-registry-fetch/lib/json-stream.js matches objects.* by depth.
     // Both keyed and indexed children stream in wire order. Null entries
     // are skipped before mapJSON reads the package.
     let objects = match response.get_mut("objects").map(Value::take) {
         Some(Value::Array(items)) => items,
         Some(Value::Object(items)) => items.into_iter().map(|(_, item)| item).collect(),
-        _ => return Err("invalid search results".into()),
+        // JSONStream emits no objects.* records for an absent, null
+        // or scalar container. The transport still rejects invalid JSON.
+        _ => Vec::new(),
     };
     let entries = objects.into_iter().filter(|item| !item.is_null());
-    Ok(entries.map(move |mut obj| {
+    entries.map(move |mut obj| {
         let pkg = obj
             .get_mut("package")
-            .filter(|p| p.is_object())
-            .ok_or("missing search package")?;
+            .ok_or("Cannot read properties of undefined (reading 'date')")?;
+        if pkg.is_null() {
+            return Err("Cannot read properties of null (reading 'date')".into());
+        }
+        if !pkg.is_object() {
+            return Err("missing search package".into());
+        }
         if let Some(parsed) = search_date(&pkg["date"]) {
             pkg["date"] = parsed;
         }
         Ok(if detailed { obj } else { pkg.take() })
-    }))
+    })
 }
 pub fn search(cfg: &Config, terms: &[String], options: &Options) -> Result<Vec<Value>, String> {
     search_stream(cfg, terms, options)?.collect()
@@ -197,10 +208,10 @@ pub fn search_stream(
         terms,
         options,
     )?;
-    results(
+    Ok(results(
         modpkg_npm_registry_fetch::metadata::search(&url, cfg)?,
         options.detailed,
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -236,15 +247,41 @@ mod tests {
         ] {
             let data = json!({"objects": objects});
             let detail = results(data.clone(), true)
-                .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
             assert_eq!(detail, [first.clone(), last.clone()]);
             let packages = results(data, false)
-                .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
             assert_eq!(packages, [first["package"].clone(), last["package"].clone()]);
+        }
+    }
+
+    // npm/cli 7acc3775 libnpmsearch search.stream maps only objects.*
+    // records. A missing package fails when that record is encountered.
+    #[test]
+    fn unmatched_search_paths_are_empty_but_missing_package_dates_fail_lazily() {
+        for detailed in [false, true] {
+            for input in [
+                json!({}),
+                json!(null),
+                json!([]),
+                json!({"other":[{"package":{"name":"unrelated"}}]}),
+                json!({"objects":null}),
+                json!({"objects":true}),
+                json!({"objects":"demo"}),
+            ] {
+                assert!(results(input, detailed).next().is_none());
+            }
+            for (last, ty) in [(json!({}), "undefined"), (json!({"package":null}), "null")] {
+                let data = json!({"objects":[{"package":{"name":"demo"}},last]});
+                let mut items = results(data, detailed);
+                assert!(items.next().unwrap().is_ok());
+                assert_eq!(
+                    items.next().unwrap().unwrap_err(),
+                    format!("Cannot read properties of {ty} (reading 'date')")
+                );
+            }
         }
     }
 
@@ -255,13 +292,11 @@ mod tests {
             {"package":{"name":"foo","version":"2.0.0"}}
         ]});
         let packages = results(data.clone(), false)
-            .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         assert_eq!(packages[0]["date"], "2023-12-31T22:00:00.000Z");
         assert_eq!(packages[1]["name"], "foo");
         let detail = results(data, true)
-            .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         assert_eq!(detail[0]["score"]["final"], 0.8);
@@ -294,11 +329,12 @@ mod tests {
             {"package":{"date":[2024.0]}},
             {"package":{"date":[["2024-02-29"]]}},
             {"package":{"date":[true]}},
-            {"package":{"date":[]}}
+            {"package":{"date":[]}},
+            {"package":{"date":["Jan",1,"2024 GMT"]}},
+            {"package":{"date":["Mon",["1 Jan","2024 01:02:03 UTC"]]}}
         ]});
         for detailed in [false, true] {
             let packages = results(records.clone(), detailed)
-                .unwrap()
                 .map(|entry| {
                     let entry = entry.unwrap();
                     if detailed {
@@ -330,6 +366,8 @@ mod tests {
             assert_eq!(packages[19]["date"], "2024-02-29T00:00:00.000Z");
             assert_eq!(packages[20], json!({"date":null}));
             assert_eq!(packages[21], json!({"date":null}));
+            assert_eq!(packages[22]["date"], "2024-01-01T00:00:00.000Z");
+            assert_eq!(packages[23]["date"], "2024-01-01T01:02:03.000Z");
         }
     }
 }

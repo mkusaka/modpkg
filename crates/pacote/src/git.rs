@@ -92,15 +92,20 @@ pub fn resolve(c: &Config, spec: &PackageSpec) -> Result<String, String> {
         return Ok(format!("git+{remote}#{sha}"));
     }
     let doc = if let Some(range) = git_range {
-        let mut pack = json!({"versions":{},"dist-tags":{}});
+        let mut pack = json!({"name":spec.name,"versions":{},"dist-tags":{}});
         for v in refs.versions.keys() {
             pack["versions"][v] = json!({"version":v});
         }
         for (k, v) in &refs.dist_tags {
             pack["dist-tags"][k] = json!(v);
         }
-        let selected =
-            pick_manifest(&pack, range, &Options::default()).map_err(|e| e.to_string())?;
+        // GitFetcher passes the caller's defaultTag to pickManifest.
+        // Git refs have no registry publication times or engine metadata.
+        let options = Options {
+            default_tag: c.get("tag").unwrap_or("latest").into(),
+            ..Default::default()
+        };
+        let selected = pick_manifest(&pack, range, &options).map_err(|e| e.to_string())?;
         selected["version"]
             .as_str()
             .and_then(|v| refs.versions.get(v))
@@ -326,7 +331,7 @@ fn fetch(
                     ..Default::default()
                 },
             )?
-            .tarball()?;
+            .pack_bytes()?;
             let checked = tempfile::tempdir()?;
             super::extract(&bytes, checked.path())?;
             let manifest = fs::read(checked.path().join("package.json"))?;
@@ -350,6 +355,7 @@ fn fetch(
         "extraneous",
         "_resolved",
         "_integrity",
+        "_from",
     ] {
         map.shift_remove(k);
     }
@@ -453,16 +459,25 @@ fn display_pin(spec: &PackageSpec, sha: &str) -> Option<String> {
     Some(spec.raw_spec.clone())
 }
 
+// A cloned git manifest never includes _integrity. Once tarball bytes
+// are consumed, FileFetcher.packument can report their digest in dist.
+struct GitPackage {
+    data: Vec<u8>,
+    manifest: Value,
+    integrity: Value,
+}
+
 /// A single request keeps its resolved commit and archive together. Git
 /// subdirectories are interpreted only in this explicit fetcher, never
 /// inferred from a lock record missing a subdirectory binding.
 pub struct GitFetcher<'a> {
     config: &'a Config,
     request: PackageSpec,
+    from: String,
     subdir: Option<String>,
     resolved: Option<String>,
     preparation: Option<Preparation<'a>>,
-    package: Option<(Vec<u8>, Value)>,
+    package: Option<GitPackage>,
     mismatch: Option<modpkg_git::CommitMismatch>,
 }
 
@@ -498,9 +513,16 @@ impl<'a> GitFetcher<'a> {
             let remote = origin(&request)?;
             pin.map(|sha| format!("git+{remote}#{sha}"))
         };
+        // Preserve the requested selector for manifest metadata. This
+        // display string is never used to select a transport or revision.
+        let saved = request.save_spec.as_ref().unwrap_or(&request.raw_spec);
+        let from = modpkg_hosted_git_info::from_url(&request.raw_spec)
+            .map(|host| host.render("shortcut", true, false))
+            .unwrap_or_else(|| saved.clone());
         Ok(Self {
             config,
             request,
+            from,
             subdir,
             resolved,
             preparation: None,
@@ -589,7 +611,9 @@ impl<'a> GitFetcher<'a> {
         if origin(&request)? != remote.as_str() {
             return Err("EINVALIDGIT: hosted target changed origin".into());
         }
-        Self::new(config, &request)
+        let mut fetcher = Self::new(config, &request)?;
+        fetcher.from = host.render("shortcut", true, false);
+        Ok(fetcher)
     }
 
     fn require_hosted_pin(&self, resolved: &str) -> Result<(), String> {
@@ -750,7 +774,7 @@ impl<'a> GitFetcher<'a> {
         }
         Ok(self.resolved.as_deref().unwrap())
     }
-    fn load(&mut self) -> Result<&(Vec<u8>, Value), String> {
+    fn load(&mut self) -> Result<&mut GitPackage, String> {
         if self.package.is_none() {
             let resolved = self.resolve()?.to_string();
             self.mismatch = None;
@@ -774,29 +798,46 @@ impl<'a> GitFetcher<'a> {
             )
             .into();
             pkg["_resolved"] = resolved.into();
+            pkg["_from"] = self.from.clone().into();
             if self.preparation.is_some_and(|plan| plan.hosted.is_some()) {
                 pkg["_integrity"] = modpkg_ssri::from_data(&data, "sha512")
                     .map_err(|e| e.to_string())?
                     .to_string()
                     .into();
             }
-            self.package = Some((data, pkg));
+            self.package = Some(GitPackage {
+                data,
+                integrity: pkg["_integrity"].clone(),
+                manifest: pkg,
+            });
         }
-        Ok(self.package.as_ref().unwrap())
+        Ok(self.package.as_mut().unwrap())
+    }
+    fn load_tarball(&mut self) -> Result<&GitPackage, String> {
+        let pkg = self.load()?;
+        if pkg.integrity.is_null() {
+            pkg.integrity = super::registry::download_integrity(&pkg.data, &Value::Null)?.into();
+        }
+        Ok(pkg)
     }
     pub fn manifest(&mut self) -> Result<&Value, String> {
-        Ok(&self.load()?.1)
+        Ok(&self.load()?.manifest)
     }
     pub fn packument(&mut self, tag: &str) -> Result<Value, String> {
-        super::file::packument(self.manifest()?, tag)
+        let pkg = self.load()?;
+        super::file::packument_with_integrity(&pkg.manifest, tag, &pkg.integrity)
     }
     pub fn tarball(&mut self) -> Result<&[u8], String> {
-        Ok(&self.load()?.0)
+        Ok(&self.load_tarball()?.data)
     }
     pub fn extract(&mut self, dest: &Path) -> Result<Value, String> {
-        let (data, pkg) = self.load()?;
-        super::extract(data, dest).map_err(|e| e.to_string())?;
-        Ok(json!({"resolved":pkg["_resolved"]}))
+        let pkg = self.load_tarball()?;
+        super::extract(&pkg.data, dest).map_err(|e| e.to_string())?;
+        Ok(json!({
+            "resolved":pkg.manifest["_resolved"],
+            "integrity":pkg.integrity,
+            "from":pkg.manifest["_from"]
+        }))
     }
 }
 

@@ -87,7 +87,9 @@ fn publication_time(date: &str) -> Option<i64> {
     // timestamp with surrounding whitespace must remain invalid.
     let named = date.trim_ascii();
     let bytes = named.as_bytes();
-    let separator = |i: usize| matches!(bytes.get(i), Some(b' ' | b'-' | b'\t' | b'\r' | b'\n'));
+    let separator = |i: usize| {
+        matches!(bytes.get(i), Some(b' ' | b'-' | b',' | b'\t' | b'\r' | b'\n'))
+    };
     if (bytes.first().is_some_and(u8::is_ascii_alphabetic)
         || separator(1)
         || separator(2)
@@ -122,7 +124,7 @@ fn publication_time(date: &str) -> Option<i64> {
     let date = if let Some((day, rest)) = date.trim_ascii().split_at_checked(10)
         && !day.starts_with("00")
         && iso_day_fields(day)
-        && rest.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+        && rest.starts_with(|c: char| c == ',' || c.is_ascii_whitespace())
         && let Some((clock, zone)) = legacy_clock_zone(rest)
     {
         zoned = if clock.trim_ascii().is_empty() {
@@ -254,7 +256,7 @@ fn js_date_string(date: &str) -> Option<i64> {
     // An explicit named zone can follow the last digit directly
     // (01-Jan-2024Z). Do not infer a zone for a host-local date.
     let (third, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit())?);
-    if !rest.starts_with(' ') && !rest.as_bytes()[0].is_ascii_alphabetic() {
+    if !rest.starts_with([' ', ',']) && !rest.as_bytes()[0].is_ascii_alphabetic() {
         return None;
     }
     let (month, day, year) = if clock_field(first) {
@@ -282,7 +284,7 @@ fn js_date_string(date: &str) -> Option<i64> {
         .or_else(|_| NaiveDate::parse_from_str(&date, "%B %d %Y"))
         .ok()?
         .checked_add_days(chrono::Days::new(day - 1))?;
-    let (clock, zone) = if rest.starts_with(' ') {
+    let (clock, zone) = if rest.starts_with([' ', ',']) {
         legacy_clock_zone(rest)?
     } else {
         ("", legacy_zone(rest, false)?)
@@ -317,6 +319,13 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "Mon, 31 Dec 2023 17:02:03 -0800",
         "Jan 1 2024 01:02:03 GMT",
         "January 1, 2024 10:02:03 GMT+0900",
+        "1 Jan 2024 01:02:03 GMT +0000",
+        "2024-01-01 10:02:03 UTC +09:00",
+        " 2024-01-01 10:02:03 GMT+0900 ",
+        "\t2024-01-01 10:02:03 GMT+0900\r\n",
+        "2024-01-01,10:02:03 GMT+0900",
+        "Jan,1,2024,10:02:03 GMT+0900",
+        "2024-01-01 10:02:03 GMT  +09:00",
         "Dec 31, 2023 17:02:03 PST",
         "Mon Jan 1 2024 01:02:03 UTC",
         "Mon Jan  1 2024 01:02:03 UTC",
@@ -398,6 +407,12 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "1 Jan,2024 GMT",
         "January 1,2024 GMT",
         "Jan,1,2024 GMT",
+        "Jan,1,2024,UTC",
+        "2024-01-01,GMT",
+        "1,Jan 2024 GMT",
+        "01,Jan,2024 GMT",
+        "2024,Jan,1 GMT",
+        "1 Jan 2024 GMT +00:00",
     ] {
         assert_eq!(publication_time(raw), midnight, "{raw}");
     }
@@ -406,8 +421,21 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
 // A space-separated date can have an offset directly on the clock.
 // Leave T-separated ISO strings to the stricter two-digit field parser.
 fn legacy_clock_zone(rest: &str) -> Option<(&str, std::borrow::Cow<'_, str>)> {
-    let rest = without_zone_label(rest)?;
-    let (clock, token) = rest.rsplit_once(|c: char| c.is_ascii_whitespace())?;
+    // A comma can separate the clock from its date. Normalize only
+    // this boundary, leaving punctuation inside the clock untouched.
+    let rest = without_zone_label(rest)?.trim_start_matches(',');
+    let (clock, token) = rest
+        .rsplit_once(|c: char| c.is_ascii_whitespace())
+        .unwrap_or(("", rest));
+    // A separated GMT/UTC prefix authorizes a numeric offset even
+    // without a clock. Keep rejecting a bare offset after a date.
+    let prefix = clock.trim_ascii_end();
+    if token.starts_with(['+', '-'])
+        && let Some((time, name)) = prefix.rsplit_once(|c: char| c.is_ascii_whitespace())
+        && (name.eq_ignore_ascii_case("GMT") || name.eq_ignore_ascii_case("UTC"))
+    {
+        return Some((time, legacy_zone(token, true)?));
+    }
     if let Some(zone) = legacy_zone(token, !clock.trim_ascii().is_empty()) {
         return Some((clock, zone));
     }

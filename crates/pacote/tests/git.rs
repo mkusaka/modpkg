@@ -69,6 +69,18 @@ fn pins_branches_tags_and_ranges() {
         assert!(resolved.ends_with(&format!("#{expected}")), "{resolved}");
         assert!(matches_origin(&request, &resolved));
     }
+    // npm/pacote v22.0.1 lib/git.js #resolvedFromRepo passes name and
+    // defaultTag, even when choosing a version from synthesized git tags.
+    let opts = std::collections::BTreeMap::from([("tag".into(), "next".into())]);
+    let next = Config::load_from(d, &Default::default(), &opts, None).unwrap();
+    let wildcard = spec(&format!("{url}#semver:*"));
+    let chosen = resolve(&next, &wildcard).unwrap();
+    assert!(chosen.ends_with(&format!("#{second}")), "{chosen}");
+    let missing = spec(&format!("{url}#semver:^3"));
+    assert_eq!(
+        resolve(&cfg, &missing).unwrap_err(),
+        "No matching version found for example@^3."
+    );
     let pinned = spec(&format!("{url}#{first}"));
     let doc = manifest(&cfg, &pinned).unwrap();
     assert_eq!(doc["version"], "1.0.0");
@@ -174,6 +186,14 @@ fn github_ssh_lock_requires_exact_origin_and_commit() {
 // npm/pacote test/git.js. Use only temporary local repositories instead of
 // running git-daemon. Hosted coordinates below are formatting inputs only.
 use modpkg_pacote::git::GitFetcher;
+
+// npm/pacote v22.0.1 test/git.js "basic stuff": extraction reports
+// the tarball digest while a cloned manifest omits _integrity.
+fn extracted(source: &mut GitFetcher<'_>, pin: &str, from: &str) -> serde_json::Value {
+    let digest = modpkg_ssri::from_data(source.tarball().unwrap(), "sha512").unwrap();
+    serde_json::json!({"resolved":pin,"integrity":digest.to_string(),"from":from})
+}
+
 #[test]
 fn git_subdir_extraction() {
     let temp = tempfile::tempdir().unwrap();
@@ -277,7 +297,7 @@ fn integrity_is_not_applied_to_git() {
     let url = local(temp.path());
     let sha = commit(
         temp.path(),
-        r#"{"name":"repo","version":"1.0.0","_integrity":"untrusted"}"#,
+        r#"{"name":"repo","version":"1.0.0","_integrity":"untrusted","_from":"stale"}"#,
     );
     let cfg = Config::default();
     let resolved = format!("{url}#{sha}");
@@ -294,6 +314,18 @@ fn integrity_is_not_applied_to_git() {
     assert_eq!(package["_id"], "repo@1.0.0");
     assert!(package.get("_integrity").is_none());
     assert_eq!(package["_resolved"], resolved);
+    assert_eq!(package["_from"], resolved);
+
+    // npm/pacote v22.0.1 lib/file.js packument reads the fetcher's
+    // current integrity, not the cloned manifest's _integrity field.
+    let before = fetcher.packument("latest").unwrap();
+    let dist = &before["versions"]["1.0.0"]["dist"];
+    assert_eq!(dist.get("integrity"), Some(&serde_json::Value::Null));
+    let digest = modpkg_ssri::from_data(fetcher.tarball().unwrap(), "sha512").unwrap();
+    let after = fetcher.packument("latest").unwrap();
+    let version = &after["versions"]["1.0.0"];
+    assert_eq!(version["dist"]["integrity"], digest.to_string());
+    assert!(version.get("_integrity").is_none());
 }
 
 #[test]
@@ -662,10 +694,15 @@ fn symbolic_and_pinned_sources_prepare_the_same_checkout() {
     let mut range = fetch(&format!("{url}#semver:1.x"));
     assert!(range.resolved_sha().is_none());
     assert_eq!(range.resolve().unwrap(), format!("{url}#{tag}"));
-    for source in [&mut head, &mut fixed] {
+    // npm/pacote v22.0.1 lib/git.js manifest retains the requested
+    // selector in _from after resolving a pin in _resolved.
+    for (source, from) in [(&mut head, &url), (&mut fixed, &pin)] {
         let out = tempfile::tempdir().unwrap();
         let result = source.extract(out.path()).unwrap();
-        assert_eq!(result, json!({"resolved":pin}));
+        let pack = source.packument("latest").unwrap();
+        let dist = &pack["versions"]["1.0.0"]["dist"];
+        assert_eq!(dist["integrity"], result["integrity"]);
+        assert_eq!(result, extracted(source, &pin, from));
         let mut files = fs::read_dir(out.path())
             .unwrap()
             .map(|file| file.unwrap().file_name().into_string().unwrap())
@@ -681,6 +718,7 @@ fn symbolic_and_pinned_sources_prepare_the_same_checkout() {
         }
         assert_eq!(manifest["_id"], "repo@1.0.0");
         assert_eq!(manifest["_resolved"], pin);
+        assert_eq!(manifest["_from"], from.as_str());
         assert!(manifest.get("_integrity").is_none());
         let first = std::ptr::from_ref(manifest);
         assert_eq!(first, std::ptr::from_ref(source.manifest().unwrap()));
@@ -896,9 +934,10 @@ mod local_packages {
         let mut range = fetch(&format!("{url}#semver:1.x"));
         assert!(range.resolved_sha().is_none());
         assert_ne!(range.resolve().unwrap(), pin);
-        for source in [&mut symbolic, &mut exact] {
+        for (source, from) in [(&mut symbolic, &url), (&mut exact, &pin)] {
             let out = tempfile::tempdir().unwrap();
-            assert_eq!(source.extract(out.path()).unwrap(), json!({"resolved":pin}));
+            let result = source.extract(out.path()).unwrap();
+            assert_eq!(result, extracted(source, &pin, from));
             let script = fs::read_to_string(out.path().join("index.js")).unwrap();
             assert_eq!(script, r#"console.log("ok")"#);
             assert!(!out.path().join("prepare.js").exists());
@@ -1710,7 +1749,9 @@ mod custom_host {
         let resolved = fetcher.resolve().unwrap().to_owned();
         assert_eq!(resolved, format!("{url}#{head}"));
         assert!(matches_origin(&spec(&url), &resolved));
-        assert_eq!(fetcher.manifest().unwrap()["_resolved"], resolved);
+        let manifest = fetcher.manifest().unwrap();
+        assert_eq!(manifest["_resolved"], resolved);
+        assert_eq!(manifest["_from"], "localhost:repo/x");
     }
 
     #[test]
@@ -1744,7 +1785,12 @@ mod custom_host {
         assert_eq!(sha.len(), 40);
         assert!(sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_ne!(result["resolved"], format!("{url}#{}", pins[3]));
-        assert_eq!(result, direct.extract(b.path()).unwrap());
+        let direct_result = direct.extract(b.path()).unwrap();
+        assert_eq!(result["from"], selector);
+        assert_eq!(direct_result["from"], format!("{url}#HEAD~3"));
+        assert_eq!(result["resolved"], direct_result["resolved"]);
+        assert_eq!(result["integrity"], direct_result["integrity"]);
+        assert_eq!(hosted.manifest().unwrap()["_from"], selector);
         assert_eq!(
             fs::read(a.path().join("package.json")).unwrap(),
             fs::read(b.path().join("package.json")).unwrap()

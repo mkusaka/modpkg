@@ -87,6 +87,42 @@ fn only_remove_peeled_tag_records_when_their_base_exists() {
     assert_eq!(r.shas[commit.as_str()], ["v2.0.0", "refs/tags/v2.0.0"]);
 }
 
+// npm/git v8.0.0 lib/lines-to-revs.js linesToRevsReducer and distTags,
+// extending test/lines-to-revs.js "check the revs" to colliding aliases.
+#[test]
+fn later_branch_alias_does_not_replace_a_version_tag_document() {
+    let tag = "a".repeat(40);
+    let branch = "b".repeat(40);
+    let alias = "refs/heads/refs/tags/v1.2.3";
+    let lines = format!("{tag}\tHEAD\n{tag}\trefs/tags/v1.2.3\n{branch}\t{alias}");
+    let revs = lines_to_revs(&lines);
+    assert_eq!(revs.refs["refs/tags/v1.2.3"].kind, "branch");
+    assert_eq!(revs.refs["refs/tags/v1.2.3"].sha, branch);
+    assert_eq!(revs.versions["1.2.3"].kind, "tag");
+    assert_eq!(revs.versions["1.2.3"].sha, tag);
+    assert_eq!(revs.dist_tags["HEAD"], "1.2.3");
+    assert_eq!(revs.dist_tags["latest"], "1.2.3");
+}
+
+// npm/git v8.0.0 lib/lines-to-revs.js peelTags, extending the
+// "check the revs" custom namespace fixture with a matching base.
+#[test]
+fn custom_refs_peel_without_becoming_package_versions() {
+    let name = "refs/releases/v1.0.0";
+    let object = format!("{}\t{name}", "a".repeat(40));
+    let commit = "b".repeat(40);
+    let peel = format!("{commit}\t{name}^{{}}");
+    for lines in [format!("{object}\n{peel}"), format!("{peel}\n{object}")] {
+        let revs = lines_to_revs(&lines);
+        assert!(revs.versions.is_empty());
+        assert!(revs.dist_tags.is_empty());
+        assert_eq!(revs.refs.len(), 1);
+        assert_eq!(revs.refs[name].kind, "other");
+        assert_eq!(revs.refs[name].sha, commit);
+        assert_eq!(revs.shas[commit.as_str()], [name]);
+    }
+}
+
 #[test]
 fn check_revs() {
     let r = lines_to_revs(SECOND);

@@ -5,6 +5,7 @@ use modpkg_package_json::PackageJson;
 use modpkg_ssri::Integrity;
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     fs,
     io::{self, Error, ErrorKind},
     path::{Path, PathBuf},
@@ -80,6 +81,9 @@ pub struct DirFetcher<'a> {
     package: Value,
     options: Options<'a>,
     allow_git_ignore: bool,
+    // The manifest stays as read. A subsequent packument uses the
+    // integrity of the last successfully generated and verified tarball.
+    integrity: RefCell<Value>,
 }
 
 fn read_manifest(root: &Path) -> io::Result<PackageJson> {
@@ -149,6 +153,7 @@ impl<'a> DirFetcher<'a> {
         package["_from"] = from.into();
         Ok(Self {
             root: root.canonicalize()?,
+            integrity: RefCell::new(package["_integrity"].clone()),
             package,
             options,
             allow_git_ignore: false,
@@ -165,9 +170,18 @@ impl<'a> DirFetcher<'a> {
         &self.package
     }
     pub fn packument(&self, tag: &str) -> Result<Value, String> {
-        super::file::packument(&self.package, tag)
+        super::file::packument_with_integrity(&self.package, tag, &self.integrity.borrow())
     }
     pub fn tarball(&self) -> io::Result<Vec<u8>> {
+        let bytes = self.pack_bytes()?;
+        let declared = Value::from(self.options.integrity);
+        let digest =
+            super::registry::download_integrity(&bytes, &declared).map_err(Error::other)?;
+        *self.integrity.borrow_mut() = Value::String(digest);
+        Ok(bytes)
+    }
+    // GitFetcher owns its own integrity state and only needs the bytes.
+    pub(super) fn pack_bytes(&self) -> io::Result<Vec<u8>> {
         let opts = &self.options;
         let list = opts.require_packlist()?;
         if !opts.ignore_scripts
@@ -258,14 +272,11 @@ impl<'a> DirFetcher<'a> {
     }
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
         let bytes = self.tarball()?;
-        let declared = Value::from(self.options.integrity);
-        let digest =
-            super::registry::download_integrity(&bytes, &declared).map_err(Error::other)?;
         let mode = super::ArchiveMode::extraction(self.allow_git_ignore);
         super::extract_with_mode(&bytes, dest, mode)?;
         Ok(json!({
             "resolved":self.package["_resolved"],
-            "integrity":digest,
+            "integrity":self.integrity.borrow().as_str(),
             "from":self.package["_from"]
         }))
     }

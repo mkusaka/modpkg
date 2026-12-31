@@ -86,7 +86,7 @@ fn legacy_clock(clock: &str, half_day: Option<u8>) -> Option<String> {
 
 fn spaced_clock(date: &str, time: &str) -> Option<i64> {
     // Legacy clocks can end in a display label after an explicit zone.
-    let time = time.trim_ascii();
+    let time = time.trim_start_matches(',').trim_ascii();
     let time = if let Some((time, label)) = time.split_once(" (") {
         if label.strip_suffix(')')?.contains(['(', ')']) {
             return None;
@@ -136,6 +136,8 @@ fn spaced_clock(date: &str, time: &str) -> Option<i64> {
         && let Some((name, offset)) = zone.split_at_checked(3)
         && (name.eq_ignore_ascii_case("GMT") || name.eq_ignore_ascii_case("UTC"))
     {
+        // V8 allows a space between GMT/UTC and its signed offset.
+        let offset = offset.trim_ascii_start();
         zone = if offset.is_empty() { "Z" } else { offset };
         if !offset.is_empty() && !offset.starts_with(['+', '-']) {
             return None;
@@ -229,7 +231,7 @@ fn date_string(s: &str) -> Option<i64> {
     // An explicit named zone can follow the last digit directly
     // (01-Jan-2024Z). Do not infer a zone for a host-local date.
     let (third, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit())?);
-    if !rest.starts_with(' ') && !rest.as_bytes()[0].is_ascii_alphabetic() {
+    if !rest.starts_with([' ', ',']) && !rest.as_bytes()[0].is_ascii_alphabetic() {
         return None;
     }
     let (month, day, year) = if clock_field(first) {
@@ -317,11 +319,13 @@ pub fn timestamp(s: &str) -> Option<i64> {
         let day = NaiveDate::from_ymd_opt(year, month, 1)?;
         return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
     }
-    // Trim only the candidate for a legacy named date. An ISO T
+    // Trim only candidates for legacy date formats. An ISO T
     // timestamp with surrounding whitespace must remain invalid.
     let named = s.trim_ascii();
     let bytes = named.as_bytes();
-    let separator = |i: usize| matches!(bytes.get(i), Some(b' ' | b'-' | b'\t' | b'\r' | b'\n'));
+    let separator = |i: usize| {
+        matches!(bytes.get(i), Some(b' ' | b'-' | b',' | b'\t' | b'\r' | b'\n'))
+    };
     if (bytes.first().is_some_and(u8::is_ascii_alphabetic)
         || separator(1)
         || separator(2)
@@ -333,11 +337,11 @@ pub fn timestamp(s: &str) -> Option<i64> {
     if s.starts_with(['+', '-']) {
         return expanded_year(s);
     }
-    if let Some(day) = legacy_day(s.trim_ascii()) {
+    if let Some(day) = legacy_day(named) {
         return timestamp(&day);
     }
-    if let Some((date, time)) = s.split_at_checked(10)
-        && time.as_bytes().first().is_some_and(u8::is_ascii_whitespace)
+    if let Some((date, time)) = named.split_at_checked(10)
+        && time.starts_with(|c: char| c == ',' || c.is_ascii_whitespace())
         && iso_calendar(date)
         && !date.starts_with("00")
     {
@@ -540,6 +544,13 @@ fn before_reads_the_numeric_offset_from_date_strings() {
         "Mon, 31 Dec 2023 17:02:03 -0800",
         "Jan 1 2024 01:02:03 GMT",
         "January 1, 2024 10:02:03 GMT+0900",
+        "1 Jan 2024 01:02:03 GMT +0000",
+        "2024-01-01 10:02:03 UTC +09:00",
+        " 2024-01-01 10:02:03 GMT+0900 ",
+        "\t2024-01-01 10:02:03 GMT+0900\r\n",
+        "2024-01-01,10:02:03 GMT+0900",
+        "Jan,1,2024,10:02:03 GMT+0900",
+        "2024-01-01 10:02:03 GMT  +09:00",
         "Dec 31, 2023 17:02:03 PST",
         "Mon Jan 1 2024 01:02:03 UTC",
         "Mon Jan  1 2024 01:02:03 UTC",
@@ -613,9 +624,16 @@ fn before_reads_the_numeric_offset_from_date_strings() {
         "1 Jan,2024 GMT",
         "January 1,2024 GMT",
         "Jan,1,2024 GMT",
+        "Jan,1,2024,UTC",
+        "2024-01-01,GMT",
+        "1,Jan 2024 GMT",
+        "01,Jan,2024 GMT",
+        "2024,Jan,1 GMT",
+        "1 Jan 2024 GMT +00:00",
     ] {
         assert_eq!(timestamp(raw), midnight, "{raw}");
     }
+    assert_eq!(timestamp(" 2024-01-01T10:02:03+09:00 "), None);
     assert_eq!(timestamp("Mon Jan 01 2024 25:00:00 GMT+0900"), None);
     assert_eq!(timestamp("Mon Jan 32 2024 10:02:03 GMT-0800"), None);
 }

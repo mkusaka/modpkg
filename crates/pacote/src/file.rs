@@ -522,6 +522,14 @@ impl FileFetcher {
 }
 
 pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
+    packument_with_integrity(package, tag, &package["_integrity"])
+}
+
+pub(crate) fn packument_with_integrity(
+    package: &Value,
+    tag: &str,
+    integrity: &Value,
+) -> Result<Value, String> {
     // pacote/lib/fetcher.js defaults an empty defaultTag to latest.
     let tag = if tag.is_empty() { "latest" } else { tag };
     // FileFetcher.packument constructs a computed property even when
@@ -543,7 +551,7 @@ pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
         version.insert(key.clone(), value);
     }
     let dist = serde_json::json!({
-        "tarball":format!("file:{path}"), "integrity":package["_integrity"]
+        "tarball":format!("file:{path}"), "integrity":integrity
     });
     version.insert("dist".into(), dist);
     let mut result = serde_json::Map::with_capacity(3);

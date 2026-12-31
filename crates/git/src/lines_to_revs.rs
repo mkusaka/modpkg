@@ -103,19 +103,23 @@ pub fn lines_to_revs(lines: &str) -> Revs {
     let mut peeled = Vec::new();
     let mut pending = IndexSet::new();
     for doc in lines.lines().filter_map(line_to_rev_doc) {
-        if doc.kind == "tag" {
-            if let Some(raw) = doc.raw_ref.strip_suffix("^{}") {
-                if result.refs.contains_key(raw) {
-                    peeled.push((raw.to_owned(), doc.sha));
-                    continue;
-                }
-                // A filtered listing may have only the peeled record.
-                // Preserve both keys in place unless its base arrives later.
-                pending.insert(raw.to_owned());
-                peeled.push((raw.to_owned(), doc.sha.clone()));
-            } else if let Some(v) = version(&doc.reference) {
-                tags.insert(v, doc.raw_ref.clone());
+        // git ls-remote also peels annotated objects under custom refs.
+        // Only the refs/tags namespace contributes package versions.
+        if let Some(raw) = doc.raw_ref.strip_suffix("^{}") {
+            if result.refs.contains_key(raw) {
+                peeled.push((raw.to_owned(), doc.sha));
+                continue;
             }
+            // A filtered listing may have only the peeled record.
+            // Preserve both keys in place unless its base arrives later.
+            pending.insert(raw.to_owned());
+            peeled.push((raw.to_owned(), doc.sha.clone()));
+        } else if doc.kind == "tag"
+            && let Some(v) = version(&doc.reference)
+        {
+            // linesToRevsReducer retains the tag document itself.
+            // A later short alias can replace its full name in refs.
+            tags.insert(v, doc.clone());
         }
         result.refs.insert(doc.reference.clone(), doc.clone());
         result.refs.insert(doc.raw_ref.clone(), doc);
@@ -158,8 +162,15 @@ pub fn lines_to_revs(lines: &str) -> Revs {
             .or_default()
             .push(key.clone());
     }
-    for (v, raw) in tags {
-        let doc = &result.refs[&raw];
+    for (v, mut doc) in tags {
+        // Apply a peeled revision only from the same underlying tag.
+        // A branch named refs/tags/v1.2.3 is a separate document.
+        if let Some(tag) = result.refs.get(&doc.raw_ref)
+            && tag.raw_ref == doc.raw_ref
+            && tag.sha != doc.sha
+        {
+            doc.sha.clone_from(&tag.sha);
+        }
         if result.refs.get("latest").is_some_and(|r| r.sha == doc.sha) {
             result.dist_tags.insert("latest".into(), v.clone());
         } else if result.refs.get("HEAD").is_some_and(|r| r.sha == doc.sha) {
@@ -168,7 +179,7 @@ pub fn lines_to_revs(lines: &str) -> Revs {
                 result.dist_tags.insert("latest".into(), v.clone());
             }
         }
-        result.versions.insert(v, doc.clone());
+        result.versions.insert(v, doc);
     }
     result
 }

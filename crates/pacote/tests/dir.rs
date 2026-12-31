@@ -36,6 +36,11 @@ fn directory_extraction_reports_the_verified_algorithms_once() {
     let bytes = source.tarball().unwrap();
     let digest = |algo| modpkg_ssri::from_data(&bytes, algo).unwrap().to_string();
     let strong = digest("sha512");
+    // npm/pacote v22.0.1 lib/file.js packument reads this.integrity
+    // after tarball or extract, independently of the cached manifest.
+    let pack = source.packument("latest").unwrap();
+    assert_eq!(pack["versions"]["1.0.0"]["dist"]["integrity"], strong);
+    assert!(source.manifest()["_integrity"].is_null());
     for algo in ["sha1", "sha256", "sha512"] {
         let pin = digest(algo);
         let options = Options {
@@ -51,6 +56,8 @@ fn directory_extraction_reports_the_verified_algorithms_once() {
             format!("{pin} {strong}")
         };
         assert_eq!(report["integrity"], expected);
+        let pack = fetcher.packument("next").unwrap();
+        assert_eq!(pack["versions"]["1.0.0"]["dist"]["integrity"], expected);
         assert_eq!(fetcher.manifest()["_integrity"], pin);
     }
 }
