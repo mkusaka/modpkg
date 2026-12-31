@@ -63,15 +63,27 @@ fn dry_run_and_clean_reinstall() {
     fs::remove_file(root.join("ran")).unwrap();
     run(&["install", "--ignore-scripts"]);
     let lock = root.join("package-lock.json");
-    let bytes = fs::read_to_string(&lock).unwrap() + "\n";
+    let canonical = fs::read_to_string(&lock).unwrap();
+    assert!(canonical.ends_with('\n') && !canonical.ends_with("\n\n"));
+    let bytes = format!("{canonical}\n");
     fs::write(&lock, &bytes).unwrap();
     assert!(!root.join("node_modules").exists());
     fs::create_dir(root.join("node_modules")).unwrap();
     let marker = root.join("node_modules/manual");
     fs::write(&marker, "test").unwrap();
+    for flag in ["--no-save", "--dry-run"] {
+        run(&["install", flag, "--ignore-scripts"]);
+        assert_eq!(fs::read_to_string(&lock).unwrap(), bytes);
+    }
     run(&["install", "--ignore-scripts"]);
+    assert_eq!(fs::read_to_string(&lock).unwrap(), canonical);
+    // Preserve mod's protection of untracked files independently of lock formatting.
     assert!(marker.exists());
+    // A frozen command must preserve an actual noncanonical input, not merely
+    // whatever bytes the preceding saved install happened to write.
+    fs::write(&lock, &bytes).unwrap();
     run(&["ci", "--dry-run"]);
+    assert_eq!(fs::read_to_string(&lock).unwrap(), bytes);
     assert!(marker.exists());
     assert_eq!(fs::read_to_string(root.join("ran")).unwrap(), "true");
     fs::remove_file(root.join("ran")).unwrap();
