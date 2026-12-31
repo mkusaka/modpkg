@@ -22,6 +22,7 @@ import platform
 import runpy
 import shutil
 import statistics
+import stat
 import subprocess
 import sys
 import tempfile
@@ -90,13 +91,15 @@ def install_timeout(project):
     return 300 if sys.platform == "win32" and project == "actions/checkout" else 180
 
 
-def trial(command, files, state, project, *, timeout=180, bun=False):
+def trial(command, files, state, project, *, timeout=180, bun=False, copy_backend=False):
     cache, env = state
     for name, data in files.items():
         (project / name).write_bytes(data)
     args = [*command, "ci", "--cache", str(cache), "--ignore-scripts", "--no-audit", "--no-fund"]
     if bun:
         args = [*command, "install", "--no-save", "--ignore-scripts", "--cache-dir", str(cache)]
+        if copy_backend:
+            args.append("--backend=copyfile")
     if env["npm_config_offline"] == "true":
         args.append("--offline")
     helper = [sys.executable, HERE / "measure-command.py"]
@@ -164,7 +167,7 @@ def seed_archives(seed, lock, entries):
                 large_count=len(large), large_bytes=sum(large))
 
 
-def paired_changes(samples, runs, reference):
+def paired_changes(samples, runs, reference, candidate="mod"):
     """Subtract the reference in each round before taking the median."""
     by_pair = {(row["pair"], row["runner"]): row for row in samples}
     keys = ["elapsed_ms", "max_rss_bytes"]
@@ -178,15 +181,41 @@ def paired_changes(samples, runs, reference):
                     raise ValueError(f"Missing or invalid project I/O counter: {key}")
             keys.extend(counters)
     return {
-        key: statistics.median(by_pair[i, "mod"][key] - by_pair[i, reference][key]
+        key: statistics.median(by_pair[i, candidate][key] - by_pair[i, reference][key]
                                for i in range(1, runs + 1))
         for key in keys
     }
 
 
+def cache_links(cache, project, entries):
+    """Count shared regular-file identities after timing, without following cache links."""
+    ids = set()
+    pending = [cache]
+    while pending:
+        with os.scandir(pending.pop()) as children:
+            for child in children:
+                if child.is_dir(follow_symlinks=False):
+                    pending.append(child.path)
+                elif child.is_file(follow_symlinks=False):
+                    info = child.stat(follow_symlinks=False)
+                    ids.add((info.st_dev, info.st_ino))
+    files = linked = size = shared = 0
+    for key, (mode, _) in entries.items():
+        if (not key.startswith("node_modules/") or key == TREE["HIDDEN"]
+                or not stat.S_ISREG(int(mode, 8))):
+            continue
+        info = (project / key).lstat()
+        files += 1
+        size += info.st_size
+        if (info.st_dev, info.st_ino) in ids:
+            linked += 1
+            shared += info.st_size
+    return dict(files=files, bytes=size, shared_files=linked, shared_bytes=shared)
+
+
 def compare_entries(name, pair, expected, entries):
     reference = expected
-    if name == "bun" and TREE["HIDDEN"] not in entries:
+    if name in ("bun", "bun-copy") and TREE["HIDDEN"] not in entries:
         reference = {key: value for key, value in expected.items() if key != TREE["HIDDEN"]}
     if entries != reference:
         changed = sorted(key for key in entries.keys() | reference.keys()
@@ -194,12 +223,15 @@ def compare_entries(name, pair, expected, entries):
         raise ValueError(f"{name} pair {pair}: {len(changed)} mismatches: {changed[:10]}")
 
 
-def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None, prime_bun=None):
+def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None, prime_bun=None,
+           bun_copy_control=False):
     if not 1 <= runs <= 10:
         raise ValueError("Expected 1 to 10 measured pairs")
     TREE["pinned_npm"](npm)
     if prime_bun is not None and (baseline is not None or cold):
         raise ValueError("Bun comparison needs offline measured rounds without a native baseline")
+    if bun_copy_control and (prime_bun is None or sys.platform != "linux"):
+        raise ValueError("The cache inode control requires Linux and --prime-bun")
     files = inputs(project, checkout)
     seed = cache / "_cacache"
     if seed.is_symlink() or not seed.is_dir():
@@ -233,11 +265,14 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                                       Path(directory), timeout=timeout, bun=True)
             offline_env["npm_config_offline"] = "true"
             states["bun"] = cache_dir, offline_env
+            if bun_copy_control:
+                commands["bun-copy"] = commands["bun"]
+                states["bun-copy"] = states["bun"]
         for pair in range(runs + 1):
             # Warm up every client against the same offline npm reference.
             # Keep native candidates adjacent, alternating which runs first.
             if prime_bun is not None:
-                labels = ("npm", "mod", "bun")
+                labels = tuple(commands)
                 start = (max(1, pair) - 1) % len(labels)
                 order = labels[start:] + labels[:start]
             elif baseline is None:
@@ -249,8 +284,10 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                     # Establish the same offline reference in both modes. For
                     # measured cold pairs do not reuse any home, cache or install.
                     state = isolated(root / f"{name}-{pair}", None) if cold and pair else states[name]
-                    sample, entries = trial(commands[name], files, state, Path(directory),
-                                            timeout=timeout, bun=name == "bun")
+                    sample, entries = trial(commands[name], files, state, Path(directory), timeout=timeout,
+                                            bun=name in ("bun", "bun-copy"), copy_backend=name == "bun-copy")
+                    if bun_copy_control:
+                        sample["cache_links"] = cache_links(state[0], Path(directory), entries)
                 if expected is None:
                     expected = entries
                     if seeded_bun is not None:
@@ -288,6 +325,8 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
         result["common_payload_entries"] = len(payload)
         result["common_payload_sha256"] = TREE["tree_digest"](payload)
         result["median_mod_minus_bun"] = paired_changes(samples, runs, "bun")
+        if bun_copy_control:
+            result["median_bun_default_minus_copy"] = paired_changes(samples, runs, "bun-copy", "bun")
     return result
 
 
@@ -314,11 +353,15 @@ def main():
     parser.add_argument("--baseline", type=Path, help="Second native binary for paired offline trials")
     parser.add_argument("--prime-bun", type=Path,
                         help="Seed this Bun executable once online, then compare offline output and resources")
+    parser.add_argument("--bun-copy-control", action="store_true",
+                        help="Linux: add Bun copyfile on the same cache and count shared payload inodes")
     mode.add_argument("--cold", action="store_true",
                         help="Allow registry requests with an empty cache per measured command")
     mode.add_argument("--both", action="store_true",
                       help="Measure both states and require the same executable, tree and locks")
     args = parser.parse_args()
+    if args.bun_copy_control and (not args.prime_bun or sys.platform != "linux"):
+        parser.error("--bun-copy-control requires Linux and --prime-bun")
     if args.prime_bun and (args.both or args.cold or args.baseline):
         parser.error("--prime-bun requires offline trials without --both, --cold or --baseline")
     if args.cold and args.baseline:
@@ -334,7 +377,8 @@ def main():
     result = replay(args.mod.resolve(strict=True), args.npm.resolve(strict=True),
                     args.project, args.checkout, args.cache, args.runs, cold=args.cold,
                     baseline=args.baseline.resolve(strict=True) if args.baseline else None,
-                    prime_bun=args.prime_bun.resolve(strict=True) if args.prime_bun else None)
+                    prime_bun=args.prime_bun.resolve(strict=True) if args.prime_bun else None,
+                    bun_copy_control=args.bun_copy_control)
     print(json.dumps(result, sort_keys=True))
 
 

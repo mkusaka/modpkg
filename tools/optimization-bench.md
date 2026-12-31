@@ -2802,3 +2802,40 @@ result records the common installed payload digest, hidden-lock presence in
 each sample and the Bun executable/version. It reports within-round paired
 differences relative to npm and Bun. This compares frozen archive installs
 with scripts disabled, not each manager's defaults or application test time.
+
+### Distinguish an expanded cache from an isolated copy on Linux
+
+For the pinned project benchmark, add `--prime-bun /path/to/bun --bun-copy-control --runs 4`
+to compare npm, mod, Bun, and Bun with `--backend=copyfile`. The two Bun
+modes share the same private, online-primed cache; npm and mod each receive a
+separate copy of the same offline npm cache. Every timed install starts in a
+fresh directory. A four-round rotation places each runner in every position.
+All runners must match the same npm tree (Bun may omit only the private
+lock); manifests and the public lock must match too. On Linux this control
+counts regular payload files and bytes that have the same device and inode
+as a regular file inside that runner's cache. It does not follow symlinks,
+count the private lock, measure disk space, or include this walk in timing.
+
+On x86_64 Linux, one run of lowdb `6a6a4398`, release mod `3817b741`
+(binary SHA-256 `1471d3246e4469c9724e219135270f9ef03a91b4b5446ce6247bf53896c680cc`),
+npm 12.2.3, and Bun 1.5.0 produced the same payload across all 16 timed
+installs (815 filesystem entries, digest
+`6de113417972b89efef93f6dc58ef6b18fc6f5044522a0f43bee4079ee3d11ec`).
+Every default Bun run shared all 756 regular files (71,177,910 bytes) with its
+expanded cache; Bun copyfile, npm, and mod shared zero. Their elapsed medians
+were 10.6, 73.1, 2623.6, and 399.1 ms respectively on a shared host; the
+per-round median default-minus-copy difference was -60.2 ms. Treat these
+as workload-specific controls, not a global speed ratio. Bun copyfile still
+starts with expanded files, whereas the npm seed holds 10 distinct compressed
+archives (24,248,622 bytes). Sharing mutable files across projects would
+change isolation semantics and is not an equivalent native optimization.
+
+A separate four-round run of the same release used mod's built-in timing
+with fresh lowdb installs. The native median total was 331 ms, npm-style
+`reify:unpack` 300 ms, and `reify:loadTrees` 1.5 ms. For untouched installed
+trees, the median offline `install` was 29.8 ms; no unpack timer was emitted,
+all 756 regular file identities were preserved, and the complete result
+still matched npm in all four rounds. A dry run took 15.8 ms without writing
+the tree. The phase timer includes verification, decoding, and filesystem
+work; these observations do not give syscall counts or measure a full,
+network-cold install, a lifecycle-enabled install, or another platform.

@@ -1,6 +1,7 @@
 """Exercise bench-project.py with disposable inputs and no external registry."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -362,7 +363,7 @@ Path('node_modules/.package-lock.json').write_bytes(b'{}')
             marker = cache / "bun-private-seed"
             self.assertEqual(marker.exists(), offline)
             marker.touch()
-            phases.append(offline)
+            phases.append((offline, "--backend=copyfile" in command))
             self.calls.append("bun")
             (cwd / "node_modules/dep").mkdir(parents=True)
             (cwd / "node_modules/dep/index.js").write_bytes(b"fixture")
@@ -370,7 +371,7 @@ Path('node_modules/.package-lock.json').write_bytes(b'{}')
 
         with patch("subprocess.check_output", side_effect=measure):
             result = self.replay(3, prime_bun=bun)
-        self.assertEqual(phases, [False, True, True, True, True])
+        self.assertEqual(phases, [(False, False)] + [(True, False)] * 4)
         self.assertEqual([r["runner"] for r in result["samples"]],
                          ["npm", "mod", "bun", "mod", "bun", "npm", "bun", "npm", "mod"])
         self.assertTrue(all(r["npm_hidden_lock"] == (r["runner"] != "bun") for r in result["samples"]))
@@ -386,6 +387,47 @@ Path('node_modules/.package-lock.json').write_bytes(b'{}')
                 with self.assertRaisesRegex(ValueError, "offline measured"):
                     self.replay(prime_bun=bun, **kwargs)
             child.assert_not_called()
+
+        if sys.platform == "linux":
+            phases.clear()
+            with patch("subprocess.check_output", side_effect=measure):
+                copy = self.replay(4, prime_bun=bun, bun_copy_control=True)
+            self.assertEqual(phases.count((False, False)), 1)
+            self.assertEqual(phases.count((True, False)), 5)
+            self.assertEqual(phases.count((True, True)), 5)
+            self.assertEqual(len(phases), 11)
+            for runner in ("npm", "mod", "bun", "bun-copy"):
+                rows = [r for r in copy["samples"] if r["runner"] == runner]
+                self.assertEqual(len(rows), 4)
+                self.assertTrue(all(r["cache_links"] == dict(
+                    files=1, bytes=7, shared_files=0, shared_bytes=0) for r in rows))
+            self.assertEqual(copy["median_bun_default_minus_copy"]["elapsed_ms"], 0)
+
+    def test_copy_control_requires_linux_and_an_explicit_bun(self):
+        with self.assertRaisesRegex(ValueError, "Linux and --prime-bun"):
+            self.replay(bun_copy_control=True)
+        with patch.object(sys, "platform", "darwin"):
+            with self.assertRaisesRegex(ValueError, "Linux and --prime-bun"):
+                self.replay(prime_bun=self.mod, bun_copy_control=True)
+
+    @unittest.skipUnless(sys.platform == "linux", "inode comparison uses Linux fixtures")
+    def test_cache_links_count_file_identity_not_content_or_symlink_target(self):
+        project = self.root / "identity"
+        files = project / "node_modules/p"
+        files.mkdir(parents=True)
+        seed = self.cache / "expanded"
+        seed.write_bytes(b"x")
+        os.link(seed, files / "linked")
+        (files / "copied").write_bytes(b"x")
+        (files / "empty").touch()
+        (files / "pointer").symlink_to(seed)
+        (self.cache / "back").symlink_to(project, target_is_directory=True)
+        (project / bench["TREE"]["HIDDEN"]).write_bytes(b"private")
+        entries = {"node_modules/p/" + n: ("100644", "") for n in ("linked", "copied", "empty")}
+        entries["node_modules/p/pointer"] = ("120777", "")
+        entries[bench["TREE"]["HIDDEN"]] = ("100644", "")
+        self.assertEqual(bench["cache_links"](self.cache, project, entries),
+                         dict(files=3, bytes=2, shared_files=1, shared_bytes=1))
 
     def test_bun_seed_and_replay_may_omit_only_private_lock(self):
         hidden = bench["TREE"]["HIDDEN"]
