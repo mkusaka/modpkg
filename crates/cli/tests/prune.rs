@@ -145,3 +145,128 @@ fn partial_prune_preserves_only_matching_locked_sources() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn lock_only_prune_never_retires_payloads_or_bins() {
+    use serde_json::{Value, json};
+    use std::{
+        os::unix::fs::{MetadataExt, symlink},
+        path::Path,
+    };
+
+    fn stamp(p: &Path) -> (u64, i64, i64, u32, Vec<u8>) {
+        let m = fs::symlink_metadata(p).unwrap();
+        let body = if m.file_type().is_symlink() {
+            fs::read_link(p)
+                .unwrap()
+                .into_os_string()
+                .into_encoded_bytes()
+        } else if m.is_dir() {
+            Vec::new()
+        } else {
+            fs::read(p).unwrap()
+        };
+        (m.ino(), m.mtime(), m.mtime_nsec(), m.mode(), body)
+    }
+
+    for mode in [
+        "flag",
+        "npmrc",
+        "no-save",
+        "no-package-lock",
+        "dry",
+        "ordinary",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        let pkg = root.join("node_modules/yes");
+        let bin = root.join("node_modules/.bin");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let host = json!({"name":"host","version":"1.0.0","devDependencies":{"yes":"1.0.0"}});
+        fs::write(root.join("package.json"), host.to_string()).unwrap();
+        fs::write(
+            pkg.join("package.json"),
+            r#"{"name":"yes","version":"1.0.0","bin":{"yes":"yes.js"}}"#,
+        )
+        .unwrap();
+        fs::write(pkg.join("yes.js"), "process.exit(0)\n").unwrap();
+        symlink("../yes/yes.js", bin.join("yes")).unwrap();
+        let files = [
+            pkg.clone(),
+            pkg.join("package.json"),
+            pkg.join("yes.js"),
+            bin.clone(),
+            bin.join("yes"),
+        ];
+        let baseline = files.each_ref().map(|path| stamp(path));
+        let lock = root.join("package-lock.json");
+        let hidden = root.join("node_modules/.package-lock.json");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.args([
+            "prune",
+            "--offline",
+            "--no-audit",
+            "--no-fund",
+            "--ignore-scripts",
+            "--omit=dev",
+            "--json",
+        ])
+        .env("HOME", temp.path())
+        .env("npm_config_userconfig", temp.path().join("user-npmrc"))
+        .env("npm_config_globalconfig", temp.path().join("global-npmrc"))
+        .current_dir(&root);
+        if mode == "npmrc" {
+            fs::write(root.join(".npmrc"), "package-lock-only=true\n").unwrap();
+        } else if mode != "ordinary" {
+            cmd.arg("--package-lock-only");
+        }
+        if let Some(extra) = match mode {
+            "no-save" => Some("--no-save"),
+            "no-package-lock" => Some("--no-package-lock"),
+            "dry" => Some("--dry-run"),
+            _ => None,
+        } {
+            cmd.arg(extra);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{mode}: {out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        if mode == "ordinary" {
+            assert_eq!(report["removed"], 1);
+            assert!(!pkg.exists());
+            assert!(bin.join("yes").symlink_metadata().is_err());
+            continue;
+        }
+        assert_eq!(report["removed"], 0, "{mode}");
+        assert_eq!(report["remove"], json!([]));
+        assert_eq!(
+            files.each_ref().map(|p| stamp(p)),
+            baseline,
+            "{mode}: installed files changed"
+        );
+        for (path, expected) in [
+            (&lock, mode != "no-save" && mode != "dry"),
+            (&hidden, mode != "dry"),
+        ] {
+            assert_eq!(path.is_file(), expected, "{mode}: {}", path.display());
+            if expected {
+                let doc: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                assert_eq!(doc["lockfileVersion"], 3);
+                if mode == "no-save" {
+                    assert!(doc.get("name").is_none() && doc.get("version").is_none());
+                } else {
+                    assert_eq!(doc["name"], "host");
+                    assert_eq!(doc["version"], "1.0.0");
+                }
+                assert_eq!(doc["packages"]["node_modules/yes"]["dev"], true);
+                assert_eq!(doc["packages"]["node_modules/yes"]["version"], "1.0.0");
+                assert_eq!(
+                    doc["packages"].as_object().unwrap().contains_key(""),
+                    path == &lock
+                );
+            }
+        }
+    }
+}

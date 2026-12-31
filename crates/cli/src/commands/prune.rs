@@ -17,6 +17,8 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let root = selection.workspace_prefix.as_ref().unwrap_or(&cwd);
     let enabled = super::workspaces::configured(args, &cfg, selection.workspace_prefix.is_some())?;
     let dry_run = cfg.get("dry-run") == Some("true");
+    let lock_only = cfg.get("package-lock-only") == Some("true");
+    let plan_only = dry_run || lock_only;
     let pkg = PackageJson::load(root)?;
     for field in [
         "dependencies",
@@ -63,7 +65,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         )
         .map(drop);
     }
-    let (removed, tree) = if selection.workspace_prefix.is_some() {
+    let (mut removed, tree) = if selection.workspace_prefix.is_some() {
         // npm passes the selected member names to Arborist. Including the
         // root seeds its dependencies separately, never the root as a member.
         let mut names = Vec::new();
@@ -78,11 +80,20 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         if names.is_empty() {
             return Err("No workspaces found!".into());
         }
-        arb.prune_selected(options, dry_run, &names, include_root)
+        arb.prune_selected(options, plan_only, &names, include_root)
     } else {
-        arb.prune_with_snapshot(options, dry_run, enabled)
+        arb.prune_with_snapshot(options, plan_only, enabled)
     }
     .map_err(|e| e.to_string())?;
+    if lock_only {
+        // No physical retirement or bin cleanup may run in lock-only mode,
+        // even for a filtered workspace, no-save, or an unsupported lock.
+        if !dry_run {
+            arb.save_prune_metadata_only(&tree)
+                .map_err(|e| e.to_string())?;
+        }
+        removed.clear();
+    }
     if silent {
         return Ok(());
     }
@@ -147,7 +158,11 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
 fn pruner(cfg: &modpkg_config::Config, root: &Path) -> Result<modpkg_arborist::Arborist, String> {
     Ok(project(cfg, root)?
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"))
-        .with_save(cfg.get("save") != Some("false") && cfg.get("package-lock") != Some("false")))
+        .with_save(
+            cfg.get("save") != Some("false")
+                && (cfg.get("package-lock-only") == Some("true")
+                    || cfg.get("package-lock") != Some("false")),
+        ))
 }
 
 #[cfg(test)]

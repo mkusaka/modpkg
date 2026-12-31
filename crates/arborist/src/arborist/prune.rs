@@ -1,4 +1,5 @@
 //! Prune the actual tree using the same reachability and omission flags as reify.
+mod lock_only;
 mod selected;
 
 use crate::{shrinkwrap::LockfileEditor, Arborist, Error, Flags, ReifyOptions, Tree};
@@ -49,7 +50,7 @@ impl Arborist {
         baseline: &mut Option<Tree>,
     ) -> Result<Option<LockfileEditor>, Error> {
         let shrinkwrap = root.join("npm-shrinkwrap.json");
-        if !self.save || self.linked || shrinkwrap.try_exists().map_err(io_error)? {
+        if self.linked || shrinkwrap.try_exists().map_err(io_error)? {
             return Ok(None);
         }
         // Link targets and stores need the full reifier's placement decisions.
@@ -224,7 +225,8 @@ impl Arborist {
             return Ok((removals, tree));
         }
         let mut baseline = None;
-        let lock = if matches!(policy, CachePolicy::Selected(_))
+        let lock = if !self.save
+            || matches!(policy, CachePolicy::Selected(_))
             || removals.is_empty() && !root.join("package-lock.json").is_file()
         {
             None
