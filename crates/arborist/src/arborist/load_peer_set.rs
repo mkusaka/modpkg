@@ -10,15 +10,28 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 #[derive(Default)]
 pub(super) struct PeerSet {
     manifests: HashMap<(String, String), Value>,
+    // Mutable ranges and tags must retain the chosen manifest for this
+    // owner's subsequent placement without sharing it with another branch.
+    declared_aliases: HashMap<(String, String, String), Value>,
 }
 
 impl PeerSet {
     pub(super) fn take(&mut self, edge: &Edge) -> Option<Value> {
-        if !edge.peer() || edge.from.is_empty() {
+        if edge.from.is_empty() {
             return None;
         }
-        self.manifests
-            .remove(&(edge.name.clone(), edge.spec.clone()))
+        if edge.peer() {
+            return self
+                .manifests
+                .remove(&(edge.name.clone(), edge.spec.clone()));
+        }
+        if !self.declared_aliases.is_empty()
+            && edge.kind == crate::EdgeType::Prod
+            && edge.spec.starts_with("npm:")
+        {
+            return self.declared_aliases.remove(&alias_key(edge));
+        }
+        None
     }
 
     pub(super) fn load(
@@ -64,20 +77,33 @@ impl PeerSet {
                     // A literal semver peer is matched against the provider in
                     // its install slot, not necessarily the registry package
                     // of that name. Before the owner's sorted dependency walk
-                    // reaches an exact sibling alias, look through the declared
+                    // reaches a sibling alias, look through its declared
                     // registry request. Never share that manifest as a bare
                     // peer candidate across branches.
                     let alias = tree.inventory.nodes[source]
                         .edges_out
                         .get(&peer.name)
                         .filter(|_| peer.from == entry.location)
-                        .and_then(|edge| exact_peer_alias(edge, peer).map(|target| (edge, target)));
+                        .and_then(|edge| {
+                            registry_peer_alias(edge, peer).map(|target| (edge, target))
+                        });
                     let declared = if let Some((edge, target)) = alias {
-                        let candidate = Node::new(&location, fetch(edge)?)?;
-                        (candidate.package_name() == target
+                        let key = alias_key(edge);
+                        let manifest = self
+                            .declared_aliases
+                            .get(&key)
+                            .cloned()
+                            .map_or_else(|| fetch(edge), Ok)?;
+                        let candidate = Node::new(&location, manifest.clone())?;
+                        if candidate.package_name() == target
                             && candidate.dep_valid(&edge.spec)
-                            && request.satisfied_by(&candidate))
-                        .then_some(candidate)
+                            && request.satisfied_by(&candidate)
+                        {
+                            self.declared_aliases.entry(key).or_insert(manifest);
+                            Some(candidate)
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     };
@@ -100,7 +126,11 @@ impl PeerSet {
     }
 }
 
-fn exact_peer_alias(declared: &Edge, peer: &Edge) -> Option<String> {
+fn alias_key(edge: &Edge) -> (String, String, String) {
+    (edge.from.clone(), edge.name.clone(), edge.spec.clone())
+}
+
+fn registry_peer_alias(declared: &Edge, peer: &Edge) -> Option<String> {
     use modpkg_npm_package_arg::{resolve, Kind};
     if declared.kind != crate::EdgeType::Prod || !declared.spec.starts_with("npm:") {
         return None;
@@ -113,8 +143,14 @@ fn exact_peer_alias(declared: &Edge, peer: &Edge) -> Option<String> {
     .ok()
     .and_then(|spec| spec.sub_spec);
     target
-        .filter(|pkg| {
-            pkg.kind == Kind::Version && modpkg_node_semver::satisfies(&pkg.raw_spec, &peer.spec)
+        .filter(|pkg| match pkg.kind {
+            Kind::Version => modpkg_node_semver::satisfies(&pkg.raw_spec, &peer.spec),
+            Kind::Range => {
+                modpkg_node_semver::intersects(pkg.raw_spec.as_str(), peer.spec.as_str())
+                    .unwrap_or(false)
+            }
+            Kind::Tag => true,
+            _ => false,
         })
         .and_then(|pkg| pkg.name)
 }

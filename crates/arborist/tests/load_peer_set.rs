@@ -304,3 +304,44 @@ fn exact_sibling_aliases_remain_bound_to_the_requesting_branch() {
         assert_eq!(shared.package_name(), identity);
     }
 }
+
+// Both virtual peer lookaheads and the eventual ordinary edge consult the
+// same scoped registry request. A moving dist-tag must not select a different
+// manifest between lookahead and installation.
+#[test]
+fn range_and_tag_aliases_reuse_the_scoped_manifest_chosen_for_peers() {
+    for declared in ["npm:dual@^1", "npm:dual@latest"] {
+        let root = json!({"name":"root","version":"1.0.0","dependencies":{
+            "shared":"npm:dual@2.0.0","holder":"1"}});
+        let mut owner_fetches = 0;
+        let tree = Arborist::build_ideal_tree(root, |edge| {
+            Ok(match (edge.name.as_str(), edge.spec.as_str()) {
+                ("holder", _) => json!({"name":"holder","version":"1.0.0","dependencies":{
+                    "plugin-a":"1","plugin-b":"1","shared":declared}}),
+                ("plugin-a" | "plugin-b", _) => json!({"name":edge.name,"version":"1.0.0","peerDependencies":{"shared":"^1"}}),
+                ("shared","npm:dual@2.0.0") => json!({"name":"dual","version":"2.0.0"}),
+                ("shared", spec) if spec == declared => {
+                    assert_eq!(edge.from, "node_modules/holder");
+                    owner_fetches += 1;
+                    json!({"name":"dual","version":"1.0.0","resolved":"https://registry.npmjs.org/dual/-/dual-1.0.0.tgz"})
+                },
+                _ => return Err(modpkg_arborist::Error::new("E404", &edge.name)),
+            })
+        }).unwrap();
+        assert_eq!(owner_fetches, 1, "{declared}");
+        let provider = tree
+            .inventory
+            .get("node_modules/holder/node_modules/shared")
+            .unwrap();
+        assert_eq!(provider.version.as_deref(), Some("1.0.0"));
+        for plugin in ["plugin-a", "plugin-b"] {
+            let name = format!("node_modules/holder/node_modules/{plugin}");
+            assert_eq!(
+                tree.inventory.get(&name).unwrap().edges_out["shared"]
+                    .to
+                    .as_deref(),
+                Some(provider.location.as_str())
+            );
+        }
+    }
+}

@@ -338,6 +338,58 @@ def compare_peer_aliases(root, npm, binary, env, common, server, origin):
     print(f"Matched {count} fresh alias/peer workspace graph trees and both locks")
 
 
+
+def compare_sibling_alias_ranges(root, npm, binary, env, common, server, origin):
+    # Same install name and version, but two distinct registry identities.
+    # The disjoint peer range is a control: the root dual@2 satisfies it.
+    specs = [("^1", "^1"), ("~1.0.0", "^1.0.0"), ("^1", "1.0.0"),
+             ("latest", "1.0.0"), ("*", "1.0.0"), ("^1", "2.0.0")]
+    control_probes = {}
+    for declared, peer in specs:
+        registry_pkgs = {"dual": {}, "first": {}, "second": {}}
+        app = {"name": "root", "version": VERSION, "dependencies": {"shared": "npm:dual@2.0.0"}}
+        for letter, alias in [("a", "first"), ("b", "second")]:
+            parent, plugin = "holder-" + letter, "plugin-" + letter
+            app["dependencies"][parent] = "1"
+            registry_pkgs[parent] = {"dependencies": {plugin: "1", "shared": f"npm:{alias}@{declared}"}}
+            registry_pkgs[plugin] = {"peerDependencies": {"shared": peer}}
+        server.files = registry(origin, registry_pkgs)
+        snapshots = []
+        for label, cmd in [("npm", npm), ("native", [binary])]:
+            with tempfile.TemporaryDirectory(dir=root) as temp:
+                project = Path(temp) / "project"
+                project.mkdir()
+                (project / "package.json").write_text(json.dumps(app))
+                server.missing_requests = []
+                proc = subprocess.run([*cmd, "install", *common, "--cache", Path(temp) / "cache"],
+                                      cwd=project, env=env, capture_output=True, timeout=45)
+                misses = server.missing_requests
+                if proc.returncode:
+                    raise AssertionError((label, declared, peer, proc.returncode, misses, proc.stderr))
+                if peer == "2.0.0":
+                    # npm probes the absent literal package once per sibling
+                    # on this disjoint edge, then succeeds with the root slot.
+                    # Count a complete tree match separately from HTTP parity.
+                    allowed = (["/shared", "/shared"],) if label == "npm" else ([], ["/shared", "/shared"])
+                    assert misses in allowed, (label, declared, peer, misses)
+                    control_probes[label] = len(misses)
+                elif misses:
+                    raise AssertionError((label, declared, peer, misses))
+                pkgs = json.loads((project / "package-lock.json").read_bytes())["packages"]
+                for prefix, name, version in [("", "dual", "2.0.0"), ("node_modules/holder-a/", "first", VERSION),
+                                              ("node_modules/holder-b/", "second", VERSION)]:
+                    node = pkgs[prefix + "node_modules/shared"]
+                    assert (node["name"], node["version"]) == (name, version)
+                snapshots.append(TREE["snapshot"](project))
+        if snapshots[0] != snapshots[1]:
+            raise AssertionError((declared, peer, sorted(k for k in snapshots[0].keys() | snapshots[1].keys()
+                                                        if snapshots[0].get(k) != snapshots[1].get(k))))
+    print(f"Matched {len(specs)} additional two-branch alias range/tag trees and both locks")
+    print("Disjoint control literal-name HTTP 404 probes: "
+          f"npm={control_probes['npm']}, native={control_probes['native']}")
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -376,7 +428,8 @@ def main():
             thread.start()
             try:
                 if args.peer_aliases:
-                    return compare_peer_aliases(root, npm, binary, env, common, server, origin)
+                    compare_peer_aliases(root, npm, binary, env, common, server, origin)
+                    return compare_sibling_alias_ranges(root, npm, binary, env, common, server, origin)
                 if not joint:
                     subprocess.run([*npm, "install", "--cache", seed, *common], cwd=source,
                                    env=env, check=True, timeout=45)
