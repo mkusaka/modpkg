@@ -2816,7 +2816,7 @@ counts regular payload files and bytes that have the same device and inode
 as a regular file inside that runner's cache. It does not follow symlinks,
 count the private lock, measure disk space, or include this walk in timing.
 
-On x86_64 Linux, one run of lowdb `6a6a4398`, release mod `3817b741`
+On x86_64 Linux with cache and output on tmpfs, one run of lowdb `6a6a4398`, release mod `3817b741`
 (binary SHA-256 `1471d3246e4469c9724e219135270f9ef03a91b4b5446ce6247bf53896c680cc`),
 npm 12.2.3, and Bun 1.5.0 produced the same payload across all 16 timed
 installs (815 filesystem entries, digest
@@ -2856,3 +2856,57 @@ npm's were 1200.5 ms, 1236 ms, and 9.5 ms. Whole measured command medians
 were 434.6 ms and 2019.7 ms respectively. Concurrent work changed the
 absolute times, but unpacking still dominated the native run. These are
 fresh installations from a private warm cache, not unchanged-install times.
+
+
+### Reject Linux buffering of large tar members on the pinned lowdb input
+
+This PERF-021 follow-up tests an isolated write strategy, not a Bun substitute
+or end-to-end install. With the release source `3817b741` and Rust 1.101.0,
+use a small ordinary package binary to call the public
+`modpkg_pacote::extract(&archive, &empty_dir)` once per archive. For this
+pinned Linux x64 project, collect the regular payload locations from the
+npm 12.2.3 offline install, then look up each location's SRI in the pinned
+public lock. Read each of the resulting ten distinct private cache objects
+and verify its SHA-512 before using it. Keep their lockfile order. Both
+drivers read all archives into memory before the extraction timer starts;
+process CPU includes that read. Build both with the same release profile,
+single build job. The trial changes only the existing extraction condition
+from `cfg!(windows) && expected > 8192` to selecting Linux as well.
+No change to gzip decoding, CRC, the archive path policy, input integrity,
+copy failure reporting, or shared cache behavior.
+
+On Linux tmpfs, fix both processes to the same single logical CPU. Each
+starts with a clean output directory. Drop each output only after verifying
+its complete path/type/mode/content digest outside the timer and comparing
+all 756 regular files by path, mode and SHA-256 to the independent npm tree.
+All 26 executions (two warmups plus 12 observed pairs) agreed: 71,177,910
+regular bytes, 806 unpacked entries including the ten destination roots,
+tree digest `3651cf4bbdf50786fe508514e23897a8586807e3bade776c228f321a6181d84e`.
+This is not the full installed-tree digest, which also records locks and
+installer-created entries. Binary SHA-256s:
+`94b0e18b26c601f7ffbe3aa381fb22d5d7126aaef37861fd8455205d76248671`
+(direct), `1a24d8d1d8a9b5704fb6928a23315f408951b383079af3640f89ee13f1ca5c84`
+(buffered). The following paired deltas are **buffered minus direct**, in ms.
+The shuffled order has six pairs of each ordering.
+
+| Pair | First | Extraction delta | Process CPU delta |
+|---:|---|---:|---:|
+| 1 | direct | +40.9 | +17.1 |
+| 2 | direct | +46.3 | -33.6 |
+| 3 | direct | -14.8 | -12.9 |
+| 4 | buffered | +184.0 | +121.8 |
+| 5 | buffered | -27.9 | -30.7 |
+| 6 | direct | +98.8 | +97.3 |
+| 7 | buffered | +116.0 | +67.8 |
+| 8 | buffered | -7.1 | -8.4 |
+| 9 | buffered | +215.6 | +130.2 |
+| 10 | direct | +5.4 | +8.2 |
+| 11 | direct | +74.7 | +169.6 |
+| 12 | buffered | +15.3 | +31.4 |
+
+The paired median is **+43.6 ms extraction**, **+24.3 ms process CPU**;
+the candidate was slower in nine and eight pairs, respectively. Median
+peak process RSS differed by less than one page. Shared-host wall times
+vary; the output and process CPU checks are independent of the wall clock.
+Keep the direct Linux writer. Do not reverse the existing Windows
+decision or claim a result on physical disk, macOS, or another workload.
