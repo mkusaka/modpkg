@@ -1,0 +1,372 @@
+{
+  "commit": "f7db9a841585cf08e22070befd16dc628c845392f59e156bdc01f3259b52de82",
+  "tree": "fd1d05c615dffb6a9297b0736cc9d9e5ba72193bb49ae18aabf18efad078f764",
+  "platform": "x86_64-unknown-linux-gnu",
+  "cargo_toolchain": "1.101.0",
+  "npm_oracle": "12.2.3",
+  "passed": 6087,
+  "failed_in_final_batches": 0,
+  "skipped": 0,
+  "test_binary_count": 647,
+  "completed_batches": 71,
+  "sorted_binary_ids_sha256": "1df270b01fdd683bfc99a0d55e7f6dfc396f43450cc589d814e61a4ead1074d3",
+  "sorted_qualified_case_ids_sha256": "2813d8dd8bf980a1c189683b38ff54a05233c8b633ce2ccd386145e482830b81",
+  "case_digest_input": "UTF-8 lines: nextest test binary ID, space, test name; sort lexically; include final newline.",
+  "shards": [
+    {
+      "shard": "modpkg-arborist-0",
+      "binaries": 12,
+      "passed": 295
+    },
+    {
+      "shard": "modpkg-arborist-108",
+      "binaries": 12,
+      "passed": 65
+    },
+    {
+      "shard": "modpkg-arborist-12",
+      "binaries": 12,
+      "passed": 71
+    },
+    {
+      "shard": "modpkg-arborist-120",
+      "binaries": 12,
+      "passed": 84
+    },
+    {
+      "shard": "modpkg-arborist-132",
+      "binaries": 12,
+      "passed": 76
+    },
+    {
+      "shard": "modpkg-arborist-144",
+      "binaries": 12,
+      "passed": 62
+    },
+    {
+      "shard": "modpkg-arborist-156",
+      "binaries": 12,
+      "passed": 88
+    },
+    {
+      "shard": "modpkg-arborist-168",
+      "binaries": 12,
+      "passed": 104
+    },
+    {
+      "shard": "modpkg-arborist-180",
+      "binaries": 12,
+      "passed": 60
+    },
+    {
+      "shard": "modpkg-arborist-192",
+      "binaries": 12,
+      "passed": 44
+    },
+    {
+      "shard": "modpkg-arborist-204",
+      "binaries": 12,
+      "passed": 75
+    },
+    {
+      "shard": "modpkg-arborist-216",
+      "binaries": 12,
+      "passed": 47
+    },
+    {
+      "shard": "modpkg-arborist-228",
+      "binaries": 2,
+      "passed": 23
+    },
+    {
+      "shard": "modpkg-arborist-24",
+      "binaries": 12,
+      "passed": 57
+    },
+    {
+      "shard": "modpkg-arborist-36",
+      "binaries": 12,
+      "passed": 55
+    },
+    {
+      "shard": "modpkg-arborist-48",
+      "binaries": 12,
+      "passed": 83
+    },
+    {
+      "shard": "modpkg-arborist-60",
+      "binaries": 12,
+      "passed": 59
+    },
+    {
+      "shard": "modpkg-arborist-72",
+      "binaries": 12,
+      "passed": 70
+    },
+    {
+      "shard": "modpkg-arborist-84",
+      "binaries": 12,
+      "passed": 74
+    },
+    {
+      "shard": "modpkg-arborist-96",
+      "binaries": 12,
+      "passed": 60
+    },
+    {
+      "shard": "modpkg-bin-links-0",
+      "binaries": 6,
+      "passed": 46
+    },
+    {
+      "shard": "modpkg-cacache-0",
+      "binaries": 11,
+      "passed": 91
+    },
+    {
+      "shard": "modpkg-cli-0",
+      "binaries": 12,
+      "passed": 455
+    },
+    {
+      "shard": "modpkg-cli-108",
+      "binaries": 12,
+      "passed": 71
+    },
+    {
+      "shard": "modpkg-cli-12",
+      "binaries": 12,
+      "passed": 229
+    },
+    {
+      "shard": "modpkg-cli-120",
+      "binaries": 12,
+      "passed": 221
+    },
+    {
+      "shard": "modpkg-cli-132",
+      "binaries": 12,
+      "passed": 108
+    },
+    {
+      "shard": "modpkg-cli-144",
+      "binaries": 12,
+      "passed": 62
+    },
+    {
+      "shard": "modpkg-cli-156",
+      "binaries": 12,
+      "passed": 68
+    },
+    {
+      "shard": "modpkg-cli-168",
+      "binaries": 12,
+      "passed": 84
+    },
+    {
+      "shard": "modpkg-cli-180",
+      "binaries": 12,
+      "passed": 98
+    },
+    {
+      "shard": "modpkg-cli-192",
+      "binaries": 12,
+      "passed": 75
+    },
+    {
+      "shard": "modpkg-cli-204",
+      "binaries": 12,
+      "passed": 167
+    },
+    {
+      "shard": "modpkg-cli-216",
+      "binaries": 12,
+      "passed": 110
+    },
+    {
+      "shard": "modpkg-cli-228",
+      "binaries": 12,
+      "passed": 94
+    },
+    {
+      "shard": "modpkg-cli-24",
+      "binaries": 12,
+      "passed": 131
+    },
+    {
+      "shard": "modpkg-cli-240",
+      "binaries": 12,
+      "passed": 99
+    },
+    {
+      "shard": "modpkg-cli-252",
+      "binaries": 7,
+      "passed": 51
+    },
+    {
+      "shard": "modpkg-cli-36",
+      "binaries": 12,
+      "passed": 72
+    },
+    {
+      "shard": "modpkg-cli-48",
+      "binaries": 12,
+      "passed": 159
+    },
+    {
+      "shard": "modpkg-cli-60",
+      "binaries": 12,
+      "passed": 58
+    },
+    {
+      "shard": "modpkg-cli-72",
+      "binaries": 12,
+      "passed": 634
+    },
+    {
+      "shard": "modpkg-cli-84",
+      "binaries": 12,
+      "passed": 43
+    },
+    {
+      "shard": "modpkg-cli-96",
+      "binaries": 12,
+      "passed": 131
+    },
+    {
+      "shard": "modpkg-config-0",
+      "binaries": 12,
+      "passed": 112
+    },
+    {
+      "shard": "modpkg-config-12",
+      "binaries": 9,
+      "passed": 40
+    },
+    {
+      "shard": "modpkg-git-0",
+      "binaries": 6,
+      "passed": 35
+    },
+    {
+      "shard": "modpkg-hosted-git-info-0",
+      "binaries": 3,
+      "passed": 12
+    },
+    {
+      "shard": "modpkg-init-package-json-0",
+      "binaries": 2,
+      "passed": 23
+    },
+    {
+      "shard": "modpkg-libnpmdiff-0",
+      "binaries": 3,
+      "passed": 20
+    },
+    {
+      "shard": "modpkg-libnpmexec-0",
+      "binaries": 5,
+      "passed": 59
+    },
+    {
+      "shard": "modpkg-libnpmfund-0",
+      "binaries": 3,
+      "passed": 7
+    },
+    {
+      "shard": "modpkg-libnpmpack-0",
+      "binaries": 4,
+      "passed": 19
+    },
+    {
+      "shard": "modpkg-libnpmpublish-0",
+      "binaries": 5,
+      "passed": 55
+    },
+    {
+      "shard": "modpkg-libnpmsearch-0",
+      "binaries": 3,
+      "passed": 12
+    },
+    {
+      "shard": "modpkg-libnpmversion-0",
+      "binaries": 1,
+      "passed": 13
+    },
+    {
+      "shard": "modpkg-map-workspaces-0",
+      "binaries": 3,
+      "passed": 23
+    },
+    {
+      "shard": "modpkg-node-semver-0",
+      "binaries": 12,
+      "passed": 90
+    },
+    {
+      "shard": "modpkg-node-semver-12",
+      "binaries": 5,
+      "passed": 38
+    },
+    {
+      "shard": "modpkg-npm-install-checks-0",
+      "binaries": 4,
+      "passed": 21
+    },
+    {
+      "shard": "modpkg-npm-normalize-package-bin-0",
+      "binaries": 2,
+      "passed": 23
+    },
+    {
+      "shard": "modpkg-npm-package-arg-0",
+      "binaries": 4,
+      "passed": 32
+    },
+    {
+      "shard": "modpkg-npm-packlist-0",
+      "binaries": 7,
+      "passed": 35
+    },
+    {
+      "shard": "modpkg-npm-pick-manifest-0",
+      "binaries": 3,
+      "passed": 24
+    },
+    {
+      "shard": "modpkg-npm-registry-fetch-0",
+      "binaries": 4,
+      "passed": 91
+    },
+    {
+      "shard": "modpkg-package-json-0",
+      "binaries": 8,
+      "passed": 68
+    },
+    {
+      "shard": "modpkg-pacote-0",
+      "binaries": 12,
+      "passed": 180
+    },
+    {
+      "shard": "modpkg-pacote-12",
+      "binaries": 10,
+      "passed": 69
+    },
+    {
+      "shard": "modpkg-run-script-0",
+      "binaries": 4,
+      "passed": 36
+    },
+    {
+      "shard": "modpkg-ssri-0",
+      "binaries": 5,
+      "passed": 39
+    },
+    {
+      "shard": "modpkg-validate-npm-package-name-0",
+      "binaries": 2,
+      "passed": 2
+    }
+  ]
+}

@@ -82,6 +82,25 @@ A later complete Linux regression on the exact 2733a5df tree passed
 binaries were present in the 71 disjoint batches. This full run is distinct
 from the 247 affected tests that qualified its initial main update.
 
+The [complete Linux test manifest for f7db9a84](tools/qualification-linux-f7db9a84.json)
+records 6,087 passed tests in 647 test binaries (71 disjoint batches;
+zero skips, 12 more cases and one more binary than 2733a5df).
+This was not a first-attempt clean run. An `explore` redaction test found
+its dummy value inside the temporary directory's name in a reported path.
+A distinct dummy value was absent from both output streams. The same test
+and its entire 58-case batch passed under a neutral temporary path.
+The runner retained only 54 previously successful same-tree batches
+(3,913 tests), after checking the binary targets, individual pass counts
+and saved log and metadata digests, and ran all outstanding batches.
+No assertion was changed or failed batch included in the result.
+
+On the same revision, separate environment-enabled checks exercised four
+full upstream Arborist graphs (371, 349, 472 and 143 entries including
+roots), as well as 26 generated CycloneDX and 16 SPDX documents against
+the pinned schemas with required-field negative controls. A zero-skip
+summary alone does not establish that optional assertions were exercised.
+These results do not qualify Windows, macOS or release filesystem probes.
+
 On [b9fad802](https://github.com/mkusaka/modpkg/commit/b9fad8020bfc5353f2f5bd21de356115315453bdbc9dc70c23d7c8743ee9b9e8),
 the ordinary local `npm pack` mode corpus improved from 5/10 to 10/10:
 actual tarball bytes, member modes, exit status, stdout and stderr matched.
