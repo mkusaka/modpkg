@@ -623,7 +623,22 @@ fn extract_with_cache(
         return modpkg_pacote::file::extract_with_conflicts(&bytes, dest).map_err(archive_error);
     } else {
         let registry = shared_registry(cfg, &node.registry_names)?;
-        modpkg_pacote::remote::verified_registry(cfg, registry, url, sri)
+        match modpkg_pacote::remote::verified_registry(cfg, registry, url, sri) {
+            Err(e)
+                if e.get_ref()
+                    .and_then(|cause| {
+                        cause.downcast_ref::<modpkg_npm_registry_fetch::errors::HttpError>()
+                    })
+                    .is_some_and(|http| http.method == "GET" && http.status.as_u16() == 404)
+                    && registry_tarball(cfg, &node.registry_names, url) =>
+            {
+                return Err(Error::missing_registry_archive(format!(
+                    "{}: {e}",
+                    node.name
+                )));
+            }
+            result => result,
+        }
     }
     .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
     unpack(data, sri)

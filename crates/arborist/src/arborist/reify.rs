@@ -213,7 +213,7 @@ pub struct ReifyOptions<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InstallMode {
-    Frozen,
+    Frozen { attempted_archive: bool },
     Fresh,
     Incremental,
 }
@@ -1102,19 +1102,27 @@ impl Arborist {
         &self,
         options: ReifyOptions,
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
-    ) -> Result<Tree, Error> {
+    ) -> Result<(Tree, InstallMode), Error> {
         let mut pending = None;
         let mut tree = self.read_frozen_tree_for(options, false, Some(&mut pending))?;
+        let attempted_archive = pending.is_some();
         if let Some(location) = pending {
             if tree.inert(options)?.contains(&location) || self.outside_selection(&location) {
                 return Err(Error::new("EINVALIDBUNDLE", location));
             }
             let mut loads = None;
-            tree.load_bundle(&location, &mut extract, false, None, &mut loads)?;
+            match tree.load_bundle(&location, &mut extract, false, None, &mut loads) {
+                Ok(()) => {
+                    // This lock came from an omitted install: the bundle's hoisted
+                    // provider was still visible before the archived child appeared.
+                    tree.remember_required_bundle_providers();
+                }
+                Err(e)
+                    if e.missing_registry_archive
+                        && self.omit_unavailable_frozen_bundle(&mut tree, &location) => {}
+                Err(e) => return Err(e),
+            }
             drop(loads);
-            // This lock came from an omitted install: the bundle's hoisted
-            // provider was still visible before the archived child appeared.
-            tree.remember_required_bundle_providers();
             self.verify_patches(&tree)?;
             self.validate_graph(&tree, true)?;
             if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
@@ -1122,7 +1130,7 @@ impl Arborist {
             }
         }
         self.hydrate_linked_bundles(&mut tree, options, &mut extract)?;
-        Ok(tree)
+        Ok((tree, InstallMode::Frozen { attempted_archive }))
     }
 
     pub fn reify(
@@ -1137,8 +1145,8 @@ impl Arborist {
         options: ReifyOptions,
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
-        let tree = self.hydrated_frozen_tree(options, &mut extract)?;
-        self.install_tree(tree, options, InstallMode::Frozen, 1, None, |jobs| {
+        let (tree, mode) = self.hydrated_frozen_tree(options, &mut extract)?;
+        self.install_tree(tree, options, mode, 1, None, |jobs| {
             scheduler::serial(jobs, &mut extract)
         })
         .map(|(tree, _)| tree)
@@ -1240,21 +1248,16 @@ impl Arborist {
         verified: Option<&VerifyContent<'_>>,
         mut fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
     ) -> Result<(Tree, bool), Error> {
-        let mode = if ideal.is_some() {
-            InstallMode::Incremental
-        } else {
-            InstallMode::Frozen
-        };
-        let tree = match ideal {
+        let (tree, mode) = match ideal {
             Some(t) => {
                 self.validate_ideal(&t, options)?;
-                t
+                (t, InstallMode::Incremental)
             }
             None => {
-                let mut tree =
+                let (mut tree, mode) =
                     self.hydrated_frozen_tree(options, |node, path| extract(node, path, false))?;
                 tree.inflate_legacy(&[], &mut fetch, self.legacy_warnings);
-                tree
+                (tree, mode)
             }
         };
         let repeated = {
@@ -1408,7 +1411,7 @@ impl Arborist {
         let _reify = crate::timing::start("reify");
         self.interrupted(ReifyStep::Prepare)?;
         let incremental = mode == InstallMode::Incremental;
-        if mode != InstallMode::Frozen {
+        if !matches!(mode, InstallMode::Frozen { .. }) {
             // npm/arborist#252. Only create a missing project on a real
             // install. Never infer ownership or change existing permissions.
             fs::create_dir_all(&self.path).map_err(io_error)?;
@@ -1630,7 +1633,12 @@ impl Arborist {
         #[cfg(target_os = "macos")]
         let partial = partial.filter(|plan| plan.supported(&current, &stage.0));
         let mut skipped_patches = Vec::new();
-        let mut attempted_extraction = false;
+        let mut attempted_extraction = matches!(
+            mode,
+            InstallMode::Frozen {
+                attempted_archive: true
+            }
+        );
         let unpack = crate::timing::start("reify:unpack");
         let mut nodes: Vec<_> = tree
             .inventory
@@ -1797,7 +1805,7 @@ impl Arborist {
                         None
                     };
                     let effective = extended.as_ref().unwrap_or(transformed);
-                    let missing_peers = mode != InstallMode::Frozen
+                    let missing_peers = !matches!(mode, InstallMode::Frozen { .. })
                         && effective["peerDependencies"].is_object()
                         && node.package.get("peerDependencies").is_none()
                         && node.package.get("peerDependenciesMeta").is_none()

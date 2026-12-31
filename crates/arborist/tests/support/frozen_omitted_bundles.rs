@@ -75,6 +75,38 @@ fn frozen_omission_never_extracts_a_missing_root_registry_bundle() {
         assert_eq!(attempts.get(), 1);
         assert!(!temp.path().join("node_modules/outer").exists());
         assert_eq!(fs::read_to_string(&lockpath).unwrap(), source);
+        let missing = Cell::new(0);
+        let unavailable = arb.reify_with_options(full, |node, _| {
+            assert_eq!(node.name, "outer");
+            missing.set(missing.get() + 1);
+            Err(modpkg_arborist::Error::missing_registry_archive(
+                "outer: E404: registry request failed",
+            ))
+        });
+        assert_eq!(missing.get(), 1);
+        if flag == "optional" {
+            assert_eq!(unavailable.unwrap().inventory.iter().len(), 1);
+            let hidden: serde_json::Value = serde_json::from_slice(
+                &fs::read(temp.path().join("node_modules/.package-lock.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(hidden["packages"], json!({}));
+        } else {
+            assert_eq!(unavailable.unwrap_err().code, "EFETCH");
+        }
+        assert_eq!(fs::read_to_string(&lockpath).unwrap(), source);
+        for code in ["EFETCH", "EINTEGRITY"] {
+            // Never infer the response type from a user-facing string.
+            let error = arb
+                .reify_with_options(full, |_, _| {
+                    Err(modpkg_arborist::Error::new(
+                        code,
+                        "outer: E404: registry request failed",
+                    ))
+                })
+                .unwrap_err();
+            assert_eq!(error.code, code);
+        }
         let restored = arb
             .reify_with_options(full, |n, dest| {
                 let mut pkg = json!({"name":n.name,"version":"1.0.0"});

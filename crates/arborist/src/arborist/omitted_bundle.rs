@@ -31,6 +31,37 @@ impl Arborist {
         Ok(Some(loc))
     }
 
+    // Only an all-optional closure reached through the single already validated
+    // root declaration may disappear. A missing archive is not a source of
+    // metadata; no child, replacement source or partially populated tree survives.
+    pub(super) fn omit_unavailable_frozen_bundle(&self, tree: &mut Tree, location: &str) -> bool {
+        let optional_root = tree.root().is_some_and(|root| {
+            root.edges_out.len() == 1
+                && root.edges_out.values().any(|edge| {
+                    edge.kind == EdgeType::Optional && edge.to.as_deref() == Some(location)
+                })
+        });
+        if !optional_root {
+            return false;
+        }
+        let Some(nodes) = tree.optional_set(location, &Default::default()) else {
+            return false;
+        };
+        let flags = tree.calc_dep_flags(Flags::default());
+        if nodes.len() + 1 != tree.inventory.iter().len()
+            || nodes
+                .iter()
+                .any(|n| n.is_empty() || !flags[n.as_str()].optional)
+        {
+            return false;
+        }
+        for node in nodes {
+            tree.inventory.delete(&node);
+        }
+        tree.resolve_edges();
+        true
+    }
+
     // The private materializing path may use this identity only with the
     // ordinary verified archive extractor, followed by complete graph checks.
     pub(super) fn direct_frozen_bundle_pin(&self, tree: &Tree) -> Result<Option<String>, Error> {

@@ -43,6 +43,8 @@ pub struct Error {
     pub json_position: Option<usize>,
     /// The public registry lookup found no metadata record, not a missing archive.
     pub(crate) uncached_public_packument: bool,
+    /// The configured registry returned HTTP 404 for the verified archive request.
+    pub(crate) missing_registry_archive: bool,
     /// Only set when publication failed and rollback itself was incomplete.
     pub rollback: Option<Box<RollbackDetails>>,
 }
@@ -88,12 +90,22 @@ impl Error {
         }
     }
 
+    /// A typed HTTP 404 from an actual request for a pinned registry archive.
+    /// Keep the original user-facing fetch error for all mandatory callers.
+    pub fn missing_registry_archive(message: impl Into<String>) -> Self {
+        Self {
+            missing_registry_archive: true,
+            ..Self::new("EFETCH", message)
+        }
+    }
+
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
             json_position: None,
             uncached_public_packument: false,
+            missing_registry_archive: false,
             rollback: None,
         }
     }
