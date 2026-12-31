@@ -392,3 +392,153 @@ fn spdx_relationships_keep_physical_sources_but_collapse_duplicate_alias_edges()
         ]
     );
 }
+
+#[test]
+fn known_shared_config_options_keep_sbom_graph_and_tree_read_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"app", "version":"1.0.0", "dependencies":{"leaf":"*"},
+        "scripts":{"postinstall":"node -e \"require('fs').writeFileSync('unexpected-sbom-hook','yes')\""}
+    });
+    write(root, "", pkg.clone());
+    write(
+        root,
+        "node_modules/leaf",
+        json!({"name":"leaf","version":"2.0.0"}),
+    );
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":pkg, "node_modules/leaf":{"version":"1.0.0"}
+    }});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let inputs: Vec<_> = [
+        "package.json",
+        "package-lock.json",
+        "node_modules/leaf/package.json",
+    ]
+    .into_iter()
+    .map(|name| (name, fs::read(root.join(name)).unwrap()))
+    .collect();
+    let cases: &[&[&str]] = &[
+        &["--ignore-scripts"],
+        &["--ignore-scripts=true"],
+        &["--no-ignore-scripts"],
+        &["--no-ignore-scripts=false"],
+        &["--ignore-scripts", "false"],
+        &["--audit"],
+        &["--no-audit"],
+        &["--audit=false"],
+        &["--no-audit", "false"],
+        &["--fund"],
+        &["--no-fund"],
+        &["--fund=false"],
+        &["--no-fund", "false"],
+        &["--loglevel=error"],
+        &["--loglevel", "error"],
+        &["--loglevel=silent"],
+        &[
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            "--loglevel=error",
+        ],
+    ];
+    for format in ["spdx", "cyclonedx"] {
+        let fmt = format!("--sbom-format={format}");
+        let fields = if format == "spdx" {
+            ["packages", "relationships"]
+        } else {
+            ["components", "dependencies"]
+        };
+        for frozen in [false, true] {
+            let mut args = vec![fmt.as_str()];
+            if frozen {
+                args.push("--package-lock-only");
+            }
+            let baseline = report(root, &args);
+            let expected_version = if frozen { "1.0.0" } else { "2.0.0" };
+            if format == "spdx" {
+                assert_eq!(baseline["packages"][1]["versionInfo"], expected_version);
+            } else {
+                assert_eq!(baseline["components"][0]["version"], expected_version);
+            }
+            for flags in cases {
+                let mut selected = args.clone();
+                selected.extend_from_slice(flags);
+                let actual = report(root, &selected);
+                for field in fields {
+                    assert_eq!(
+                        actual[field], baseline[field],
+                        "{format}: {frozen}: {flags:?}"
+                    );
+                }
+                if format == "cyclonedx" {
+                    assert_eq!(
+                        actual["metadata"]["component"],
+                        baseline["metadata"]["component"]
+                    );
+                    assert_eq!(
+                        actual["metadata"]["lifecycles"],
+                        baseline["metadata"]["lifecycles"]
+                    );
+                }
+            }
+        }
+    }
+    for (name, expected) in inputs {
+        assert_eq!(fs::read(root.join(name)).unwrap(), expected, "{name}");
+    }
+    assert!(!root.join("unexpected-sbom-hook").exists());
+}
+
+#[test]
+fn shared_sbom_options_do_not_bypass_invalid_inputs_or_lock_requirement() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let fmt = "--sbom-format=cyclonedx";
+    let missing = invoke(
+        root,
+        &[
+            fmt,
+            "--package-lock-only",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            "--loglevel=error",
+        ],
+        false,
+    );
+    assert!(
+        missing.contains("A package-lock.json file is required"),
+        "{missing}"
+    );
+    for flag in [
+        "--ignore-scripts=invalid",
+        "--audit=invalid",
+        "--fund=invalid",
+    ] {
+        let error = invoke(root, &[fmt, flag], false);
+        assert!(
+            error.contains("expected a boolean config value"),
+            "{flag}: {error}"
+        );
+    }
+    let invalid = invoke(root, &[fmt, "--loglevel=invalid"], false);
+    assert!(invalid.contains("expected a valid loglevel"), "{invalid}");
+    for flags in [
+        &["--loglevel"][..],
+        &["--loglevel", "--no-fund"],
+        &["--ignore-scripts", "invalid"],
+        &["--no-audit", "invalid"],
+        &["--fund", "invalid"],
+        &["--unknown-sbom-option"],
+        &["--dangerously-allow-all-scripts"],
+        &["--", "--ignore-scripts"],
+    ] {
+        let mut args = vec![fmt];
+        args.extend_from_slice(flags);
+        let error = invoke(root, &args, false);
+        assert!(!error.is_empty(), "{flags:?}");
+    }
+    assert!(!root.join("package-lock.json").exists());
+}

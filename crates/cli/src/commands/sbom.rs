@@ -383,10 +383,37 @@ fn emit(
         let (key, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(key, value)| (key, Some(value)));
-        if matches!(key, "--offline" | "--no-offline") {
-            // SBOM reads only the local actual or virtual tree; accepting the
-            // registry mode never adds a fetch. Consume an explicit boolean.
+        if matches!(
+            key,
+            "--offline"
+                | "--no-offline"
+                | "--ignore-scripts"
+                | "--no-ignore-scripts"
+                | "--audit"
+                | "--no-audit"
+                | "--fund"
+                | "--no-fund"
+        ) {
+            // npm accepts these shared Boolean configuration options. SBOM
+            // only reads an actual or virtual tree: no fetching, lifecycle
+            // scripts, audit requests, or funding reports are performed.
             super::config::boolean_operand(inline, &mut iter)?;
+            continue;
+        }
+        if key == "--loglevel" {
+            // The exit handler already reads loglevel. Validate the operand
+            // using the same npm enum as config; it cannot change the SBOM.
+            let value = inline
+                .or_else(|| {
+                    iter.next_if(|value| !value.starts_with('-'))
+                        .map(String::as_str)
+                })
+                .ok_or("EUSAGE: missing --loglevel value")?;
+            if !modpkg_config::typed_field::npm_choices("loglevel")
+                .is_some_and(|choices| choices.contains(&value))
+            {
+                return Err("EUSAGE: expected a valid loglevel".into());
+            }
             continue;
         }
         if matches!(key, "--package-lock-only" | "--no-package-lock-only") {
