@@ -162,6 +162,15 @@ fn edit(
     Ok(())
 }
 
+// PackageJson's read-only projection passes through JavaScript JSON.parse
+// and String/inspect, including binary64 rounding of integer literals.
+fn number_text(number: &serde_json::Number) -> String {
+    number.as_f64().map_or_else(
+        || number.to_string(),
+        |n| ryu_js::Buffer::new().format_finite(n).to_owned(),
+    )
+}
+
 fn workspace_value(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -177,6 +186,7 @@ fn workspace_value(value: &Value) -> String {
             .collect::<Vec<_>>()
             .join(","),
         Value::Object(_) => "[object Object]".into(),
+        Value::Number(number) => number_text(number),
         _ => value.to_string(),
     }
 }
@@ -245,7 +255,10 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
                 aggregate.push((name, result));
             } else {
                 normalize_projection(&mut result);
-                println!("{result:#}");
+                println!(
+                    "{}",
+                    modpkg_cli::display::pretty_json(&result).map_err(|e| e.to_string())?
+                );
                 return Ok(());
             }
             continue;
@@ -274,7 +287,10 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
     if json {
         let mut aggregate = modpkg_cli::display::keyed_json(aggregate);
         normalize_projection(&mut aggregate);
-        println!("{aggregate:#}")
+        println!(
+            "{}",
+            modpkg_cli::display::pretty_json(&aggregate).map_err(|e| e.to_string())?
+        )
     }
     Ok(())
 }

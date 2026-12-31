@@ -225,3 +225,53 @@ fn radix_keys_above_the_array_index_range_remain_named_object_properties() {
     );
     assert_eq!(restored, initial);
 }
+
+#[test]
+fn numeric_projections_share_javascript_thresholds_and_binary64_rounding() {
+    let original = r#"{"name":"root","tiny":0.000001,"smaller":0.0000001,"large":100000000000000000000,"rounded":9007199254740993,"list":[0.000001,9007199254740993],"config":{"rate":0.000001}}"#;
+    for (args, expected) in [
+        (&["get", "tiny"][..], "0.000001\n"),
+        (
+            &["get", "smaller", "rounded"],
+            "smaller = 1e-7\nrounded = 9007199254740992\n",
+        ),
+        (&["get", "large"], "100000000000000000000\n"),
+        (&["get", "list"], "[ 0.000001, 9007199254740992 ]\n"),
+        (&["get", "config"], "{ rate: 0.000001 }\n"),
+        (
+            &["get", "--json", "tiny", "large", "rounded"],
+            "{\n  \"tiny\": 0.000001,\n  \"large\": 100000000000000000000,\n  \"rounded\": 9007199254740992\n}\n",
+        ),
+    ] {
+        let (output, stored) = compare(original, args, false);
+        assert_eq!(output, expected, "{args:?}");
+        assert_eq!(stored, original);
+    }
+}
+
+#[test]
+fn workspace_numeric_text_and_json_use_the_same_number_values() {
+    let original =
+        r#"{"name":"root","workspaces":["packages/*"],"val":[0.000001,9007199254740993]}"#;
+    let members = &[("child", "member")];
+    for (args, expected) in [
+        (
+            &["get", "--workspaces", "--include-workspace-root", "val"][..],
+            "root 0.000001,9007199254740992\n",
+        ),
+        (
+            &[
+                "get",
+                "--workspaces",
+                "--include-workspace-root",
+                "--json",
+                "val",
+            ],
+            "{\n  \"root\": {\n    \"val\": [\n      0.000001,\n      9007199254740992\n    ]\n  },\n  \"member\": {}\n}\n",
+        ),
+    ] {
+        let (stdout, stored) = invoke_with_members(original, &["pkg"], args, false, members);
+        assert_eq!(stdout, expected);
+        assert_eq!(stored, original);
+    }
+}
