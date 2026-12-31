@@ -90,11 +90,39 @@ fn search_date(value: &Value) -> Option<DateTime<Utc>> {
                 .and_hms_opt(0, 0, 0)
                 .map(|date| date.and_utc())
         }
-        Value::String(s) => DateTime::parse_from_rfc3339(s)
-            .or_else(|_| DateTime::parse_from_rfc2822(s))
-            .or_else(|_| DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f%z"))
-            .ok()
-            .map(|date| date.to_utc()),
+        Value::String(s) => {
+            if let Ok(date) = DateTime::parse_from_rfc3339(s) {
+                return Some(date.to_utc());
+            }
+            let compact = |zone: &[u8]| {
+                zone.len() == 5
+                    && matches!(zone[0], b'+' | b'-')
+                    && zone[1..].iter().all(u8::is_ascii_digit)
+            };
+            let zone = s.split_ascii_whitespace().next_back()?;
+            let date = if zone != s
+                && (compact(zone.as_bytes())
+                    || [
+                        "UT", "UTC", "GMT", "EST", "EDT", "CST", "CDT", "MST", "MDT", "PST", "PDT",
+                    ]
+                    .iter()
+                    .any(|name| zone.eq_ignore_ascii_case(name)))
+            {
+                DateTime::parse_from_rfc2822(s)
+            } else if s
+                .as_bytes()
+                .get(s.len().checked_sub(5)?..)
+                .is_some_and(compact)
+            {
+                DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f%z")
+            } else {
+                return None;
+            }
+            .ok()?;
+            // Chrono's leap-second representation is not a JavaScript
+            // timestamp. Never introduce a second 60 through these parsers.
+            (date.timestamp_subsec_nanos() < 1_000_000_000).then(|| date.to_utc())
+        }
         Value::Number(n) => {
             let millis = n.as_f64()?;
             if millis == 0.0 {
@@ -172,6 +200,19 @@ mod tests {
             .unwrap();
         assert_eq!(detail[0]["score"]["final"], 0.8);
         assert_eq!(detail[0]["package"], packages[0]);
+    }
+
+    #[test]
+    fn added_explicit_zones_never_emit_chrono_only_timestamps() {
+        for input in [
+            "Thu, 31 Dec 2026 07:12:34 A",
+            "Thu, 31 Dec 2026 23:59:60 GMT",
+            "2026-12-31T23:59:60+0900",
+            "2026-12-31T07:12:34+09",
+            "2026-12-31T07:12:34+0899",
+        ] {
+            assert!(search_date(&json!(input)).is_none(), "{input}");
+        }
     }
 
     #[test]
