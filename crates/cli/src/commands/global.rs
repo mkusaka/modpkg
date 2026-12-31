@@ -3,6 +3,7 @@
 mod builtin;
 mod report;
 mod retained;
+use crate::utils::exit_handler::ExitHandler;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_bin_links::{BinLinks, bin_target, get_paths};
 use modpkg_config::{Config, Source};
@@ -127,7 +128,7 @@ fn install_tree(
     let (name, request, file) = match arg.kind {
         Kind::Directory => {
             let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
-            let package = super::pkg::load_manifest(source, false)?;
+            let package = super::pkg::load_for_normalize(source)?;
             super::link::check_directory(&package.content, cfg)?;
             let bins = cfg.get("bin-links") != Some("false");
             let modules = base.join("node_modules");
@@ -1708,7 +1709,7 @@ fn preflight_npm(cfg: &Config, specs: &[&String]) -> Result<(), String> {
         Kind::Directory => {
             super::install::check_root_source(cfg, target)?;
             let source = target.fetch_spec.as_deref().ok_or("Missing directory")?;
-            super::pkg::load_manifest(Path::new(source), false)?.content
+            super::pkg::load_for_normalize(Path::new(source))?.content
         }
         Kind::File => {
             super::install::check_root_source(cfg, target)?;
@@ -1741,7 +1742,7 @@ fn preflight_local(
     let manifest = match arg.kind {
         Kind::Directory => {
             let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
-            let pkg = super::pkg::load_manifest(source, false)?;
+            let pkg = super::pkg::load_for_normalize(source)?;
             let modules = base.join("node_modules");
             let bins = cfg.get("bin-links") != Some("false");
             super::link::place_with_status(source, &modules, true, bins, true)?;
@@ -1891,13 +1892,14 @@ fn install_requests<'a>(
     Ok(requests)
 }
 
-pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
-    run_with_config(cmd, args).map(drop)
+pub fn run(cmd: &str, args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
+    run_with_config(cmd, args, exit).map(drop)
 }
 
 pub(super) fn run_with_config(
     cmd: &str,
     args: &[String],
+    exit: &mut ExitHandler,
 ) -> Result<(Config, Option<PathBuf>), String> {
     let composite = cmd == "install-test";
     let cmd = if composite { "install" } else { cmd };
@@ -1938,6 +1940,7 @@ pub(super) fn run_with_config(
     // Load the global scope before reading config files. A CLI prefix
     // selects its etc/npmrc, while the caller's project npmrc is ignored.
     let cfg = super::ci::global_config(&flags, prefix, scope)?;
+    exit.configure_output(&cfg);
     crate::base_cmd::warn_force(&cfg);
     super::install::warn_update_depth(cmd, &cfg);
     let lock_only = cfg.get("package-lock-only") == Some("true");

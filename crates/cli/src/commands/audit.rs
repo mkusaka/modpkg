@@ -1,9 +1,11 @@
 //! Bulk reporting and in-range repairs from npm/cli lib/commands/audit.js.
+use crate::utils::exit_handler::ExitHandler;
 use modpkg_arborist::{
     Arborist,
     audit_report::{AuditOptions, AuditReport, threshold},
 };
 use serde_json::{Value, json};
+use std::io::IsTerminal;
 mod fix;
 mod signatures;
 mod transitive;
@@ -15,7 +17,7 @@ pub(crate) fn sigstore_trusted_root(offline: bool) -> Result<Vec<u8>, String> {
     signatures::trusted_root(offline)
 }
 
-pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
+pub fn audit(args: &[String], exit: &mut ExitHandler) -> Result<i32, String> {
     let started = std::time::Instant::now();
     let selection = super::workspaces::select_implicit(args)?;
     let mut lock = None;
@@ -42,6 +44,8 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
         })
         .collect::<Vec<_>>();
     let (cfg, rest) = super::config::parse_options(&options)?;
+    exit.configure_output(&cfg);
+    let json = exit.json;
     crate::base_cmd::warn_force(&cfg);
     let owner = selection
         .workspace_prefix
@@ -85,10 +89,10 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     let level = threshold(cfg.get("audit-level").unwrap_or("info")).map_err(|e| e.to_string())?;
     let mut tree = arborist.load_audit_tree(fixing && !preview).map_err(|e| {
         if e.code == "ENOLOCK" {
-            "ENOLOCK: This command requires an existing lockfile.".into()
-        } else {
-            e.to_string()
+            let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+            exit.listing = Some(("audit", color));
         }
+        e.to_string()
     })?;
     let scope = selection.scope(args);
     let selected = scope.dependencies(&tree);

@@ -1,12 +1,33 @@
 //! Registry selection and field projection from npm/cli lib/commands/view.js.
 use crate::utils::error_message::{terminal_json, terminal_lines};
+use crate::utils::exit_handler::ExitHandler;
 use crate::utils::queryable;
 use modpkg_node_semver::{Options, Range, SemVer};
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
-use modpkg_package_json::PackageJson;
 use serde_json::{Map, Value};
 use std::io::IsTerminal;
 use std::path::Path;
+
+// View.exec reads and parses the file directly, without read-package.js
+// error prefixes or package normalization.
+fn local_manifest(root: &Path) -> Result<Value, String> {
+    use std::io::ErrorKind;
+    let file = root.join("package.json");
+    let path = file.display();
+    let bytes = std::fs::read(&file).map_err(|err| match err.kind() {
+        ErrorKind::NotFound => format!("ENOENT: no such file or directory, open '{path}'"),
+        ErrorKind::NotADirectory => format!("ENOTDIR: not a directory, open '{path}'"),
+        ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory, read".to_owned(),
+        _ => err.to_string(),
+    })?;
+    let data = String::from_utf8_lossy(&bytes);
+    let input = data.strip_prefix('\u{feff}').unwrap_or(&data);
+    serde_json::from_str(input).map_err(|error| {
+        let detail = modpkg_package_json::blank_json_error(input.as_bytes())
+            .unwrap_or_else(|| error.to_string());
+        format!("EJSONPARSE: {detail}")
+    })
+}
 
 fn truthy(value: &Value) -> bool {
     match value {
@@ -279,11 +300,11 @@ fn format_bytes(n: u64) -> String {
     format!("{value:.1} {unit}")
 }
 mod display;
-pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
+pub fn view(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let package_args = super::workspaces::package_args(args)?;
     let (cfg, mut fields) = super::config::parse_registry_read(&package_args, args, "view")?;
-    let json = cfg.get("json") == Some("true");
-    *exit_json = json;
+    exit.configure_output(&cfg);
+    let json = exit.json;
     super::config::log_discovery(&cfg);
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;
@@ -326,8 +347,11 @@ pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             .path(modpkg_config::Source::Project)
             .and_then(Path::parent)
             .ok_or("Missing project configuration path")?;
-        let data = PackageJson::load(root)?;
-        let name = &data.content["name"];
+        let data = local_manifest(root)?;
+        if data.is_null() {
+            return Err("Cannot read properties of null (reading 'name')".into());
+        }
+        let name = &data["name"];
         if !truthy(name) {
             return Err("Invalid package.json, no \"name\" field".into());
         }

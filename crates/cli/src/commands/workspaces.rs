@@ -364,9 +364,9 @@ fn select_at_inner(
     let inspection = matches!(lookup, Lookup::Inspection | Lookup::Query);
     let explicit = crate::utils::cmd_list::invocation_directory().is_some();
     let mut manifest = if scripts || inspection || explicit {
-        super::pkg::load_manifest(&root, false)?
+        super::pkg::load_for_normalize(&root)?
     } else {
-        PackageJson::load(&root)?
+        PackageJson::load_for_normalize(&root)?
     };
     // Config.loadLocalPrefix stops at an explicit --prefix. Applying it to a
     // member must not enable selectors for siblings in the parent project.
@@ -375,7 +375,7 @@ fn select_at_inner(
         && manifest.content.get("workspaces").is_none()
         && let Some((_, parent)) = super::prefix::workspace_parent(&prefix)?
     {
-        manifest = PackageJson::load(&parent)?;
+        manifest = PackageJson::load_for_normalize(&parent)?;
         root = parent;
     }
     // get-workspaces.js normalizes the root even when only children

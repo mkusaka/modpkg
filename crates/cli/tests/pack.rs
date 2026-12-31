@@ -901,3 +901,152 @@ fn pack_dry_run_reports_only_the_effective_force_setting() {
         assert!(!root.join("demo-1.0.0.tgz").exists());
     }
 }
+
+// npm/cli@7acc3775 pack.js validates the normalized directory manifest
+// before checking for a name and version, including during dry runs.
+#[test]
+fn pack_rejects_falsy_content_before_name_and_version_validation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("package.json");
+    for input in ["null", "false", "0", "\"\""] {
+        fs::write(&file, input).unwrap();
+        let text = run(root, &["--dry-run", "--json", "--offline"], false);
+        let report: Value = serde_json::from_str(&text).unwrap();
+        let summary = "Can not normalize without content";
+        assert_eq!(report["error"], json!({"summary":summary,"detail":""}));
+        assert_eq!(fs::read_to_string(&file).unwrap(), input);
+    }
+}
+
+// npm/cli@7acc3775 pack.js calls pacote.manifest for directory and file
+// inputs. Only the directory request wraps a package.json read error.
+#[cfg(unix)]
+#[test]
+fn pack_distinguishes_directory_and_archive_path_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("file"), "original").unwrap();
+    fs::create_dir_all(root.join("broken/package.json")).unwrap();
+    fs::create_dir(root.join("bad.tgz")).unwrap();
+    for (spec, code, manifest) in [
+        ("./file", "ENOTDIR", true),
+        ("./file/sub", "ENOTDIR", true),
+        ("./file/a.tgz", "ENOTDIR", false),
+        ("./broken", "EISDIR", true),
+        ("./bad.tgz", "EISDIR", false),
+    ] {
+        let args = ["--json", "--offline", "--allow-file=all", "--dry-run", spec];
+        let text = run(root, &args, false);
+        let report: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(report["error"]["code"], code, "{text}");
+        let summary = report["error"]["summary"].as_str().unwrap();
+        let prefix = "Could not read package.json: Error: ";
+        assert_eq!(summary.starts_with(prefix), manifest);
+        let detail = summary.strip_prefix(prefix).unwrap_or(summary);
+        if code == "EISDIR" {
+            assert_eq!(detail, "EISDIR: illegal operation on a directory, read");
+        } else {
+            assert!(detail.starts_with("ENOTDIR: not a directory, open '"));
+            let suffix = if manifest {
+                "/package.json'"
+            } else {
+                "/a.tgz'"
+            };
+            assert!(detail.ends_with(suffix), "{summary}");
+        }
+    }
+    assert_eq!(fs::read(root.join("file")).unwrap(), b"original");
+    assert!(root.join("broken/package.json").is_dir());
+    assert!(root.join("bad.tgz").is_dir());
+}
+
+// npm/cli@7acc3775 pack.js reads json from npm.config, including on
+// dry runs. The exit handler uses the same options for manifest failures.
+#[test]
+fn pack_honors_configured_json_and_explicit_overrides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let config = "json=true\ndry-run=true\nloglevel=silent\n";
+    fs::write(root.join(".npmrc"), config).unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["pack", "--offline", "--ignore-scripts"])
+            .args(args)
+            .env_remove("NPM_CONFIG_JSON")
+            .env_remove("npm_config_json")
+            .env_remove("NPM_CONFIG_LOGLEVEL")
+            .env_remove("npm_config_loglevel")
+            .env("npm_config_cache", root.join("cache"))
+            .env("HOME", root)
+            .output()
+            .unwrap()
+    };
+    let out = invoke(&[]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["demo"]["filename"], "demo-1.0.0.tgz");
+    let disabled: &[&[&str]] = &[&["--no-json"], &["--json", "false"], &["--json=false"]];
+    for args in disabled {
+        let out = invoke(args);
+        assert!(out.status.success(), "{out:?}");
+        let name = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(name.trim(), "demo-1.0.0.tgz");
+    }
+    let out = invoke(&["./missing"]);
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "ENOENT");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert!(!root.join("demo-1.0.0.tgz").exists());
+}
+
+// npm/cli@7acc3775 definitions.js pack-destination and set-envs.js.
+// The prepack hook sees the configured string, not a canonical output path.
+#[test]
+fn prepack_receives_the_effective_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"demo", "version":"1.0.0",
+        "scripts":{"prepack":"node probe.cjs"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        "require('fs').writeFileSync('seen', process.env.npm_config_pack_destination ?? '-')",
+    )
+    .unwrap();
+    for (project, cli, expected) in [
+        ("", ".", "-"),
+        ("pack-destination=project", "", "project"),
+        ("pack-destination=project", "dist", "dist"),
+        ("pack-destination=project", ".", "."),
+    ] {
+        fs::write(root.join(".npmrc"), project).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_cache", root.join("cache"))
+            .env_remove("npm_config_pack_destination")
+            .env_remove("NPM_CONFIG_PACK_DESTINATION")
+            .args(["pack", "--dry-run", "--offline", "--ignore-scripts=false"]);
+        if !cli.is_empty() {
+            cmd.args(["--pack-destination", cli]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let seen = root.join("seen");
+        assert_eq!(fs::read_to_string(&seen).unwrap(), expected);
+        fs::remove_file(seen).unwrap();
+    }
+    assert!(!root.join("project").exists());
+    assert!(!root.join("dist").exists());
+}

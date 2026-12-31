@@ -5,6 +5,7 @@ mod interrupt;
 #[cfg(windows)]
 #[path = "ci/interrupt_windows.rs"]
 mod interrupt;
+use crate::utils::exit_handler::ExitHandler;
 use crate::utils::validate_lockfile::extension_state;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_config::typed_field::{js_space, max_sockets};
@@ -477,8 +478,8 @@ pub(crate) fn stale_lock_error(errors: &[String]) -> String {
     )
 }
 
-pub fn ci(args: &[String]) -> Result<(), String> {
-    ci_with_config(clean_options(args), "ci", None).map(drop)
+pub fn ci(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
+    ci_with_config(clean_options(args), "ci", None, exit).map(drop)
 }
 
 // CI.exec() takes no positional arguments. Neither the install nor the
@@ -510,6 +511,7 @@ pub(super) fn ci_with_config(
     args: &[String],
     script_command: &str,
     history: Option<&super::run_script::NoticeHistory>,
+    exit: &mut ExitHandler,
 ) -> Result<modpkg_config::Config, String> {
     // Composite clean installs enter here without the top-level global dispatch.
     if crate::utils::cmd_list::global_requested(args) {
@@ -543,6 +545,7 @@ pub(super) fn ci_with_config(
     } else {
         config(&selection.args)?
     };
+    exit.configure_output(&cfg);
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     crate::base_cmd::warn_force(&cfg);
     super::script_env::report_legacy(&cfg, &selection.args);

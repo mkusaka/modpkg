@@ -1,10 +1,11 @@
 //! Directory, tarball, Git and registry subset of npm/cli lib/commands/pack.js.
 pub(super) mod notices;
+use crate::utils::exit_handler::ExitHandler;
 use modpkg_libnpmpack::{Options, PackReporter, Package, Source};
 use modpkg_npm_package_arg::npa;
 use std::{io::IsTerminal, path::Path};
 
-pub fn pack(args: &[String], json: bool) -> Result<(), String> {
+pub fn pack(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let mut destination = None;
     let mut dry_run = None;
     let mut ignore_scripts = None;
@@ -47,6 +48,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             && matches!(
                 name,
                 "unicode"
+                    | "json"
                     | "offline"
                     | "prefer-offline"
                     | "prefer-online"
@@ -157,22 +159,25 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     if let Some(dry) = dry_run {
         registry_args.push(format!("--dry-run={dry}"));
     }
-    if json {
-        registry_args.push("--json".into());
-    }
     // nopt maps false to null for a nullable shell, while an explicit
     // empty string still overrides a shell inherited from project config.
     let script_shell = script_shell.map(|s| if s == "false" { "null" } else { s });
-    let (config, _) = super::config::parse_project_options(
+    let mut bound = std::collections::BTreeMap::new();
+    if let Some(path) = destination {
+        bound.insert("pack-destination".into(), path.to_owned());
+    }
+    let (config, _) = super::config::parse_project_with_options(
         &registry_args,
         super::workspaces::explicit_switch(args),
         foreground,
         script_shell,
+        |_| true,
+        bound,
     )?;
+    exit.configure_output(&config);
+    let json = exit.json;
     crate::base_cmd::warn_force(&config);
-    if let Some(path) = destination.or_else(|| config.get("pack-destination"))
-        && !path.is_empty()
-    {
+    if let Some(path) = config.get("pack-destination").filter(|v| !v.is_empty()) {
         options.destination = path.into();
     }
     options.foreground = foreground.unwrap_or(config.get("foreground-scripts") != Some("false"));

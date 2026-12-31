@@ -81,6 +81,10 @@ pub(crate) fn missing_errno() -> i32 {
     if cfg!(windows) { -4058 } else { -2 }
 }
 
+fn directory_read_errno() -> i32 {
+    if cfg!(windows) { -4068 } else { -21 }
+}
+
 fn non_directory_errno() -> i32 {
     if cfg!(windows) { -4052 } else { -20 }
 }
@@ -184,6 +188,14 @@ pub struct ExitHandler {
 }
 
 impl ExitHandler {
+    /// Replace the early argument scan once the command resolves its CLI,
+    /// project, user and environment settings. Silent mode suppresses
+    /// terminal diagnostics while retaining JSON errors on stdout.
+    pub fn configure_output(&mut self, cfg: &modpkg_config::Config) {
+        self.json = cfg.get("json") == Some("true");
+        self.silent = cfg.get("loglevel") == Some("silent");
+    }
+
     pub fn configure(&mut self, args: &mut Vec<String>, end: usize) -> Result<(), String> {
         self.shellout = args
             .first()
@@ -219,6 +231,7 @@ impl ExitHandler {
             match message.split_once(": ") {
                 _ if error_message::missing_file(message).is_some() => missing_errno(),
                 _ if error_message::non_directory_file(message).is_some() => non_directory_errno(),
+                _ if error_message::directory_read(message).is_some() => directory_read_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
                 Some(("Z_BUF_ERROR", _)) => -5,
                 _ => owner_failure(message).map_or(1, |(code, _, _)| code),
@@ -440,6 +453,23 @@ impl ExitHandler {
                 eprintln!("mod error enoent {summary}");
                 eprintln!("mod error enoent {detail}");
                 eprintln!("mod error enoent");
+                return;
+            }
+            if text.starts_with("EJSONPARSE: ")
+                && !text.starts_with("EJSONPARSE: Merge conflict detected in your package.json.")
+            {
+                let (summary, detail) = error_message::describe(&text);
+                eprintln!("mod error code EJSONPARSE");
+                for line in summary.lines().chain(detail.lines()) {
+                    eprintln!("mod error JSON.parse {line}");
+                }
+                return;
+            }
+            if let Some(summary) = error_message::directory_read(&text) {
+                eprintln!("mod error code EISDIR");
+                eprintln!("mod error syscall read");
+                eprintln!("mod error errno {}", directory_read_errno());
+                eprintln!("mod error {summary}");
                 return;
             }
             if let Some((syscall, path, summary)) = error_message::non_directory_file(&text) {

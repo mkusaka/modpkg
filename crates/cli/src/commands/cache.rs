@@ -1,4 +1,5 @@
 //! Cache inspection and content verification subset of npm/cli lib/commands/cache.js.
+use crate::utils::exit_handler::ExitHandler;
 use modpkg_cacache::entry_index::{self, HTTP_KEY};
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, npa};
@@ -11,10 +12,11 @@ fn usage(prefix: &str) -> String {
     super::help::usage_error("cache", prefix)
 }
 
-pub fn cache(args: &[String], _json: bool) -> Result<(), String> {
+pub fn cache(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let mut parts = args.splitn(2, |arg| arg == "--");
     let options = parts.next().unwrap_or_default();
     let (cfg, mut rest) = super::config::parse_options(options)?;
+    exit.configure_output(&cfg);
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;
     // The owner check uses effective config. Removing a cache still

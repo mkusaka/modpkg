@@ -276,9 +276,10 @@ impl Arborist {
         Ok(relative)
     }
 
-    /// Diagnose only a missing in-project manifest for an explicit directory
+    /// Diagnose in-project manifest path errors for an explicit directory
     /// request. Never follow an alias, or treat a denied target as missing.
-    pub fn missing_local_manifest(&self, spec: &str) -> Option<PathBuf> {
+    pub fn local_manifest_error(&self, spec: &str) -> Option<(std::io::ErrorKind, PathBuf)> {
+        use std::io::ErrorKind;
         let relative = Self::local_relative(spec).ok()?;
         let mut current = self.path.canonicalize().ok()?;
         let manifest = current.join(&relative).join("package.json");
@@ -286,12 +287,15 @@ impl Arborist {
             current.push(part);
             match current.symlink_metadata() {
                 Ok(meta) if meta.is_dir() => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(manifest),
+                #[cfg(unix)]
+                Ok(meta) if meta.is_file() => return Some((ErrorKind::NotADirectory, manifest)),
+                Err(e) if e.kind() == ErrorKind::NotFound => return Some((e.kind(), manifest)),
                 _ => return None,
             }
         }
         match manifest.symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(manifest),
+            Ok(meta) if meta.is_dir() => Some((ErrorKind::IsADirectory, manifest)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Some((e.kind(), manifest)),
             _ => None,
         }
     }
@@ -334,11 +338,17 @@ impl Arborist {
             return Err(invalid());
         }
         let bytes = fs::read(manifest).map_err(|e| Error::new("EIO", e.to_string()))?;
-        let pkg: Value =
-            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-                .map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
+        let input = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let pkg: Value = serde_json::from_slice(input).map_err(|e| {
+            Error::new("EJSONPARSE", modpkg_package_json::syntax_error(input, &e))
+        })?;
         if !pkg.is_object() {
-            return Err(Error::new("EINVALIDPACKAGEDATA", spec));
+            let detail = if modpkg_package_json::has_content(&pkg) {
+                spec
+            } else {
+                modpkg_package_json::NO_CONTENT
+            };
+            return Err(Error::new("EINVALIDPACKAGEDATA", detail));
         }
         Ok((relative, pkg))
     }
@@ -1098,16 +1108,27 @@ fn directory_diagnostics_preserve_location_errors_for_disallowed_paths() {
     let root = tmp.path().canonicalize().unwrap();
     let arb = Arborist::new(&root);
     let missing = root.join("lib/package.json");
-    assert_eq!(arb.missing_local_manifest("./lib"), Some(missing));
+    assert_eq!(
+        arb.local_manifest_error("./lib"),
+        Some((std::io::ErrorKind::NotFound, missing))
+    );
     for spec in ["file:../lib", "./node_modules/a", "./.hidden", "./a/../b"] {
-        assert!(arb.missing_local_manifest(spec).is_none(), "{spec}");
+        assert!(arb.local_manifest_error(spec).is_none(), "{spec}");
     }
     #[cfg(unix)]
     {
+        fs::write(root.join("file"), "").unwrap();
+        assert_eq!(
+            arb.local_manifest_error("./file/sub"),
+            Some((
+                std::io::ErrorKind::NotADirectory,
+                root.join("file/sub/package.json")
+            ))
+        );
         std::os::unix::fs::symlink(root.join("absent"), root.join("alias")).unwrap();
-        assert!(arb.missing_local_manifest("./alias/child").is_none());
+        assert!(arb.local_manifest_error("./alias/child").is_none());
         fs::create_dir(root.join("lib")).unwrap();
         std::os::unix::fs::symlink(root.join("absent"), root.join("lib/package.json")).unwrap();
-        assert!(arb.missing_local_manifest("./lib").is_none());
+        assert!(arb.local_manifest_error("./lib").is_none());
     }
 }

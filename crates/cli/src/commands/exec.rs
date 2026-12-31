@@ -377,8 +377,7 @@ pub fn exec(
     if yes.is_none() && cfg.get("yes") == Some("false") {
         yes = Some(false);
     }
-    exit.json = cfg.get("json") == Some("true");
-    exit.silent = cfg.get("loglevel") == Some("silent");
+    exit.configure_output(&cfg);
     crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_developer(prefix, &cfg)?;

@@ -99,6 +99,7 @@ fn exportable(key: &str) -> bool {
             | "omit"
             | "omit-lockfile-registry-resolved"
             | "os"
+            | "pack-destination"
             | "package-lock"
             | "package-lock-only"
             | "parseable"

@@ -22,6 +22,9 @@ impl Error {
             Some(("ENOTDIR", detail)) if detail.starts_with("not a directory, open ") => {
                 Self::new("ENOTDIR", detail)
             }
+            Some(("EISDIR", detail @ "illegal operation on a directory, read")) => {
+                Self::new("EISDIR", detail)
+            }
             Some(("Z_DATA_ERROR", detail)) => Self::new("Z_DATA_ERROR", detail),
             Some(("Z_BUF_ERROR", detail)) => Self::new("Z_BUF_ERROR", detail),
             _ => Self::new("EFETCH", message),

@@ -407,8 +407,7 @@ pub fn run(
     let cfg = typed.load(prefix, &mut cli, &selection)?;
     // A missing script reaches the outer exit handler before run_selected
     // can emit a shellout status. Use the same loaded npmrc and CLI options.
-    exit.json = cfg.get("json") == Some("true");
-    exit.silent = cfg.get("loglevel") == Some("silent");
+    exit.configure_output(&cfg);
     crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     super::script_env::report_legacy(&cfg, args);
     crate::base_cmd::warn_force(&cfg);
@@ -500,7 +499,7 @@ fn run_with_exit(
     let count = selection.targets.len();
     for (index, (mut workspace, root)) in selection.targets.into_iter().enumerate() {
         let last = index + 1 == count;
-        let mut manifest = super::pkg::load_manifest(&root, false)?;
+        let mut manifest = super::pkg::load_for_normalize(&root)?;
         if workspace.is_none() && !global {
             check(&manifest.content)?;
         }
@@ -1327,7 +1326,7 @@ fn run_at(
                     .insert("INIT_CWD".into(), root.to_string_lossy().into_owned());
                 // Each nested invocation reads its own package.json. Keep the
                 // original manifest for the outer postrestart hook.
-                let mut manifest = super::pkg::load_manifest(root, false)?;
+                let mut manifest = super::pkg::load_for_normalize(root)?;
                 nested.env.insert("npm_command".into(), command.into());
                 let mut color = log_color(flags.config);
                 let forwarded = if command == "start" {

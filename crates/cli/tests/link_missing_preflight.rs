@@ -505,25 +505,76 @@ fn linking_an_ordinary_file_reports_the_manifest_open_failure() {
     let app = root.join("app");
     manifest(&app, r#"{"name":"app"}"#);
     fs::write(app.join("file"), "original").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-        .current_dir(&app)
-        .env_remove("NPM_CONFIG_PREFIX")
-        .env("npm_config_prefix", root.join("store"))
-        .env("npm_config_cache", root.join("cache"))
-        .args(["link", "--json", "--offline", "./file"])
-        .output()
-        .unwrap();
-    assert!(!out.status.success(), "{out:?}");
-    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["error"]["code"], "ENOTDIR");
-    let summary = report["error"]["summary"].as_str().unwrap();
-    assert!(summary.starts_with("Could not read package.json: Error: ENOTDIR:"));
-    assert!(summary.ends_with("/file/package.json'"));
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("syscall open"), "{err}");
-    assert!(err.contains("errno -20"), "{err}");
-    assert!(err.contains(summary), "{err}");
+    for spec in ["./file", "./file/sub", "file:./file/sub"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", root.join("store"))
+            .env("npm_config_cache", root.join("cache"))
+            .args(["link", "--json", "--offline", spec])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOTDIR");
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert!(summary.starts_with("Could not read package.json: Error: ENOTDIR:"));
+        let suffix = if spec == "./file" {
+            "/file/package.json'"
+        } else {
+            "/file/sub/package.json'"
+        };
+        assert!(summary.ends_with(suffix), "{summary}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("syscall open"), "{err}");
+        assert!(err.contains("errno -20"), "{err}");
+        assert!(err.contains(summary), "{err}");
+    }
     assert_eq!(fs::read(app.join("file")).unwrap(), b"original");
     absent(&app.join("node_modules"));
     absent(&root.join("store/lib/node_modules"));
+}
+
+// npm/cli@7acc3775 link.js chooses linkInstall vs linkPkg from the
+// remaining arguments. A literal --json is not an empty request.
+#[test]
+fn literal_json_cannot_register_the_current_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let store = root.join("store");
+    manifest(&app, r#"{"name":"host","version":"1.0.0"}"#);
+    fs::create_dir(&store).unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &store)
+            .env("npm_config_cache", root.join("cache"))
+            .env("npm_config_registry", "https://registry.invalid/")
+            .env_remove("npm_config_json")
+            .env_remove("NPM_CONFIG_JSON")
+            .args(["link", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let literal = invoke(&["--", "--json"]);
+    assert!(!literal.status.success(), "{literal:?}");
+    assert!(literal.stdout.is_empty(), "{literal:?}");
+    fs::write(app.join(".npmrc"), "json=true\nloglevel=silent\n").unwrap();
+    let missing = invoke(&["./missing"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    assert!(missing.stderr.is_empty(), "{missing:?}");
+    let report: serde_json::Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "ENOENT");
+    let plain = invoke(&["--no-json", "./missing"]);
+    assert!(!plain.status.success(), "{plain:?}");
+    assert!(plain.stdout.is_empty(), "{plain:?}");
+    absent(&app.join("node_modules"));
+    absent(&app.join("package-lock.json"));
+    absent(&store.join("node_modules/host"));
+    absent(&store.join("lib/node_modules/host"));
 }

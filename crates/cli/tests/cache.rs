@@ -174,3 +174,38 @@ fn malformed_cache_requests_keep_their_package_argument_codes() {
         }
     }
 }
+
+// npm/cli@7acc3775 cache.js "add" usage failure. Cache listings use
+// standard output, but errors still honor the effective JSON setting.
+#[test]
+fn cache_add_usage_honors_project_json_and_cli_negation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(root.join(".npmrc"), "json=true\n").unwrap();
+    for json in [true, false] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_cache", root.join("cache"))
+            .env_remove("NPM_CONFIG_JSON")
+            .env_remove("NPM_CONFIG_LOGLEVEL")
+            .env_remove("npm_config_json")
+            .args(["cache", "add", "--silent", "--offline"]);
+        if !json {
+            cmd.arg("--json=false");
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        if json {
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["error"]["code"], "EUSAGE");
+            let summary = report["error"]["summary"].as_str().unwrap();
+            assert!(summary.contains("First argument to `add` is required"));
+        } else {
+            assert!(out.stdout.is_empty(), "{out:?}");
+        }
+    }
+}

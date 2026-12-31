@@ -1,5 +1,6 @@
 //! Port of npm/cli lib/commands/outdated.js for local registry dependencies.
 use crate::utils::error_message::terminal_lines;
+use crate::utils::exit_handler::ExitHandler;
 use modpkg_arborist::{Arborist, EdgeType, printable::compare_english};
 use modpkg_npm_package_arg::resolve;
 use modpkg_npm_pick_manifest::pick_manifest;
@@ -168,7 +169,7 @@ fn output(
     Ok(())
 }
 
-pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
+pub fn outdated(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let mut rest = vec![];
     let package_args = super::workspaces::package_args(args)?;
     let mut dependencies = std::collections::BTreeMap::<String, String>::new();
@@ -226,8 +227,8 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
         |_| true,
         dependencies,
     )?;
-    let json = cfg.get("json") == Some("true");
-    *exit_json = json;
+    exit.configure_output(&cfg);
+    let json = exit.json;
     super::config::log_discovery(&cfg);
     options.report(&cfg, args)?;
     let selection = match super::workspaces::select_for_package(args, &cfg)? {

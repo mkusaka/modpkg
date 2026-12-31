@@ -600,3 +600,32 @@ fn developer_engines_precede_missing_lock_errors() {
         assert_eq!(fs::read_to_string(d.join("package.json")).unwrap(), owner);
     }
 }
+
+// npm/cli@7acc3775 lib/utils/error-message.js ENOLOCK includes the
+// original load-virtual.js message in detail, separate from the summary.
+#[test]
+fn audit_preserves_the_lock_error_for_project_json_and_terminal_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(root.join(".npmrc"), "json=true\n").unwrap();
+    let out = invoke(root, &["audit", "--offline", "--no-color"]);
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let summary = "This command requires an existing lockfile.";
+    let original = "Original error: loadVirtual requires existing package-lock.json file";
+    let detail = format!("Try creating one first with: mod i --package-lock-only\n{original}");
+    assert_eq!(report["error"]["code"], "ENOLOCK");
+    assert_eq!(report["error"]["summary"], summary);
+    assert_eq!(report["error"]["detail"], detail);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("mod error code ENOLOCK"), "{err}");
+    for line in std::iter::once(summary).chain(detail.lines()) {
+        let expected = format!("mod error audit {line}");
+        assert!(err.contains(&expected), "{err}");
+    }
+    let plain = invoke(root, &["audit", "--offline", "--no-json"]);
+    assert!(!plain.status.success());
+    assert!(plain.stdout.is_empty(), "{plain:?}");
+    assert!(!root.join("package-lock.json").exists());
+}

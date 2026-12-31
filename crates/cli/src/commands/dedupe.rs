@@ -1,12 +1,13 @@
 //! Ancestor replacement path of npm/cli dedupe and find-dupes.
 use super::{ci, install};
+use crate::utils::exit_handler::ExitHandler;
 use crate::utils::reify_output;
 use crate::utils::reify_output::diff::{Details, Package};
 use crate::utils::resolve_allow_scripts::project;
 use modpkg_arborist::Shrinkwrap;
 use std::collections::BTreeMap;
 use std::{fs, io::IsTerminal, path::Path};
-pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
+pub fn dedupe(args: &[String], exit: &mut ExitHandler, find: bool) -> Result<(), String> {
     let started = std::time::Instant::now();
     // npm ignores positional arguments here. Never let the literal
     // tail override --dry-run or select a different project.
@@ -41,10 +42,9 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         }
         selection.args.push("--dry-run".into());
     }
-    if json {
-        selection.args.push("--json".into());
-    }
     let cfg = ci::config(&selection.args)?;
+    exit.configure_output(&cfg);
+    let json = exit.json;
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &selection.args);
     crate::base_cmd::warn_force(&cfg);
@@ -57,7 +57,6 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     if find && scope.is_some() && cfg.get("dry-run") != Some("true") {
         return Err("EUSAGE: missing find-dupes option value".into());
     }
-    let json = json || cfg.get("json") == Some("true");
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let dry = find || cfg.get("dry-run") == Some("true");
     if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {

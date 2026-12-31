@@ -527,8 +527,7 @@ pub fn init(
     super::install::validate_save_types(&cfg, save_flag)?;
     // Errors after config resolution use the same effective display
     // settings as the template and initializer, including npmrc defaults.
-    exit.json = cfg.get("json") == Some("true");
-    exit.silent = cfg.get("loglevel") == Some("silent");
+    exit.configure_output(&cfg);
     crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     super::config::report_deprecated(&cfg, &cli_order);
     crate::base_cmd::warn_force(&cfg);
@@ -718,7 +717,8 @@ pub fn init(
         if project != cwd.as_path() {
             crate::utils::cmd_list::change_directory(project).map_err(|e| e.to_string())?;
         }
-        super::install::install("init", &flags)?;
+        // Keep init's own JSON and logging settings for the nested reify.
+        super::install::install_with_config("init", &flags, None, None)?;
     }
     Ok(())
 }

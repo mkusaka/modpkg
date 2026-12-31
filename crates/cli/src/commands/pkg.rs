@@ -130,14 +130,22 @@ pub(super) fn load_manifest(
     } else {
         PackageJson::load(path)
     };
-    result.map_err(|error| {
-        if error.starts_with("ENOENT: Could not read package.json:") {
-            let file = path.join("package.json");
-            crate::utils::error_message::missing_manifest(&file)
-        } else {
-            error
-        }
-    })
+    result.map_err(|error| manifest_error(path, error))
+}
+
+pub(super) fn load_for_normalize(path: &std::path::Path) -> Result<PackageJson, String> {
+    PackageJson::load_for_normalize(path).map_err(|error| manifest_error(path, error))
+}
+
+fn manifest_error(path: &std::path::Path, error: String) -> String {
+    if error.starts_with("ENOENT: Could not read package.json:") {
+        let file = path.join("package.json");
+        crate::utils::error_message::missing_manifest(&file)
+    } else if error.starts_with("ENOTDIR: Could not read package.json:") {
+        crate::utils::error_message::non_directory_manifest(&path.join("package.json"))
+    } else {
+        error
+    }
 }
 
 // Validate the complete workspace selection before saving any edits.

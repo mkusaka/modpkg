@@ -1469,3 +1469,65 @@ fn pretty_view_includes_coerced_values_in_every_metadata_section() {
     );
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 }
+
+// npm/cli@7acc3775 lib/commands/view.js readJson reads the local root
+// directly before interpolating the version or consulting a registry.
+#[test]
+fn local_view_preserves_raw_read_and_parse_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("package.json");
+    let invoke_local = || invoke(root, &["view", ".@1", "--offline", "--json"]);
+    let out = invoke_local();
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let summary = report["error"]["summary"].as_str().unwrap();
+    assert_eq!(report["error"]["code"], "ENOENT");
+    assert!(summary.starts_with("ENOENT: no such file or directory, open '"));
+    assert!(summary.ends_with("package.json'"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("syscall open"));
+    fs::write(&file, "").unwrap();
+    let out = invoke_local();
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let summary = "Unexpected end of JSON input while parsing empty string";
+    assert_eq!(report["error"]["code"], "EJSONPARSE");
+    assert_eq!(report["error"]["summary"], summary);
+    let expected = format!("JSON.parse {summary}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&expected));
+    let missing = "Invalid package.json, no \"name\" field";
+    for (data, message) in [
+        ("null", "Cannot read properties of null (reading 'name')"),
+        ("[]", missing),
+        ("false", missing),
+        ("\"\"", missing),
+    ] {
+        fs::write(&file, data).unwrap();
+        let out = invoke_local();
+        assert!(!out.status.success());
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"], json!({"summary":message,"detail":""}));
+    }
+}
+
+// npm/cli@7acc3775 BaseCommand.checkDevEngines and Query's constructor.
+// A configured silent loglevel suppresses diagnostics but not JSON errors.
+#[test]
+fn inspection_errors_use_project_log_level_before_registry_access() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = r#"{"name":"app","devEngines":{"cpu":{"name":"impossible"}}}"#;
+    fs::write(root.join("package.json"), owner).unwrap();
+    fs::write(root.join(".npmrc"), "json=true\nloglevel=silent\n").unwrap();
+    for args in [
+        &["view", ".", "--offline"][..],
+        &["outdated", "--offline"],
+        &["query", ":root", "--offline", "--no-json"],
+    ] {
+        let out = invoke(root, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EBADDEVENGINES", "{args:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+    }
+}

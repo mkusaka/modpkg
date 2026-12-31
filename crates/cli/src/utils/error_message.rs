@@ -129,6 +129,21 @@ pub fn separate_code(code: &str) -> bool {
     )
 }
 
+pub fn non_directory_manifest(file: &std::path::Path) -> String {
+    format!(
+        "ENOTDIR: Could not read package.json: Error: ENOTDIR: not a directory, open '{}'",
+        file.display()
+    )
+}
+
+pub fn directory_read(message: &str) -> Option<&str> {
+    match message {
+        modpkg_package_json::MANIFEST_IS_DIRECTORY => message.strip_prefix("EISDIR: "),
+        "EISDIR: illegal operation on a directory, read" => Some(message),
+        _ => None,
+    }
+}
+
 pub fn non_directory_file(message: &str) -> Option<(&str, &str, &str)> {
     let detail = message.strip_prefix("ENOTDIR: ")?;
     if let Some(path) = detail.strip_prefix(
@@ -146,6 +161,9 @@ pub fn describe(message: &str) -> (&str, String) {
         .and_then(|rest| rest.split_once("\ncommand "))
     {
         return ("command failed", format!("{signal}\n{command}"));
+    }
+    if let Some(summary) = directory_read(message) {
+        return (summary, String::new());
     }
     if let Some((_, _, summary)) = non_directory_file(message) {
         return (summary, String::new());

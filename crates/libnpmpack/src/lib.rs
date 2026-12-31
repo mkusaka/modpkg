@@ -62,10 +62,14 @@ pub struct Package {
 }
 
 fn read_manifest(root: &Path) -> io::Result<PackageJson> {
-    if !root.join("package.json").symlink_metadata()?.is_file() {
+    let metadata = root.join("package.json").symlink_metadata()?;
+    if metadata.is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    if !metadata.is_file() {
         return Err(io::Error::other("expected regular package.json"));
     }
-    PackageJson::load(root).map_err(io::Error::other)
+    PackageJson::load_for_normalize(root).map_err(io::Error::other)
 }
 
 fn has_directory_bins(data: &Value) -> bool {

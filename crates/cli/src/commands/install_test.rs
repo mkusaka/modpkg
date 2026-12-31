@@ -1,7 +1,9 @@
 //! npm/cli lib/commands/install-test.js and install-ci-test.js.
-pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
+use crate::utils::exit_handler::ExitHandler;
+
+pub fn install_test(args: &[String], clean: bool, exit: &mut ExitHandler) -> Result<i32, String> {
     if !clean && crate::utils::cmd_list::global_requested(args) {
-        let (cfg, prefix) = super::global::run_with_config("install-test", args)?;
+        let (cfg, prefix) = super::global::run_with_config("install-test", args, exit)?;
         let local = match prefix {
             Some(path) => path,
             None => super::prefix::local_prefix()?,
@@ -46,9 +48,9 @@ pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
     };
     let history = super::run_script::NoticeHistory::default();
     let cfg = if clean {
-        super::ci::ci_with_config(args, command, Some(&history))?
+        super::ci::ci_with_config(args, command, Some(&history), exit)?
     } else {
-        super::install::install_with_config(command, args, Some(&history))?
+        super::install::install_with_config(command, args, Some(&history), Some(exit))?
     };
     super::run_script::run_selected(
         args,

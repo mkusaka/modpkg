@@ -64,7 +64,7 @@ impl Review {
         let rules = arb.script_policy().unwrap_or(&Value::Null);
         let blocked = || "ESTRICTALLOWSCRIPTS: link requires script review".to_string();
         if !self.owners.contains(&owner) {
-            let manifest = super::directory_manifest(&owner)?.content;
+            let manifest = super::super::pkg::load_for_normalize(&owner)?.content;
             let scripts = get_install_scripts(&manifest, None, Some(false), false, Some(&owner));
             let key = format!("file:{}", owner.to_string_lossy().replace('\\', "/"));
             if !scripts.is_empty() && rules.get(&key).and_then(Value::as_bool).is_none() {

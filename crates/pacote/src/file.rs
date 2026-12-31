@@ -61,7 +61,17 @@ fn local_path(root: &Path, raw: &str) -> io::Result<(PathBuf, String)> {
         }
     }
     let canonical = path.canonicalize()?;
-    if !canonical.starts_with(&root) || !canonical.is_file() {
+    if !canonical.starts_with(&root) {
+        return Err(invalid());
+    }
+    let metadata = canonical.metadata()?;
+    if metadata.is_dir() {
+        return Err(Error::new(
+            ErrorKind::IsADirectory,
+            "EISDIR: illegal operation on a directory, read",
+        ));
+    }
+    if !metadata.is_file() {
         return Err(invalid());
     }
     let relative = path

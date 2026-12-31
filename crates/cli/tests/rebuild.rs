@@ -644,3 +644,38 @@ fn global_rebuild_resets_the_user_script_shell_without_disabling_hooks() {
         fs::remove_file(&marker).unwrap();
     }
 }
+
+// npm/cli@7acc3775 rebuild.js "filter must be a semver version/range,
+// or directory". The shared exit handler honors configuration on errors.
+#[test]
+fn rebuild_filter_errors_follow_project_output_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(root.join(".npmrc"), "json=true\nloglevel=silent\n").unwrap();
+    for json in [true, false] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_cache", root.join("cache"))
+            .env_remove("NPM_CONFIG_JSON")
+            .env_remove("NPM_CONFIG_LOGLEVEL")
+            .env_remove("npm_config_json")
+            .env_remove("npm_config_loglevel")
+            .args(["rb", "--ignore-scripts", "--offline", "demo@latest"]);
+        if !json {
+            cmd.arg("--no-json");
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        if json {
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let summary = "`mod rebuild` only supports SemVer version/range specifiers";
+            assert_eq!(report["error"]["summary"], summary);
+        } else {
+            assert!(out.stdout.is_empty(), "{out:?}");
+        }
+    }
+}

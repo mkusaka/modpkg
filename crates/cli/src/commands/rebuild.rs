@@ -1,4 +1,5 @@
 //! Local and global rebuild command. Script decisions belong to Arborist.
+use crate::utils::exit_handler::ExitHandler;
 use crate::utils::resolve_allow_scripts::{Mode, policy};
 use modpkg_config::{Config, Source};
 use modpkg_npm_package_arg::{Kind, npa};
@@ -120,7 +121,7 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
     Ok((cfg, root))
 }
 
-pub fn rebuild(args: &[String]) -> Result<(), String> {
+pub fn rebuild(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let global = crate::utils::cmd_list::global_requested(args);
     let selection = if global {
         None
@@ -199,6 +200,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     } else {
         (super::ci::config(&flags)?, cwd.clone())
     };
+    exit.configure_output(&cfg);
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &flags);
     crate::base_cmd::warn_force(&cfg);

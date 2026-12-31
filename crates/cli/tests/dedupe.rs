@@ -401,3 +401,46 @@ fn lock_only_publication_rolls_back_hidden_metadata() {
         }
     }
 }
+
+// npm/cli@7acc3775 BaseCommand.checkDevEngines runs before prune, dedupe
+// and the find-dupes preview. Failures use the same config as success.
+#[test]
+fn project_json_and_silent_apply_before_prune_or_dedupe() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name": "app",
+        "devEngines": {"runtime": {"name":"node","version":">=500.0.0"}}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(root.join(".npmrc"), "json=true\nloglevel=silent\n").unwrap();
+    for name in ["prune", "dedupe", "find-dupes"] {
+        for json in [true, false] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+            cmd.current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("MODPKG_LAUNCHER_NODE_VERSION", "v24.24.0")
+                .env("npm_config_cache", root.join("cache"))
+                .env_remove("npm_config_json")
+                .env_remove("NPM_CONFIG_JSON")
+                .env_remove("npm_config_loglevel")
+                .env_remove("NPM_CONFIG_LOGLEVEL")
+                .args([name, "--dry-run", "--offline", "--ignore-scripts"]);
+            if !json {
+                cmd.arg("--no-json");
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{name}: {out:?}");
+            assert!(out.stderr.is_empty(), "{name}: {out:?}");
+            if json {
+                let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(report["error"]["code"], "EBADDEVENGINES");
+            } else {
+                assert!(out.stdout.is_empty(), "{name}: {out:?}");
+            }
+        }
+    }
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}

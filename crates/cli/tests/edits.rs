@@ -3742,3 +3742,276 @@ fn archive_under_a_regular_file_keeps_the_open_errno() {
     assert!(!root.join("package-lock.json").exists());
     assert!(!root.join("node_modules").exists());
 }
+
+// npm/cli@7acc3775 install.js directory requests fail opening the manifest
+// when a regular file blocks either the last or an intermediate component.
+#[cfg(unix)]
+#[test]
+fn directory_arguments_blocked_by_a_regular_file_report_the_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"app","version":"1.0.0"}));
+    fs::write(root.join("file"), "original").unwrap();
+    let prefix = root.join("prefix");
+    fs::create_dir(&prefix).unwrap();
+    for (spec, global) in [
+        ("./file", false),
+        ("./file/sub", false),
+        ("./file", true),
+        ("./file/sub", true),
+    ] {
+        let mut args = vec!["install", "--json", "--ignore-scripts"];
+        if global {
+            args.extend(["--global", "--prefix", prefix.to_str().unwrap()]);
+        }
+        args.push(spec);
+        let out = run(root, &args, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert_eq!(report["error"]["code"], "ENOTDIR");
+        let start = "Could not read package.json: Error: ENOTDIR: not a directory, open '";
+        assert!(summary.starts_with(start), "{summary}");
+        assert!(summary.ends_with(&format!("{}/package.json'", &spec[1..])));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("syscall open"), "{err}");
+        assert!(err.contains("errno -20"), "{err}");
+    }
+    assert_eq!(fs::read(root.join("file")).unwrap(), b"original");
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+    assert!(!global_modules(&prefix).exists());
+}
+
+fn install_directory(root: &Path, prefix: &Path, cmd: &str, global: bool, spec: &str) -> Output {
+    let mut args = vec![cmd, "--json", "--ignore-scripts"];
+    if global {
+        args.extend(["--global", "--prefix", prefix.to_str().unwrap()]);
+    }
+    args.push(spec);
+    Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(args)
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", prefix)
+        .env("npm_config_cache", root.join("cache"))
+        .env("npm_config_offline", "true")
+        .env("HOME", root)
+        .output()
+        .unwrap()
+}
+
+// npm/cli@7acc3775 install.js and link.js via read-package.js. read(2)
+// reports EISDIR without the path field present on open(2) errors.
+#[cfg(unix)]
+#[test]
+fn directory_valued_manifest_preserves_the_read_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    fs::create_dir(&prefix).unwrap();
+    manifest(root, json!({"name":"app","version":"1.0.0"}));
+    let dir = root.join("broken/package.json");
+    fs::create_dir_all(&dir).unwrap();
+    for (cmd, global) in [("install", false), ("install", true), ("link", false)] {
+        let out = install_directory(root, &prefix, cmd, global, "./broken");
+        assert_eq!(out.status.code(), Some(235), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary =
+            "Could not read package.json: Error: EISDIR: illegal operation on a directory, read";
+        assert_eq!(report["error"]["code"], "EISDIR");
+        assert_eq!(report["error"]["summary"], summary);
+        assert_eq!(report["error"]["detail"], "");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("syscall read"), "{err}");
+        assert!(err.contains("errno -21"), "{err}");
+        assert!(err.contains(summary), "{err}");
+        assert!(!err.contains("mod error path "), "{err}");
+        assert!(dir.is_dir());
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+        assert!(!global_modules(&prefix).exists());
+    }
+}
+
+// npm/cli@7acc3775 install.js via pacote FileFetcher reads the requested
+// archive itself. Its read error has no read-package.js wrapper.
+#[cfg(unix)]
+#[test]
+fn archive_named_directory_fails_before_installing_its_contents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    fs::create_dir(&prefix).unwrap();
+    manifest(root, json!({"name":"app","version":"1.0.0"}));
+    let archive = root.join("bad.tgz");
+    let original = json!({"name":"bad","version":"1.0.0"});
+    manifest(&archive, original.clone());
+    for global in [false, true] {
+        let mut args = vec!["install", "--json", "--ignore-scripts"];
+        if global {
+            args.extend(["--global", "--prefix", prefix.to_str().unwrap()]);
+        }
+        args.push("./bad.tgz");
+        let out = run(root, &args, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = "EISDIR: illegal operation on a directory, read";
+        assert_eq!(report["error"]["code"], "EISDIR");
+        assert_eq!(report["error"]["summary"], summary);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("syscall read"), "{err}");
+        assert!(err.contains("errno -21"), "{err}");
+        assert!(err.contains(summary), "{err}");
+        assert_eq!(read(&archive, "package.json"), original);
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+        assert!(!global_modules(&prefix).exists());
+    }
+}
+
+// npm/cli@7acc3775 @npmcli/package-json/lib/read-package.js uses the
+// json-parse-even-better-errors context for both run and install.
+#[test]
+fn blank_manifests_keep_the_json_parse_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"app","version":"1.0.0"}));
+    let empty = root.join("empty");
+    fs::create_dir(&empty).unwrap();
+    let file = empty.join("package.json");
+    for (input, context) in [
+        ("", "empty string"),
+        ("\u{feff}", "empty string"),
+        (" \t\r\n", "\" \\t\\r\\n\""),
+    ] {
+        fs::write(&file, input).unwrap();
+        for args in [
+            &["run", "--json", "--prefix", "empty", "test"][..],
+            &["install", "--json", "--ignore-scripts", "./empty"][..],
+        ] {
+            let out = run(root, args, false);
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let reason = "Invalid package.json: JSONParseError: Unexpected end of JSON input";
+            let summary = format!("{reason} while parsing {context}");
+            assert_eq!(report["error"]["code"], "EJSONPARSE");
+            assert_eq!(report["error"]["summary"], summary);
+            let err = String::from_utf8_lossy(&out.stderr);
+            let expected = format!("mod error JSON.parse {summary}");
+            assert!(err.contains(&expected), "{err}");
+            assert!(err.contains("JSON.parse Failed to parse JSON data."), "{err}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), input);
+            assert!(!root.join("package-lock.json").exists());
+            assert!(!root.join("node_modules").exists());
+        }
+    }
+}
+
+// npm/cli@7acc3775, pacote DirFetcher reads through PackageJson.normalize
+// before install or link can derive a name or change the prefix.
+#[test]
+fn falsy_directory_manifest_fails_before_registration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    fs::create_dir(&prefix).unwrap();
+    manifest(root, json!({"name":"app","version":"1.0.0"}));
+    let original = fs::read(root.join("package.json")).unwrap();
+    let lib = root.join("lib");
+    manifest(&lib, json!(null));
+    for (cmd, global) in [("install", false), ("install", true), ("link", false)] {
+        let out = install_directory(root, &prefix, cmd, global, "./lib");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = "Can not normalize without content";
+        assert_eq!(report["error"], json!({"summary":summary,"detail":""}));
+        assert!(String::from_utf8_lossy(&out.stderr).contains(summary));
+        assert_eq!(fs::read(root.join("package.json")).unwrap(), original);
+        assert_eq!(fs::read(lib.join("package.json")).unwrap(), b"null");
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+        assert!(!global_modules(&prefix).exists());
+    }
+}
+
+// npm/cli@7acc3775 BaseCommand.checkDevEngines runs after config load
+// but before command-specific checks, including the composite commands.
+#[test]
+fn install_family_honors_project_output_options_on_early_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"app",
+        "version":"1.0.0",
+        "devEngines":{"runtime":{"name":"node","version":">=500.0.0"}}
+    });
+    manifest(root, pkg.clone());
+    fs::write(root.join(".npmrc"), "json=true\nloglevel=silent\n").unwrap();
+    for command in [
+        "install",
+        "ci",
+        "update",
+        "uninstall",
+        "install-test",
+        "install-ci-test",
+    ] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("MODPKG_LAUNCHER_NODE_VERSION", "v24.24.0")
+            .env("npm_config_cache", root.join("cache"))
+            .env_remove("npm_config_json")
+            .env_remove("NPM_CONFIG_JSON")
+            .env_remove("npm_config_loglevel")
+            .env_remove("NPM_CONFIG_LOGLEVEL")
+            .args([command, "--dry-run", "--offline", "--ignore-scripts"]);
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{command}: {out:?}");
+        assert!(out.stderr.is_empty(), "{command}: {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EBADDEVENGINES", "{command}");
+        let off = cmd.arg("--no-json").output().unwrap();
+        assert_eq!(off.status.code(), Some(1), "{command}: {off:?}");
+        assert!(off.stdout.is_empty(), "{command}: {off:?}");
+        assert!(off.stderr.is_empty(), "{command}: {off:?}");
+    }
+    assert_eq!(read(root, "package.json"), pkg);
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}
+
+// npm/cli@7acc3775 install.js resolves global output settings from the
+// selected prefix. Project .npmrc must not override the global command.
+#[test]
+fn global_install_error_output_uses_prefix_config_and_cli_negation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    let prefix = tmp.path().join("prefix");
+    manifest(&project, json!({"name":"app","version":"1.0.0"}));
+    fs::write(project.join(".npmrc"), "json=false\nloglevel=error\n").unwrap();
+    fs::create_dir_all(prefix.join("etc")).unwrap();
+    let config = "json=true\nloglevel=silent\n";
+    fs::write(prefix.join("etc/npmrc"), config).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    cmd.current_dir(&project)
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
+        .env("npm_config_cache", tmp.path().join("cache"))
+        .env_remove("npm_config_json")
+        .env_remove("NPM_CONFIG_JSON")
+        .env_remove("npm_config_loglevel")
+        .env_remove("NPM_CONFIG_LOGLEVEL")
+        .args(["install", "-g", "--offline", "--ignore-scripts", "--prefix"])
+        .arg(&prefix)
+        .arg("./missing");
+    let out = cmd.output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "ENOENT");
+    let plain = cmd.arg("--no-json").output().unwrap();
+    assert!(!plain.status.success());
+    assert!(plain.stdout.is_empty(), "{plain:?}");
+    assert!(plain.stderr.is_empty(), "{plain:?}");
+    assert!(!global_modules(&prefix).exists());
+    assert!(!project.join("package-lock.json").exists());
+}

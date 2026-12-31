@@ -1,5 +1,6 @@
 //! Ordinary registry dependency path for install, update and uninstall.
 use super::ci::config_at;
+use crate::utils::exit_handler::ExitHandler;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use serde_json::Value;
@@ -75,10 +76,19 @@ fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
 }
 
 fn directory_argument_error(arb: &Arborist, spec: &str, error: Error) -> String {
+    if error.code == "EINVALIDPACKAGEDATA" && error.message == modpkg_package_json::NO_CONTENT {
+        return error.message;
+    }
     if error.code == "EINVALIDLOCATION"
-        && let Some(path) = arb.missing_local_manifest(spec)
+        && let Some((kind, path)) = arb.local_manifest_error(spec)
     {
-        return crate::utils::error_message::missing_manifest(&path);
+        use std::io::ErrorKind;
+        return match kind {
+            ErrorKind::IsADirectory => modpkg_package_json::MANIFEST_IS_DIRECTORY.to_owned(),
+            ErrorKind::NotADirectory => crate::utils::error_message::non_directory_manifest(&path),
+            ErrorKind::NotFound => crate::utils::error_message::missing_manifest(&path),
+            _ => error.to_string(),
+        };
     }
     error.to_string()
 }
@@ -646,8 +656,8 @@ fn lock_only_install_report(
     })
 }
 
-pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
-    install_with_config(cmd, args, None).map(drop)
+pub fn install(cmd: &str, args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
+    install_with_config(cmd, args, None, Some(exit)).map(drop)
 }
 
 // The following test command inherits the resolved lifecycle policy.
@@ -655,6 +665,7 @@ pub(super) fn install_with_config(
     script_command: &str,
     args: &[String],
     history: Option<&super::run_script::NoticeHistory>,
+    exit: Option<&mut ExitHandler>,
 ) -> Result<modpkg_config::Config, String> {
     let started = std::time::Instant::now();
     let cmd = match script_command {
@@ -764,6 +775,9 @@ pub(super) fn install_with_config(
     } else {
         config_at(&flags, config_root)?
     };
+    if let Some(exit) = exit {
+        exit.configure_output(&cfg);
+    }
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     // Workspace init already reported the invoking command's settings.
     if cmd != "init" {

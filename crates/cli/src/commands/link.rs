@@ -1,6 +1,7 @@
 //! Local directory, global registration and registry sources for npm link.
 mod batch;
 mod review;
+use crate::utils::exit_handler::ExitHandler;
 use modpkg_config::{Config, Source};
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use modpkg_package_json::PackageJson;
@@ -121,20 +122,6 @@ fn missing_bins(
     Ok(Some(serde_json::json!({"bin":missing})))
 }
 
-fn directory_manifest(dir: &Path) -> Result<PackageJson, String> {
-    super::pkg::load_manifest(dir, false).map_err(|error| {
-        if error.starts_with("Could not read package.json:") && dir.is_file() {
-            let file = dir.join("package.json");
-            format!(
-                "ENOTDIR: Could not read package.json: Error: ENOTDIR: not a directory, open '{}'",
-                file.display()
-            )
-        } else {
-            error
-        }
-    })
-}
-
 fn place_tracked(
     source: &Path,
     modules: &Path,
@@ -144,7 +131,7 @@ fn place_tracked(
     changes: &mut batch::Changes,
 ) -> Result<(String, Placement), String> {
     let source = source.canonicalize().map_err(|e| e.to_string())?;
-    let mut manifest = directory_manifest(&source)?.content;
+    let mut manifest = super::pkg::load_for_normalize(&source)?.content;
     let name = manifest["name"]
         .as_str()
         .ok_or("Missing name in local package")?
@@ -288,7 +275,7 @@ fn saved_funding(project: &Path, sources: &[LinkInput], cfg: &Config) -> Option<
 // Link and its target in each ideal tree. A strict error stops at the
 // first entry, while a warning is reported for each inventory node.
 fn check_link_requirements(dir: &Path, cfg: &Config) -> Result<(), String> {
-    check_directory(&directory_manifest(dir)?.content, cfg)
+    check_directory(&super::pkg::load_for_normalize(dir)?.content, cfg)
 }
 
 pub(super) fn check_directory(pkg: &serde_json::Value, cfg: &Config) -> Result<(), String> {
@@ -344,7 +331,7 @@ struct LinkInput {
     omitted: bool,
 }
 
-pub fn link(args: &[String], json: bool) -> Result<(), String> {
+pub fn link(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     use crate::utils::reify_output::{self, diff};
     let started = std::time::Instant::now();
     let mut flags = Vec::new();
@@ -500,6 +487,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         .clone();
     let project = owner.as_path();
     let cfg = super::ci::config_at(&flags, project)?;
+    exit.configure_output(&cfg);
+    let json = exit.json;
     super::script_env::report_legacy(&cfg, &flags);
     super::ci::lockfile_version(&cfg)?;
     // Link.linkInstall only saves on explicit opt-in. A selected save
@@ -600,7 +589,6 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let registration = specs.is_empty();
     let isolated =
         !registration && super::ci::strategy(&cfg)? == modpkg_arborist::InstallStrategy::Linked;
-    let json = json || cfg.get("json") == Some("true");
     let long = cfg.get("long") == Some("true");
     let show_keys = isolated && !json && (long || dry);
     let modules = if registration { &global } else { &local };
@@ -750,15 +738,20 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 // npm reports the package.json read even if the directory
                 // itself is absent. Validate before registering any links.
                 let target = source.canonicalize().map_err(|e| {
-                    if e.kind() == std::io::ErrorKind::NotFound {
-                        let dir = if arg.starts_with("file:") {
-                            source.clone()
-                        } else {
-                            super::workspaces::resolved_filter(caller, arg)
-                        };
-                        crate::utils::error_message::missing_manifest(&dir.join("package.json"))
+                    use std::io::ErrorKind;
+                    if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+                        return e.to_string();
+                    }
+                    let dir = if arg.starts_with("file:") {
+                        source.clone()
                     } else {
-                        e.to_string()
+                        super::workspaces::resolved_filter(caller, arg)
+                    };
+                    let file = dir.join("package.json");
+                    if e.kind() == ErrorKind::NotADirectory {
+                        crate::utils::error_message::non_directory_manifest(&file)
+                    } else {
+                        crate::utils::error_message::missing_manifest(&file)
                     }
                 })?;
                 review.check(&source, true)?;

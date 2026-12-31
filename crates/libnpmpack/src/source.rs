@@ -60,21 +60,25 @@ fn git_archive(config: &Config, resolved: &str) -> io::Result<Source> {
 // npm reports the failing open path, including package.json when the
 // requested directory itself does not exist.
 fn local_error(path: &Path, error: io::Error, manifest: bool) -> String {
-    if error.kind() != io::ErrorKind::NotFound {
-        return error.to_string();
-    }
+    use std::io::ErrorKind;
+    let (code, reason) = match error.kind() {
+        ErrorKind::NotFound => ("ENOENT", "no such file or directory"),
+        ErrorKind::NotADirectory => ("ENOTDIR", "not a directory"),
+        ErrorKind::IsADirectory if manifest => {
+            return modpkg_package_json::MANIFEST_IS_DIRECTORY.into();
+        }
+        ErrorKind::IsADirectory => return "EISDIR: illegal operation on a directory, read".into(),
+        _ => return error.to_string(),
+    };
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let path = if manifest {
         path.join("package.json")
     } else {
         path
     };
-    let message = format!(
-        "ENOENT: no such file or directory, open '{}'",
-        path.display()
-    );
+    let message = format!("{code}: {reason}, open '{}'", path.display());
     if manifest {
-        format!("ENOENT: Could not read package.json: Error: {message}")
+        format!("{code}: Could not read package.json: Error: {message}")
     } else {
         message
     }
@@ -121,10 +125,13 @@ impl Source {
                         .as_deref()
                         .ok_or("EUSAGE: missing tarball path")?,
                 );
-                if !std::fs::symlink_metadata(path)
-                    .map_err(|error| local_error(path, error, false))?
-                    .is_file()
-                {
+                let metadata = std::fs::symlink_metadata(path)
+                    .map_err(|error| local_error(path, error, false))?;
+                if metadata.is_dir() {
+                    let error = io::ErrorKind::IsADirectory.into();
+                    return Err(local_error(path, error, false));
+                }
+                if !metadata.is_file() {
                     return Err("Expected regular tarball file".into());
                 }
                 tarball(

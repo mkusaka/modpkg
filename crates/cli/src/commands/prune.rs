@@ -1,4 +1,5 @@
 //! Prune extraneous packages from the local installation.
+use crate::utils::exit_handler::ExitHandler;
 use crate::utils::reify_output;
 use crate::utils::reify_output::diff::{Details, Package};
 use crate::utils::resolve_allow_scripts::project;
@@ -9,7 +10,7 @@ use std::{collections::HashSet, io::IsTerminal, path::Path};
 // add, rm or update. Never fall back to pruning the invocation directory.
 const GLOBAL_ERROR: &str = "global requires add, rm, or update option";
 
-pub fn prune(args: &[String], json: bool) -> Result<(), String> {
+pub fn prune(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let started = std::time::Instant::now();
     // npm ignores positional arguments here. Never let the literal
     // tail override --dry-run or select a different project.
@@ -24,6 +25,8 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = selection.workspace_prefix.as_ref().unwrap_or(&cwd);
     let cfg = super::ci::config_at(&selection.args, root)?;
+    exit.configure_output(&cfg);
+    let json = exit.json;
     if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
         return Err(GLOBAL_ERROR.into());
     }
@@ -51,7 +54,6 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     let arb = pruner(&cfg, root)?;
-    let json = json || cfg.get("json") == Some("true");
     let silent = cfg.get("loglevel") == Some("silent");
     let long = cfg.get("long") == Some("true");
     let fund = cfg.get("fund") != Some("false");

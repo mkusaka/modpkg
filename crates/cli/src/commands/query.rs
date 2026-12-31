@@ -1,5 +1,6 @@
 //! QuerySelectorItem and query execution from npm/cli lib/commands/query.js.
 mod outdated;
+use crate::utils::exit_handler::ExitHandler;
 use modpkg_arborist::{Arborist, EdgeType, Shrinkwrap, Tree};
 use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
@@ -37,7 +38,7 @@ fn warning(config: &modpkg_config::Config, message: &str) {
     }
 }
 
-pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
+pub fn query(input: &[String], exit: &mut ExitHandler) -> Result<i32, String> {
     let selection = super::workspaces::select_query(input)?;
     let mut global = false;
     let mut prefix = None;
@@ -116,16 +117,16 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     let config = if registry_flags.is_empty() {
         let cfg = modpkg_config::Config::load_with_cli(project, &cli).map_err(|e| e.to_string())?;
         crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))
-            .inspect_err(|_| *exit_json = cfg.get("json") == Some("true"))?;
+            .inspect_err(|_| exit.configure_output(&cfg))?;
         cfg
     } else {
         super::ci::config_from_flags(&registry_flags, project, cli)?
     };
     selection.warn_ignored_config(&config);
-    options.report(&config, input).inspect_err(|_| {
-        // A failure while loading npmrc precedes Query.exec's forced JSON.
-        *exit_json = config.get("json") == Some("true");
-    })?;
+    // A failure while loading npmrc precedes Query.exec's forced JSON.
+    exit.configure_output(&config);
+    options.report(&config, input)?;
+    exit.json = true;
     // Query's constructor forces JSON before execCommandClass checks the
     // local owner's engines, including lock-only queries.
     super::run_script::engines::check_project_developer(&config)?;

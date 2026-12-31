@@ -4079,3 +4079,57 @@ fn run_colors_both_invalid_option_warnings_without_disclosing_the_value() {
     assert!(err.contains(&format!("{prefix} Must be ")), "{err}");
     assert!(!err.contains("private-value"));
 }
+
+// npm/cli@7acc3775 run.js normalizes before looking up scripts, even
+// when --if-present would let a missing script succeed.
+#[test]
+fn falsy_manifest_fails_before_script_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("package.json");
+    for input in ["null", "false", "0", "\"\""] {
+        fs::write(&file, input).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(["run", "test", "--if-present", "--json"])
+            .env("npm_config_cache", tmp.path().join("cache"))
+            .env("npm_config_offline", "true")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = "Can not normalize without content";
+        assert_eq!(
+            report["error"],
+            serde_json::json!({"summary":summary,"detail":""})
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(summary), "{err}");
+        assert!(!err.contains("EJSONPARSE"), "{err}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), input);
+    }
+}
+
+// npm/cli@7acc3775 lib/utils/get-workspaces.js normalizes the project
+// manifest before resolving either all workspaces or an explicit name.
+#[test]
+fn workspace_normalization_precedes_an_empty_script_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("package.json"), "null").unwrap();
+    for option in ["--workspaces", "--workspace=missing"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(["run", "test", "--json", option, "--if-present"])
+            .env("npm_config_cache", tmp.path().join("cache"))
+            .env("npm_config_offline", "true")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = "Can not normalize without content";
+        assert_eq!(report["error"]["summary"], summary);
+        assert!(report["error"].get("code").is_none());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(summary), "{err}");
+        assert!(!err.contains("No workspaces found"), "{err}");
+    }
+}

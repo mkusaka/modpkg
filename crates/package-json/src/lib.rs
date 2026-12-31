@@ -17,6 +17,12 @@ mod update_dependencies;
 pub use normalize::field_label;
 pub use update_dependencies::update_dependencies;
 
+/// @npmcli/package-json's read-package.js retains the original read error.
+pub const MANIFEST_IS_DIRECTORY: &str = concat!(
+    "EISDIR: Could not read package.json: Error: ",
+    "EISDIR: illegal operation on a directory, read"
+);
+
 #[derive(Debug, Default)]
 pub struct PackageJson {
     pub content: Value,
@@ -24,9 +30,56 @@ pub struct PackageJson {
     original: Option<String>,
 }
 
+/// Format a syntax failure after BOM removal. json-parse-even-better-errors
+/// quotes up to 20 code units before the last byte of a blank input.
+pub fn syntax_error(input: &[u8], error: &serde_json::Error) -> String {
+    if let Some(reason) = blank_json_error(input) {
+        return format!("Invalid package.json: JSONParseError: {reason}");
+    }
+    format!("Invalid package.json: {error}")
+}
+
+/// The raw parser reports the same context without the read-package wrapper.
+pub fn blank_json_error(input: &[u8]) -> Option<String> {
+    if !input.iter().all(|b| b" \t\r\n".contains(b)) {
+        return None;
+    }
+    let context = if input.is_empty() {
+        "empty string".to_owned()
+    } else {
+        // Only ASCII JSON whitespace can reach this branch.
+        let start = input.len().saturating_sub(21);
+        let tail = String::from_utf8_lossy(&input[start..]);
+        if start == 0 {
+            serde_json::json!(tail).to_string()
+        } else {
+            format!("near {}", serde_json::json!(format!("...{tail}")))
+        }
+    };
+    Some(format!("Unexpected end of JSON input while parsing {context}"))
+}
+
 pub fn parse(input: &str) -> Result<Value, String> {
-    let value: Value = serde_json::from_str(input.strip_prefix('\u{feff}').unwrap_or(input))
-        .map_err(|e| format!("EJSONPARSE: Invalid package.json: {e}"))?;
+    parse_manifest(input, false)
+}
+
+pub const NO_CONTENT: &str = "Can not normalize without content";
+
+/// @npmcli/package-json/lib/normalize.js checks JavaScript truthiness
+/// before any normalization step, including when called by pacote.
+pub fn has_content(value: &Value) -> bool {
+    !matches!(value, Value::Null | Value::Bool(false))
+        && value.as_f64() != Some(0.0)
+        && value.as_str() != Some("")
+}
+
+fn parse_manifest(input: &str, require_content: bool) -> Result<Value, String> {
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let value: Value = serde_json::from_str(input)
+        .map_err(|e| format!("EJSONPARSE: {}", syntax_error(input.as_bytes(), &e)))?;
+    if require_content && !has_content(&value) {
+        return Err(NO_CONTENT.into());
+    }
     if !value.is_object() {
         return Err("EJSONPARSE: expected a package object".into());
     }
@@ -217,22 +270,33 @@ impl PackageJson {
 
     /// Read a manifest or lockfile with its original indentation and line endings.
     pub fn load_file(filename: &Path) -> Result<Self, String> {
+        Self::read_file(filename, false)
+    }
+
+    /// Read the manifest for a caller about to run normalization.
+    pub fn load_for_normalize(dir: &Path) -> Result<Self, String> {
+        Self::read_file(&dir.join("package.json"), true)
+    }
+
+    fn read_file(filename: &Path, require_content: bool) -> Result<Self, String> {
         let filename = filename.to_owned();
+        let package = filename
+            .file_name()
+            .is_some_and(|name| name == "package.json");
         let bytes = fs::read(&filename).map_err(|e| match e.kind() {
+            io::ErrorKind::IsADirectory if package => MANIFEST_IS_DIRECTORY.to_owned(),
             io::ErrorKind::NotFound => format!("ENOENT: Could not read package.json: {e}"),
+            io::ErrorKind::NotADirectory => format!("ENOTDIR: Could not read package.json: {e}"),
             _ => format!("Could not read package.json: {e}"),
         })?;
         // @npmcli/package-json lib/read-package.js uses readFile(..., 'utf8').
         // Keep lockfiles and the pre-save byte comparison strict.
-        let package = filename
-            .file_name()
-            .is_some_and(|name| name == "package.json");
         let data = match String::from_utf8(bytes) {
             Ok(text) => text,
             Err(err) if package => String::from_utf8_lossy(err.as_bytes()).into_owned(),
             Err(err) => return Err(format!("Could not read package.json: {err}")),
         };
-        let content = parse(&data).map_err(|err| {
+        let content = parse_manifest(&data, require_content).map_err(|err| {
             if package {
                 let mut lines = data.lines();
                 if lines.any(|s| s.starts_with("<<<<<<< "))

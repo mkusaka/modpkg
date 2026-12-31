@@ -167,12 +167,17 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
     ) {
         return match args[0].as_str() {
             cmd if utils::cmd_list::global_requested(&args[1..]) => {
-                commands::global::run(cmd, &args[1..])
+                commands::global::run(cmd, &args[1..], exit)
             }
-            "ci" => commands::ci::ci(&args[1..]),
-            "uninstall" | "remove" | "rm" => commands::install::install("uninstall", &args[1..]),
-            "update" | "up" => commands::install::install("update", &args[1..]),
-            _ => commands::install::install("install", &args[1..]),
+            "ci" => commands::ci::ci(&args[1..], exit),
+            cmd => {
+                let command = match cmd {
+                    "uninstall" | "remove" | "rm" => "uninstall",
+                    "update" | "up" => "update",
+                    _ => "install",
+                };
+                commands::install::install(command, &args[1..], exit)
+            }
         };
     }
     if let Some((cmd, tail)) = args.split_first() {
@@ -183,6 +188,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             let code = commands::install_test::install_test(
                 tail,
                 !matches!(cmd.as_str(), "it" | "install-test"),
+                exit,
             )?;
             exit.status = code;
             return Ok(());
@@ -191,10 +197,10 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return commands::config::config(cmd, tail, ordinary_command.as_deref());
         }
         if cmd == "prune" {
-            return commands::prune::prune(tail, exit.json);
+            return commands::prune::prune(tail, exit);
         }
         if matches!(cmd.as_str(), "dedupe" | "ddp" | "find-dupes") {
-            return commands::dedupe::dedupe(tail, exit.json, cmd == "find-dupes");
+            return commands::dedupe::dedupe(tail, exit, cmd == "find-dupes");
         }
         if matches!(cmd.as_str(), "prefix" | "root") {
             return commands::prefix::display(tail, cmd == "root");
@@ -230,7 +236,23 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         // Let project-aware reads resolve json from the same configuration as
         // their registry and workspace options, preserving operands after --.
         if matches!(cmd.as_str(), "view" | "info" | "show" | "v") {
-            return commands::view::view(tail, &mut exit.json);
+            return commands::view::view(tail, exit);
+        }
+        if matches!(cmd.as_str(), "rebuild" | "rb") {
+            return commands::rebuild::rebuild(tail, exit);
+        }
+        if cmd == "audit" {
+            exit.status = commands::audit::audit(tail, exit)?;
+            return Ok(());
+        }
+        if cmd == "cache" {
+            return commands::cache::cache(tail, exit);
+        }
+        if cmd == "link" {
+            return commands::link::link(tail, exit);
+        }
+        if cmd == "pack" {
+            return commands::pack::pack(tail, exit);
         }
         if cmd == "ping" {
             return commands::ping::ping(tail, &mut exit.json);
@@ -239,12 +261,12 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return commands::search::search(tail, &mut exit.json);
         }
         if cmd == "outdated" {
-            return commands::outdated::outdated(tail, &mut exit.json);
+            return commands::outdated::outdated(tail, exit);
         }
         if cmd == "query" {
             // Query sets JSON unconditionally before workspace validation.
             exit.json = true;
-            exit.status = commands::query::query(tail, &mut exit.json)?;
+            exit.status = commands::query::query(tail, exit)?;
             return Ok(());
         }
         if matches!(cmd.as_str(), "explain" | "why") {
@@ -280,29 +302,8 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return Ok(());
         }
     }
-    let json = if matches!(args[0].as_str(), "pack" | "cache" | "rebuild") {
-        let mut literal = false;
-        args.retain(|arg| {
-            literal |= arg == "--";
-            if literal {
-                return true;
-            }
-            !matches!(
-                arg.as_str(),
-                "--json"
-                    | "--json=true"
-                    | "--json=false"
-                    | "--no-json"
-                    | "--no-json=true"
-                    | "--no-json=false"
-            )
-        });
-        exit.json
-    } else {
-        let json = args.iter().any(|s| s == "--json");
-        args.retain(|s| s != "--json");
-        json
-    };
+    let json = args.iter().any(|s| s == "--json");
+    args.retain(|s| s != "--json");
     match args.as_slice() {
         [a, rest @ ..]
             if matches!(
@@ -335,20 +336,10 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if a == "logout" => commands::logout::logout(rest)?,
         [a, rest @ ..] if a == "doctor" => commands::doctor::doctor(rest, json)?,
         [a, rest @ ..] if a == "edit" => commands::edit::edit(rest)?,
-        [a, rest @ ..] if a == "link" => commands::link::link(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
-        [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {
-            commands::rebuild::rebuild(rest)?
-        }
-        [a, rest @ ..] if matches!(a.as_str(), "cache") => commands::cache::cache(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "version") => {
             commands::version::version(rest, json, exit.silent)?
         }
-        [a, rest @ ..] if a == "audit" => {
-            let code = commands::audit::audit(rest, json)?;
-            exit.status = code;
-        }
-        [a, rest @ ..] if matches!(a.as_str(), "pack") => commands::pack::pack(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "dist-tag") => {
             commands::dist_tag::dist_tag(rest, json)?
         }
