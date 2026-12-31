@@ -423,6 +423,19 @@ fn select_at_inner(
             }
         }
     }
+    // Keep accidental option assignments out of script error messages.
+    // Simple nopt operands still appear in npm's ordinary no-match error.
+    if scripts
+        && selected.values().all(|path| path == &root)
+        && filters.iter().any(|f| {
+            f.starts_with('-')
+                && !f
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+    {
+        return Err("EUSAGE: missing workspace".into());
+    }
     if selected.is_empty() && matches!(lookup, Lookup::Parents | Lookup::ConfiguredRoot) {
         return Err(no_matches(&filters));
     }

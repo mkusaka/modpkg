@@ -163,6 +163,25 @@ fn run_matches_dash_prefixed_workspace_names_before_reporting_no_matches() {
 }
 
 #[test]
+fn unmatched_script_option_assignments_are_not_echoed() {
+    let tmp = fixture();
+    let out = run(
+        tmp.path(),
+        &[
+            "run",
+            "test",
+            "--silent",
+            "--json",
+            "-w",
+            "--token=dummy-workspace-value",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("dummy-workspace-value"));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("dummy-workspace-value"));
+}
+
+#[test]
 fn run_in_declared_workspace_order_and_forward_arguments() {
     let tmp = fixture();
     let root = tmp.path();
