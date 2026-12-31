@@ -609,3 +609,20 @@ fn init_does_not_replace_an_empty_author_object_name_with_personal_defaults() {
         assert_eq!(result.get("author"), expected.map(Value::from).as_ref());
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/init.js "npm init git spec".
+// Route the translated named request through source policy without fetching it.
+#[test]
+fn named_hosted_initializers_reach_policy_with_the_alias_intact() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["tool@github:owner/pkg", "tool@owner/pkg"] {
+        let out = invoke(root, &["--allow-git=none", "--json", name], false);
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EALLOWGIT", "{out:?}");
+        let detail = r#"Refusing to fetch "tool@github:owner/create-pkg""#;
+        assert_eq!(report["error"]["detail"], detail);
+    }
+    assert!(!root.join("package.json").exists());
+    assert!(!root.join("node_modules").exists());
+}

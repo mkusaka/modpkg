@@ -21,15 +21,29 @@ pub use with_lock::{release_locks_on_exit, with_lock};
 /// check it again against the installed manifest before running its shim.
 pub fn get_bin_from_manifest(pkg: &Value) -> Result<String, String> {
     let entries = bins(pkg);
-    let name = pkg["name"].as_str().and_then(|s| s.rsplit('/').next());
     if let Some((key, path)) = entries.first()
         && entries.iter().all(|(_, p)| p == path)
     {
         return Ok(key.clone());
     }
+    // get-bin-from-manifest.js only strips an initial @scope/. Taking
+    // the final path component can select the wrong executable when the
+    // name is malformed. Aliases above do not depend on a name at all.
+    let missing = |kind: &str| format!("Cannot read properties of {kind} (reading 'replace')");
+    let name = match pkg.get("name") {
+        Some(Value::String(name)) => name.as_str(),
+        Some(Value::Null) => return Err(missing("null")),
+        None => return Err(missing("undefined")),
+        Some(_) => return Err("mani.name.replace is not a function".into()),
+    };
+    let name = name
+        .strip_prefix('@')
+        .and_then(|rest| rest.split_once('/'))
+        .filter(|(scope, _)| !scope.is_empty())
+        .map_or(name, |(_, package)| package);
     entries
         .into_iter()
-        .find(|(key, _)| Some(key.as_str()) == name)
+        .find(|(key, _)| key == name)
         .map(|(key, _)| key)
         .ok_or_else(|| "could not determine executable to run".into())
 }
@@ -558,6 +572,36 @@ mod tests {
             "foo"
         );
     }
+    // npm/cli 7acc3775 workspaces/libnpmexec/test/get-bin-from-manifest.js
+    // "extract scope from manifest name with multiple bins".
+    #[test]
+    fn only_a_single_nonempty_scope_prefix_is_removed() {
+        let mut pkg = json!({"bin":{"pkg":"one.js","other":"two.js"}});
+        assert_eq!(
+            get_bin_from_manifest(&pkg).unwrap_err(),
+            "Cannot read properties of undefined (reading 'replace')"
+        );
+        pkg["name"] = Value::Null;
+        assert_eq!(
+            get_bin_from_manifest(&pkg).unwrap_err(),
+            "Cannot read properties of null (reading 'replace')"
+        );
+        for name in ["owner/pkg", "@/pkg", "@owner/nested/pkg"] {
+            pkg["name"] = name.into();
+            assert_eq!(
+                get_bin_from_manifest(&pkg).unwrap_err(),
+                "could not determine executable to run"
+            );
+        }
+        pkg["name"] = json!(42);
+        assert_eq!(
+            get_bin_from_manifest(&pkg).unwrap_err(),
+            "mani.name.replace is not a function"
+        );
+        pkg["bin"]["other"] = "one.js".into();
+        assert_eq!(get_bin_from_manifest(&pkg).unwrap(), "pkg");
+    }
+
     #[test]
     fn no_bin_or_ambiguous_bin() {
         for pkg in [

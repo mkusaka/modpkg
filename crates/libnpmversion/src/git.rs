@@ -71,11 +71,11 @@ pub(super) fn preflight(
     git: &Git<'_>,
     new: &str,
     opts: &Options,
+    warn: impl FnMut(&str),
 ) -> Result<bool, String> {
     if !opts.git_tag_version {
         return Ok(false);
     }
-    let warn = |s: &str| eprintln!("mod warn version {s}");
     match git(&["rev-parse", "--is-inside-work-tree"]) {
         Ok(s) if s == "true" => {}
         Err(e) if e == "ENOGIT" && root.join(".git").exists() => {

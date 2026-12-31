@@ -233,11 +233,6 @@ pub(super) fn inspect_default(v: &Value, color: bool) -> String {
     inspect::render(v, Some(2), color)
 }
 
-// The version report chooses its own line breaks.
-pub(super) fn inspect(v: &Value) -> String {
-    inspect::render(v, None, false)
-}
-
 pub fn get(args: &[String], json: bool) -> Result<(), String> {
     let Options {
         selection,

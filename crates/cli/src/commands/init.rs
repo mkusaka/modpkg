@@ -74,7 +74,10 @@ fn initializer_args(dir: &Path, args: &[String]) -> Result<Vec<String>, String> 
         let spec =
             modpkg_npm_package_arg::npa(name, dir).map_err(super::install::argument_error)?;
         if spec.hosted.is_some() {
-            let host = modpkg_hosted_git_info::from_url(name).ok_or_else(unsupported)?;
+            // req.hosted describes the source, excluding a package alias.
+            // Rewrite only the repository coordinates in the full request.
+            let source = &spec.raw_spec;
+            let host = modpkg_hosted_git_info::from_url(source).ok_or_else(unsupported)?;
             let user = host.user.ok_or_else(unsupported)?;
             let project = format!("{user}/{}", host.project);
             if !name.contains(&project) {
@@ -937,6 +940,15 @@ mod tests {
             ("@npmcli@@extra", "@npmcli/create"),
             ("@npmcli/something@foo", "@npmcli/create-something@foo"),
             ("npm/something", "npm/create-something"),
+            ("tool@owner/pkg", "tool@owner/create-pkg"),
+            (
+                "@scope/tool@github:owner/pkg#v1",
+                "@scope/tool@github:owner/create-pkg#v1",
+            ),
+            (
+                "tool@git+https://github.com/owner/pkg.git#main",
+                "tool@git+https://github.com/owner/create-pkg.git#main",
+            ),
             ("@npmcli", "@npmcli/create"),
             ("something@next", "create-something@next"),
         ] {

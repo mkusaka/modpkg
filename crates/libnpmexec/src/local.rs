@@ -22,11 +22,11 @@ pub(super) fn local_file_exists(dir: &Path, name: &str, root: &Path) -> Option<P
 }
 
 pub(super) fn path(root: &Path, raw: &str) -> Option<PathBuf> {
-    if raw == "file:" {
-        return None;
-    }
     let spec = npa(raw, root).ok()?;
-    if spec.kind != Kind::Directory || spec.name.is_some() {
+    // libnpmexec replaces every directory request with its fetchSpec.
+    // A package alias changes neither the command nor the cache identity.
+    // Keep rejecting empty file: selectors, including named ones.
+    if spec.kind != Kind::Directory || spec.raw_spec == "file:" {
         return None;
     }
     spec.fetch_spec.map(PathBuf::from)

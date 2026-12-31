@@ -20,6 +20,21 @@ fn directory(path: &Path) -> io::Result<()> {
     }
 }
 
+// Check the installed target, not just the request in package.json.
+fn installed_link(modules: &Path, name: &str, source: &Path) -> bool {
+    if !modules.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
+    if let Some((scope, _)) = name.split_once('/') {
+        let scope = modules.join(scope);
+        if !scope.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return false;
+        }
+    }
+    let link = modules.join(name);
+    link.is_symlink() && link.canonicalize().is_ok_and(|target| target == source)
+}
+
 fn ensure_link(path: &Path, source: &Path) -> io::Result<()> {
     match path.symlink_metadata() {
         Ok(meta) if meta.is_symlink() && path.canonicalize()? == source => Ok(()),
@@ -140,6 +155,21 @@ pub(super) fn prepare(
     directory(cache)?;
     directory(&install)?;
     with_lock(&install.join("concurrency.lock"), |lost| {
+        let modules = install.join("node_modules");
+        if options.refuse_missing_directories {
+            let mut missing = Vec::new();
+            for ((name, source), raw) in links.iter().zip(&packages) {
+                if !installed_link(&modules, name, source) {
+                    missing.push(format!("file:{raw}"));
+                }
+            }
+            if !missing.is_empty() {
+                let ids = json!(missing);
+                return Err(io::Error::other(format!(
+                    "npx canceled due to missing packages and no YES option: {ids}"
+                )));
+            }
+        }
         let manifest = install.join("package.json");
         let base = install.canonicalize()?;
         let mut entries = json!({});
@@ -192,7 +222,6 @@ pub(super) fn prepare(
             Err(e) if e.kind() == io::ErrorKind::NotFound => false,
             _ => return Err(invalid()),
         };
-        let modules = install.join("node_modules");
         let active = locals.iter().any(|p| !p.omitted);
         if active {
             directory(&modules)?;

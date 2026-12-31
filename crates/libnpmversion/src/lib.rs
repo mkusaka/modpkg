@@ -147,7 +147,12 @@ fn update(
     }
     .to_owned();
     let new = next_version(git, &old, requested, opts)?;
-    let do_git = git::preflight(root, git, &new, opts)?;
+    let level = env.get("npm_config_loglevel").map(String::as_str);
+    let do_git = git::preflight(root, git, &new, opts, |warning| {
+        if !opts.silent && !matches!(level, Some("silent" | "error")) {
+            eprintln!("mod warn version {warning}");
+        }
+    })?;
     let hook = |event: &str, pkg: &PackageJson| -> Result<(), String> {
         if opts.ignore_scripts {
             return Ok(());

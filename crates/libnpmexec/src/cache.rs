@@ -188,6 +188,9 @@ impl PeerOptions {
 /// libnpmexec forces a real install but forwards the caller's lock options.
 #[derive(Clone, Copy, Default)]
 pub struct CommandOptions {
+    /// An explicit --package with --no may reuse a live directory link,
+    /// but cannot materialize a missing package before running the child.
+    pub refuse_missing_directories: bool,
     pub peers: PeerOptions,
     pub prefer_dedupe: bool,
     pub install_strategy: modpkg_arborist::InstallStrategy,

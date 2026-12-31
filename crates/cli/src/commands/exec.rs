@@ -202,6 +202,12 @@ pub(super) fn preflight_install(
     Ok(yes == Some(true))
 }
 
+fn declares_bin(pkg: &serde_json::Value, command: &str) -> bool {
+    modpkg_bin_links::bins(pkg)
+        .iter()
+        .any(|(name, _)| name == command)
+}
+
 pub fn exec(
     args: &[String],
     exit: &mut crate::utils::exit_handler::ExitHandler,
@@ -418,6 +424,21 @@ pub fn exec(
         let mut opts = modpkg_run_script::RunOptions::new(location, "npx");
         opts.env = env.clone();
         opts.script_shell = cfg.script_shell().map(Into::into);
+        // libnpmexec appends the owner to pkgPaths. An implicit command
+        // checks both manifests before looking in node_modules/.bin. Keep
+        // runPath at the workspace even when the owner supplies the bin.
+        // Read again because a preceding workspace can change the project.
+        let project = project_manifest(&project_root);
+        let path = if packages.is_empty()
+            && path != project_root
+            && let Some(command) = rest.first()
+            && declares_bin(&project, command)
+            && !declares_bin(&project_manifest(&path), command)
+        {
+            project_root.clone()
+        } else {
+            path
+        };
         let (specs, count) = if packages.is_empty() {
             (rest, rest.len().min(1))
         } else {
@@ -447,9 +468,6 @@ pub fn exec(
             (&local_specs[..], rest)
         };
         let missing = preflight_install(&cfg, &path, local_packages, local_args, yes)?;
-        // libnpmexec reads the project for each call. A preceding workspace
-        // can change its metadata, while display deduplication spans the command.
-        let project = project_manifest(&project_root);
         let mut banner = project_notices(&project, &mut notice);
         if let Some(script) = call {
             banner(script);
@@ -511,7 +529,10 @@ pub fn exec(
             }
         } else {
             let cache = cfg.cache().with_file_name("_npx");
-            let options = command_options(&cfg)?;
+            let mut options = command_options(&cfg)?;
+            // libnpmexec implicitly approves only a directory command,
+            // not a separate --package requested alongside a command.
+            options.refuse_missing_directories = !packages.is_empty() && yes == Some(false);
             modpkg_libnpmexec::exec_local_with_options(
                 &path,
                 opts,
@@ -618,6 +639,7 @@ fn command_options(
     .into_iter()
     .find_map(|(key, kind)| (cfg.get(key) == Some("true")).then_some(kind));
     Ok(CommandOptions {
+        refuse_missing_directories: false,
         peers: peer_options(cfg),
         prefer_dedupe: cfg.get("prefer-dedupe") == Some("true"),
         install_strategy: super::ci::strategy(cfg)?,

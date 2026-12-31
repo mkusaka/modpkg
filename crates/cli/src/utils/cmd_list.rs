@@ -2127,7 +2127,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
     let inspect = inspect_tree || family == Some("outdated");
     if let Some(index) = leading_color
-        && !matches!(family, Some("exec" | "init" | "link"))
+        && !matches!(family, Some("exec" | "init" | "link" | "version"))
         && !install
         && !read
         && !inspect
@@ -2229,6 +2229,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             }
             if run || install || matches!(command.as_str(), "exec" | "init") {
                 bind_negated_script_string(args, end, command == "init");
+            }
+            if run || install || matches!(command.as_str(), "exec" | "init" | "version") {
                 bind_negated_shell(args, end);
             }
             if run || install || command == "exec" {

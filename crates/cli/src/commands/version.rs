@@ -1,10 +1,12 @@
 //! npm/cli lib/commands/version.js, local package.
 mod update_workspaces;
+use super::pkg::inspect_default;
 use crate::utils::{cmd_list::version_value, error_message::terminal_lines};
 use modpkg_arborist::{Arborist, Error, Shrinkwrap};
 use modpkg_libnpmversion::Options;
 use modpkg_package_json::PackageJson;
 use serde_json::json;
+use std::io::IsTerminal;
 
 // File choices affect workspace discovery and every release default.
 // Keep option values literal, including a message named "--userconfig".
@@ -161,6 +163,14 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             matches!(
                 *key,
                 "offline"
+                    | "prefer-offline"
+                    | "prefer-online"
+                    | "foreground-scripts"
+                    | "if-present"
+                    | "update-notifier"
+                    | "progress"
+                    | "color"
+                    | "bin-links"
                     | "strict-npmrc"
                     | "save-exact"
                     | "legacy-peer-deps"
@@ -195,12 +205,19 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         };
         if target.is_some() || forwarded_key.is_some() {
             let value = inline.or_else(|| {
-                iter.next_if(|s| matches!(s.as_str(), "true" | "false"))
-                    .map(String::as_str)
+                iter.next_if(|s| {
+                    matches!(s.as_str(), "true" | "false")
+                        || name == Some("color") && *s == "always"
+                })
+                .map(String::as_str)
             });
             let enabled = match value {
                 None | Some("true") => positive,
                 Some("false") => !positive,
+                Some("always") if name == Some("color") => {
+                    cli_flags.insert("color".into(), "always".into());
+                    continue;
+                }
                 Some(_) => return Err(format!("EUSAGE: expected a boolean for {flag}")),
             };
             if let Some(target) = target {
@@ -237,14 +254,12 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             s if s.starts_with("--allow-scripts=") => {
                 transient_policy = s.len() > "--allow-scripts=".len()
             }
-            "--script-shell" => {
-                let value = iter
-                    .next()
+            _ if flag == "--script-shell" => {
+                let value = inline
+                    .or_else(|| iter.next().map(String::as_str))
                     .ok_or_else(|| format!("EUSAGE: expected value for {arg}"))?;
-                options.script_shell = Some(value.clone().into());
-            }
-            s if s.starts_with("--script-shell=") => {
-                options.script_shell = Some(s["--script-shell=".len()..].into())
+                let value = if value == "false" { "null" } else { value };
+                cli_flags.insert("script-shell".into(), value.into());
             }
             s if s.starts_with('-') => {
                 return Err(format!("EUSAGE: unsupported version option {s}"));
@@ -273,6 +288,10 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         &overrides
     };
     options.silent = diagnostics.get("loglevel") == Some("silent");
+    // Only an explicit shell selection changes release hook startup.
+    if diagnostics.source("script-shell") == Some(modpkg_config::Source::Cli) {
+        options.script_shell = diagnostics.script_shell().map(Into::into);
+    }
     if !matches!(diagnostics.get("loglevel"), Some("silent" | "error")) {
         super::script_env::report_invalid(invalid);
     }
@@ -291,7 +310,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             }
             options.git_tag_version = false;
         }
-        let env = if options.ignore_scripts {
+        let mut env = if options.ignore_scripts {
             std::collections::BTreeMap::new()
         } else {
             super::script_env::script_env_for_selection(
@@ -301,6 +320,11 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                 workspace.is_some(),
             )
         };
+        // Git preflight observes the effective log level even when there
+        // are no lifecycle scripts or the level came from the environment.
+        if diagnostics.get("loglevel") == Some("error") {
+            env.insert("npm_config_loglevel".into(), "error".into());
+        }
         let mut changed = vec![];
         let mut ranges = std::collections::BTreeMap::new();
         for (name, path) in &selection.targets {
@@ -426,7 +450,8 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             let fields = std::mem::take(result.as_object_mut().unwrap());
             crate::utils::exit_handler::print_json_object(fields)?;
         } else {
-            println!("{}", format_versions(&result));
+            let color = diagnostics.color_for_tty(std::io::stdout().is_terminal());
+            println!("{}", inspect_default(&result, color));
         }
     }
     Ok(())
@@ -710,23 +735,6 @@ fn runtime_versions() -> Option<serde_json::Map<String, serde_json::Value>> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
-fn format_versions(versions: &serde_json::Value) -> String {
-    let compact = super::pkg::inspect(versions);
-    if compact.chars().count() <= 80 {
-        return compact;
-    }
-    let fields = versions
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(name, value)| {
-            let field = super::pkg::inspect(&json!({(name):value}));
-            format!("  {}", &field[2..field.len() - 2])
-        })
-        .collect::<Vec<_>>();
-    format!("{{\n{}\n}}", fields.join(",\n"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -769,12 +777,13 @@ mod tests {
 
     #[test]
     fn short_version_output() {
+        let versions = json!({"test-version-no-args":"3.2.1","npm":"1.0.0","node":"1.0.0"});
         assert_eq!(
-            format_versions(&json!({"test-version-no-args":"3.2.1","npm":"1.0.0","node":"1.0.0"})),
+            inspect_default(&versions, false),
             "{ 'test-version-no-args': '3.2.1', npm: '1.0.0', node: '1.0.0' }"
         );
         assert_eq!(
-            format_versions(&json!({"npm":"1.0.0","node":"1.0.0"})),
+            inspect_default(&json!({"npm":"1.0.0","node":"1.0.0"}), false),
             "{ npm: '1.0.0', node: '1.0.0' }"
         );
     }

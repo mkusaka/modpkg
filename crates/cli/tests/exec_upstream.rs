@@ -1500,3 +1500,128 @@ fs.writeFileSync('../package.json', JSON.stringify(pkg))"#;
     assert!(log.contains("second@1.0.0 npx"), "{log}");
     assert_eq!(log.matches("node ../probe.cjs").count(), 1, "{log}");
 }
+
+// npm/cli 7acc3775 test/lib/commands/exec.js "finds workspace bin first"
+// and workspaces/libnpmexec/lib/index.js pkgPaths.push(path). The project
+// bin is the fallback, while the working directory remains the workspace.
+#[test]
+fn workspace_exec_falls_back_to_a_declared_project_bin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    let owner = json!({
+        "name":"root","version":"1.0.0","workspaces":["app"],
+        "bin":{"root-only":"tool.js"}
+    });
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    let mut pkg = json!({"name":"app","version":"1.0.0"});
+    fs::write(app.join("package.json"), pkg.to_string()).unwrap();
+    let script = r#"#!/usr/bin/env node
+const row = [process.env.npm_package_name, ...process.argv.slice(2)]
+require('fs').writeFileSync('seen', JSON.stringify(row))
+"#;
+    fs::write(root.join("tool.js"), script).unwrap();
+    let args = ["exec", "--offline", "-w", "app", "--", "root-only", "arg"];
+    run(root, &args, true);
+    let capture = app.join("seen");
+    let data: serde_json::Value = serde_json::from_slice(&fs::read(&capture).unwrap()).unwrap();
+    assert_eq!(data, json!(["root", "arg"]));
+    assert!(!root.join("seen").exists());
+    fs::remove_file(&capture).unwrap();
+
+    // A declared but broken workspace executable must not redirect to the owner.
+    pkg["bin"] = json!({"root-only":"absent.js"});
+    fs::write(app.join("package.json"), pkg.to_string()).unwrap();
+    run(root, &args, false);
+    assert!(!capture.exists());
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js replaces directory
+// requests with fetchSpec before resolving bins and choosing the cache key.
+#[test]
+fn named_directory_requests_use_the_source_manifest_and_share_the_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lib = root.join("lib");
+    fs::create_dir(&lib).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let pkg = r#"{"name":"real","version":"1.0.0","bin":{"tool":"tool.js"}}"#;
+    fs::write(lib.join("package.json"), pkg).unwrap();
+    let script = "#!/usr/bin/env node\nrequire('fs').writeFileSync('seen',process.argv[2])";
+    fs::write(lib.join("tool.js"), script).unwrap();
+    let spec = "alias@file:./lib";
+    let args = [
+        "exec",
+        "--yes",
+        "--allow-directory=none",
+        "--",
+        spec,
+        "blocked",
+    ];
+    let err = run(root, &args, false);
+    assert!(String::from_utf8_lossy(&err.stderr).contains("EALLOWDIRECTORY"));
+    assert!(!root.join("seen").exists());
+    assert!(!root.join("cache/_npx").exists());
+
+    for tail in [
+        &["--", spec, "implicit"][..],
+        &["--package", spec, "--", "tool", "explicit"],
+        &["--", "./lib", "plain"],
+    ] {
+        let mut args = vec!["exec", "--yes", "--ignore-scripts"];
+        args.extend_from_slice(tail);
+        run(root, &args, true);
+        let marker = root.join("seen");
+        assert_eq!(fs::read_to_string(&marker).unwrap(), *tail.last().unwrap());
+        fs::remove_file(marker).unwrap();
+    }
+    let mut entries = fs::read_dir(root.join("cache/_npx")).unwrap();
+    let entry = entries.next().unwrap().unwrap().path();
+    assert!(entries.next().is_none());
+    let bytes = fs::read(entry.join("package.json")).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved["dependencies"], json!({"real":"file:../../../lib"}));
+    assert_eq!(fs::read_to_string(lib.join("package.json")).unwrap(), pkg);
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js missingFromTree:
+// only an implicit directory command sets yes=true. Explicit --package
+// requests must check the npx tree before accepting a negative answer.
+#[test]
+fn exec_no_refuses_only_missing_explicit_directory_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lib = root.join("lib");
+    fs::create_dir(&lib).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let pkg = r#"{"name":"real","version":"1.0.0","bin":{"tool":"tool.js"}}"#;
+    fs::write(lib.join("package.json"), pkg).unwrap();
+    let script = "#!/usr/bin/env node\nrequire('fs').writeFileSync('implicit','ok')";
+    fs::write(lib.join("tool.js"), script).unwrap();
+    let args = [
+        "exec",
+        "--no",
+        "--ignore-scripts",
+        "--package=alias@file:./lib",
+        "--call",
+        "echo invoked > marker",
+    ];
+    let out = run(root, &args, false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let summary = "npx canceled due to missing packages and no YES option:";
+    assert!(err.contains(summary) && err.contains("file:"), "{err}");
+    assert!(!root.join("marker").exists());
+    let cache = root.join("cache/_npx");
+    let entry = fs::read_dir(cache).unwrap().next().unwrap().unwrap().path();
+    assert!(!entry.join("package.json").exists());
+    assert!(!entry.join("node_modules").exists());
+
+    run(root, &["exec", "--no", "--", "./lib"], true);
+    assert!(root.join("implicit").is_file());
+    assert!(entry.join("node_modules/real").is_symlink());
+    run(root, &args, true);
+    assert!(root.join("marker").is_file());
+    assert_eq!(fs::read_to_string(lib.join("package.json")).unwrap(), pkg);
+}

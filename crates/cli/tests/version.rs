@@ -191,12 +191,31 @@ fn only_tag_when_explicit_and_clean() {
         .args(["-m=next %s", "--preid", "beta"])
         .args(["--tag-version-prefix", "r-"])
         .args(["version", "preminor", "--git-tag-version", "--force"])
+        .arg("--loglevel=warn")
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(git(&["log", "-1", "--format=%s"]), "next 1.2.0-beta.0");
     assert_eq!(git(&["cat-file", "-t", "r-1.2.0-beta.0"]), "tag");
     assert_eq!(git(&["status", "--porcelain"]), "A  unrelated");
+
+    // npm/cli 7acc3775 workspaces/libnpmversion/lib/enforce-clean.js
+    // logs through proc-log. Suppressing its warning must not skip Git.
+    let message = "Git working directory not clean, proceeding forcefully.";
+    assert!(String::from_utf8_lossy(&out.stderr).contains(message));
+    for (level, tag) in [("silent", "v1.2.0"), ("error", "v1.2.1")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["version", "patch", "--git-tag-version", "--force"])
+            .args(["--ignore-scripts", "--loglevel", level])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{level}: {out:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains(message));
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), tag);
+        assert_eq!(git(&["cat-file", "-t", tag]), "tag");
+        assert_eq!(git(&["status", "--porcelain"]), "A  unrelated");
+    }
 }
 
 #[test]
@@ -1392,4 +1411,116 @@ fn version_rejects_a_symlinked_lock_even_when_its_target_is_invalid() {
     run(root, &["patch", "--no-git-tag-version"], false);
     assert_eq!(fs::read_to_string(file).unwrap(), pkg);
     assert_eq!(fs::read_to_string(root.join("other")).unwrap(), "invalid");
+}
+
+// npm/cli 7acc3775 lib/commands/version.js passes flatOptions to
+// libnpmversion. Exercise script-shell and its nullable nopt resets
+// in an actual preversion hook.
+#[test]
+fn release_hooks_receive_the_effective_cli_shell_and_its_resets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"app","version":"1.0.0",
+        "scripts":{"preversion":"node probe.cjs"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        "require('fs').writeFileSync('shell', process.env.npm_config_script_shell || '')",
+    )
+    .unwrap();
+    let shell = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
+    for (args, expected) in [
+        (&["--script-shell", shell][..], shell),
+        (&["--script-shell=missing", "--script-shell=false"], ""),
+        (&["--script-shell=missing", "--script-shell", "null"], ""),
+        (&["--script-shell=missing", "--no-script-shell"], ""),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env_remove("npm_config_script_shell")
+            .args(["version", "patch", "--no-git-tag-version"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let file = root.join("shell");
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected, "{args:?}");
+        fs::remove_file(file).unwrap();
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/version.js, workspaces/config/lib/set-envs.js
+// and libnpmversion's "preversion" lifecycle. if-present has envExport false.
+#[test]
+fn version_accepts_shared_preferences_and_exports_only_lifecycle_options() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"app","version":"1.0.0",
+        "scripts":{"preversion":"node probe.cjs"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let probe = r#"const e = process.env
+const row = [e.npm_config_foreground_scripts, e.npm_config_update_notifier,
+  e.npm_config_if_present, e.npm_config_prefer_offline, e.npm_config_bin_links]
+require('fs').writeFileSync('observed', JSON.stringify(row))"#;
+    fs::write(root.join("probe.cjs"), probe).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env_remove("npm_config_if_present")
+        .args([
+            "--foreground-scripts",
+            "true",
+            "version",
+            "patch",
+            "--no-git-tag-version",
+            "--no-progress",
+            "--no-update-notifier",
+            "--if-present",
+            "--prefer-offline",
+            "--no-bin-links",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let expected = json!(["true", "", null, "true", ""]);
+    assert_eq!(read(root, "observed"), expected);
+    assert_eq!(read(root, "package.json")["version"], "1.0.1");
+}
+
+// npm/cli 7acc3775 test/lib/commands/version.js "no args" and "--json
+// option". Only output.standard receives util.inspect color styling.
+#[test]
+fn version_report_colors_values_only_for_forced_human_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"name":"fixture","version":"3.2.1"}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    let report = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for args in [
+        &["version", "--color=always"][..],
+        &["--color", "always", "version"],
+        &["version", "--color", "always"],
+    ] {
+        let text = report(args);
+        assert!(text.contains("fixture: \x1b[32m'3.2.1'\x1b[39m"), "{text}");
+    }
+    let plain = report(&["version", "--color=always", "--no-color"]);
+    assert!(plain.contains("fixture: '3.2.1'"), "{plain}");
+    assert!(!plain.contains('\x1b'));
+    let data = report(&["version", "--json", "--color=always"]);
+    let result: Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(result["fixture"], "3.2.1");
 }
