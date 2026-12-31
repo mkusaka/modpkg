@@ -29,7 +29,15 @@ fn display(path: &Path) -> String {
 fn display_location(base: &Path, location: &str) -> String {
     let mut resolved = base.to_owned();
     for part in location.split('/').filter(|part| !part.is_empty()) {
-        if part != ".." || !resolved.pop() {
+        if part == ".." {
+            // Node path.resolve clamps at the root and retains any
+            // unmatched parent segments of a relative display prefix.
+            if resolved.file_name().is_some() {
+                resolved.pop();
+            } else if !resolved.has_root() {
+                resolved.push(part);
+            }
+        } else if part != "." {
             resolved.push(part);
         }
     }
@@ -210,6 +218,10 @@ impl<'a> Printable<'a> {
         let kind = edge.kind.as_str();
         let name = &edge.name;
         let changed = edge.raw_spec != edge.spec;
+        let target = edge
+            .to
+            .as_deref()
+            .filter(|to| self.tree.inventory.get(to).is_some());
         let error = self
             .tree
             .edge_error(edge)
@@ -228,7 +240,7 @@ impl<'a> Printable<'a> {
                 if changed {
                     text.push_str(&format!(" overridden:{}", edge.spec));
                 }
-                if let Some(to) = edge.to.as_deref().filter(|to| !to.is_empty()) {
+                if let Some(to) = target.filter(|to| !to.is_empty()) {
                     text.push_str(&format!(" -> {to}"));
                 }
             }
@@ -254,7 +266,7 @@ impl<'a> Printable<'a> {
         if incoming {
             item["from"] = json!(edge.from);
         } else {
-            item["to"] = json!(edge.to);
+            item["to"] = json!(target);
         }
         item
     }
@@ -265,17 +277,13 @@ impl<'a> Printable<'a> {
         for edge in outgoing {
             out["edgesOut"][&edge.name] = self.edge(edge, false, compact);
         }
-        let mut incoming: Vec<_> = node
-            .edges_in
-            .iter()
-            .filter_map(|(from, key)| self.tree.inventory.get(from)?.edges_out.get(key))
-            .collect();
+        let mut incoming: Vec<_> = self.tree.live_incoming(node).collect();
         if !incoming.is_empty() {
-            incoming.sort_by(|a, b| ENGLISH.compare(&a.from, &b.from));
+            incoming.sort_by(|(_, a), (_, b)| ENGLISH.compare(&a.from, &b.from));
             out["edgesIn"] = Value::Array(
                 incoming
                     .into_iter()
-                    .map(|edge| self.edge(edge, true, compact))
+                    .map(|(_, edge)| self.edge(edge, true, compact))
                     .collect(),
             );
         }
@@ -331,8 +339,10 @@ impl<'a> Printable<'a> {
         if !seen.insert(loc.into()) {
             return json!({"location":loc});
         }
+        let fallback;
         let name = if node.name.is_empty() {
-            self.base.file_name().and_then(|s| s.to_str()).unwrap_or("")
+            fallback = crate::node::detached::folder_name(self.base);
+            fallback.as_deref().unwrap_or("")
         } else {
             &node.name
         };
@@ -340,14 +350,16 @@ impl<'a> Printable<'a> {
         let target = node.target.as_deref();
         // Link keeps its original packageName when the target manifest
         // changes. Only the version getter reads the new target.
-        let package_name = node.package_name();
-        if !package_name.is_empty() && package_name != name {
-            out["packageName"] = package_name.into();
+        if let Some(package_name) = node
+            .manifest_name_value()
+            .filter(|value| crate::node::truthy(value) && value.as_str() != Some(name))
+        {
+            out["packageName"] = package_name.clone();
         }
         let source = target.and_then(|path| self.tree.inventory.get(path));
-        let version = source.unwrap_or(node).version();
-        if !version.is_empty() {
-            out["version"] = version.into();
+        let version = &source.unwrap_or(node).package["version"];
+        if crate::node::truthy(version) {
+            out["version"] = version.clone();
         }
         out["location"] = loc.into();
         let node_path = display_location(self.base, loc);

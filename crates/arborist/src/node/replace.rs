@@ -4,6 +4,18 @@ use crate::{Node, Tree};
 use indexmap::IndexSet;
 
 impl Node {
+    // Node.packageName is package.name || null. Keep truthy non-string
+    // values distinct from missing names and compare objects by identity.
+    fn same_replacement_name(&self, other: &Self) -> bool {
+        let left = self.manifest_name_value().filter(|v| super::truthy(v));
+        let right = other.manifest_name_value().filter(|v| super::truthy(v));
+        match (left, right) {
+            (Some(a), Some(b)) if a.is_array() || a.is_object() => std::ptr::eq(a, b),
+            (Some(a), Some(b)) if a.is_number() => a.as_f64() == b.as_f64(),
+            _ => left == right,
+        }
+    }
+
     // npm/cli #8688. Peer groups may arrive through different override
     // branches. Only disjoint constraints on a common package conflict.
     pub(crate) fn override_conflict(
@@ -32,7 +44,7 @@ impl Tree {
             return false;
         };
         if current.name != replacement.name
-            || current.identity_name() != replacement.identity_name()
+            || !current.same_replacement_name(replacement)
             || !current.edges_out.is_empty()
                 && current.override_context != replacement.override_context
         {

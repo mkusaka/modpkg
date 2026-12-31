@@ -260,3 +260,89 @@ fn named_update_refreshes_a_required_provider_shared_with_an_optional_peer() {
         assert!(lock["packages"][HOST].get("optional").is_none());
     }
 }
+
+// npm/cli 7acc3775 #queueNamedUpdates and #problemEdges skip workspace
+// providers themselves. A separate member does not pin a root peer group.
+#[test]
+fn named_peer_updates_ignore_an_unrelated_workspace() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let member = json!({"name":"tools","version":"1.0.0"});
+    fs::create_dir(dir.path().join("tools")).unwrap();
+    fs::write(dir.path().join("tools/package.json"), member.to_string()).unwrap();
+    for optional in [false, true] {
+        let mut data = shared("1.x");
+        if optional {
+            data[SECOND]["peerDependenciesMeta"] = json!({"host":{"optional":true}});
+        }
+        data[""]["workspaces"] = json!(["tools"]);
+        data["tools"] = member.clone();
+        data["node_modules/tools"] = json!({"link":true,"resolved":"tools"});
+        let root = data[""].clone();
+        let prior = locked(data);
+        let tree = Arborist::new(dir.path())
+            .with_named_update(true)
+            .build_ideal_tree_at(root, Some(&prior), &["host".into()], |edge| {
+                assert!(edge.peer());
+                assert_eq!(edge.name, "host");
+                Ok(json!({
+                    "name":"host","version":"1.9.0",
+                    "resolved":"https://example.org/host-1.9.0.tgz"
+                }))
+            })
+            .unwrap();
+        assert_eq!(tree.inventory.get(HOST).unwrap().version(), "1.9.0");
+        assert!(tree.is_workspace(tree.inventory.get("tools").unwrap()));
+        for owner in [PLUGIN, SECOND] {
+            let peer = &tree.inventory.get(owner).unwrap().edges_out["host"];
+            assert_eq!(peer.to.as_deref(), Some(HOST));
+            assert!(tree.edge_valid(peer));
+        }
+    }
+}
+
+// npm/cli 7acc3775 #queueNamedUpdates + #problemEdges. A package
+// reachable only through peers can itself use a project dependency.
+#[test]
+fn named_peer_updates_preserve_independent_production_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    for shared_host in [false, true] {
+        for retains_child in [false, true] {
+            let mut data = if shared_host {
+                shared("1.x")
+            } else {
+                packages()
+            };
+            data[""]["dependencies"]["helper"] = json!("1.0.0");
+            data[HOST]["dependencies"] = json!({"helper":"^1"});
+            data["node_modules/helper"] = json!({"version":"1.0.0"});
+            let prior = locked(data);
+            let root = prior.root().unwrap().package.clone();
+            let tree = Arborist::new(dir.path())
+                .with_named_update(true)
+                .build_ideal_tree_at(root, Some(&prior), &["host".into()], |edge| {
+                    assert_eq!(edge.kind, EdgeType::Peer);
+                    assert_eq!(edge.name, "host");
+                    let mut host = json!({
+                        "name":"host","version":"1.9.0",
+                        "resolved":"https://example.org/host-1.9.0.tgz"
+                    });
+                    if retains_child {
+                        host["dependencies"] = json!({"helper":"1.x"});
+                    }
+                    Ok(host)
+                })
+                .unwrap();
+            let host = tree.inventory.get(HOST).unwrap();
+            assert_eq!(host.version(), "1.9.0");
+            assert_eq!(host.edges_out.contains_key("helper"), retains_child);
+            let helper = tree.inventory.get("node_modules/helper").unwrap();
+            assert_eq!(helper.version(), "1.0.0");
+            assert_eq!(helper.edges_in.len(), if retains_child { 2 } else { 1 });
+            let lock = tree.lockfile_v3().unwrap();
+            assert_eq!(lock["packages"][HOST]["peer"], true);
+            assert!(lock["packages"]["node_modules/helper"].get("peer").is_none());
+        }
+    }
+}

@@ -1170,10 +1170,9 @@ impl Tree {
             let git = meta["resolved"]
                 .as_str()
                 .filter(|url| crate::dep_valid::is_git(url));
-            let request = node
-                .edges_in
-                .iter()
-                .filter_map(|(from, name)| self.inventory.get(from)?.edges_out.get(name))
+            let request = self
+                .live_incoming(node)
+                .map(|(_, edge)| edge)
                 .filter(|edge| self.edge_valid(edge))
                 .min_by(|a, b| {
                     let (ad, an) = legacy_request_key(&a.from);

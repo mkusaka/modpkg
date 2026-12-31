@@ -334,3 +334,35 @@ fn loaded_global_inventory_keeps_scoped_top_level_packages_in_link_queries() {
     let local = arb.load_actual().unwrap();
     assert!(local.query_selector_all(":link", "").unwrap().is_empty());
 }
+
+// npm/cli 7acc3775 test/query-selector-all.js :invalid, :deduped and
+// :missing, after removing an owner as in lib/node.js root reassignment.
+#[test]
+fn queries_ignore_detached_owners_and_report_only_required_missing_edges() {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"dependencies":{"plugin":"1","owner":"1"},"optionalDependencies":{"extra":"1"}},
+        "node_modules/plugin":{"version":"1.0.0","dependencies":{"shared":"1"}},
+        "node_modules/owner":{"version":"1.0.0","optionalDependencies":{"shared":"next"}},
+        "node_modules/shared":{"version":"1.0.0"},
+        "node_modules/extra":{"version":"1.0.0"}
+    }}))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let selectors = [
+        "#shared:deduped",
+        ".optional#shared",
+        "#shared:type(tag)",
+        "#shared:invalid",
+    ];
+    for selector in selectors {
+        assert_eq!(tree.query_selector_all(selector, "").unwrap().len(), 1);
+    }
+    tree.inventory.delete("node_modules/owner").unwrap();
+    tree.inventory.delete("node_modules/extra").unwrap();
+    for selector in selectors {
+        assert!(tree.query_selector_all(selector, "").unwrap().is_empty());
+    }
+    let missing = tree.query_selector_all(":missing", "").unwrap();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].node.name, "owner");
+}

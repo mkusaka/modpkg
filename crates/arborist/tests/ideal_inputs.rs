@@ -44,7 +44,7 @@ fn workspace_edits_and_stale_dependencies() {
             None
         };
         let tree = arb
-            .build_ideal_tree_at(root, lock.as_ref(), &[], |_| {
+            .build_ideal_tree_at(root.clone(), lock.as_ref(), &[], |_| {
                 panic!("valid workspace fetched from registry")
             })
             .unwrap();
@@ -62,6 +62,20 @@ fn workspace_edits_and_stale_dependencies() {
         assert!(tree.edge_valid(dep));
         assert_eq!(dep.to, tree.root().unwrap().edges_out["workspace-b"].to);
         assert_eq!(tree.inventory.iter().len(), 5);
+
+        // npm/cli 7acc3775 "workspace nodes are used instead of fetching
+        // manifests when they are valid". #problemEdges checks workspace
+        // validity before update.names, even with a stale v2 lock.
+        let updated = arb
+            .with_named_update(true)
+            .build_ideal_tree_at(root, lock.as_ref(), &["workspace-b".into()], |edge| {
+                panic!("unexpected registry request for {}", edge.name)
+            })
+            .unwrap();
+        let dep = &updated.inventory.get("workspace-a").unwrap().edges_out["workspace-b"];
+        assert!(updated.edge_valid(dep));
+        assert_eq!(dep.to.as_deref(), Some("node_modules/workspace-b"));
+        assert_eq!(updated.inventory.iter().len(), 5);
     }
 }
 
@@ -420,4 +434,28 @@ fn named_optional_peer_update_does_not_displace_the_first_compatible_owner() {
             assert!(!flags[slot].peer && !flags[slot].optional);
         }
     }
+}
+
+// npm/cli 7acc3775 lib/arborist/build-ideal-tree.js #problemEdges:
+// a registry package can also consume a satisfying workspace link.
+#[test]
+fn named_update_reuses_workspaces_from_transitive_registry_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = json!({"name":"root","workspaces":["local"],"dependencies":{"app":"1"}});
+    write(dir.path(), "", &root);
+    write(
+        dir.path(),
+        "local",
+        &json!({"name":"local","version":"1.0.0"}),
+    );
+    let tree = Arborist::new(dir.path())
+        .with_named_update(true)
+        .build_ideal_tree_at(root, None, &["local".into()], |edge| {
+            assert_eq!(edge.name, "app");
+            Ok(json!({"name":"app","version":"1.0.0","dependencies":{"local":"^1"}}))
+        })
+        .unwrap();
+    let edge = &tree.inventory.get("node_modules/app").unwrap().edges_out["local"];
+    assert!(tree.edge_valid(edge));
+    assert_eq!(edge.to.as_deref(), Some("node_modules/local"));
 }

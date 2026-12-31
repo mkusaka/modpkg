@@ -151,6 +151,12 @@ fn errors() {
     assert_eq!(bad["name"], "bad");
     assert_eq!(bad["version"], "node");
     assert_eq!(bad["errors"][0]["message"], "bad node");
+    // npm/cli 7acc3775 test/node.js "explain yourself": JSON.stringify
+    // does not enumerate the message of new Error('bad node').
+    let command = explain.command_node("node_modules/bad").unwrap();
+    assert_eq!(command["package"]["name"], "bad");
+    assert_eq!(command["package"]["version"], "node");
+    assert_eq!(command["errors"], json!([{}]));
     let absent = explain.explain("node_modules/noname").unwrap();
     assert_eq!(absent["package"]["noname"], "bad");
     assert_eq!(absent["package"]["noversion"], "node");
@@ -421,4 +427,55 @@ fn workspace_explanation_expands_only_the_original_request() {
         }
         assert_eq!(edge.raw_spec, "file:a");
     }
+}
+
+// npm/cli 7acc3775 lib/node.js _explain and lib/shrinkwrap.js
+// #buildLegacyLockfile both read the current provider's edgesIn.
+#[test]
+fn redirected_archive_requests_do_not_describe_the_old_provider() {
+    let url = "https://example.org/shared.tgz";
+    let mut tree = graph(json!({
+        "":{"dependencies":{"a":"1","b":"1"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"shared":url}},
+        "node_modules/b":{"version":"1.0.0","dependencies":{"shared":"1"}},
+        "node_modules/shared":{"version":"1.0.0","resolved":url}
+    }));
+    let shared = "node_modules/shared";
+    let nested = "node_modules/a/node_modules/shared";
+    let mut owner = tree.inventory.delete("node_modules/a").unwrap();
+    owner.edges_out["shared"].to = Some(nested.into());
+    tree.inventory.add(owner);
+    let mut local = Node::new(nested, json!({"version":"1.0.0","resolved":url})).unwrap();
+    local
+        .edges_in
+        .push(("node_modules/a".into(), "shared".into()));
+    tree.inventory.add(local);
+
+    let explain = Explainer::new(&tree, Path::new("/project"));
+    let why = explain.explain(shared).unwrap();
+    assert_eq!(why["dependents"].as_array().unwrap().len(), 1);
+    assert_eq!(why["dependents"][0]["from"]["name"], "b");
+    for version in [1, 2] {
+        let lock = tree.lockfile_with_version(Some(version)).unwrap();
+        assert_eq!(lock["dependencies"]["shared"]["version"], "1.0.0");
+        assert_eq!(lock["dependencies"]["shared"]["resolved"], url);
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js _explain retains the whole errors array.
+#[test]
+fn command_preserves_error_order_without_exposing_plain_messages() {
+    let mut tree = graph(json!({"":{}}));
+    let mut node = Node::new("node_modules/demo", json!({"name":"demo"})).unwrap();
+    node.errors.push(Error::new("EINVALID", "bad node"));
+    node.errors.push(Error::new("ENOENT", "missing"));
+    tree.inventory.add(node);
+    let base = Path::new("/project");
+    let explain = Explainer::new(&tree, base);
+    let why = explain.command_node("node_modules/demo").unwrap();
+    assert_eq!(why["errors"][0], json!({}));
+    let missing = &why["errors"][1];
+    assert_eq!(missing["code"], "ENOENT");
+    let path = base.join("node_modules").join("demo").join("package.json");
+    assert_eq!(missing["path"], json!(path));
 }

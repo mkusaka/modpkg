@@ -4112,3 +4112,37 @@ fn explain_propagates_all_pairs_of_dependency_flags_to_hoisted_descendants() {
         assert_eq!(actual, explain(npm));
     }
 }
+
+// npm/cli 7acc3775 load-virtual.js #loadNode and test/consistent-resolve.js.
+// Short ls and query use Node.resolved. Long ls also spreads Node.package.
+#[test]
+fn virtual_inspection_normalizes_hosted_and_bare_archive_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let root = Path::new(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let manifest = json!({"name":"demo","version":"1.0.0","dependencies":{"a":"1"}});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    let archive = format!("file:{}", root.join("vendor").join("a.tgz").display());
+    for (raw, expected) in [
+        ("github:a/b#main", "git+ssh://git@github.com/a/b.git#main"),
+        ("./vendor/a.tgz", archive.as_str()),
+    ] {
+        let lock = json!({"lockfileVersion":3,"packages":{
+            "":manifest,"node_modules/a":{"version":"1.0.0","resolved":raw}
+        }});
+        let path = root.join("package-lock.json");
+        fs::write(&path, lock.to_string()).unwrap();
+        let read = |args: &[&str]| {
+            serde_json::from_slice::<serde_json::Value>(&checked(root, args, 0)).unwrap()
+        };
+        let short = read(&["ls", "--json", "--package-lock-only"]);
+        assert_eq!(short["dependencies"]["a"]["resolved"], expected);
+        let long = read(&["ls", "--json", "--long", "--package-lock-only"]);
+        assert_eq!(long["dependencies"]["a"]["resolved"], raw);
+        let query = read(&["query", "*", "--package-lock-only"]);
+        assert_eq!(query[1]["resolved"], expected);
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+        assert!(!root.join("vendor").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}

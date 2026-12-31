@@ -278,7 +278,9 @@ impl<'a> AttributeMatcher<'a> {
                 };
                 if let Cow::Borrowed(Value::Array(array)) = item {
                     next.extend(array.iter().map(Cow::Borrowed));
-                } else if truthy(&item) {
+                } else if key.is_none() || truthy(&item) {
+                    // An array delimiter calls flat(), which retains false,
+                    // zero and null alongside other matching objects.
                     next.push(item);
                 }
             }
@@ -289,8 +291,13 @@ impl<'a> AttributeMatcher<'a> {
             // semverPseudo returns from inside its lookup loop after the
             // first property. Ordinary :attr walks the whole path.
             if semver && key.is_some() {
-                break;
+                return Ok(objects);
             }
+        }
+        // With only delimiters, semverPseudo runs out of lookup steps
+        // before it reaches nodeMatches. Plain :attr still calls some().
+        if semver && !self.path.is_empty() {
+            return Ok(Vec::new());
         }
         Ok(objects)
     }
@@ -456,6 +463,40 @@ fn semver_matches_the_indexed_version_in_a_nested_array() {
         ("1.0.0,:attr(metadata,[0])", true),
         (":attr(metadata,[0]),1.0.0", true),
         ("1.1.0,:attr(metadata,[0])", false),
+    ] {
+        let filter = SemverFilter::parse(args).unwrap();
+        assert_eq!(filter.test(&pkg).unwrap(), expected, "{args}");
+    }
+}
+
+// npm/cli 7acc3775 @npmcli/query fixupAttr and Arborist's
+// test/query-selector-all.js nested :attr(funding, :attr(...)) cases.
+#[cfg(test)]
+#[test]
+fn nested_attribute_delimiters_preserve_falsy_array_elements() {
+    use serde_json::json;
+
+    let empty = AttributeMatcher::parse(r#":attr(funding,:attr([type=""]))"#).unwrap();
+    for value in [json!(false), json!(0), json!("")] {
+        let mixed = json!({"funding":[value,{"type":"GitHub"}]});
+        assert!(empty.matches(&mixed).unwrap());
+        assert!(!empty.matches(&json!({"funding":[value]})).unwrap());
+    }
+    let typed = AttributeMatcher::parse(":attr(funding,:attr([type]))").unwrap();
+    let first = json!({"funding":[null,{"type":"GitHub"}]});
+    assert_eq!(typed.matches(&first).unwrap_err().code, "EQUERYTARGET");
+    let last = json!({"funding":[{"type":"GitHub"},null]});
+    assert!(typed.matches(&last).unwrap());
+}
+
+#[cfg(test)]
+#[test]
+fn semver_needs_a_property_after_a_leading_array_delimiter() {
+    let pkg = serde_json::json!({"version":"1.0.0","meta":{"version":"2.0.0"}});
+    for (args, expected) in [
+        ("1.0.0,:attr([version])", true),
+        ("1.0.0,:attr(:attr([version]))", false),
+        ("2.0.0,:attr(:attr(meta,[version]))", true),
     ] {
         let filter = SemverFilter::parse(args).unwrap();
         assert_eq!(filter.test(&pkg).unwrap(), expected, "{args}");

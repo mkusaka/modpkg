@@ -173,7 +173,7 @@ impl PeerSet {
                         std::collections::hash_map::Entry::Vacant(v) => match fetch(peer) {
                             Ok(pkg) => v.insert(pkg),
                             Err(err)
-                                if err.optional_resolution_failure() && defer_failure(&err) =>
+                                if err.optional_fetch_failure(peer) && defer_failure(&err) =>
                             {
                                 peers.push(request);
                                 continue;

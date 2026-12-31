@@ -299,8 +299,8 @@ pub fn query(input: &[String], exit: &mut ExitHandler) -> Result<i32, String> {
                 item["path"] = Value::Null;
                 item["realpath"] = Value::Null;
             }
-            item["resolved"] = if frozen && let Some(file) = n.virtual_file_resolution(&root) {
-                Value::String(file)
+            item["resolved"] = if frozen && let Some(url) = n.virtual_resolution(&root) {
+                Value::String(url)
             } else {
                 n.package["resolved"].clone()
             };

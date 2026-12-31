@@ -97,18 +97,18 @@ impl Node {
         if tree.is_project_root(self) && other_tree.is_project_root(other) {
             return self.same_project_path(tree, other, other_tree);
         }
-        // loadVirtual resolves local files from each lock's own directory.
-        // Keep integrity authoritative even when the archives move.
+        // loadVirtual uses consistentResolve for each lock independently.
+        // Integrity takes precedence over local paths and hosted Git forms.
         if tree.inventory.virtual_inspection && other_tree.inventory.virtual_inspection {
-            let file = |node: &Node, tree: &Tree| {
+            if let Some(same) = self.matching_integrity(other) {
+                return same;
+            }
+            let resolve = |node: &Node, tree: &Tree| {
                 let base = tree.inventory.known_root_path()?;
-                let source = node.package["resolved"].as_str()?;
-                source.strip_prefix("file:")?;
-                let spec = modpkg_npm_package_arg::npa(source, base).ok()?;
-                spec.fetch_spec
+                node.virtual_resolution(base)
             };
-            if let (Some(a), Some(b)) = (file(self, tree), file(other, other_tree)) {
-                return self.matching_integrity(other).unwrap_or(a == b);
+            if let (Some(a), Some(b)) = (resolve(self, tree), resolve(other, other_tree)) {
+                return a == b;
             }
         }
         self.matches_package(other)
@@ -469,10 +469,27 @@ mod tests {
             ("file:x.tgz", "sha512-a", "", false),
             ("file:x.tgz", "sha512-a", "sha512-a", true),
             ("file:../a/x.tgz", "", "", true),
+            ("../a/x.tgz", "", "", true),
+            ("./x.tgz", "", "", false),
             ("file:../a/x.tgz", "sha512-a", "sha512-b", false),
         ] {
             let a = make("a", "file:x.tgz", left);
             let b = make("b", source, right);
+            let x = a.inventory.get("node_modules/x").unwrap();
+            let y = b.inventory.get("node_modules/x").unwrap();
+            assert_eq!(x.matches_in(&a, y, &b), expected);
+            assert_eq!(y.matches_in(&b, x, &a), expected);
+        }
+
+        // test/consistent-resolve.js hosted forms also apply across locks.
+        for (source, expected) in [
+            ("git+ssh://git@github.com/a/b.git#main", true),
+            ("git://github.com/a/b#main", true),
+            ("git://github.com/a/b#other", false),
+            ("git+https://github.com/a/b.git#main", false),
+        ] {
+            let a = make("a", "github:a/b#main", "");
+            let b = make("b", source, "");
             let x = a.inventory.get("node_modules/x").unwrap();
             let y = b.inventory.get("node_modules/x").unwrap();
             assert_eq!(x.matches_in(&a, y, &b), expected);

@@ -896,14 +896,16 @@ pub fn ls(
                 if deduped {
                     label.push_str(&format!(" {}", display.paint(2, "deduped")));
                 } else {
-                    if let Some(target) = &n.target {
-                        output["resolved"] = json!(link_resolved(&n.location, target));
-                    } else if (lock_only
-                        || resolved.is_some_and(modpkg_pacote::file::archive_suffix))
-                        && let Some(file) = n.virtual_file_resolution(&cwd)
-                    {
-                        output["resolved"] = json!(file);
-                    } else if let Some(url) = resolved {
+                    let normalized = if let Some(target) = &n.target {
+                        Some(link_resolved(&n.location, target))
+                    } else if lock_only {
+                        n.virtual_resolution(&cwd)
+                    } else if resolved.is_some_and(modpkg_pacote::file::archive_suffix) {
+                        n.virtual_file_resolution(&cwd)
+                    } else {
+                        None
+                    };
+                    if let Some(url) = normalized.as_deref().or(resolved) {
                         output["resolved"] = json!(url);
                     }
                     output["overridden"] = json!(tree.overridden(n));

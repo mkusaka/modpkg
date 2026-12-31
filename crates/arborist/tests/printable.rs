@@ -386,3 +386,75 @@ fn printable_uses_the_current_bundle_owner_over_cached_metadata() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/printable.js "variations" and lib/node.js
+// packageName/version getters keep truthy values without coercion.
+#[test]
+fn printable_keeps_raw_identity_fields_including_the_live_link_version() {
+    let mut tree = graph(json!({
+        "":{},
+        "node_modules/alias":{"link":true,"resolved":"lib"},
+        "lib":{"name":"original","version":"1.0.0"}
+    }));
+    for value in [json!(["lib"]), json!(true), json!(7), json!({})] {
+        let package = json!({"name":value,"version":value});
+        tree.inventory.add(Node::new("lib", package).unwrap());
+        let link = Printable::new(&tree, Path::new(ROOT)).render("node_modules/alias");
+        assert_eq!(link["packageName"], "original");
+        assert_eq!(link["version"], value);
+        assert_eq!(link["target"]["packageName"], value);
+        assert_eq!(link["target"]["version"], value);
+    }
+    for value in [json!(0), json!(false), json!("")] {
+        let package = json!({"name":value,"version":value});
+        tree.inventory.add(Node::new("lib", package).unwrap());
+        let link = Printable::new(&tree, Path::new(ROOT)).render("node_modules/alias");
+        assert!(link.get("version").is_none());
+        assert!(link["target"].get("version").is_none());
+        assert!(link["target"].get("packageName").is_none());
+    }
+}
+
+// npm/cli 7acc3775 lib/printable.js EdgeIn/EdgeOut and test/node.js
+// "reloading named edges should refresh edgesIn".
+#[test]
+fn printable_edges_follow_detached_and_redirected_requests() {
+    let mut tree = graph(json!({
+        "":{"dependencies":{"a":"1"},"optionalDependencies":{"extra":"1"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"extra":"1"}},
+        "node_modules/extra":{"version":"1.0.0"}
+    }));
+    let mut a = tree.inventory.delete("node_modules/a").unwrap();
+    a.edges_out["extra"].to = None;
+    tree.inventory.add(a);
+    let initial = tree.printable(Path::new(ROOT));
+    let extra = &initial["children"]["extra"];
+    assert_eq!(extra["edgesIn"].as_array().unwrap().len(), 1);
+    assert_eq!(extra["edgesIn"][0]["from"], "");
+
+    tree.inventory.delete("node_modules/extra").unwrap();
+    tree.inventory.delete("node_modules/a").unwrap();
+    let view = Printable::new(&tree, Path::new(ROOT));
+    let out = view.render("");
+    assert_eq!(out["edgesOut"]["a"]["error"], "MISSING");
+    assert_eq!(out["edgesOut"]["a"]["to"], Value::Null);
+    assert_eq!(out["edgesOut"]["extra"]["to"], Value::Null);
+    assert!(out["edgesOut"]["extra"].get("error").is_none());
+    assert_eq!(debug(&view)["edgesOut"]["a"], "{prod a@1 MISSING}");
+}
+
+// npm/cli 7acc3775 lib/node.js nameFromFolder and lib/printable.js
+// ArboristNode. The view can supply a base for a pathless lock graph.
+#[test]
+fn printable_uses_the_scoped_base_and_clamps_external_paths_at_the_root() {
+    let mut tree = graph(json!({"":{}}));
+    tree.inventory
+        .add(Node::new("../../../lib", json!({})).unwrap());
+    let view = Printable::new(&tree, Path::new("/@scope/pkg"));
+    let root = view.render("");
+    assert_eq!(root["name"], "@scope/pkg");
+    assert!(root.get("packageName").is_none());
+    assert_eq!(view.render("../../../lib")["path"], "/lib");
+    let relative = Printable::new(&tree, Path::new("../pkg"));
+    assert_eq!(relative.render("../../../lib")["path"], "../../../lib");
+}

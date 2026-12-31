@@ -73,6 +73,20 @@ pub struct QueryItem<'a> {
 }
 
 impl QueryItem<'_> {
+    // missingPseudo assigns the original request to the detached Node.
+    // Installed nodes only see edges still connected to their location.
+    fn requests<'a>(&'a self, tree: &'a Tree) -> impl Iterator<Item = &'a crate::Edge> {
+        let missing = self
+            .node
+            .edges_in
+            .first()
+            .filter(|_| self.missing)
+            .and_then(|(from, name)| tree.inventory.get(from)?.edges_out.get(name));
+        tree.live_incoming(&self.node)
+            .map(|(_, edge)| edge)
+            .chain(missing)
+    }
+
     fn sort_location(&self) -> &str {
         if self.missing {
             "undefined"
@@ -197,7 +211,7 @@ impl Tree {
             let Some(slot) = node.in_node_modules() else {
                 continue;
             };
-            if !node.edges_in.is_empty()
+            if self.live_incoming(node).next().is_some()
                 && !self.inventory.nodes.contains_key(slot)
                 && (self.inventory.display_ancestors || node.sibling_slot() == Some(slot))
             {
@@ -282,6 +296,7 @@ impl<'a> QueryView<'a> {
                 overridden: tree.overridden(node),
             });
         }
+        let installed = items.len();
         for (&slot, &extraneous) in &self.lookup_parents {
             index.insert(slot, items.len());
             let mut node = Node::new(slot, json!({}))?;
@@ -338,12 +353,18 @@ impl<'a> QueryView<'a> {
         for (loc, node) in tree.inventory.iter() {
             let from = index[loc];
             for edge in node.edges_out.values() {
-                let to = if let Some(target) = &edge.to {
+                let target = edge
+                    .to
+                    .as_deref()
+                    .and_then(|loc| index.get(loc))
+                    .copied()
+                    .filter(|&i| i < installed);
+                let to = if let Some(target) = target {
                     // Direct edges always point at their logical entry.
                     // Store links and physical targets compete only after
                     // the full selector has run, in Query's CLI projection.
-                    index[target.as_str()]
-                } else if edge.missing() {
+                    target
+                } else if !edge.optional() {
                     let version = project.map_or(Cow::Borrowed(edge.spec.as_str()), |base| {
                         edge.display_spec(base)
                     });
@@ -882,7 +903,7 @@ impl Query<'_> {
                                         .get(loc)
                                         .ok_or_else(|| null_property("edgesIn"))?,
                                 };
-                                target.edges_in.len() > 1
+                                self.tree.live_incoming(target).nth(1).is_some()
                             }
                             Predicate::Overridden => item.overridden,
                             Predicate::Has => {
@@ -900,8 +921,7 @@ impl Query<'_> {
                                 )?;
                                 !inner.is_empty()
                             }
-                            Predicate::Invalid => n.edges_in.iter().any(|(from, name)| {
-                                let edge = &self.tree.inventory.nodes[from].edges_out[name];
+                            Predicate::Invalid => item.requests(self.tree).any(|edge| {
                                 self.tree.edge_error(edge) == Some("INVALID")
                                     && !self
                                         .project
@@ -926,8 +946,8 @@ impl Query<'_> {
                                 // typePseudo parses every incoming request, including
                                 // those following a successful match and unknown types.
                                 let mut found = false;
-                                for (from, name) in &n.edges_in {
-                                    let edge = &self.tree.inventory.nodes[from].edges_out[name];
+                                for edge in item.requests(self.tree) {
+                                    let name = &edge.name;
                                     let spec = resolve(Some(name), &edge.spec, Path::new("."))
                                         .map_err(|e| Error::new(e.code, e.message))?;
                                     found |= match &predicate {
@@ -982,8 +1002,7 @@ impl Query<'_> {
                 _ => item.flags.optional,
             };
             if flag
-                || item.node.edges_in.iter().any(|(from, name)| {
-                    let e = &self.tree.inventory.nodes[from].edges_out[name];
+                || item.requests(self.tree).any(|e| {
                     // edgeIsType compares edge.type, not the broader
                     // optional/peer accessors. peerOptional is a distinct
                     // declaration when the node also has a production path.

@@ -36,7 +36,14 @@ impl Node {
     pub fn virtual_file_resolution(&self, root: &Path) -> Option<String> {
         let resolved = self.package.get("resolved")?;
         resolved.as_str()?.strip_prefix("file:")?;
-        let url = crate::consistent_resolve::consistent_resolve(Some(resolved), root, None, false)?;
+        self.virtual_resolution(root)
+    }
+
+    /// loadVirtual.#loadNode normalizes all resolutions, including hosted
+    /// Git shortcuts and bare archive paths, without rewriting the manifest.
+    pub fn virtual_resolution(&self, root: &Path) -> Option<String> {
+        let source = self.package.get("resolved");
+        let url = crate::consistent_resolve::consistent_resolve(source, root, None, false)?;
         // read_actual canonicalizes the project directory. npm exposes a
         // normal drive letter, not Windows' internal verbatim prefix.
         #[cfg(windows)]
@@ -348,30 +355,28 @@ impl<'a> Explainer<'a> {
             result["version"] = version.clone();
         }
         let invalid = name.is_none() || !super::truthy(&node.package["version"]);
-        if !details && invalid && node.errors.is_empty() {
-            // Node._explain creates an ordinary Error for an incomplete
-            // manifest. Its message is not enumerable in JSON.stringify.
-            result["errors"] = json!([{}]);
-            result["package"] = node.inspection_manifest(self.base, false)?;
-        }
-        if !details
-            && node
-                .errors
-                .iter()
-                .any(|e| e.code == "ENOENT" || e.json_position.is_some())
-        {
-            // Node's fs error exposes these fields to JSON.stringify, but
-            // the localized message and stack are not enumerable.
+        if !details && (invalid || !node.errors.is_empty()) {
+            // JSON.stringify keeps the order of errors. A plain Error's
+            // message is non-enumerable, so it contributes an empty object.
             let mut path = self.base.to_owned();
             path.extend(node.location.split('/'));
             path.push("package.json");
-            result["errors"] =
-                if let Some(position) = node.errors.iter().find_map(|e| e.json_position) {
-                    json!([{"position":position,"code":"EJSONPARSE","systemError":{},"path":path}])
-                } else {
+            let mut errors = Vec::new();
+            for error in &node.errors {
+                let item = if let Some(position) = error.json_position {
+                    json!({"position":position,"code":"EJSONPARSE","systemError":{},"path":path})
+                } else if error.code == "ENOENT" {
                     let errno = if cfg!(windows) { -4058 } else { -2 };
-                    json!([{"errno":errno,"code":"ENOENT","syscall":"open","path":path}])
+                    json!({"errno":errno,"code":"ENOENT","syscall":"open","path":path})
+                } else {
+                    json!({})
                 };
+                errors.push(item);
+            }
+            if errors.is_empty() {
+                errors.push(json!({}));
+            }
+            result["errors"] = Value::Array(errors);
             result["package"] = node.inspection_manifest(self.base, false)?;
         }
         if details {
@@ -435,8 +440,9 @@ impl<'a> Explainer<'a> {
             // Virtual graph construction can connect incoming edges in
             // traversal order. Explain parents in package insertion order,
             // as if npm had attached each Node to the root in turn.
-            let mut incoming: Vec<_> = node.edges_in.iter().collect();
-            incoming.sort_by_key(|(source, _)| {
+            let mut incoming: Vec<_> = tree.live_incoming(node).collect();
+            incoming.sort_by_key(|(_, edge)| {
+                let source = &edge.from;
                 let phase = self
                     .workspace_pass
                     .map_or(0, |count| tree.workspace_parent_phase(source, count));
@@ -447,13 +453,7 @@ impl<'a> Explainer<'a> {
                 };
                 (phase, depth, tree.inventory.nodes.get_index_of(source))
             });
-            for (source, key) in incoming {
-                let Some(parent) = tree.inventory.get(source) else {
-                    continue;
-                };
-                let Some(edge) = parent.edges_out.get(key) else {
-                    continue;
-                };
+            for (parent, edge) in incoming {
                 let error = tree.edge_error(edge).filter(|error| {
                     details || *error != "INVALID" || !node.inspection_root_tarball(self.base, edge)
                 });

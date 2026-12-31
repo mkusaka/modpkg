@@ -250,7 +250,7 @@ fn incomplete_registry_tags_and_aliases_use_the_optional_boundary() {
 // even when the project has no separate request for the provider.
 #[test]
 fn missing_required_peer_of_an_optional_consumer_is_an_inert_sibling() {
-    for code in ["ETARGET", "EINCOMPLETEMANIFEST"] {
+    for code in ["ETARGET", "EINCOMPLETEMANIFEST", "EFETCH"] {
         for field in ["optionalDependencies", "dependencies"] {
             let root = json!({"name":"root",(field):{"plugin":"1"}});
             let result = Arborist::build_ideal_tree(root, |edge| match edge.name.as_str() {
@@ -258,6 +258,9 @@ fn missing_required_peer_of_an_optional_consumer_is_an_inert_sibling() {
                     "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}
                 })),
                 "x" if code == "ETARGET" => Err(Error::new("ETARGET", "missing x")),
+                "x" if code == "EFETCH" => {
+                    Err(Error::new("EFETCH", "E503: registry request failed"))
+                }
                 "x" => Ok(json!({"name":"x"})),
                 _ => panic!("unexpected request for {}", edge.name),
             });
@@ -755,5 +758,44 @@ fn failed_private_advisory_keeps_its_required_consumer() {
             assert!(lock["packages"].get(slot).is_none());
             assert_eq!(lock["packages"]["node_modules/x"]["version"], "2.0.0");
         }
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #nodeFromSpec, #failureNode
+// and #pruneFailedOptional. Extend #9342 to exhausted HTTP retries.
+#[test]
+fn registry_server_failures_follow_the_optional_boundary() {
+    for err in [
+        Error::new("E500", "registry request failed"),
+        Error::new("EFETCH", "E503: registry request failed"),
+        Error::new("EFETCH", "E429: registry request failed"),
+        Error::new("E408", "registry request failed"),
+    ] {
+        let root = json!({"optionalDependencies":{"missing":"1"}});
+        let tree = Arborist::build_ideal_tree(root, |_| Err(err.clone())).unwrap();
+        let node = tree.inventory.get("node_modules/missing").unwrap();
+        assert!(node.inert());
+        assert_eq!(node.errors[0], err);
+        let lock = tree.lockfile_v3().unwrap();
+        assert!(lock["packages"].get("node_modules/missing").is_none());
+
+        let root = json!({"dependencies":{"missing":"1"}});
+        let failure = Arborist::build_ideal_tree(root, |_| Err(err.clone())).unwrap_err();
+        assert_eq!(failure, err);
+    }
+}
+
+#[test]
+fn optional_registry_errors_do_not_hide_other_fetch_failures() {
+    for message in [
+        "E503: malformed package",
+        "E5030: registry request failed",
+        "E401: registry request failed",
+        "EINTEGRITY: registry request failed",
+    ] {
+        let root = json!({"optionalDependencies":{"plugin":"1"}});
+        let err = Error::new("EFETCH", message);
+        let failure = Arborist::build_ideal_tree(root, |_| Err(err.clone())).unwrap_err();
+        assert_eq!(failure, err);
     }
 }

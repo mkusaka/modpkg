@@ -493,9 +493,17 @@ impl Arborist {
                 // (#9249). A missing peer alone never requests installation.
                 let explicit = !directory
                     && update_names.contains(&name)
+                    // #problemEdges keeps a valid workspace before checking
+                    // named updates or explicit add requests. The consumer
+                    // can use a registry range even though the owner links it.
+                    && !edge
+                        .to
+                        .as_deref()
+                        .and_then(|to| tree.inventory.get(to))
+                        .is_some_and(|to| tree.is_workspace(to) && tree.edge_valid(&edge))
                     && (selected
                         || self.named_update
-                            && (!edge.peer() || !peer_only && tree.named_peer_leaf(&edge, lock))
+                            && (!edge.peer() || !peer_only && tree.named_peer_provider(&edge, lock))
                         || (peer_only
                             && self.overlays.is_empty()
                             && edge.kind == crate::EdgeType::PeerOptional
@@ -605,7 +613,7 @@ impl Arborist {
                     Err(e)
                         if (edge.to.is_none() || tree.shadowed_optional_failure(&edge, &edge))
                             && tree.optional_failure_candidate(&edge)
-                            && e.optional_resolution_failure()
+                            && e.optional_fetch_failure(&edge)
                             && (!e.offline_cache_miss()
                                 || edge.to.is_none() && edge.registry_request()) =>
                     {
@@ -927,6 +935,25 @@ impl Error {
             || self.code == "EFETCH" && self.message.starts_with("ENOTCACHED:")
     }
 
+    // #nodeFromSpec records registry HTTP failures before #pruneFailedOptional
+    // decides whether the requester can be omitted. The CLI preserves the
+    // status in npm-registry-fetch's Display string under EFETCH.
+    pub(super) fn optional_fetch_failure(&self, edge: &Edge) -> bool {
+        if self.optional_resolution_failure() {
+            return true;
+        }
+        let code = match self.code {
+            "EFETCH" => self.message.strip_suffix(": registry request failed"),
+            code => Some(code),
+        };
+        code.is_some_and(|code| {
+            matches!(
+                code.as_bytes(),
+                b"E408" | b"E429" | [b'E', b'5', b'0'..=b'9', b'0'..=b'9']
+            )
+        }) && edge.registry_request()
+    }
+
     pub(super) fn optional_resolution_failure(&self) -> bool {
         self.offline_cache_miss()
             || matches!(
@@ -1196,7 +1223,7 @@ impl Tree {
     // provider owned exclusively by peers has no ordinary
     // edge to trigger the update. Refresh it on the consumer's normal
     // visit, not on the preparatory peer pass or after a fresh placement.
-    fn named_peer_leaf(&self, edge: &Edge, lock: Option<&Tree>) -> bool {
+    fn named_peer_provider(&self, edge: &Edge, lock: Option<&Tree>) -> bool {
         let Some(to) = edge.to.as_deref() else {
             return false;
         };
@@ -1218,22 +1245,52 @@ impl Tree {
             && node.name == node.package_name()
             && node.target.is_none()
             && node.package["inBundle"] != true
-            && node.edges_out.is_empty()
             && self.edge_valid(edge)
-            && (node.edges_in.len() == 1 && !edge.optional() || self.shared_peer_leaf(node))
+            && (node.edges_in.len() == 1 && !edge.optional() || self.shared_peer_provider(node))
+            && (node.edges_out.is_empty() || self.peer_uses_root_pins(node))
+    }
+
+    // A provider can rely on ordinary project pins without owning a
+    // private branch. These packages stay required even if a replacement
+    // drops the request. The normal placement pass checks new ranges.
+    fn peer_uses_root_pins(&self, node: &Node) -> bool {
+        let root = &self.inventory.nodes[""];
+        node.in_node_modules() == Some("")
+            && root.package.get("workspaces").is_none()
+            && node.package.get("bundleDependencies").is_none()
+            && node.package.get("bundledDependencies").is_none()
+            && node.edges_out.values().all(|edge| {
+                edge.kind == crate::EdgeType::Prod
+                    && edge.override_key.is_none()
+                    && edge.raw_spec == edge.spec
+                    && modpkg_node_semver::Range::parse(&edge.spec).is_ok()
+                    && self.edge_valid(edge)
+                    && root
+                        .edges_out
+                        .get(&edge.name)
+                        .is_some_and(|pin| pin.kind == crate::EdgeType::Prod)
+                    && edge
+                        .to
+                        .as_deref()
+                        .and_then(|path| self.inventory.get(path))
+                        .is_some_and(|child| {
+                            child.edges_out.is_empty()
+                                && child.errors.is_empty()
+                                && child.package["inBundle"] != true
+                                && self.independent_project_pin(&edge.name, child)
+                        })
+            })
     }
 
     // Like Node.canReplaceWith, let each peer try its candidate against
     // every consumer. If the broad range's latest release is incompatible,
     // KEEP leaves the original lock in place for the narrower request.
-    fn shared_peer_leaf(&self, node: &Node) -> bool {
+    fn shared_peer_provider(&self, node: &Node) -> bool {
         let root = &self.inventory.nodes[""];
+        let workspaces = !root.package["workspaces"].is_null()
+            && root.edges_out.values().any(Edge::workspace);
         node.in_node_modules() == Some("")
             && !root.edges_out.contains_key(&node.name)
-            // Empty workspace declarations and unmatched patterns add
-            // no workspace owners to the placement graph.
-            && (root.package["workspaces"].is_null()
-                || !root.edges_out.values().any(Edge::workspace))
             && !root.has_overrides()
             // The provider must still be required. An optional peer can
             // narrow a shared update, never introduce an absent package.
@@ -1243,7 +1300,14 @@ impl Tree {
             && node.edges_in.iter().all(|(from, key)| {
                 let consumer = &self.inventory.nodes[from];
                 let peer = &consumer.edges_out[key];
-                consumer.in_node_modules() == Some("")
+                // A workspace elsewhere in the graph cannot constrain a
+                // provider held only by direct root consumers. Keep shared
+                // workspace branches and filtered edits on the normal path.
+                let root_only = !workspaces
+                    || self.overlays.is_empty()
+                        && matches!(consumer.edges_in.as_slice(), [(from, _)] if from.is_empty());
+                root_only
+                    && consumer.in_node_modules() == Some("")
                     && consumer.target.is_none()
                     && consumer.name == consumer.package_name()
                     && consumer.package["inBundle"] != true

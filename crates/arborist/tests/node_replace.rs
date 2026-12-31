@@ -123,3 +123,28 @@ fn actual_slot_name_alone_does_not_establish_package_identity() {
         assert!(tree.can_replace_with(slot, current, &[]));
     }
 }
+
+// npm/cli 7acc3775 test/node.js "canReplaceWith is always false when
+// packageName does not match", extended to non-string manifest fields.
+#[test]
+fn replacement_names_obey_javascript_strict_equality() {
+    let slot = "node_modules/alias";
+    for (left, right, same) in [
+        (json!(true), json!(1), false),
+        (json!(1), json!(2), false),
+        (json!(1), json!(1.0), true),
+        (json!(true), json!(true), true),
+        (json!(false), json!(""), true),
+        (json!([]), json!(""), false),
+        (json!(["name"]), json!(["name"]), false),
+        (json!({}), json!({}), false),
+    ] {
+        let mut tree = graph(json!({"":{}}));
+        let current = Node::new(slot, json!({"name":left,"version":"1.0.0"})).unwrap();
+        let candidate = Node::new(slot, json!({"name":right,"version":"2.0.0"})).unwrap();
+        tree.inventory.add(current);
+        let installed = tree.inventory.get(slot).unwrap();
+        assert!(tree.can_replace_with(slot, installed, &[]));
+        assert_eq!(tree.can_replace_with(slot, &candidate, &[]), same);
+    }
+}
