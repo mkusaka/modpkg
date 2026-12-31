@@ -57,6 +57,26 @@ a whole-workspace result for the later revisions in the table below.
 | [23d1d3ab](https://github.com/mkusaka/modpkg/commit/23d1d3abef0ba10d8586b427e318a1cbd0c52b23996a41c70b288274b52752db) | 529 passed, 0 skipped | The original 206 controls plus 64 separate joint optional-dependency failure replays |
 | [2733a5df](https://github.com/mkusaka/modpkg/commit/2733a5dff5ceffa01d68acc35e74965282c577ab2144a292f51cc13e5a5d67f2) | 247 passed, 0 skipped | 32 order-balanced loopback installs and nine lowdb offline samples across npm, mod and Bun; these install-only samples disabled scripts |
 
+Joining all 71 disjoint Linux test logs on df0dc842 with the repository's
+[port ledger checker](tools/port-results.py) observed 4,736 of 4,743 literal
+entries through Nextest, 3,219 of 3,255 dynamic entries, 212 of 214 parent
+calls, 123 of 123 outside calls, and 195 of 196 standalone calls. Separately,
+both mapped compile-fail examples matched their passing doctest source lines.
+Nine known differences and two of five upstream skips had passing regression
+tests on Linux. These are not identical-behavior results. The complete
+three-OS mapping still requires native Windows and macOS job evidence.
+
+The ordinary optimized Linux executable from the exact 620e4313 tree used
+Rust 1.101.0, `cargo build --locked --offline --release -j1`, and produced
+SHA-256 `1471d3246e4469c9724e219135270f9ef03a91b4b5446ce6247bf53896c680cc`.
+All 64 balanced loopback installations passed (eight rounds, four clients
+or modes, cold and warm); all 32 warm runs had zero accepts and requests.
+On pinned lowdb, three native offline runs matched all 819 entries and both
+lockfiles. An additional three-way offline comparison passed nine measured
+samples after warmups; only Bun's absent private npm lock was exempt.
+These shared-host smoke runs establish correctness on these fixtures, not
+an across-workload latency ranking.
+
 The broad unmodified CLI comparator remains unqualified on this local
 host. The pinned npm control could not enumerate interfaces with Node's
 `os.networkInterfaces()`, so its own `local-address=127.0.0.1` fixture
