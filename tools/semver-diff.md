@@ -26,11 +26,14 @@ partial versions, numeric and alphanumeric prerelease identifiers and
 build metadata. They compare the version and build identifiers separately
 because the version string omits build metadata. The 320 right-to-left
 cases also check overlapping suffixes and trailing characters that occupy
-one or two UTF-16 code units.
+one or two UTF-16 code units. The 960 minVersion rows compare the selected
+version, build metadata and constructor flags for comparator ranges under all
+four options. No candidate and invalid-range exceptions are distinct outcomes.
 
 A successful run ends with the following output.
 
     512 forward and 320 RTL coerce cases
+    960 minVersion cases
     28800 subset cases, 44544 validRange cases, 0 mismatches
 
 A wrong revision, incomplete matrix, compilation error or comparison failure

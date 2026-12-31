@@ -65,6 +65,34 @@ function coerceCases (semver, rows) {
   }
 }
 
+// A minimum is a strict object even when its comparators were parsed loosely.
+// Keep exceptions distinct from unsatisfiable ranges and check both option flags.
+function minVersionCases (semver, rows) {
+  const bounds = [
+    '0.0.0-0', '01.02.03', '1.2.3', '1.2.3-alpha.1+09', '1.2.3-01',
+    '2.0.0-09007199254740992', '1.2.9007199254740991', '1.x',
+  ]
+  for (let mode = 0; mode < 4; mode++) {
+    const opts = { loose: !!(mode & 1), includePrerelease: !!(mode & 2) }
+    for (const bound of bounds) {
+      for (const op of ['', '<', '<=', '>', '>=', '~']) {
+        const cmp = op + bound
+        for (const input of [cmp, '>=1 ' + cmp, cmp + ' <3', '1 || ' + cmp, '* || ' + cmp]) {
+          let result
+          try {
+            const v = semver.minVersion(input, opts)
+            result = v ? [v.version, v.build.join('.'), +v.loose, +v.includePrerelease].join('|') : 'none'
+          } catch (error) {
+            if (!(error instanceof TypeError)) throw error
+            result = 'invalid'
+          }
+          rows.push(['minVersion', mode, input, '', result].join('\t'))
+        }
+      }
+    }
+  }
+}
+
 function rangeCases (semver, rows) {
   const digits = ['0', '1', 'x', '*']
   const patches = ['0', '1', 'x', 'X', '*', '01', 'v1', '']
@@ -134,6 +162,8 @@ function run (checkout, tmp) {
   assert.equal(rows.length, 73344)
   coerceCases(semver, rows)
   assert.equal(rows.length, 74176)
+  minVersionCases(semver, rows)
+  assert.equal(rows.length, 75136)
 
   // This crate has no dependencies. Keep every build artifact outside the workspace.
   const lib = join(tmp, 'libmodpkg_node_semver.rlib')

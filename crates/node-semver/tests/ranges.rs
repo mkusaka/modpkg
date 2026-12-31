@@ -447,3 +447,62 @@ fn formatted_value_is_lazy_and_cached() {
     assert_eq!(r.formatted(), Some(">=1.2.3"));
     assert!(std::ptr::eq(r.format(), r.format()));
 }
+
+// Extend npm/node-semver 10745038 test/ranges/min-version.js. Even loose
+// ranges construct strict, build-free version objects when computing their minimum.
+#[test]
+fn minimum_version_reparses_normalized_comparators_in_strict_mode() {
+    let options = Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    for (range, expected) in [
+        (">=01.02.03", "1.2.3"),
+        ("^01.02.03", "1.2.3"),
+        (">=01.02.03-rc1+abc", "1.2.3-rc1"),
+        (">01.02.03-rc1", "1.2.3-rc1.0"),
+        (">=0.0.0-0", "0.0.0"),
+        ("<2.0.0-09007199254740992", "0.0.0"),
+        ("* || >=3.2.1-09007199254740992", "0.0.0"),
+    ] {
+        let v = min_version_with(range, options).unwrap().unwrap();
+        assert_eq!(v.to_string(), expected, "{range}");
+        assert_eq!(v.options, Options::default(), "{range}");
+        assert!(v.build.is_empty(), "{range}");
+    }
+    // The loose prerelease component is not normalized into a safe integer.
+    // The strict reparse therefore fails, including for ignored upper bounds.
+    for input in [
+        ">=01.02.03-09007199254740992",
+        ">=1 <2.0.0-09007199254740992",
+        "<2.0.0-09007199254740992 >=1.0.0",
+        "1 || >=3.2.1-09007199254740992",
+    ] {
+        assert_eq!(
+            min_version_with(input, options),
+            Err(Error::InvalidVersion),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn minimum_version_only_reparses_incremented_candidate_for_different_options() {
+    let range = ">1.2.9007199254740991";
+    assert_eq!(
+        min_version(range).unwrap().unwrap().to_string(),
+        "1.2.9007199254740992"
+    );
+    for (loose, include_prerelease) in [(true, false), (false, true), (true, true)] {
+        assert_eq!(
+            min_version_with(
+                range,
+                Options {
+                    loose,
+                    include_prerelease
+                }
+            ),
+            Err(Error::InvalidVersion)
+        );
+    }
+}
