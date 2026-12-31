@@ -1,9 +1,9 @@
 //! A simple removal leaves unrelated verified package files in place.
 #![cfg(target_os = "linux")]
 use modpkg_arborist::{Arborist, Node, ReifyOptions};
-use modpkg_pacote::extracted::{extract_verified, VerifiedContent};
-use modpkg_ssri::{from_data, Integrity};
-use serde_json::{json, Value};
+use modpkg_pacote::extracted::{VerifiedContent, extract_verified};
+use modpkg_ssri::{Integrity, from_data};
+use serde_json::{Value, json};
 use std::{
     fs,
     os::unix::fs::MetadataExt,
@@ -25,7 +25,10 @@ fn verified(node: &Node) -> Option<VerifiedContent> {
     VerifiedContent::from_reader(archive(&node.name), &pin, None).ok()
 }
 fn install(path: &Path, options: ReifyOptions, damage: bool) -> usize {
-    let arb = Arborist::new(path);
+    install_with_verifier(path, options, damage, true)
+}
+fn install_with_verifier(path: &Path, options: ReifyOptions, damage: bool, offline: bool) -> usize {
+    let arb = Arborist::new(path).with_cache_only_retired_registry(offline);
     let bytes = fs::read(path.join("package-lock.json")).unwrap();
     let (input, reference) = arb.load_install_snapshot(&bytes).unwrap();
     let package = serde_json::from_slice(&fs::read(path.join("package.json")).unwrap()).unwrap();
@@ -50,7 +53,13 @@ fn install(path: &Path, options: ReifyOptions, damage: bool) -> usize {
             extract_verified(verified(node).unwrap(), pin, dest, None).unwrap();
             Ok(())
         },
-        verified,
+        |node| {
+            // CLI shared_registry requires its identity to come from a
+            // dependency edge. Reading the SRI alone hid the lost identity.
+            (node.registry_names.as_slice() == [node.package_name()])
+                .then(|| verified(node))
+                .flatten()
+        },
         |_| panic!("unexpected fetch"),
     )
     .unwrap();
@@ -155,4 +164,21 @@ fn unsupported_bin_policy_or_changed_javascript_requires_normal_extraction() {
         );
         assert_eq!(fs::read(file).unwrap(), source);
     }
+}
+
+#[test]
+fn online_verifier_cannot_use_a_prior_edge_as_new_fetch_authority() {
+    let project = prepare();
+    assert_eq!(
+        install_with_verifier(
+            project.path(),
+            ReifyOptions {
+                ignore_scripts: true,
+                ..Default::default()
+            },
+            false,
+            false
+        ),
+        1
+    );
 }

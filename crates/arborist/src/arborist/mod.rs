@@ -81,6 +81,7 @@ pub struct Arborist {
     root_script_diagnostic: Option<RootScriptDiagnostic>,
     root_script_notices: Option<RootScriptNotices>,
     rebuild_linked_owner: bool,
+    cache_only_retired_registry: bool,
     retained_links: Vec<Node>,
     allow_all_scripts: bool,
     rebuild_bundle: bool,
@@ -220,6 +221,14 @@ impl Arborist {
         self
     }
 
+    /// Permit a verified, no-network lookup for a retired ordinary registry
+    /// leaf whose sole source was a valid root dev edge in the prior lock.
+    /// Only enable this when the verifier cannot fetch or repair missing content.
+    pub fn with_cache_only_retired_registry(mut self, enabled: bool) -> Self {
+        self.cache_only_retired_registry = enabled;
+        self
+    }
+
     /// npm passes command-level lifecycle settings to the rebuild queues.
     /// Per-package environment values take precedence at spawn time.
     pub fn with_script_options(
@@ -341,6 +350,7 @@ impl Arborist {
             root_script_diagnostic: None,
             root_script_notices: None,
             rebuild_linked_owner: false,
+            cache_only_retired_registry: false,
             retained_links: Vec::new(),
             allow_all_scripts: false,
             rebuild_bundle: true,

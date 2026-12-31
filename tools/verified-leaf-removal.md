@@ -55,3 +55,15 @@ numbers, modes, modification and change timestamps. The default dirty check
 fails on any difference. `--dirty --observe-dirty` is a separate diagnostic
 that reports `"parity": false` for the known README difference; never count
 that observation as passing full parity.
+
+
+The real CLI verifier selects its registry from validated incoming dependency
+edges. A removed package has no incoming edge in the final graph. In offline
+mode only, the incremental planner derives that identity from the unchanged
+prior public lock's sole valid, direct root development edge, after checking
+the live hidden lock. It requires the exact canonical registry tarball, pin,
+requested range and unambiguous actual package identity. An alias, additional
+owner, non-development edge, changed origin, or unverifiable prior record
+falls back to regular installation. Enabling this cache-only proof does not
+authorize a new network request for a removed package. None of these checks
+waives verification of the installed data or an edited README.

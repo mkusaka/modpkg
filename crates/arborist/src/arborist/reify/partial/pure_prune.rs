@@ -118,6 +118,64 @@ fn new_table_only_deletes_leaf<'a>(
     Some((removed, loc))
 }
 
+fn exact_registry_archive(locked: &Value, registry: &str, name: &str) -> bool {
+    let Some(version) = locked["version"].as_str() else {
+        return false;
+    };
+    let leaf = name.rsplit('/').next().unwrap_or("");
+    narrow_package(locked)
+        && locked["resolved"].as_str()
+            == Some(format!("{registry}{name}/-/{leaf}-{version}.tgz").as_str())
+}
+
+/// Use the same graph-derived registry names as a live install. Neither the
+/// directory, tarball URL, nor the archived package's name is an authority.
+fn prior_direct_identity(
+    previous: &Tree,
+    registry: &str,
+    location: &str,
+    removed: &str,
+    request: &str,
+) -> Option<Vec<String>> {
+    let node = previous.inventory.get(location)?;
+    if !exact_registry_archive(&node.package, registry, removed) {
+        return None;
+    }
+    let [(from, key)] = node.edges_in.as_slice() else {
+        return None;
+    };
+    if !from.is_empty()
+        || key != removed
+        || node.target.is_some()
+        || node.package_name() != removed
+        || !node.errors.is_empty()
+    {
+        return None;
+    }
+    let edge = previous.root()?.edges_out.get(removed)?;
+    if edge.kind != crate::EdgeType::Dev
+        || edge.to.as_deref() != Some(location)
+        || edge.raw_spec != request
+        || edge.spec != request
+        || edge.override_key.is_some()
+        || !previous.edge_valid(edge)
+    {
+        return None;
+    }
+    let parsed = modpkg_npm_package_arg::resolve(Some(removed), request, Path::new(".")).ok()?;
+    if parsed.registry != Some(true)
+        || parsed.name.as_deref() != Some(removed)
+        || !matches!(
+            parsed.kind,
+            modpkg_npm_package_arg::Kind::Version | modpkg_npm_package_arg::Kind::Range
+        )
+    {
+        return None;
+    }
+    let names = previous.registry_package_names(node);
+    (names.as_slice() == [removed]).then_some(names)
+}
+
 pub(super) fn prepare(
     arb: &Arborist,
     tree: &Tree,
@@ -172,7 +230,7 @@ pub(super) fn prepare(
     {
         return None;
     }
-    let removed_node = Node::new(&loc, leaf.clone()).ok()?;
+    let mut removed_node = Node::new(&loc, leaf.clone()).ok()?;
     let request = prev["devDependencies"][removed].as_str()?;
     let spec = modpkg_npm_package_arg::resolve(Some(removed), request, &arb.path).ok()?;
     if !matches!(
@@ -221,29 +279,28 @@ pub(super) fn prepare(
     if desired.is_empty() || desired.len() > 128 {
         return None;
     }
+    if arb.cache_only_retired_registry {
+        // The previous public table and live hidden lock were both checked
+        // above. Rehydrate their old edges without substituting the new root
+        // manifest, which deliberately no longer declares this package.
+        // No graph/registry failure is converted into download permission.
+        let previous = arb.read_virtual_shared(original.clone(), None).ok()?;
+        removed_node.registry_names =
+            prior_direct_identity(&previous, arb.registry(), &loc, removed, request)?;
+    }
     let mut live = installed_packages(&current, Some(&mut stamps))?;
     let has_bin = live.remove(".bin");
     let mut bins = BTreeMap::new();
     let mut checked = Vec::with_capacity(desired.len() + 1);
     for (location, locked) in desired.iter().chain(std::iter::once((&loc, leaf))) {
         let name = location.strip_prefix("node_modules/")?;
-        if !top_level(name)
-            || !live.remove(name)
-            || !narrow_package(locked)
-            || original.packages.get(location) != Some(locked)
+        if !top_level(name) || !live.remove(name) || original.packages.get(location) != Some(locked)
         {
             return None;
         }
         // Prove the specific registry source as well as the tarball SRI. Nonstandard
         // tarball naming (and custom, credentialed or aliased URLs) is not this case.
-        let version = locked["version"].as_str()?;
-        if locked["resolved"].as_str()?
-            != format!(
-                "{}{name}/-/{leaf_name}-{version}.tgz",
-                arb.registry(),
-                leaf_name = name.rsplit('/').next()?
-            )
-        {
+        if !exact_registry_archive(locked, arb.registry(), name) {
             return None;
         }
         let node = if location == &loc {
@@ -328,4 +385,90 @@ pub(super) fn prepare(
         stamps,
         launcher,
     })
+}
+
+#[cfg(test)]
+mod retired_identity {
+    use super::*;
+    use serde_json::json;
+
+    const REGISTRY: &str = "https://registry.npmjs.org/";
+
+    fn prior(name: &str, spec: &str, kind: &str, mutate: impl FnOnce(&mut Value)) -> Tree {
+        let mut data = json!({"lockfileVersion":3,"packages":{
+            "":{"name":"app","version":"1.0.0",(kind):{(name):spec}},
+            (format!("node_modules/{name}")):{
+                "version":"1.0.0","dev":true,
+                "integrity":modpkg_ssri::from_data(b"archive","sha512").unwrap().to_string(),
+                "resolved":format!("{REGISTRY}{name}/-/{}-1.0.0.tgz",name.rsplit('/').next().unwrap())
+            }
+        }});
+        mutate(&mut data["packages"]);
+        Arborist::load_from_shrinkwrap(crate::Shrinkwrap::from_json(data).unwrap(), None).unwrap()
+    }
+
+    #[test]
+    fn derives_only_a_matching_direct_registry_identity_including_scopes() {
+        for name in ["abbrev", "@example/scope-leaf"] {
+            let tree = prior(name, "^1.0.0", "devDependencies", |_| {});
+            let location = format!("node_modules/{name}");
+            assert_eq!(
+                prior_direct_identity(&tree, REGISTRY, &location, name, "^1.0.0"),
+                Some(vec![name.to_owned()])
+            );
+            assert!(prior_direct_identity(&tree, REGISTRY, &location, name, "*").is_none());
+            assert!(
+                prior_direct_identity(&tree, "https://mirror.invalid/", &location, name, "^1.0.0")
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_ambiguous_alias_non_dev_stale_or_untrusted_prior_provenance() {
+        for (spec, kind) in [
+            ("npm:abbrev@1.0.0", "devDependencies"),
+            ("npm:other@1", "devDependencies"),
+            ("^2", "devDependencies"),
+            ("file:../abbrev", "devDependencies"),
+            ("^1", "dependencies"),
+        ] {
+            let tree = prior("abbrev", spec, kind, |_| {});
+            assert!(
+                prior_direct_identity(&tree, REGISTRY, "node_modules/abbrev", "abbrev", spec)
+                    .is_none()
+            );
+        }
+        for what in [
+            "another-edge",
+            "different-origin",
+            "missing-pin",
+            "different-name",
+        ] {
+            let tree = prior("abbrev", "^1", "devDependencies", |p| match what {
+                "another-edge" => {
+                    p[""]["dependencies"] = json!({"consumer":"1.0.0"});
+                    p["node_modules/consumer"] =
+                        json!({"version":"1.0.0","dependencies":{"abbrev":"^1"}});
+                }
+                "different-origin" => {
+                    p["node_modules/abbrev"]["resolved"] =
+                        json!("https://other.invalid/abbrev/-/abbrev-1.0.0.tgz")
+                }
+                "missing-pin" => {
+                    p["node_modules/abbrev"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("integrity");
+                }
+                "different-name" => p["node_modules/abbrev"]["name"] = json!("other"),
+                _ => unreachable!(),
+            });
+            assert!(
+                prior_direct_identity(&tree, REGISTRY, "node_modules/abbrev", "abbrev", "^1")
+                    .is_none(),
+                "{what}"
+            );
+        }
+    }
 }

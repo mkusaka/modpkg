@@ -866,6 +866,7 @@ pub(super) fn reify_selected(
     };
     let mut arb = script_arborist_with_history(cfg, script_command, history)?
         .with_ideal_directories(ideal.as_ref())
+        .with_cache_only_retired_registry(cfg.offline())
         .with_install_links(cfg.get("install-links") == Some("true"))
         .with_install_strategy(install_strategy)
         .with_strict_peer_deps(strict_peers(cfg))
