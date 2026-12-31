@@ -2975,3 +2975,41 @@ Median elapsed was 8741 ms for npm and 623 ms for mod. The within-round
 native-minus-npm median was -8132.5 ms and -399.8 MiB peak RSS. The shared
 host had concurrent work: the variance matters, and this fixture does not
 establish a general speed factor.
+
+### Whole-gzip predecode and private handoff on lowdb (PERF-021)
+
+A bounded package-extraction experiment on Linux used lowdb's ten independently
+verified tarballs (24,248,622 compressed bytes; 71,792,128 bytes of tar).
+Both arms used the same optimized native tar sanitizer/extractor
+(`94b0e18b26c601f7ffbe3aa381fb22d5d7126aaef37861fd8455205d76248671`).
+The baseline handed it the original gzip files. The alternative decoded each
+complete gzip member, checked exact consumption and output length, then handed
+that raw tar to the same extractor in a new private, RAM-backed file. It had no
+persistent expanded cache and shared no mutable package files. Expected sizes
+came from independent checks of these ten fixed inputs, **not** from untrusted
+gzip footers. The largest output buffer was 28,036,608 bytes.
+
+The [bounded whole-member API](https://github.com/ebiggers/libdeflate/blob/master/libdeflate.h)
+was tested with the host's library (SHA-256 `1f21f19cb8406b030cdf01b598ff399e084618e53164b56c813d8c2cd6e88aca`).
+Six deliberately unsupported probes (concatenation, trailing padding, truncation,
+incorrect checksum, out-of-policy size and insufficient output space) did not
+enter this path. This is not a replacement for npm's error and concatenated
+gzip handling. The experiment did not alter a product dependency or default.
+
+Both warmups and all 24 measured runs matched the complete expected 806-entry
+extraction snapshot (756 regular files, 71,177,910 file bytes, modes included).
+In twelve prebalanced single-CPU pairs on the shared host:
+
+| Measurement | Direct median | Predecode median | Median within-pair difference |
+| --- | ---: | ---: | ---: |
+| Tar-extractor interval | 254.3 ms | 114.7 ms | -125.3 ms |
+| End-to-end elapsed | 292.6 ms | 415.1 ms | +160.3 ms |
+| Combined user and system CPU | 292.5 ms | 415.0 ms | +160.2 ms |
+| Largest individual process RSS | 25,010 KiB | 71,354 KiB | +46,368 KiB |
+
+The isolated extractor interval improved in eleven pairs, but total time and CPU
+improved in only four (predeclared minimum nine, plus a five-percent improvement).
+Peak individual-process RSS does not include the extra private tmpfs storage.
+Do not adopt this predecode-and-handoff strategy: the shorter inner interval
+excludes the work moved ahead of it. This does not measure an in-process decoder,
+a full CLI install, a Bun comparison, or cross-platform performance.
