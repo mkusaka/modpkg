@@ -42,6 +42,19 @@ impl Flags {
 }
 
 impl Tree {
+    // diffNode and printable.js read flags already assigned to each Node.
+    // loadVirtual keeps lock flags unless #checkRootEdges rejected them.
+    // Fresh install graphs derive flags from reachability.
+    pub(crate) fn inspection_flags(&self) -> Result<IndexMap<&str, Flags>, crate::Error> {
+        if self.inventory.virtual_inspection
+            || self.inventory.scanned_packages && self.supplied_virtual_root
+        {
+            self.virtual_flags()
+        } else {
+            Ok(self.calc_dep_flags(Flags::default()))
+        }
+    }
+
     /// Node.shouldOmit only applies below the project or a declared
     /// workspace. A named directory reached through an ordinary file link
     /// has its own physical top and manages its own dependencies.

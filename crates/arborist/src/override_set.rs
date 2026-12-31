@@ -388,9 +388,9 @@ impl Context {
         })
     }
 
-    fn applies_to(&self, target: &Node, source: &Self) -> bool {
+    fn applies_to(&self, name: &str, version: &str, source: &Self) -> bool {
         let rule = self.rule();
-        rule.name == target.name && rule.value == target.version() && self != source
+        rule.name == name && rule.value == version && self != source
     }
 }
 
@@ -559,11 +559,12 @@ impl Tree {
         if context.rule().name != node.name || context.rule().value.is_empty() {
             return false;
         }
+        let version = self.attached_version(node);
         self.live_incoming(node).any(|(source, edge)| {
             source
                 .override_context
                 .as_ref()
-                .is_some_and(|parent| parent.child(edge).applies_to(node, parent))
+                .is_some_and(|parent| parent.child(edge).applies_to(&node.name, version, parent))
         })
     }
 }

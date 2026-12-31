@@ -90,7 +90,8 @@ impl Tree {
         let overridden = self.overridden(node);
         // Node.version follows a live package edit, or a link's target.
         // The initial manifest version can be stale at placement time.
-        let (new, old) = (replacement.version(), node.version());
+        let new = self.attached_version(replacement);
+        let old = self.attached_version(node);
         !new.is_empty()
             && !old.is_empty()
             && (new == old
@@ -738,4 +739,36 @@ fn a_detached_consumer_cannot_pin_a_private_copy() {
     tree.inventory.add(replacement);
     assert!(tree.can_dedupe(slot, false, false));
     assert!(!tree.can_dedupe("node_modules/a", true, true));
+}
+
+// npm/cli 7acc3775 lib/node.js canDedupe and lib/link.js get version.
+// A target may change after both aliases captured their package objects.
+#[cfg(test)]
+#[test]
+fn dedupe_reads_both_link_versions_before_reloading_edges() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let nested = "node_modules/b/node_modules/a";
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"name":"project","dependencies":{"a":"file:local","b":"1"}},
+        "local":{"name":"a","version":"1.0.0"},
+        "other":{"name":"a","version":"2.0.0"},
+        "node_modules/a":{"link":true,"resolved":"local"},
+        "node_modules/b":{"version":"1.0.0","dependencies":{"a":"*"}},
+        (nested):{"link":true,"resolved":"other"}
+    }}))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for (top, child, expected) in [
+        ("1.0.0", "2.0.0", false),
+        ("3.0.0", "2.0.0", true),
+        ("3.0.0", "3.0.0", true),
+        ("3.0.0", "4.0.0", false),
+    ] {
+        tree.inventory.nodes["local"].package["version"] = json!(top);
+        tree.inventory.nodes["other"].package["version"] = json!(child);
+        assert_eq!(tree.can_dedupe(nested, false, false), expected);
+        assert!(tree.can_dedupe(nested, true, false));
+    }
 }

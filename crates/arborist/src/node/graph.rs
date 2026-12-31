@@ -51,7 +51,7 @@ impl Node {
         // Node.matches compares a link's own packageName with the
         // version forwarded by Link.version. This also applies to links
         // already attached when a target's package object is replaced.
-        self.matches_release(current, link.version())
+        self.matches_release(current, link.target())
     }
 
     fn same_project_path(&self, tree: &Tree, other: &Self, other_tree: &Tree) -> bool {
@@ -159,9 +159,15 @@ impl Node {
     }
 
     fn matching_integrity(&self, other: &Self) -> Option<bool> {
-        let a = self.package_integrity().filter(|s| !s.is_empty())?;
-        let b = other.package_integrity().filter(|s| !s.is_empty())?;
-        Some(a == b)
+        // Node.integrity uses the first truthy value. A non-string lock
+        // field still blocks fallback to _integrity or a matching URL.
+        fn pin(node: &Node) -> Option<&serde_json::Value> {
+            ["integrity", "_integrity"]
+                .into_iter()
+                .find_map(|key| node.package.get(key).filter(|v| super::truthy(v)))
+        }
+        let (a, b) = (pin(self)?, pin(other)?);
+        Some(super::same_node_value(Some(a), Some(b)))
     }
 
     fn matches_package(&self, other: &Self) -> bool {
@@ -171,7 +177,7 @@ impl Node {
         if let (Some(a), Some(b)) = (self.identity_resolution(), other.identity_resolution()) {
             return a == b;
         }
-        self.matches_release(other, other.version())
+        self.matches_release(other, other)
     }
 
     // lib/node.js packageName returns null when the loaded package
@@ -180,15 +186,32 @@ impl Node {
         self.declared_name().filter(|name| !name.is_empty())
     }
 
-    fn matches_release(&self, other: &Self, version: &str) -> bool {
-        self.identity_name()
-            .is_some_and(|name| other.identity_name() == Some(name))
-            && !self.version().is_empty()
-            && self.version() == version
+    fn matches_release(&self, other: &Self, target: &Self) -> bool {
+        // Unlike the fetch APIs, Node.matches compares the raw values
+        // of both getters, and requires both of them to be truthy.
+        let name = self.manifest_name_value();
+        let version = self.package.get("version");
+        name.is_some_and(super::truthy)
+            && version.is_some_and(super::truthy)
+            && super::same_node_value(name, other.manifest_name_value())
+            && super::same_node_value(version, target.package.get("version"))
     }
 }
 
 impl Tree {
+    // Link.version follows the target even before reload_edges updates
+    // the snapshot. A detached placement candidate can occupy the same
+    // logical slot as an installed link without sharing its target.
+    pub(crate) fn attached_version<'a>(&'a self, node: &'a Node) -> &'a str {
+        if node.target.is_some()
+            && let Some(link) = self.link(&node.location)
+            && std::ptr::eq(link.node(), node)
+        {
+            return link.version();
+        }
+        node.version()
+    }
+
     /// Inventory membership encodes Node.root, independently of the
     /// physical parent chain. Equal locations in other trees are unrelated.
     pub(crate) fn owning_root(&self, node: &Node) -> Result<&Node, crate::Error> {
@@ -450,6 +473,35 @@ mod tests {
     use super::*;
     use crate::Inventory;
     use serde_json::json;
+
+    // npm/cli 7acc3775 test/node.js "detect that two nodes are the same thing"
+    // and lib/node.js matches. JS uses strict equality after each fallback.
+    #[test]
+    fn matching_preserves_typed_identity_and_the_first_truthy_pin() {
+        let node = |pkg| Node::new("node_modules/pkg", pkg).unwrap();
+        for (left, right, expected) in [
+            (json!(1), json!(1.0), true),
+            (json!(1), json!("1"), false),
+            (json!(true), json!(true), true),
+            (json!(false), json!(false), false),
+            (json!(["1"]), json!(["1"]), false),
+        ] {
+            for field in ["name", "version"] {
+                let mut a = json!({"name":"pkg","version":"1.0.0"});
+                let mut b = a.clone();
+                a[field] = left.clone();
+                b[field] = right.clone();
+                assert_eq!(node(a).matches(&node(b)), expected, "{field}");
+            }
+        }
+        let pin = |value| {
+            let pkg = json!({"integrity":value,"_integrity":"old","resolved":"file:pkg.tgz"});
+            node(pkg)
+        };
+        assert!(!pin(json!(1)).matches(&pin(json!("1"))));
+        assert!(!pin(json!(["old"])).matches(&pin(json!(["old"]))));
+        assert!(pin(json!(false)).matches(&pin(json!("old"))));
+    }
 
     // npm/cli 7acc3775 test/node.js "same resolved means same thing,
     // if no integrity" and load-virtual.js #loadNode. Identical relative

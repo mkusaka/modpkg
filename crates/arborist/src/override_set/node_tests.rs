@@ -95,7 +95,7 @@ fn equal_source_rule_is_not_an_override() {
     let equal = context();
     assert!(!std::sync::Arc::ptr_eq(&source.rules, &equal.rules));
     assert_eq!(source, equal);
-    assert!(!equal.applies_to(&node, &source));
+    assert!(!equal.applies_to(&node.name, node.version(), &source));
 }
 
 #[test]
@@ -426,4 +426,23 @@ fn overridden_requires_the_live_incoming_binding() {
     check_overridden(&tree, false);
     tree.inventory.nodes[BAR].edges_out["baz"].to = Some(BAZ.into());
     check_overridden(&tree, true);
+}
+
+// npm/cli 7acc3775 test/node.js "node.overridden is false when an override
+// does not match the node version", extended to Link.version changes.
+#[test]
+fn linked_override_tracks_the_current_target_version_without_rebinding() {
+    let mut tree = graph(json!({
+        "":{"name":"foo","dependencies":{"bar":"^1"},"overrides":{"baz":"1.0.0"}},
+        (BAR):{"version":"1.0.0","dependencies":{"baz":"2.0.0"}},
+        (BAZ):{"link":true,"resolved":"lib"},
+        "lib":{"name":"baz","version":"1.0.0"}
+    }))
+    .unwrap();
+    for (release, expected) in [("1.0.0", true), ("2.0.0", false), ("1.0.0", true)] {
+        tree.inventory.nodes["lib"].package["version"] = json!(release);
+        assert_eq!(tree.overridden(tree.inventory.get(BAZ).unwrap()), expected);
+        let items = tree.query_selector_all(":overridden", "").unwrap();
+        assert_eq!(items.len(), usize::from(expected));
+    }
 }

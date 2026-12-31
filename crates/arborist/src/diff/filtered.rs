@@ -13,19 +13,6 @@ pub struct FilteredDiff {
     pub unchanged: Vec<String>,
 }
 
-// npm's diffNode reads the flags already assigned to each Node.
-// loadVirtual keeps the lock's flags unless #checkRootEdges rejected
-// them. Fresh install graphs derive their own flags from reachability.
-fn diff_flags(tree: &Tree) -> Result<indexmap::IndexMap<&str, Flags>, Error> {
-    if tree.inventory.virtual_inspection
-        || tree.inventory.scanned_packages && tree.supplied_virtual_root
-    {
-        tree.virtual_flags()
-    } else {
-        Ok(tree.calc_dep_flags(Flags::default()))
-    }
-}
-
 // Membership is by node identity. A detached node with the same path and
 // metadata must not be accepted as a filter from either tree.
 fn selected<'a>(
@@ -384,7 +371,7 @@ impl FilteredDiff {
         omit: Flags,
     ) -> Result<Self, Error> {
         let flags = (omit.dev || omit.peer || omit.optional)
-            .then(|| diff_flags(ideal))
+            .then(|| ideal.inspection_flags())
             .transpose()?;
         let omitted = |node: &Node| {
             flags.as_ref().is_some_and(|all| {
@@ -453,7 +440,7 @@ impl FilteredDiff {
                     // shouldOmit. An omitted transferred node no longer has
                     // an actual counterpart to remove, nor children to visit.
                     if flags.is_some() && actual_flags.is_none() {
-                        actual_flags = Some(diff_flags(actual)?);
+                        actual_flags = Some(actual.inspection_flags()?);
                     }
                     let skip = actual_flags
                         .as_ref()

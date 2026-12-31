@@ -522,6 +522,17 @@ impl<'a> QueryView<'a> {
 }
 
 impl Query<'_> {
+    // Node.isProjectRoot includes the root Link and its physical target,
+    // but not a second alias pointing at that same target. Each detached
+    // :missing result is itself a project root.
+    fn may_query(&self, index: usize) -> bool {
+        let item = &self.items[index];
+        index != self.root
+            && !item.missing
+            && self.link_target(self.root) != Some(index)
+            && !attribute::truthy(&item.node.package["private"])
+    }
+
     fn link_target(&self, index: usize) -> Option<usize> {
         let location = self.items[index].node.target.as_deref()?;
         self.tree.inventory.nodes.get_index_of(location)
@@ -880,15 +891,7 @@ impl Query<'_> {
                             }
                             Predicate::Scope => Scope::Node(i) == scope,
                             Predicate::Empty => n.edges_out.is_empty(),
-                            Predicate::Outdated => {
-                                // isProjectRoot includes a root Link and its
-                                // physical target. Detached missing packages
-                                // also have their own project root.
-                                i != self.root
-                                    && !n.location.is_empty()
-                                    && !attribute::truthy(&n.package["private"])
-                                    && outdated(n, args)?
-                            }
+                            Predicate::Outdated => self.may_query(i) && outdated(n, args)?,
                             Predicate::Private => attribute::truthy(&n.package["private"]),
                             Predicate::Extraneous => item.flags.extraneous,
                             Predicate::Link => {

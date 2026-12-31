@@ -1,5 +1,5 @@
 //! Selected assertions from the actual graph snapshots in npm/cli
-//! workspaces/arborist/test/{printable,node}.js. No paths are read from disk.
+//! workspaces/arborist/test/{printable,node}.js. Disk inputs use temporary projects.
 use modpkg_arborist::{printable::Printable, Arborist, Error, Flags, Node, Shrinkwrap, Tree};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -485,4 +485,110 @@ fn printable_uses_the_lock_directory_for_virtual_resolutions() {
         "git+ssh://git@github.com/a/b.git#main"
     );
     assert!(!root.join("vendor").exists());
+}
+
+// npm/cli 7acc3775 lib/printable.js ArboristNode reads the flags chosen
+// by load-virtual.js #checkRootEdges, including a standalone devOptional.
+#[test]
+fn printable_keeps_virtual_flags_until_a_root_request_changes() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut pkg = json!({"name":"app","dependencies":{"a":"1","b":"1"}});
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":pkg,
+        "node_modules/a":{"version":"1.0.0","devOptional":true,"peer":true},
+        "node_modules/b":{"version":"1.0.0","dev":true,"optional":true}
+    }});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    for edited in [false, true] {
+        if edited {
+            pkg["dependencies"]["b"] = json!("^1");
+        }
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let tree = Arborist::new(root).load_virtual().unwrap();
+        let out = tree.printable(root);
+        let a = &out["children"]["a"];
+        let b = &out["children"]["b"];
+        assert_eq!(a.get("devOptional").is_none(), edited);
+        assert_eq!(a.get("peer").is_none(), edited);
+        assert_eq!(b.get("dev").is_none(), edited);
+        assert_eq!(b.get("optional").is_none(), edited);
+        assert!(b.get("devOptional").is_none());
+    }
+}
+
+// npm/cli 7acc3775 lib/printable.js treeError after #loadFSNode sets
+// EJSONPARSE.path. A caller-provided path can replace the default.
+#[test]
+fn printable_reports_the_manifest_path_for_parse_errors() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let slot = "node_modules/bad";
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::create_dir_all(root.join(slot)).unwrap();
+    fs::write(root.join(slot).join("package.json"), "{").unwrap();
+    let tree = Arborist::new(root).load_actual_for_query().unwrap();
+    let mut view = Printable::new(&tree, Path::new(ROOT));
+    let path = format!("{ROOT}/{slot}/package.json");
+    assert_eq!(
+        view.render(slot)["errors"],
+        json!([{"code":"EJSONPARSE","path":path}])
+    );
+    view.set_error_path(slot, 0, Path::new("custom.json"));
+    assert_eq!(view.render(slot)["errors"][0]["path"], "custom.json");
+}
+
+// npm/cli 7acc3775 lib/printable.js EdgeIn/EdgeOut and lib/dep-valid.js
+// tarballValid use the same archive identity for both sides of an edge.
+#[test]
+fn printable_compares_local_tarballs_relative_to_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [("file:./vendor/a.tgz", false), ("file:other/a.tgz", true)];
+    for (file, invalid) in cases {
+        let tree = graph(json!({
+            "":{"name":"app","dependencies":{"a":"file:vendor/a.tgz"}},
+            "node_modules/a":{"version":"1.0.0","resolved":file}
+        }));
+        let report = tree.printable(dir.path());
+        let outgoing = &report["edgesOut"]["a"];
+        let incoming = &report["children"]["a"]["edgesIn"][0];
+        for edge in [outgoing, incoming] {
+            assert_eq!(edge["spec"], "file:vendor/a.tgz");
+            assert_eq!(edge["error"] == "INVALID", invalid);
+        }
+    }
+    assert!(!dir.path().join("vendor").exists());
+}
+
+// npm/cli 7acc3775 lib/node.js constructor falls back to _resolved
+// when no modern pin is supplied, except for obsolete local paths.
+#[test]
+fn printable_falls_back_to_legacy_resolutions_without_restoring_stale_files() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let url = "https://example.test/pinned.tgz";
+    let packages = json!({
+        "":{"name":"app"},
+        "node_modules/a":{"version":"1.0.0","_resolved":"github:a/b#main"},
+        "node_modules/b":{"version":"1.0.0","_resolved":"file:old.tgz","_where":"old"},
+        "node_modules/c":{"version":"1.0.0","resolved":url,"_resolved":"github:a/b#main"}
+    });
+    let lock = json!({"lockfileVersion":3,"packages":packages});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    fs::write(root.join("package.json"), packages[""].to_string()).unwrap();
+    let virtual_tree = Arborist::new(root).load_virtual().unwrap();
+    for tree in [graph(packages), virtual_tree] {
+        let view = tree.printable(root);
+        let children = &view["children"];
+        let git = "git+ssh://git@github.com/a/b.git#main";
+        assert_eq!(children["a"]["resolved"], git);
+        assert!(children["b"].get("resolved").is_none());
+        assert_eq!(children["c"]["resolved"], url);
+    }
 }

@@ -366,3 +366,46 @@ fn queries_ignore_detached_owners_and_report_only_required_missing_edges() {
     assert_eq!(missing.len(), 1);
     assert_eq!(missing[0].node.name, "owner");
 }
+
+// npm/cli 7acc3775 lib/query-selector-all.js outdatedPseudo and vulnPseudo
+// use Node.isProjectRoot before handing package identities to providers.
+#[test]
+fn provider_inputs_exclude_both_project_roots_but_keep_an_independent_alias() {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"name":"app","version":"1.0.0"},
+        "physical":{"name":"app","version":"1.0.0"},
+        "node_modules/alias":{"link":true,"resolved":"physical"}
+    }}))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let mut root = tree.root().unwrap().clone();
+    root.target = Some("physical".into());
+    tree.inventory.add(root);
+    tree.reload_edges().unwrap();
+
+    let mut names = Vec::new();
+    tree.query_with_outdated(":outdated", "", |node, _| {
+        names.push(node.name.clone());
+        Ok(false)
+    })
+    .unwrap();
+    assert_eq!(names, ["alias"]);
+    let detached = graph();
+    for (tree, selector, expected) in [
+        (&tree, ":vuln", json!({"alias":["1.0.0"]})),
+        (&detached, ":missing:vuln", json!({})),
+    ] {
+        let mut body = None;
+        tree.query_with_providers(
+            selector,
+            "",
+            |_, _| unreachable!(),
+            |payload| {
+                body = Some(payload.clone());
+                Ok(json!({}))
+            },
+        )
+        .unwrap();
+        assert_eq!(body, Some(expected));
+    }
+}

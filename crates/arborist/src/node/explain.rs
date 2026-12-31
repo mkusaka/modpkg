@@ -56,7 +56,12 @@ impl Node {
     /// Git shortcuts and bare archive paths, without rewriting the manifest.
     pub fn virtual_resolution(&self, root: &Path) -> Option<String> {
         let source = self.package.get("resolved");
-        let url = crate::consistent_resolve::consistent_resolve(source, root, None, false)?;
+        // Node's constructor falls back to package._resolved after
+        // loadVirtual normalized the lock field. Ignore obsolete local
+        // paths from another checkout when the package includes _where.
+        let url = crate::consistent_resolve::consistent_resolve(source, root, None, false)
+            .filter(|url| !url.is_empty())
+            .or_else(|| self.resolved_from(root))?;
         // read_actual canonicalizes the project directory. npm exposes a
         // normal drive letter, not Windows' internal verbatim prefix.
         #[cfg(windows)]

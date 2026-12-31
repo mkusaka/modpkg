@@ -119,7 +119,11 @@ impl<'a> Printable<'a> {
             preview: None,
             base,
             children,
-            flags: tree.calc_dep_flags(Flags::default()).into_iter().collect(),
+            flags: tree
+                .inspection_flags()
+                .unwrap_or_else(|_| tree.calc_dep_flags(Flags::default()))
+                .into_iter()
+                .collect(),
             errors: HashMap::new(),
             error_paths: HashMap::new(),
             conflicts: HashMap::new(),
@@ -222,10 +226,20 @@ impl<'a> Printable<'a> {
             .to
             .as_deref()
             .filter(|to| self.tree.inventory.get(to).is_some());
-        let error = self
-            .tree
-            .edge_error(edge)
-            .filter(|code| *code != "INVALID" || !self.preview.is_some_and(|p| p.edge_valid(edge)));
+        let error = self.tree.edge_error(edge).filter(|code| {
+            if *code != "INVALID" {
+                return true;
+            }
+            if let Some(preview) = self.preview {
+                return !preview.edge_valid(edge);
+            }
+            // dep-valid.js tarballValid compares resolved fetch paths. A
+            // detached lock graph first gets its project base at render.
+            let root = self.tree.inventory.known_root_path().unwrap_or(self.base);
+            !target
+                .and_then(|loc| self.tree.inventory.get(loc))
+                .is_some_and(|node| node.inspection_root_tarball(root, edge))
+        });
         let conflict = self
             .conflicts
             .get(&edge.from)
@@ -319,8 +333,16 @@ impl<'a> Printable<'a> {
         if !node.errors.is_empty() {
             let paths = self.error_paths.get(location);
             let errors = node.errors.iter().enumerate().map(|(index, error)| {
-                let path = paths.and_then(|map| map.get(&index)).map(String::as_str);
-                diagnostic(error.code, path)
+                let explicit = paths.and_then(|map| map.get(&index));
+                // #loadFSNode records the real package.json path for
+                // EJSONPARSE. Keep caller-provided diagnostics authoritative.
+                if explicit.is_none() && error.json_position.is_some() {
+                    let real = node.target.as_deref().unwrap_or(location);
+                    let dir = display_location(self.base, real);
+                    let path = display(&Path::new(&dir).join("package.json"));
+                    return diagnostic(error.code, Some(&path));
+                }
+                diagnostic(error.code, explicit.map(String::as_str))
             });
             out["errors"] = Value::Array(errors.collect());
         }
@@ -383,7 +405,7 @@ impl<'a> Printable<'a> {
             if let Some(resolved) = node.virtual_resolution(root) {
                 out["resolved"] = resolved.into();
             }
-        } else if let Some(resolved) = node.package["resolved"].as_str() {
+        } else if let Some(resolved) = node.resolved_from(self.base) {
             out["resolved"] = resolved.into();
         }
         self.details(node, &mut out);

@@ -528,7 +528,19 @@ impl Tree {
             return false;
         };
         let accept = edge.accept(source);
+        // Link.version follows the live target even when the package
+        // snapshot still describes a previous release. Preserve the link's
+        // own name, directory identity and source checks for every spec.
+        let refreshed = target.target.as_ref().and_then(|_| {
+            let version = self.attached_version(target);
+            (version != target.version()).then(|| {
+                let mut link = Box::new(target.clone());
+                link.version = Some(version.to_owned());
+                link
+            })
+        });
         let satisfies = |spec: &str| {
+            let target = refreshed.as_deref().unwrap_or(target);
             if install_links {
                 use crate::arborist::local::inspected_directory;
 
@@ -622,6 +634,37 @@ impl Tree {
             self.in_dependency_bundle(node)
         } else {
             self.is_archive_member(node)
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/edge.js satisfiedBy, lib/dep-valid.js range and
+// alias branches, and lib/link.js get version.
+#[cfg(test)]
+#[test]
+fn attached_link_requests_follow_the_target_but_not_a_candidate_in_the_same_slot() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for (spec, alternate) in [("2", false), ("npm:pkg@2", false), ("3", true)] {
+        let mut root = json!({"name":"root","dependencies":{"dep":spec}});
+        if alternate {
+            root["acceptDependencies"] = json!({"dep":"2"});
+        }
+        let slot = "node_modules/dep";
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+            "":root,
+            "lib":{"name":"pkg","version":"1.0.0"},
+            (slot):{"link":true,"resolved":"lib"}
+        }}))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let candidate = tree.inventory.get(slot).unwrap().clone();
+        for (version, valid) in [("1.0.0", false), ("2.0.0", true), ("4.0.0", false)] {
+            tree.inventory.nodes["lib"].package["version"] = json!(version);
+            let edge = &tree.root().unwrap().edges_out["dep"];
+            assert_eq!(tree.edge_valid(edge), valid, "{spec} {version}");
+            assert!(!tree.satisfied_by(edge, &candidate));
         }
     }
 }
