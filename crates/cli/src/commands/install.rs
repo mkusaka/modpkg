@@ -1019,7 +1019,8 @@ pub(super) fn install_with_config(
                 let manifest = if let Some(package) = local {
                     package
                 } else {
-                    modpkg_pacote::registry::manifest(&cfg, &name, wanted)?
+                    modpkg_pacote::registry::manifest(&cfg, &name, wanted)
+                        .map_err(|e| registry_error::for_requested(&cfg, &name, wanted, e))?
                 };
                 let version = manifest["version"].as_str().ok_or("missing version")?;
                 let prefix = (!save_prefix.is_empty()).then_some(save_prefix);

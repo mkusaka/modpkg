@@ -5,7 +5,7 @@ use std::{
     process::{Command, Output},
 };
 
-fn missing(deps: Value, settings: &str) -> Output {
+fn missing(deps: Value, settings: &str, args: &[&str]) -> Output {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
     let work = root.join("work");
@@ -39,6 +39,7 @@ fn missing(deps: Value, settings: &str) -> Output {
             "--no-fund",
             "--json",
         ])
+        .args(args)
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
@@ -71,7 +72,7 @@ fn missing_ordinary_scoped_and_aliased_manifests_report_the_requested_endpoint()
             "https://packages.example.invalid/team/@scope%2factual",
         ),
     ] {
-        let out = missing(deps, settings);
+        let out = missing(deps, settings, &[]);
         let result: Value = serde_json::from_slice(&out.stdout).unwrap();
         let summary = format!(
             "request to {url} failed: cache mode is 'only-if-cached' but no cached response is available."
@@ -94,12 +95,65 @@ fn invalid_registry_configuration_remains_separate_and_redacted() {
         "https://packages.example.invalid/?private-fixture-marker=yes",
         "https://fake-user:private-fixture-marker@packages.example.invalid/",
     ] {
-        let out = missing(json!({"husky":"^9.1.7"}), &format!("registry={base}\n"));
+        let out = missing(
+            json!({"husky":"^9.1.7"}),
+            &format!("registry={base}\n"),
+            &[],
+        );
         let result: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(result["error"]["code"], "EFETCH");
         for bytes in [out.stdout, out.stderr] {
             let text = String::from_utf8(bytes).unwrap();
             assert!(!text.contains("private-fixture-marker"), "{text}");
         }
+    }
+}
+
+#[test]
+fn explicit_registry_requests_report_the_same_endpoint_before_edits() {
+    let scoped = "@scope:registry=https://packages.example.invalid/team/\n";
+    for (args, settings, url) in [
+        (
+            &["husky@^9.1.7"][..],
+            "",
+            "https://registry.npmjs.org/husky",
+        ),
+        (
+            &["@scope/pkg@latest"],
+            scoped,
+            "https://packages.example.invalid/team/@scope%2fpkg",
+        ),
+        (
+            &["shown@npm:@scope/pkg@1.2.3"],
+            scoped,
+            "https://packages.example.invalid/team/@scope%2fpkg",
+        ),
+        (
+            &["--dry-run", "husky@^9.1.7"],
+            "",
+            "https://registry.npmjs.org/husky",
+        ),
+        (
+            &["--package-lock-only", "husky@^9.1.7"],
+            "",
+            "https://registry.npmjs.org/husky",
+        ),
+        (
+            &["first@1", "second@1"],
+            "",
+            "https://registry.npmjs.org/first",
+        ),
+    ] {
+        let out = missing(json!({}), settings, args);
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = format!(
+            "request to {url} failed: cache mode is 'only-if-cached' but no cached response is available."
+        );
+        assert_eq!(
+            result,
+            json!({"error":{"code":"ENOTCACHED","summary":summary,"detail":""}}),
+            "{args:?}"
+        );
+        assert!(String::from_utf8(out.stderr).unwrap().contains(&summary));
     }
 }

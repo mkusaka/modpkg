@@ -25,21 +25,31 @@ fn cache_miss_url(config: &Config, name: &str, spec: &str) -> Option<String> {
         .map(Into::into)
 }
 
-pub(super) fn for_install(config: &Config, name: &str, spec: &str, error: String) -> Error {
+fn cache_miss(config: &Config, name: &str, spec: &str, error: &str) -> Option<Error> {
     // Match the precise local miss; keep manifest errors and all online
     // failures on their established paths, even if their text contains a code.
     if config.offline()
         && error == "ENOTCACHED: registry metadata unavailable offline"
         && let Some(url) = cache_miss_url(config, name, spec)
     {
-        return Error::new(
+        return Some(Error::new(
             "ENOTCACHED",
             format!(
                 "request to {url} failed: cache mode is 'only-if-cached' but no cached response is available."
             ),
-        );
+        ));
     }
-    Error::new("EFETCH", error)
+    None
+}
+
+pub(super) fn for_install(config: &Config, name: &str, spec: &str, error: String) -> Error {
+    cache_miss(config, name, spec, &error).unwrap_or_else(|| Error::new("EFETCH", error))
+}
+
+pub(super) fn for_requested(config: &Config, name: &str, spec: &str, error: String) -> String {
+    // Explicit package requests fetch before Arborist places dependencies;
+    // other failures already carry their command-specific code and message.
+    cache_miss(config, name, spec, &error).map_or(error, |err| err.to_string())
 }
 
 #[cfg(test)]
@@ -53,5 +63,6 @@ mod tests {
         let raw = "ENOTCACHED: registry metadata unavailable offline";
         let err = for_install(&config, "husky", "^9", raw.to_string());
         assert_eq!((err.code, err.message.as_str()), ("EFETCH", raw));
+        assert_eq!(for_requested(&config, "husky", "^9", raw.into()), raw);
     }
 }
