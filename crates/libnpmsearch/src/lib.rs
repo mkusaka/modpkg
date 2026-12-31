@@ -91,6 +91,8 @@ fn search_date(value: &Value) -> Option<DateTime<Utc>> {
                 .map(|date| date.and_utc())
         }
         Value::String(s) => DateTime::parse_from_rfc3339(s)
+            .or_else(|_| DateTime::parse_from_rfc2822(s))
+            .or_else(|_| DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f%z"))
             .ok()
             .map(|date| date.to_utc()),
         Value::Number(n) => {
@@ -180,7 +182,11 @@ mod tests {
             {"package":{"date":-1.75}},
             {"package":{"date":0}},
             {"package":{"date":null}},
-            {"package":{}}
+            {"package":{}},
+            {"package":{"date":"Thu, 31 Dec 2026 07:12:34 GMT"}},
+            {"package":{"date":"2026-12-31T16:12:34+0900"}},
+            {"package":{"date":"2026-12-30T23:12:34.125-0800"}},
+            {"package":{"date":"2026-12-31T07:12:34Z"}}
         ]});
         for detailed in [false, true] {
             let packages = results(records.clone(), detailed)
@@ -200,6 +206,16 @@ mod tests {
             assert_eq!(packages[3]["date"], 0);
             assert_eq!(packages[4], json!({"date":null}));
             assert!(packages[5].get("date").is_none());
+            // libnpmsearch@10.0.0 normalizes these explicit-zone strings
+            // with new Date regardless of which result shape is selected.
+            for (index, expected) in [
+                (6, "2026-12-31T07:12:34.000Z"),
+                (7, "2026-12-31T07:12:34.000Z"),
+                (8, "2026-12-31T07:12:34.125Z"),
+                (9, "2026-12-31T07:12:34.000Z"),
+            ] {
+                assert_eq!(packages[index]["date"], expected);
+            }
         }
     }
 }
