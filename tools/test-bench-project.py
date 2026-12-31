@@ -124,6 +124,39 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.seed.read_bytes(), b"original")
         self.assertFalse((self.checkout / "node_modules").exists())
 
+    def test_rebuilt_executable_cannot_label_earlier_samples(self):
+        for target in (self.mod, self.base):
+            for payload in (target.read_bytes(), b"new build"):
+                with self.subTest(target=target.name, payload=payload):
+                    self.calls.clear()
+                    swapped = False
+
+                    def measure(command, **options):
+                        nonlocal swapped
+                        output = self.measure(command, **options)
+                        if command[2] == target and not swapped:
+                            replacement = target.with_suffix(".new")
+                            replacement.write_bytes(payload)
+                            os.replace(replacement, target)
+                            swapped = True
+                        return output
+
+                    with patch("subprocess.check_output", measure), self.assertRaisesRegex(
+                            ValueError, "executable changed"):
+                        self.replay(1, baseline=self.base)
+                    self.assertTrue(swapped)
+
+    def test_final_content_hash_catches_a_change_even_without_a_stamp_change(self):
+        cls = bench["NativeExecutable"]
+        program = cls(self.mod)
+        self.mod.write_bytes(b"other bytes")
+        # Some filesystems have coarse metadata. Do not depend on timestamps
+        # alone to detect when later samples used different executable bytes.
+        with patch.object(cls, "identity", return_value=program.stamp):
+            program.check()
+            with self.assertRaisesRegex(ValueError, "executable changed"):
+                program.check(contents=True)
+
     def test_logical_output_can_exceed_reported_process_writes(self):
         def measure(command, **options):
             sample = json.loads(self.measure(command, **options))
@@ -368,6 +401,20 @@ Path('node_modules/.package-lock.json').write_bytes(b'{}')
             (cwd / "node_modules/dep").mkdir(parents=True)
             (cwd / "node_modules/dep/index.js").write_bytes(b"fixture")
             return json.dumps({"elapsed_ms": 8, "max_rss_bytes": 900}).encode()
+
+        def replace_during_prime(command, **kwargs):
+            output = measure(command, **kwargs)
+            if command[2] == bun:
+                replacement = bun.with_suffix(".new")
+                replacement.write_bytes(bun.read_bytes())
+                os.replace(replacement, bun)
+            return output
+
+        with patch("subprocess.check_output", side_effect=replace_during_prime):
+            with self.assertRaisesRegex(ValueError, "executable changed"):
+                self.replay(1, prime_bun=bun)
+        phases.clear()
+        self.calls.clear()
 
         with patch("subprocess.check_output", side_effect=measure):
             result = self.replay(3, prime_bun=bun)

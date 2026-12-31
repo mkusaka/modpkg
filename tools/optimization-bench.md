@@ -910,6 +910,14 @@ by alternating timed pairs in empty directories. Each install must match
 the first npm tree, including hidden lock bytes, before timing is reported.
 Setup, cache copies and tree hashing are outside the timed subprocess.
 
+Use an immutable pathname for the native mod, optional baseline and Bun
+executables. The harness records each SHA-256 before the first install,
+checks file metadata around each native invocation and rechecks bytes before
+returning any measurements. Replacing a binary during replay invalidates the
+whole report, even if its replacement produces identical package trees.
+These checks are outside the timed subprocess; they do not attest a build's
+source revision or npm's interpreter and dependencies.
+
 ```sh
 python3 tools/bench-project.py target/release/mod /oracle/bin/npm-cli.js \
   typicode/lowdb /checkout /seed-cache --runs 3

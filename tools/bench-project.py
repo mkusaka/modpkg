@@ -248,6 +248,32 @@ def compare_entries(name, pair, expected, entries):
         raise ValueError(f"{name} pair {pair}: {len(changed)} mismatches: {changed[:10]}")
 
 
+class NativeExecutable:
+    """Reject a concurrent rebuild rather than label early samples with the last build."""
+
+    def __init__(self, path):
+        self.path = path
+        with path.open("rb") as source:
+            self.stamp = self.identity(os.fstat(source.fileno()))
+            self.digest = hashlib.file_digest(source, "sha256").hexdigest()
+        self.check()
+
+    @staticmethod
+    def identity(info):
+        return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    def check(self, *, contents=False):
+        # Keep hashes and metadata checks outside the measured child.
+        if self.identity(self.path.stat()) != self.stamp:
+            raise ValueError(f"Benchmark executable changed during replay: {self.path}")
+        if contents:
+            with self.path.open("rb") as source:
+                if (self.identity(os.fstat(source.fileno())) != self.stamp
+                        or hashlib.file_digest(source, "sha256").hexdigest() != self.digest):
+                    raise ValueError(f"Benchmark executable changed during replay: {self.path}")
+            self.check()
+
+
 def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None, prime_bun=None,
            bun_copy_control=False, phase_timing=False):
     if not 1 <= runs <= 10:
@@ -270,6 +296,11 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
         if baseline.samefile(mod):
             raise ValueError("Expected a separate baseline executable")
         commands["baseline"] = [baseline]
+    native = {"mod": NativeExecutable(mod)}
+    if baseline is not None:
+        native["baseline"] = NativeExecutable(baseline)
+    if prime_bun is not None:
+        native["bun"] = NativeExecutable(prime_bun)
     timeout = install_timeout(project)
     expected = None
     samples = []
@@ -288,8 +319,10 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                                    "ssl_cert_file", "node_extra_ca_certs"):
                     online_env[key] = value
             with tempfile.TemporaryDirectory(dir=root) as directory:
+                native["bun"].check()
                 _, seeded_bun = trial(commands["bun"], files, (cache_dir, online_env),
                                       Path(directory), timeout=timeout, bun=True)
+                native["bun"].check()
             offline_env["npm_config_offline"] = "true"
             states["bun"] = cache_dir, offline_env
             if bun_copy_control:
@@ -313,10 +346,15 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                     state = isolated(root / f"{name}-{pair}", None) if cold and pair else states[name]
                     logs = (tempfile.TemporaryDirectory(dir=root) if phase_timing
                             else contextlib.nullcontext(None))
+                    program = native.get("bun" if name == "bun-copy" else name)
+                    if program is not None:
+                        program.check()
                     with logs as name_of_log_dir:
                         sample, entries = trial(commands[name], files, state, Path(directory), timeout=timeout,
                                                 bun=name in ("bun", "bun-copy"), copy_backend=name == "bun-copy",
                                                 log_dir=Path(name_of_log_dir) if name_of_log_dir else None)
+                    if program is not None:
+                        program.check()
                     if bun_copy_control:
                         sample["cache_links"] = cache_links(state[0], Path(directory), entries)
                 if expected is None:
@@ -329,13 +367,11 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                     samples.append(dict(runner=name, pair=pair, **sample))
     medians = {name: statistics.median(row["elapsed_ms"] for row in samples
                                        if row["runner"] == name) for name in commands}
-    with mod.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
     result = dict(project=project, revision=PINS[project][0], platform=sys.platform,
                   arch=platform.machine(), kernel=platform.release(), logical_cpus=os.cpu_count(),
                   python=platform.python_version(), command="ci", offline=not cold, ignore_scripts=True,
                   cache_state="empty" if cold else "seeded", validation_offline=True,
-                  npm_version=NPM, mod_sha256=digest, runs=runs, warmup_pairs=1,
+                  npm_version=NPM, mod_sha256=native["mod"].digest, runs=runs, warmup_pairs=1,
                   tree=TREE["summary"](expected), median_ms=medians, samples=samples,
                   seed_archives=seed_archives(seed, files["package-lock.json"], expected),
                   command_timeout_seconds=timeout,
@@ -350,12 +386,10 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                 for key in PHASES if all(key in row for row in phases)
             }
     if baseline is not None:
-        with baseline.open("rb") as stream:
-            result["baseline_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        result["baseline_sha256"] = native["baseline"].digest
         result["median_mod_minus_baseline"] = paired_changes(samples, runs, "baseline")
     if prime_bun is not None:
-        with prime_bun.open("rb") as stream:
-            result["bun_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        result["bun_sha256"] = native["bun"].digest
         result["bun_version"] = subprocess.check_output(
             [prime_bun, "--version"], text=True, timeout=10).strip()
         result["bun_unmeasured_registry_primes"] = 1
@@ -366,6 +400,8 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
         result["median_mod_minus_bun"] = paired_changes(samples, runs, "bun")
         if bun_copy_control:
             result["median_bun_default_minus_copy"] = paired_changes(samples, runs, "bun-copy", "bun")
+    for program in native.values():
+        program.check(contents=True)
     return result
 
 
