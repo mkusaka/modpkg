@@ -500,12 +500,12 @@ fn modern_v2_public_packages_table_and_v3_hidden_listing() {
                 assert_eq!(dep["integrity"], pin, "{state}, {origin}");
             }
         }
-        if origin == "registry" {
-            if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
-                let mut npm = Command::new("node");
-                npm.arg(fs::canonicalize(oracle).unwrap());
-                assert_eq!(output, listing(&root, npm), "{state}");
-            }
+        if origin == "registry"
+            && let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE")
+        {
+            let mut npm = Command::new("node");
+            npm.arg(fs::canonicalize(oracle).unwrap());
+            assert_eq!(output, listing(&root, npm), "{state}");
         }
         assert_eq!(fs::read(&root_manifest).unwrap(), root_bytes);
         assert_eq!(fs::read(&package).unwrap(), live_bytes);
