@@ -1115,3 +1115,36 @@ fn init_rejects_tarball_with_one_json_summary_and_npx_guidance() {
     );
     assert!(!root.join("package.json").exists());
 }
+
+#[test]
+fn repeated_selectors_use_patterns_from_the_start_of_each_init() {
+    let member = "packages/app";
+    for (initial, expected) in [
+        (serde_json::json!([]), serde_json::json!([member, member])),
+        (
+            serde_json::json!(["packages/*"]),
+            serde_json::json!(["packages/*"]),
+        ),
+        (serde_json::json!([member]), serde_json::json!([member])),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            serde_json::json!({
+                "name":"root","private":true,"version":"1.0.0","workspaces":initial,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // A new command sees the workspace entries saved by the first.
+        for _ in 0..2 {
+            init(root, &["-y", "-w", member, "-w", "./packages/app"], true);
+            assert_eq!(read(root)["workspaces"], expected);
+            let lock: serde_json::Value =
+                serde_json::from_slice(&fs::read(root.join("package-lock.json")).unwrap()).unwrap();
+            assert_eq!(lock["packages"][""]["workspaces"], expected);
+            assert_eq!(read(&root.join(member))["name"], "app");
+        }
+    }
+}

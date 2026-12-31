@@ -416,6 +416,13 @@ fn initialize_packages(
     {
         return Err("Expected workspace array".into());
     }
+    // Init.setWorkspace checks membership using the workspace patterns from
+    // the start of this command, but appends to the current root manifest.
+    // Newly created member files must still be visible through an old glob.
+    let mut starting_patterns = serde_json::json!({});
+    if let Some(patterns) = root.content.get("workspaces") {
+        starting_patterns["workspaces"] = patterns.clone();
+    }
     let mut initialized = false;
     for path in workspaces {
         fs::create_dir_all(&path).map_err(|e| e.to_string())?;
@@ -423,7 +430,7 @@ fn initialize_packages(
             continue;
         }
         initialized = true;
-        let existing = modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
+        let existing = modpkg_map_workspaces::map_workspaces(&starting_patterns, project, &[])
             .map_err(|e| e.to_string())?;
         if existing.values().any(|p| p == &path) {
             continue;
