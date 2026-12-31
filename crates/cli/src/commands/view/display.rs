@@ -1,5 +1,5 @@
 //! Human output from npm/cli lib/commands/view.js.
-use super::{Value, format_bytes, printable};
+use super::{Value, format_bytes, interpolated, printable, truthy};
 use std::io::IsTerminal;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -53,31 +53,66 @@ pub(super) fn paint(color: bool, n: u8, s: &str) -> String {
     format!("\x1b[{n}m{s}\x1b[{reset}m")
 }
 
+// #prettyView constructs a complete string before output.standard prints it.
+// Validate in display order so a malformed release cannot leak partial lines.
+fn validate_summary(row: &Value, pack: &Value) -> Result<(), String> {
+    if pack["dist-tags"].is_null() {
+        return Err("Cannot convert undefined or null to object".into());
+    }
+    let license = &row["license"]["type"];
+    if truthy(license) && !license.is_string() {
+        return Err("license.toLowerCase is not a function".into());
+    }
+    let bad_list = |v: &Value| {
+        v.as_str().is_some_and(|s| !s.is_empty()) || v.get("length").is_some_and(truthy)
+    };
+    if bad_list(&pack["keywords"]) {
+        return Err("packu.keywords.map is not a function".into());
+    }
+    if row["dist"].is_null() {
+        let value = if row.get("dist").is_some() {
+            "null"
+        } else {
+            "undefined"
+        };
+        return Err(format!(
+            "Cannot read properties of {value} (reading 'tarball')"
+        ));
+    }
+    if bad_list(&pack["maintainers"]) {
+        return Err("packu.maintainers.forEach is not a function".into());
+    }
+    if let Some(people) = pack["maintainers"].as_array()
+        && people.iter().any(Value::is_null)
+    {
+        return Err("Cannot read properties of null (reading 'name')".into());
+    }
+    Ok(())
+}
+
 pub(super) fn summary(
     cfg: &modpkg_config::Config,
     name: &str,
     version: &str,
     row: &Value,
     pack: &Value,
-    mut emit: impl FnMut(String),
-) {
+    output: impl FnMut(String),
+) -> Result<(), String> {
+    validate_summary(row, pack)?;
+    let mut lines = Vec::new();
+    let mut emit = |line| lines.push(line);
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     let style = |n, s: &str| paint(color, n, s);
     let cyan = |s: &str| style(36, s);
     let blue = |s: &str| style(34, s);
-    let person = |v: &Value| {
+    let person = |v: &Value| -> Result<String, String> {
         // Chalk stringifies each field before unparsePerson tests email.
-        let field = |key: &str| match v.get(key) {
-            None => "undefined",
-            Some(Value::Null) => "null",
-            Some(value) => value.as_str().unwrap_or_default(),
-        };
-        let mut name = blue(field("name"));
-        let email = field("email");
+        let mut name = blue(&interpolated(v.get("name"))?);
+        let email = interpolated(v.get("email"))?;
         if !email.is_empty() {
-            name.push_str(&format!(" <{}>", style(2, email)));
+            name.push_str(&format!(" <{}>", style(2, &email)));
         }
-        name
+        Ok(name)
     };
     let mut id = cyan(&format!("{name}@{version}"));
     if color {
@@ -104,17 +139,17 @@ pub(super) fn summary(
         cyan(&count),
         cyan(&versions.to_string())
     ));
-    if let Some(text) = row["description"].as_str().filter(|s| !s.is_empty()) {
-        emit(printable(text));
+    if truthy(&row["description"]) {
+        emit(printable(&interpolated(row.get("description"))?));
     }
-    if let Some(site) = row["homepage"]["url"]
-        .as_str()
-        .or_else(|| row["homepage"].as_str())
-        .filter(|s| !s.is_empty())
-    {
-        emit(blue(site));
+    let site = row["homepage"]
+        .get("url")
+        .filter(|url| truthy(url))
+        .unwrap_or(&row["homepage"]);
+    if truthy(site) {
+        emit(blue(&interpolated(Some(site))?));
     }
-    if row["deprecated"] == true || row["deprecated"].as_str().is_some_and(|v| !v.is_empty()) {
+    if truthy(&row["deprecated"]) {
         let warning = if cfg.get("unicode") == Some("true") {
             " ⚠️ "
         } else {
@@ -123,7 +158,7 @@ pub(super) fn summary(
         emit(format!(
             "\n{}{warning} - {}",
             style(91, "DEPRECATED"),
-            printable(row["deprecated"].as_str().unwrap_or("true"))
+            printable(&interpolated(row.get("deprecated"))?)
         ));
     }
     if let Some(words) = pack["keywords"].as_array().filter(|m| !m.is_empty()) {
@@ -131,9 +166,8 @@ pub(super) fn summary(
             "\nkeywords: {}",
             words
                 .iter()
-                .filter_map(Value::as_str)
-                .map(cyan)
-                .collect::<Vec<_>>()
+                .map(|word| interpolated(Some(word)).map(|s| cyan(&s)))
+                .collect::<Result<Vec<_>, _>>()?
                 .join(", ")
         ));
     }
@@ -162,14 +196,15 @@ pub(super) fn summary(
     if let Some(bins) = bins {
         emit(format!("\nbin: {}", cyan(&bins)));
     }
-    if let Some(dist) = row["dist"].as_object() {
+    if let Some(dist) = row.get("dist") {
         emit("\ndist".to_string());
         for (key, color) in [("tarball", 34), ("shasum", 32)] {
-            let value = dist.get(key).and_then(Value::as_str).unwrap_or("undefined");
-            emit(format!(".{key}: {}", style(color, value)));
+            let value = interpolated(dist.get(key))?;
+            emit(format!(".{key}: {}", style(color, &value)));
         }
-        if let Some(s) = row["dist"]["integrity"].as_str().filter(|s| !s.is_empty()) {
-            emit(format!(".integrity: {}", style(32, s)));
+        if truthy(&dist["integrity"]) {
+            let hash = interpolated(dist.get("integrity"))?;
+            emit(format!(".integrity: {}", style(32, &hash)));
         }
         if let Some(size) = dist
             .get("unpackedSize")
@@ -189,10 +224,10 @@ pub(super) fn summary(
         emit(
             deps.iter()
                 .take(24)
-                .filter_map(|(key, val)| {
-                    Some(format!("{}: {}", blue(key), printable(val.as_str()?)))
+                .map(|(key, val)| {
+                    interpolated(Some(val)).map(|v| format!("{}: {}", blue(key), printable(&v)))
                 })
-                .collect::<Vec<_>>()
+                .collect::<Result<Vec<_>, _>>()?
                 .join(", "),
         );
         more(deps.len(), 24, &mut emit);
@@ -200,7 +235,7 @@ pub(super) fn summary(
     if let Some(people) = pack["maintainers"].as_array().filter(|p| !p.is_empty()) {
         emit("\nmaintainers:".to_string());
         for p in people {
-            emit(format!("- {}", person(p)));
+            emit(format!("- {}", person(p)?));
         }
     }
     let time = |version: &str| {
@@ -211,14 +246,14 @@ pub(super) fn summary(
     if let Some(tags) = pack["dist-tags"].as_object() {
         let mut entries = tags
             .iter()
-            .filter_map(|(k, v)| Some((k, v.as_str()?)))
-            .collect::<Vec<_>>();
-        entries.sort_by_key(|(tag, v)| {
+            .map(|(k, v)| interpolated(Some(v)).map(|value| (k, value)))
+            .collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_cached_key(|(tag, v)| {
             std::cmp::Reverse((
                 tag.as_str() == "latest",
                 // V8 parses Date.parse(timeMap[version] || 0) as Jan 1, 2000.
                 time(v).unwrap_or(946_684_800_000),
-                tag.to_string(),
+                tag.encode_utf16().collect::<Vec<_>>(),
             ))
         });
         emit("\ndist-tags:".to_string());
@@ -227,16 +262,18 @@ pub(super) fn summary(
         }
         more(entries.len(), 5, &mut emit);
     }
-    if row["_npmUser"].is_object() || pack["time"].is_object() {
+    if truthy(&row["_npmUser"]) || truthy(&pack["time"]) {
         let mut line = String::from("published");
         if let Some(t) = time(version) {
             line.push_str(&format!(" {}", cyan(&age(t))));
         }
-        if row["_npmUser"].is_object() {
-            line.push_str(&format!(" by {}", person(&row["_npmUser"])));
+        if truthy(&row["_npmUser"]) {
+            line.push_str(&format!(" by {}", person(&row["_npmUser"])?));
         }
         emit(format!("\n{line}"));
     }
+    lines.into_iter().for_each(output);
+    Ok(())
 }
 
 // npm/cli test/lib/commands/view.js "package with semver range" masks

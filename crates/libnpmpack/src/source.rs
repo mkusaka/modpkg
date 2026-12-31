@@ -1,7 +1,7 @@
 //! Resolve pack arguments before running any directory lifecycle scripts.
 use super::{Options, PackReporter, Package};
 use modpkg_config::Config;
-use modpkg_npm_package_arg::{Kind, npa};
+use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use serde_json::Value;
 use std::{
     io::{self, Write},
@@ -88,6 +88,16 @@ impl Source {
         registry_download: impl FnOnce(&Config, &str, &str, &str) -> io::Result<(String, Vec<u8>)>,
     ) -> Result<Self, String> {
         let spec = npa(root, base).map_err(|e| e.to_string())?;
+        Self::load_spec(&spec, config, registry_download)
+    }
+
+    /// Resolve an argument already parsed by the caller. The CLI needs
+    /// the original npa error code before resolving any package contents.
+    pub fn load_spec(
+        spec: &PackageSpec,
+        config: &Config,
+        registry_download: impl FnOnce(&Config, &str, &str, &str) -> io::Result<(String, Vec<u8>)>,
+    ) -> Result<Self, String> {
         let package = match spec.kind {
             Kind::Directory => {
                 let path = Path::new(
@@ -125,7 +135,7 @@ impl Source {
             Kind::Range | Kind::Version | Kind::Tag | Kind::Alias => {
                 // Both release policy and credentials follow the registry
                 // target, even when the alias uses an exempt scope.
-                let spec = spec.sub_spec.as_deref().unwrap_or(&spec);
+                let spec = spec.sub_spec.as_deref().unwrap_or(spec);
                 let name = spec
                     .name
                     .as_deref()
@@ -155,8 +165,8 @@ impl Source {
                         );
                     }
                 }
-                let resolved = modpkg_pacote::git::resolve(config, &spec)?;
-                if !modpkg_pacote::git::matches_origin(&spec, &resolved) {
+                let resolved = modpkg_pacote::git::resolve(config, spec)?;
+                if !modpkg_pacote::git::matches_origin(spec, &resolved) {
                     return Err("EINVALIDGIT: mismatched repository or commit".into());
                 }
                 git_archive(config, &resolved).map_err(|e| e.to_string())?
@@ -181,9 +191,9 @@ impl Source {
                 }
                 // FileFetcher computes integrity from the response, never
                 // from package.json. Reopen only that verified content.
-                let manifest = modpkg_pacote::remote::manifest(config, &spec)?;
+                let manifest = modpkg_pacote::remote::manifest(config, spec)?;
                 let resolved = manifest["resolved"].as_str().ok_or("Missing tarball URL")?;
-                if !modpkg_pacote::remote::matches_origin(&spec, resolved) {
+                if !modpkg_pacote::remote::matches_origin(spec, resolved) {
                     return Err("ERESOLVED: mismatched remote tarball URL".into());
                 }
                 let sri = manifest["integrity"].as_str().ok_or("Missing integrity")?;

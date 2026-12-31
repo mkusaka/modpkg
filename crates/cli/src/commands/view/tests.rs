@@ -475,3 +475,62 @@ fn workspace_field_labels_keep_quotes_and_render_terminal_controls() {
         "a'b@>=1:\ndemo^[🚀@1.0.0 '1.0.0'\ndemo^[🚀@2.0.0 '2.0.0'"
     );
 }
+
+// npm/cli 7acc3775 view.js showFields and test/lib/commands/view.js
+// "specific field names": release entries override the shared metadata.
+#[test]
+fn view_exposes_indexed_release_entries_to_fields_and_whole_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &Default::default()).unwrap();
+    let pack = serde_json::json!({
+        "name":"mint","0":"shared",
+        "versions":{"1.0.0":["one","two"],"2.0.0":"abc","3.0.0":true}
+    });
+    let fields = ["0".to_owned(), "1".to_owned()];
+    let rows = select(&cfg, pack.clone(), "1", &fields, false).unwrap();
+    assert_eq!(rows[0].1["0"], "one");
+    assert_eq!(rows[0].1["1"], "two");
+    let rows = select(&cfg, pack.clone(), "2", &[], false).unwrap();
+    assert_eq!(rows[0].1["0"], "a");
+    assert_eq!(rows[0].1["2"], "c");
+    assert_eq!(rows[0].1["name"], "mint");
+    let rows = select(&cfg, pack, "3", &fields, false).unwrap();
+    assert_eq!(rows[0].1["0"], "shared");
+}
+
+// npm/cli 7acc3775 test/lib/commands/view.js "package with semver range".
+// #prettyView reads release metadata that fields and JSON never require.
+#[test]
+fn malformed_pretty_view_metadata_fails_before_emitting_a_partial_release() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &Default::default()).unwrap();
+    let mut pack = json!({
+        "_id":"mint","name":"mint","dist-tags":{"latest":"1.0.0"},
+        "versions":{"1.0.0":{"version":"1.0.0"}}
+    });
+    let check = |pack: &Value, message: &str| {
+        let fetch = |_: &modpkg_config::Config, _: &PackageSpec| Ok(pack.clone());
+        let mut lines = Vec::new();
+        let error = render(&cfg, "mint@1", &[], false, fetch, |s| lines.push(s)).unwrap_err();
+        assert_eq!(error, message);
+        assert!(lines.is_empty());
+        let value = render(&cfg, "mint@1", &[], true, fetch, |_| {}).unwrap();
+        assert!(value.is_some());
+    };
+    check(
+        &pack,
+        "Cannot read properties of undefined (reading 'tarball')",
+    );
+    let version = &mut pack["versions"]["1.0.0"];
+    version["dist"] = Value::Null;
+    check(&pack, "Cannot read properties of null (reading 'tarball')");
+    pack["versions"]["1.0.0"]["dist"] = json!({});
+    pack["maintainers"] = "bob".into();
+    check(&pack, "packu.maintainers.forEach is not a function");
+    pack["keywords"] = "green".into();
+    check(&pack, "packu.keywords.map is not a function");
+    pack["dist-tags"] = Value::Null;
+    check(&pack, "Cannot convert undefined or null to object");
+}

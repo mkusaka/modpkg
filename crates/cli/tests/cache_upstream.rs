@@ -784,3 +784,59 @@ fn npx_info_enumerates_dependency_keys_before_looking_up_children() {
         assert!(stdout.starts_with("invalid npx cache entry with key a"));
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/cache.js "cache npx ls: entry with
+// unknown package". Valid JSON without _npx differs from a parse failure.
+#[test]
+fn npx_ls_distinguishes_non_object_json_from_corrupt_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache/_npx");
+    for (id, text) in [
+        ("a", "null"),
+        ("b", "true"),
+        ("c", "42"),
+        ("d", "[]"),
+        ("e", r#""legacy""#),
+        ("f", "["),
+    ] {
+        let dir = cache.join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), text).unwrap();
+    }
+    let out = command(root).args(["cache", "npx", "ls"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let expected = concat!(
+        "a: (unknown)\nb: (unknown)\nc: (unknown)\n",
+        "d: (unknown)\ne: (unknown)\nf: (empty/invalid)\n",
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.replace("\r\n", "\n"), expected);
+}
+
+// npm/cli 7acc3775 test/lib/commands/cache.js "cache npx info: valid and
+// invalid entry". #npxCache registers a key even if its path is a file.
+#[test]
+fn npx_inspection_reports_regular_files_as_invalid_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache/_npx");
+    fs::create_dir_all(cache.join("empty")).unwrap();
+    let file = cache.join("plain");
+    fs::write(&file, "not a package").unwrap();
+    let out = command(root).args(["cache", "npx", "ls"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let expected = "empty: (empty/invalid)\nplain: (empty/invalid)\n";
+    assert_eq!(text.replace("\r\n", "\n"), expected);
+
+    let out = command(root)
+        .args(["cache", "npx", "info", "pla", "--no-color"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("invalid npx cache entry with key plain"));
+    assert!(text.contains("location: "));
+    assert_eq!(fs::read_to_string(file).unwrap(), "not a package");
+}

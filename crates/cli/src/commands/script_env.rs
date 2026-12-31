@@ -71,7 +71,7 @@ fn build_script_env(
         let runtime = runtime_context(node_version, &mut env);
         let workspace = selected_workspace
             || cfg.get("workspaces") == Some("true")
-            || cfg.get_all("workspace").iter().any(|v| !v.is_empty());
+            || !cfg.get_all("workspace").is_empty();
         cfg.set_script_runtime(&mut env, runtime, workspace);
     } else {
         cfg.set_script_config(&mut env);
@@ -267,4 +267,30 @@ pub(super) fn native_user_agent<const WORKSPACE: bool>() -> Option<&'static str>
             env.remove("npm_config_user_agent")
         })
         .as_deref()
+}
+
+// npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+// "user-agent": obj.workspace.length counts a supplied empty element.
+#[test]
+fn script_user_agent_uses_the_workspace_list_length() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let home = root.to_string_lossy().into_owned();
+    let mut env = BTreeMap::new();
+    env.insert("HOME".into(), home.clone());
+    env.insert("USERPROFILE".into(), home);
+    let mut cli = BTreeMap::from([("user-agent".into(), "scope/{workspaces}".into())]);
+    for (filter, selected, expected) in [
+        (None, false, "scope/false"),
+        (None, true, "scope/true"),
+        (Some(""), false, "scope/true"),
+        (Some("app"), false, "scope/true"),
+    ] {
+        if let Some(value) = filter {
+            cli.insert("workspace".into(), value.into());
+        }
+        let cfg = Config::load_from(root, &env, &cli, None).unwrap();
+        let child = build_script_env(&cfg, root, "run", selected, Some("v24.4.0"));
+        assert_eq!(child["npm_config_user_agent"], expected);
+    }
 }

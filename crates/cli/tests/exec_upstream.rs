@@ -1530,6 +1530,29 @@ require('fs').writeFileSync('seen', JSON.stringify(row))
     assert!(!root.join("seen").exists());
     fs::remove_file(&capture).unwrap();
 
+    // set-path.js searches the selected workspace first when binLinks
+    // suppresses the owner launcher. Both directories have an installed shim.
+    for (dir, label) in [(root, "owner"), (app.as_path(), "workspace")] {
+        let bin = dir.join("node_modules/.bin");
+        fs::create_dir_all(&bin).unwrap();
+        #[cfg(windows)]
+        fs::write(bin.join("root-only.cmd"), format!("@echo {label}>seen\r\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shim = bin.join("root-only");
+            fs::write(&shim, format!("#!/bin/sh\necho {label} > seen\n")).unwrap();
+            fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    run(
+        root,
+        &["exec", "--no-bin-links", "-w", "app", "--", "root-only"],
+        true,
+    );
+    assert_eq!(fs::read_to_string(&capture).unwrap().trim(), "workspace");
+    fs::remove_file(&capture).unwrap();
+
     // A declared but broken workspace executable must not redirect to the owner.
     pkg["bin"] = json!({"root-only":"absent.js"});
     fs::write(app.join("package.json"), pkg.to_string()).unwrap();

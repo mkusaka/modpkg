@@ -1,6 +1,7 @@
 //! Directory, tarball, Git and registry subset of npm/cli lib/commands/pack.js.
 pub(super) mod notices;
 use modpkg_libnpmpack::{Options, PackReporter, Package, Source};
+use modpkg_npm_package_arg::npa;
 use std::{io::IsTerminal, path::Path};
 
 pub fn pack(args: &[String], json: bool) -> Result<(), String> {
@@ -149,6 +150,9 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     if json {
         registry_args.push("--json".into());
     }
+    // nopt maps false to null for a nullable shell, while an explicit
+    // empty string still overrides a shell inherited from project config.
+    let script_shell = script_shell.map(|s| if s == "false" { "null" } else { s });
     let (config, _) = super::config::parse_project_options(
         &registry_args,
         super::workspaces::explicit_switch(args),
@@ -169,10 +173,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         |level: &str, title: &str| modpkg_cli::display::log_prefix("mod", level, title, color);
     let verbose = matches!(config.get("loglevel"), Some("verbose" | "silly"));
     super::config::log_discovery(&config);
-    let shell = config
-        .get("script-shell")
-        .filter(|s| !matches!(*s, "" | "null"))
-        .map(std::path::PathBuf::from);
+    let shell = config.script_shell().map(std::path::PathBuf::from);
     options.dry_run = dry_run.unwrap_or_else(|| config.get("dry-run") == Some("true"));
     options.ignore_scripts = ignore_scripts.unwrap_or(config.get("ignore-scripts") == Some("true"));
     if options.global_ignore_file.is_none() {
@@ -210,7 +211,8 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         std::env::set_current_dir(cwd).map_err(|e| e.to_string())?;
     }
     for root in roots {
-        let package = Source::load(root, Path::new("."), &config, super::ci::registry_download)?;
+        let spec = npa(root, Path::new(".")).map_err(super::install::argument_error)?;
+        let package = Source::load_spec(&spec, &config, super::ci::registry_download)?;
         packages.push(package);
     }
     // The diagnostic names the output tarball, which requires the selected

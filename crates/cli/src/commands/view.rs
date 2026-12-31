@@ -152,6 +152,23 @@ fn select(
                 data.insert(k.clone(), v.clone());
             }
         }
+        // showFields spreads Object.entries(version) over the packument.
+        // Numeric indices are enumerable on arrays and UTF-16 strings.
+        if !pretty {
+            match m {
+                Value::Array(items) => {
+                    for (i, value) in items.iter().enumerate() {
+                        data.insert(i.to_string(), value.clone());
+                    }
+                }
+                Value::String(text) => {
+                    for (i, unit) in text.encode_utf16().enumerate() {
+                        data.insert(i.to_string(), String::from_utf16_lossy(&[unit]).into());
+                    }
+                }
+                _ => {}
+            }
+        }
         let Some((mut result, expanded)) = queryable::view(&Value::Object(data), fields)? else {
             continue;
         };
@@ -536,7 +553,7 @@ fn render(
     for (v, row, expanded) in &rows {
         if fields.is_empty() {
             let title = row["name"].as_str().unwrap_or(&name);
-            display::summary(cfg, title, v, row, &metadata, &mut emit);
+            display::summary(cfg, title, v, row, &metadata, &mut emit)?;
             continue;
         }
         if let Some(obj) = row.as_object() {

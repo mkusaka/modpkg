@@ -337,7 +337,9 @@ pub fn exec_local_with_options(
             // shim on the local search path may supply the requested command.
             let source_command = |bin: &str, source: &Path, opts: &mut RunOptions| {
                 if no_bins {
-                    let (shim, _) = resolve_bin(root, bin, false)
+                    // The owner may declare the bin while npm runs it from a
+                    // workspace. set-path.js starts at the child directory.
+                    let (shim, _) = resolve_bin(&opts.path, bin, false)
                         .map_err(|_| "Missing installed executable".to_owned())?;
                     run_script::command(&shim, false, opts)
                 } else {

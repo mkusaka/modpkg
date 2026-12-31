@@ -791,3 +791,64 @@ fn strict_pack_checks_userconfig_before_prepack() {
     assert!(!root.join("marker").exists());
     assert!(!root.join("demo-1.0.0.tgz").exists());
 }
+
+// npm/cli 7acc3775 pack.js exec and test/lib/commands/pack.js "invalid
+// packument": a bad second spec fails before packing the first directory.
+#[test]
+fn pack_reports_argument_codes_before_any_prepack_or_archive_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"app","version":"1.0.0","scripts":{"prepack":"echo ran > marker"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for (spec, code) in [
+        ("demo@bad tag", "EINVALIDTAGNAME"),
+        ("bad?@1", "EINVALIDPACKAGENAME"),
+        ("demo@unknown://pkg", "EUNSUPPORTEDPROTOCOL"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true")
+            .env("npm_config_cache", root.join("cache"))
+            .args(["pack", "--json", ".", spec])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{spec}: {out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], code, "{spec}: {report}");
+        assert!(!root.join("marker").exists());
+        assert!(!root.join("app-1.0.0.tgz").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/pack.js "foreground-scripts defaults
+// to true" and libnpmpack's prepack options after script-shell flattening.
+#[test]
+fn pack_shell_resets_override_the_project_before_prepack() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"app","version":"1.0.0","scripts":{"prepack":"node hook.cjs"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(root.join(".npmrc"), "script-shell=missing-shell-for-pack\n").unwrap();
+    fs::write(
+        root.join("hook.cjs"),
+        "console.log(JSON.stringify([process.env.npm_config_script_shell]))",
+    )
+    .unwrap();
+    for flag in [
+        "--no-script-shell",
+        "--script-shell=false",
+        "--script-shell=null",
+        "--script-shell=",
+    ] {
+        let text = run(root, &["--dry-run", "--silent", flag], true);
+        let lines = text.lines().collect::<Vec<_>>();
+        assert_eq!(lines, [r#"[""]"#, "app-1.0.0.tgz"], "{flag}");
+        assert!(!root.join("app-1.0.0.tgz").exists());
+    }
+}

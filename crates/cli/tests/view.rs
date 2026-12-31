@@ -1301,6 +1301,11 @@ fn outdated_preserves_typed_versions_and_formats_text_by_mode() {
     let row = table.lines().nth(1).unwrap();
     assert_eq!(row.split_whitespace().nth(1), Some("false"));
     assert!(row.ends_with("a,b"), "{table}");
+
+    // npm/cli 7acc3775 outdated.js #pretty, "should display outdated deps".
+    // An array can print like the wanted version without being strictly equal.
+    let color = run(json!(["2.0.0"]), "--color=always");
+    assert!(color.contains("\x1b[31mdep\x1b[39m"), "{color:?}");
 }
 
 // npm/cli 7acc3775 test/lib/commands/outdated.js min-release-age-exclude:
@@ -1431,4 +1436,36 @@ fn pretty_view_lists_bin_keys_and_counts_packument_versions() {
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(text.contains(&format!("versions: 1\n\nbin: {keys}\n")), "{text}");
     }
+}
+
+// npm/cli 7acc3775 test/lib/commands/view.js "package with homepage".
+// #prettyView uses template interpolation and Chalk, even for non-string fields.
+#[test]
+fn pretty_view_includes_coerced_values_in_every_metadata_section() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let body = json!({
+        "name":"mint", "dist-tags":{"latest":"1.0.0","preview":2},
+        "keywords":["a",true,null], "maintainers":[{"name":1,"email":["x","y"]}],
+        "versions":{"1.0.0":{
+            "name":"mint","version":"1.0.0","description":["x","y"],
+            "homepage":{"url":["h","p"]},"deprecated":1,
+            "dist":{"tarball":null,"shasum":123,"integrity":true},
+            "dependencies":{"flag":false,"nil":null,"num":7,"obj":{},"list":["a","b"]},
+            "_npmUser":{"name":42,"email":true}
+        }}
+    });
+    let worker = local_registry(root, "GET /prefix/mint ", body);
+    let out = invoke(root, &["view", "mint", "--no-color", "--unicode=false"]);
+    assert!(out.status.success(), "{out:?}");
+    worker.join().unwrap();
+    let expected = concat!(
+        "\nmint@1.0.0 | Proprietary | deps: 5 | versions: 1\nx,y\nh,p\n",
+        "\nDEPRECATED!! - 1\n\nkeywords: a, true, null\n",
+        "\ndist\n.tarball: null\n.shasum: 123\n.integrity: true\n",
+        "\ndependencies:\nflag: false, nil: null, num: 7, obj: [object Object], list: a,b\n",
+        "\nmaintainers:\n- 1 <x,y>\n\ndist-tags:\nlatest: 1.0.0\npreview: 2\n",
+        "\npublished by 42 <true>\n",
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 }

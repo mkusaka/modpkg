@@ -11,6 +11,7 @@ use std::{collections::HashMap, path::Path};
 
 struct Entry {
     name: String,
+    at_wanted: bool,
     workspace: Option<String>,
     location: String,
     data: Value,
@@ -36,7 +37,7 @@ fn table(rows: &[Entry], long: bool, color: bool) {
         let current = text(d, "current");
         let wanted = text(d, "wanted");
         let mut line = vec![
-            (row.name.as_str(), if current == wanted { 33 } else { 31 }),
+            (row.name.as_str(), if row.at_wanted { 33 } else { 31 }),
             (
                 if d["current"].is_null() {
                     "MISSING"
@@ -415,7 +416,10 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
                     Err(e) => return Err(e.to_string()),
                 };
             let current = node.and_then(|n| n.package.get("version"));
-            if current.is_some_and(|v| super::ls::truthy(v) && v == &wanted["version"])
+            // #pretty compares the original values before text-table stringifies them.
+            let at_wanted = current == Some(&wanted["version"]);
+            if at_wanted
+                && super::ls::truthy(&wanted["version"])
                 && wanted["version"] == latest["version"]
             {
                 continue;
@@ -457,6 +461,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             }
             rows.push(Entry {
                 name: label,
+                at_wanted,
                 workspace: workspace.then(|| source.pkgid()),
                 location: node.map_or_else(|| "-".into(), |n| n.location.clone()),
                 data,

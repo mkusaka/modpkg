@@ -2230,7 +2230,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             if run || install || matches!(command.as_str(), "exec" | "init") {
                 bind_negated_script_string(args, end, command == "init");
             }
-            if run || install || matches!(command.as_str(), "exec" | "init" | "version") {
+            if run || install || matches!(command.as_str(), "exec" | "init" | "version" | "pack") {
                 bind_negated_shell(args, end);
             }
             if run || install || command == "exec" {

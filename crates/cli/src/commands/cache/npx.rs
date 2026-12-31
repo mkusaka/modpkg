@@ -9,8 +9,11 @@ fn read_json(path: &Path) -> Option<Value> {
     }
     let bytes = fs::read(path).ok()?;
     let raw = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    let data: Value = serde_json::from_slice(raw).ok()?;
-    data.is_object().then_some(data)
+    serde_json::from_slice(raw).ok()
+}
+
+fn read_object(path: &Path) -> Option<Value> {
+    read_json(path).filter(Value::is_object)
 }
 
 fn request_metadata(pkg: &Value) -> Option<&Value> {
@@ -54,8 +57,8 @@ fn style(color: bool, code: u8, s: &str) -> String {
 }
 
 fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
-    let mut raw = read_json(&path.join("npm-shrinkwrap.json"))
-        .or_else(|| read_json(&path.join("package-lock.json")))?;
+    let mut raw = read_object(&path.join("npm-shrinkwrap.json"))
+        .or_else(|| read_object(&path.join("package-lock.json")))?;
     // A legacy npx lock may point to a sibling of the cache entry.
     // Display these paths lexically, without loading or following outside links.
     let mut links = std::collections::HashMap::new();
@@ -190,7 +193,10 @@ pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), Stri
     let mut dirs = Vec::new();
     for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
-        if entry.file_type().map_err(|e| e.to_string())?.is_dir()
+        // cache.js enumerates directory entries before loading package.json.
+        // An ordinary file is invalid for inspection, never a removal target.
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if (kind.is_dir() || (action != "rm" && kind.is_file()))
             && let Ok(name) = entry.file_name().into_string()
             && !name.chars().any(char::is_control)
         {
@@ -234,6 +240,8 @@ pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), Stri
         }
         let pkg = read_json(&path.join("package.json"));
         if action == "ls" {
+            // PackageJson.load only parses the JSON. Even a null manifest
+            // reaches pkg?._npx and is reported as an unknown request.
             let desc = match pkg {
                 None => "(empty/invalid)".to_owned(),
                 Some(p) => description(&p)?,
@@ -241,7 +249,9 @@ pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), Stri
             println!("{id}: {}", style(false, 0, &desc));
             continue;
         }
-        let lines = pkg.as_ref().and_then(|pkg| info(&path, pkg, color));
+        let lines = pkg
+            .filter(Value::is_object)
+            .and_then(|pkg| info(&path, &pkg, color));
         let valid = if lines.is_some() {
             style(color, 32, "valid")
         } else {
