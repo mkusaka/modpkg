@@ -126,6 +126,22 @@ pub struct MainOutput {
     pub exit_code: Option<u8>,
 }
 
+// parseArg keeps nonempty option values as strings. The standalone
+// JavaScript CLI checks these presentation flags by truthiness, not type.
+fn enabled(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(v) => *v,
+        Value::Number(v) => v.as_f64() != Some(0.0),
+        Value::String(v) => !v.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+fn help_requested(conf: &Value) -> bool {
+    enabled(&conf["help"]) || enabled(&conf["h"])
+}
+
 pub fn main(
     args: &[String],
     home: &str,
@@ -134,8 +150,7 @@ pub fn main(
 ) -> MainOutput {
     let conf = parse(args, home);
     let mut output = MainOutput::default();
-    if conf["help"] != true
-        && conf["h"] != true
+    if !help_requested(&conf)
         && let Err(error) = command(&conf)
         && error.starts_with("bad command: ")
     {
@@ -159,12 +174,12 @@ pub fn run(
     tty: bool,
     fetch: impl FnOnce(Command<'_>, &str) -> Result<Option<Value>, String>,
 ) -> Result<Option<Value>, String> {
-    if conf["help"] == true || conf["h"] == true {
+    if help_requested(conf) {
         return Ok(Some(USAGE.into()));
     }
     let request = command(conf)?;
     let spec = conf["_"][1].as_str().ok_or("missing package spec")?;
-    let value = if request == Command::Resolve && conf["long"] == true {
+    let value = if request == Command::Resolve && enabled(&conf["long"]) {
         let manifest = fetch(Command::Manifest, spec)?.ok_or("missing manifest")?;
         let mut info = json!({});
         for key in ["resolved", "integrity", "from"] {
@@ -178,9 +193,9 @@ pub fn run(
     } else {
         return Ok(None);
     };
-    if conf["json"]
-        .as_bool()
-        .unwrap_or(!tty && (value.is_object() || value.is_array()))
+    if conf
+        .get("json")
+        .map_or_else(|| !tty && (value.is_object() || value.is_array()), enabled)
     {
         Ok(Some(
             serde_json::to_string_pretty(&value)

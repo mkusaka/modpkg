@@ -113,6 +113,48 @@ fn resolved_strings() {
         Some(json!("\"just a string\""))
     );
 }
+// pacote/bin/index.js preserves nonempty strings returned by parseArg.
+// In particular, "--json=false" differs from the boolean "--no-json".
+#[test]
+fn assigned_presentation_flags_follow_the_pinned_cli() {
+    for flag in ["--help=true", "--help=false", "--h=1"] {
+        let result = modpkg_pacote::bin::main(&[flag.into()], "/home", false, |_, _, _| {
+            panic!("help must not dispatch a fetch")
+        });
+        assert_eq!(result.stdout, Some(json!(USAGE)), "{flag}");
+        assert!(result.stderr.is_empty());
+    }
+    for tty in [false, true] {
+        for (flag, expected) in [
+            ("--json=true", json!(r#""text""#)),
+            ("--json=false", json!(r#""text""#)),
+            ("--no-json", json!("text")),
+        ] {
+            let conf = options(&["resolve", "ordinary", flag]);
+            let out = run(&conf, tty, |cmd, _| {
+                assert_eq!(cmd, Command::Resolve);
+                Ok(Some(json!("text")))
+            })
+            .unwrap();
+            assert_eq!(out, Some(expected), "{flag}, tty={tty}");
+        }
+    }
+    for flag in ["--long=true", "--long=false"] {
+        let conf = options(&["resolve", "ordinary", flag, "--no-json"]);
+        let out = run(&conf, true, |cmd, _| {
+            assert_eq!(cmd, Command::Manifest);
+            Ok(Some(
+                json!({"_resolved":"local.tgz","_integrity":"test","_from":"ordinary"}),
+            ))
+        })
+        .unwrap();
+        assert_eq!(
+            out,
+            Some(json!({"resolved":"local.tgz","integrity":"test","from":"ordinary"}))
+        );
+    }
+}
+
 #[test]
 fn main_commands() {
     let conf = json!({"cache":"/home/.npm/_cacache"});
