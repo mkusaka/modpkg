@@ -25,6 +25,31 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+### Local comparison on df0dc842
+
+The [tested tree](https://github.com/mkusaka/modpkg/commit/df0dc84253182a1575421ce91dc3f60e9b8875618f77a6b0989c93d088b115c0)
+passed the pinned Ohm workspace check/build and official Rust formatting,
+workspace build, all-target Clippy with warnings denied, and workspace
+doctests on Linux x86_64. Nextest passed 158 node-semver/npm-package-arg
+tests and 63 CLI script/workspace tests with no skips. These are focused
+results, not a new cross-platform or whole-workspace test count.
+
+- The [pinned semver matrix](tools/semver-diff.md) matched all 75,136
+  results, including 960 minVersion comparisons.
+- [lowdb](https://github.com/typicode/lowdb/tree/6a6a4398) matched all 819
+  installed entries and both lockfiles byte for byte. Both clients passed
+  the same 27 project tests. This is one real project, not all 87 corpus
+  projects.
+- The loopback comparison qualified npm 12.2.3, mod and Bun 1.5.0 on 12
+  aliases of three archives with four additional files each. All 18 cold
+  and warm installs matched the expected payload. Warm runs made no HTTP
+  requests. This debug-build smoke test is not a latency baseline.
+- npm-package-arg now resolves dotted file URLs using npm's home shorthand.
+  End-to-end installation remains distinct: pacote rejects local archive
+  specs containing the literal `~` component with `EINVALIDFILE`, while
+  npm accepted the corresponding local archive in the checked fixture.
+
+
 [Linux on 234a7a52](https://github.com/mkusaka/modpkg/actions/runs/52493646626)
 matched all 261 tree and lock rows from 1246887d. Across 2,548,277 files,
 326,645 directories and 5,984 symlinks there were 261 public locks and
