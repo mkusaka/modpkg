@@ -345,7 +345,7 @@ impl Package {
                 use std::os::unix::fs::PermissionsExt;
                 mode |= meta.permissions().mode() & 0o111;
             }
-            if bins.contains(&path) {
+            if modpkg_pacote::dir::is_packlist_bin(&path, |p| bins.iter().any(|bin| bin == p)) {
                 mode |= 0o111;
             }
             header::append(&mut tar, &path, mode, &data)?;

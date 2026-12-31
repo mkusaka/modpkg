@@ -93,3 +93,52 @@ fn lifecycle_order_and_ignore_scripts() {
     assert_eq!(output["entryCount"], 2);
     assert!(!root.join(pkg.filename()).exists());
 }
+
+// The gzip digest comes from npm 12.2.3 pack of this exact ordinary fixture.
+// npm's packlist filter sees the unprefixed path ("bin/tool.js"), while the
+// tar member itself is named "package/bin/tool.js".
+#[test]
+fn nested_bin_mode_matches_the_pinned_directory_archive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest =
+        json!({"name":"pkg-nested-object","version":"1.0.0","bin":{"tool":"bin/tool.js"}});
+    fs::write(
+        root.join("package.json"),
+        serde_json::to_string_pretty(&manifest).unwrap() + "\n",
+    )
+    .unwrap();
+    for path in [
+        "cli.js",
+        "bin/tool.js",
+        "bin/ready.js",
+        "src/a.js",
+        "docs/a.md",
+        "LICENSE",
+        "README.md",
+    ] {
+        let dest = root.join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, format!("fixture {path}\n")).unwrap();
+    }
+    let options = Options {
+        dry_run: true,
+        destination: root.into(),
+        ignore_scripts: true,
+        foreground: false,
+        workspace_prefix: None,
+        global_ignore_file: None,
+    };
+    let archive = Package::load(root).unwrap().archive(&options, &[]).unwrap();
+    let files = archive.contents["files"].as_array().unwrap();
+    assert_eq!(
+        files.iter().find(|f| f["path"] == "bin/tool.js").unwrap()["mode"],
+        0o644
+    );
+    assert_eq!(
+        modpkg_ssri::from_data(&archive.data, "sha256")
+            .unwrap()
+            .hex_digest(),
+        "3383e8c8e7a6d7f2eb0a1e379fb9573c02d857bab2a2cd3b095f8f63cc53f6c7"
+    );
+}

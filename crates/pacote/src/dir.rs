@@ -48,11 +48,22 @@ pub fn is_package_bin(package: &Value, path: &str) -> bool {
         .split_once('/')
         .filter(|(prefix, _)| !prefix.contains('\\'))
         .map_or(path, |(_, rest)| rest);
+    declares_bin(package, relative)
+}
+
+fn declares_bin(package: &Value, relative: &str) -> bool {
     match &package["bin"] {
         Value::String(bin) => bin == relative,
         Value::Object(bins) => bins.values().any(|bin| bin.as_str() == Some(relative)),
         _ => false,
     }
+}
+
+/// node-tar calls pacote's filter with the packlist path, before adding
+/// "package/" to the tar header. Only promote entries explicitly declared
+/// by this package; all other files keep their source executable bits.
+pub fn is_packlist_bin(path: &str, declared: impl Fn(&str) -> bool) -> bool {
+    declared(path) && path.split_once('/').is_none_or(|(_, rest)| declared(rest))
 }
 
 impl TarCreateOptions<'_> {
@@ -184,8 +195,8 @@ impl<'a> DirFetcher<'a> {
                 mode |= meta.permissions().mode() & 0o111;
             }
             let entry = format!("{}{path}", tar_options.prefix);
-            if !tar_options.filter(&self.package, &entry, &mut mode) {
-                continue;
+            if is_packlist_bin(&path, |name| declares_bin(&self.package, name)) {
+                mode |= 0o111;
             }
             let mut header = Header::new_ustar();
             header.set_mode(mode);

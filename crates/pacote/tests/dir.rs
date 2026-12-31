@@ -371,3 +371,40 @@ fs.writeFileSync('index.js',"if(require('node:fs').existsSync('node_modules/abbr
         );
     }
 }
+
+#[test]
+fn packlist_paths_reach_the_bin_filter_before_the_archive_prefix() {
+    let tmp = package(
+        r#"{"name":"paths","version":"1.0.0","bin":{"root":"root.js","nested":"bin/tool.js"}}"#,
+    );
+    fs::create_dir(tmp.path().join("bin")).unwrap();
+    for name in ["root.js", "bin/tool.js"] {
+        fs::write(tmp.path().join(name), "ordinary file\n").unwrap();
+    }
+    let files =
+        |_: &Path, _: &Value, _: Option<&Path>| Ok(vec!["root.js".into(), "bin/tool.js".into()]);
+    let fetcher = DirFetcher::open(
+        tmp.path(),
+        "file:paths",
+        Options {
+            packlist: Some(&files),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bytes = fetcher.tarball().unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes.as_slice()));
+    let modes = archive
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let file = entry.unwrap();
+            (
+                file.path().unwrap().to_string_lossy().replace('\\', "/"),
+                file.header().mode().unwrap(),
+            )
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(modes["package/root.js"], 0o755);
+    assert_eq!(modes["package/bin/tool.js"], 0o644);
+}
