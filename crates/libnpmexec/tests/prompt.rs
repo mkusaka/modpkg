@@ -455,3 +455,24 @@ fn ambiguous_or_unapproved_repeat_requests_never_enter_resolution() {
         assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn registry_request_keys_use_pinned_npm_english_order_for_punctuation() {
+    use modpkg_libnpmexec::cache::cache_key;
+    for (specs, expected) in [
+        (
+            &["desk-note@1.0.0", "desk_note@1.0.0"][..],
+            "362aad03cb66ed59",
+        ),
+        (
+            &["desk.note@1.0.0", "desk-note@1.0.0", "desk_note@1.0.0"],
+            "a03e5a334d8044c3",
+        ),
+        (&["tool@1.0.0", "@pkg/kit@1.0.0"], "90d7c0a2924f579b"),
+    ] {
+        let mut input: Vec<_> = specs.iter().map(|s| s.to_string()).collect();
+        assert_eq!(cache_key(&input), expected);
+        input.reverse();
+        assert_eq!(cache_key(&input), expected);
+    }
+}

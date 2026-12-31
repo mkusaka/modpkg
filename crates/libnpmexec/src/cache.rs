@@ -18,8 +18,10 @@ use std::{
 
 /// npm's first sixteen hexadecimal SHA-512 digits over sorted requests.
 pub fn cache_key(packages: &[String]) -> String {
-    let mut sorted = packages.to_vec();
-    sorted.sort_by_cached_key(|s| s.to_ascii_lowercase());
+    let mut sorted: Vec<_> = packages.iter().map(String::as_str).collect();
+    // libnpmexec sorts with localeCompare(..., 'en'), not ASCII order.
+    // Punctuation is significant even for valid lowercase registry names.
+    sorted.sort_by(|left, right| modpkg_arborist::printable::compare_english(left, right));
     let digest = Sha512::digest(sorted.join("\n").as_bytes());
     format!("{digest:x}")[..16].to_owned()
 }
