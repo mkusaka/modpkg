@@ -61,7 +61,7 @@ def scheduled_projects(projects, jobs):
     return projects
 
 
-def snapshot(root, *, module_totals=None):
+def snapshot(root, *, module_totals=None, allow_missing_hidden=False):
     entries = {}
     module_bytes = 0
     # Millions of small files share one read buffer per snapshot. Keep it
@@ -102,8 +102,9 @@ def snapshot(root, *, module_totals=None):
     for key in ("package.json", "package-lock.json"):
         if key not in entries or not stat.S_ISREG((root / key).lstat().st_mode):
             raise ValueError(f"Missing regular file: {key}")
-    if "node_modules" in entries and (HIDDEN not in entries or not stat.S_ISREG((root / HIDDEN).lstat().st_mode)):
-        raise ValueError(f"Missing hidden lock in {root.parent.name}")
+    if "node_modules" in entries and not (allow_missing_hidden and HIDDEN not in entries):
+        if HIDDEN not in entries or not stat.S_ISREG((root / HIDDEN).lstat().st_mode):
+            raise ValueError(f"Missing hidden lock in {root.parent.name}")
     if module_totals is not None:
         module_totals["node_modules_bytes"] = module_bytes
     return entries

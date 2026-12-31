@@ -256,7 +256,9 @@ starting with fixture zero. Use `--baseline path/to/mod` for a previous build.
 Warm trials always use offline mode. To include Bun, append
 `--bun /path/to/bun`. Bun runs `install --no-save` and imports the npm lock
 in memory each time. The harness rejects a new Bun lock or changes to the
-npm lock and checks every extracted fixture after timing. Use `--count 16 --unique 2 --delay-ms 25` to install 16 names from two
+npm lock. After timing it compares the root manifest and all installed paths,
+file bytes, permissions and link targets for Bun as well; only an absent npm
+hidden lock is allowed for Bun. Use `--count 16 --unique 2 --delay-ms 25` to install 16 names from two
 archives. The benchmark compares the npm and mod installation trees and
 counts loopback downloads outside the timing measurements. It rejects
 redundant cold downloads by mod and any warm downloads by mod. On Linux

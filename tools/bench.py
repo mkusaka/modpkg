@@ -22,7 +22,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+TREE = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))
+snapshot = TREE["snapshot"]
 
 
 def archive(name):
@@ -142,7 +143,7 @@ def trial(command, base, warm, resources):
                           "--cache-dir", str(cache), "--registry", registry]
     if warm:
         invocation.append("--offline")
-    lock = (base / "package-lock.json").read_bytes()
+    inputs = {key: (base / key).read_bytes() for key in ("package.json", "package-lock.json")}
     with server.guard:
         server.peak_pending = 0
         # A cold probe holds headers only until the first wave fills the
@@ -167,18 +168,23 @@ def trial(command, base, warm, resources):
         subprocess.run(invocation, cwd=base, env=env, stdout=subprocess.PIPE,
                        check=True, timeout=180)
         elapsed = (time.perf_counter_ns() - start) / 1e6
-    if lock != (base / "package-lock.json").read_bytes() or any(
-            (base / name).exists() for name in ("bun.lock", "bun.lockb")):
-        raise RuntimeError("Benchmark input lock changed")
+    if any(data != (base / key).read_bytes() for key, data in inputs.items()):
+        raise RuntimeError(f"{base.name} changed a benchmark input")
+    if any(os.path.lexists(base / name) for name in ("bun.lock", "bun.lockb")):
+        raise RuntimeError(f"{base.name} created a Bun lock")
     for name in deps:
         if (modules / name / "index.js").read_bytes() != b"module.exports = 42\n":
             raise RuntimeError(name)
-    if base.name != "bun":
-        tree = snapshot(base)
-        reference = expected.setdefault("installation", tree)
-        if tree != reference:
-            changes = [key for key in reference.keys() | tree.keys() if tree.get(key) != reference.get(key)]
-            raise RuntimeError(f"{base.name} installation differs at {sorted(changes)[:5]}")
+    importing = base.name == "bun"
+    tree = snapshot(base, allow_missing_hidden=importing)
+    reference = expected.setdefault("installation", tree)
+    if importing and TREE["HIDDEN"] not in tree:
+        # Bun imports the public lock without writing npm's private lock.
+        # All package bytes, modes, links and fixture manifests still count.
+        reference = {key: value for key, value in reference.items() if key != TREE["HIDDEN"]}
+    if tree != reference:
+        changes = [key for key in reference.keys() | tree.keys() if tree.get(key) != reference.get(key)]
+        raise RuntimeError(f"{base.name} installation differs at {sorted(changes)[:5]}")
     gets = [s.requests - n for s, n in zip(servers, before)]
     sockets = [s.connections - n for s, n in zip(servers, accepted)]
     if warm and (any(gets) or any(sockets)):

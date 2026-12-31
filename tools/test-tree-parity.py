@@ -246,6 +246,24 @@ class TreeComparison(unittest.TestCase):
             key = "packages/client/node_modules/日本語/" + name
             self.assertEqual(entries[key][1], hashlib.sha256(payload).hexdigest())
 
+    def test_imported_tree_allows_only_an_absent_hidden_lock(self):
+        package = self.modules / "fixture"
+        package.mkdir(parents=True)
+        data = package / "asset.js"
+        data.write_bytes(b"right")
+        self.hidden.write_bytes(b"{}")
+        reference = snapshot(self.root)
+        self.hidden.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing hidden lock"):
+            snapshot(self.root)
+        expected = {key: value for key, value in reference.items() if key != harness["HIDDEN"]}
+        self.assertEqual(snapshot(self.root, allow_missing_hidden=True), expected)
+        data.write_bytes(b"wrong")
+        self.assertNotEqual(snapshot(self.root, allow_missing_hidden=True), expected)
+        self.hidden.mkdir()
+        with self.assertRaisesRegex(ValueError, "Missing hidden lock"):
+            snapshot(self.root, allow_missing_hidden=True)
+
     def test_hidden_lock_bytes_and_workspace_contents(self):
         self.modules.mkdir()
         self.hidden.write_bytes(b"{}")
