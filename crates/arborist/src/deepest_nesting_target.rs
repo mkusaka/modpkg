@@ -10,6 +10,30 @@ impl Tree {
                 .is_some_and(|parent| self.is_project_root(parent))
     }
 
+    // loadActual #findMissingEdges attaches requested siblings to a
+    // dummy parent. Represent its location without adding a manifest
+    // or an installation destination to the inventory.
+    pub(crate) fn lookup_parent_slot<'a>(&self, node: &'a Node) -> Option<&'a str> {
+        if !self.inventory.scanned_packages {
+            return None;
+        }
+        let slot = node.in_node_modules()?;
+        if self.inventory.get(slot).is_some()
+            || !self.inventory.display_ancestors && node.sibling_slot() != Some(slot)
+        {
+            return None;
+        }
+        // A linked store target has no incoming edges of its own.
+        // Resolving an outgoing sibling attaches both to the dummy parent.
+        let attached = !node.edges_in.is_empty()
+            || node
+                .edges_out
+                .values()
+                .filter_map(|edge| edge.to.as_deref())
+                .any(|loc| crate::node::package_parent(loc) == Some(slot));
+        attached.then_some(slot)
+    }
+
     // A directory within a package can be an independent filesystem top.
     // Only actual child slots have an npm package parent.
     pub(crate) fn is_top_for_peers(&self, node: &Node) -> bool {
@@ -19,13 +43,7 @@ impl Tree {
             return true;
         };
         let Some(parent) = self.inventory.get(slot) else {
-            // loadActual #findMissingEdges attaches a requested sibling
-            // to a dummy parent, even though the installation inventory
-            // deliberately contains no package at that location.
-            let dummy = self.inventory.scanned_packages
-                && !node.edges_in.is_empty()
-                && (self.inventory.display_ancestors || node.sibling_slot() == Some(slot));
-            return !dummy;
+            return self.lookup_parent_slot(node).is_none();
         };
         self.inventory.global_root.is_some() && self.is_project_root(parent)
     }

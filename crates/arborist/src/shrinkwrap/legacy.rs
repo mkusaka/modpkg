@@ -419,7 +419,7 @@ fn link_target(source: &str) -> Result<String, Error> {
     if raw.starts_with('/') || raw.contains(['\\', ':', '\0']) {
         return Err(invalid());
     }
-    let mut parts = Vec::new();
+    let mut parts = Vec::<&str>::new();
     for part in raw.split('/') {
         if matches!(part, "" | ".") {
             continue;
@@ -441,6 +441,27 @@ fn legacy_request_key(location: &str) -> (usize, &str) {
     let mut parts = location.rsplit("node_modules");
     let suffix = parts.next().unwrap_or(location);
     (parts.count(), suffix)
+}
+
+// #buildLegacyLockfile serializes relative requests via resolve + relpath.
+// Cancel internal parent components only in the legacy requires table.
+// Link hydration must still validate the original directory declaration.
+fn legacy_requirement(spec: &str) -> String {
+    let Some(raw) = spec.strip_prefix("file:") else {
+        return spec.to_owned();
+    };
+    if !raw.contains("/..") || raw.starts_with('/') || raw.contains([':', '\\']) {
+        return legacy_spec(spec);
+    }
+    let mut parts = Vec::new();
+    for part in raw.split('/') {
+        if part == ".." && parts.last().is_some_and(|last| *last != "..") {
+            parts.pop();
+        } else if !part.is_empty() && part != "." {
+            parts.push(part);
+        }
+    }
+    format!("file:{}", parts.join("/"))
 }
 
 fn legacy_spec(spec: &str) -> String {
@@ -962,13 +983,12 @@ impl Tree {
     }
 
     pub(super) fn registry_resolutions(&self) -> impl Iterator<Item = &str> {
-        // Node.isRegistryDependency examines every incoming spec, even
-        // unsatisfied ones. Fetch authorization uses a separate check.
+        // Shrinkwrap.metaFromNode uses Node.isRegistryDependency, not
+        // the scheme of a recorded resolution. Every incoming request
+        // counts, even an invalid one. Fetch authorization is separate.
         self.inventory.iter().filter_map(|(loc, node)| {
             let registry = node.target.is_none()
-                && node.package["resolved"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
+                && node.package["resolved"].is_string()
                 && self.is_registry_dependency(node);
             registry.then_some(loc)
         })
@@ -1188,7 +1208,7 @@ impl Tree {
                     } else {
                         &e.spec
                     };
-                    (name.clone(), legacy_spec(spec).into())
+                    (name.clone(), legacy_requirement(spec).into())
                 })
                 .collect();
             requires.sort_keys();
@@ -2078,6 +2098,42 @@ mod tests {
         assert_eq!(super::legacy_spec("file:.././kit//."), "file:../kit");
         assert_eq!(super::legacy_spec("file:././a//b/"), "file:a/b");
         assert_eq!(super::legacy_spec(".././kit"), ".././kit");
+    }
+
+    // npm/cli 7acc3775 shrinkwrap.js #buildLegacyLockfile. npm 11.21.3
+    // loadVirtual + commit resolves nested ".." in requires while leaving
+    // the modern manifest requests and their leading parents intact.
+    #[test]
+    fn legacy_requires_resolve_parent_segments_without_changing_the_manifest() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        let deps = json!({
+            "self":"file:./tmp/..","first":"file:vendor/../leaf",
+            "second":"file:../vendor/../../leaf","third":"file:.././kit//.",
+            "last":"file:../a/./../b.tgz"
+        });
+        let data = json!({
+            "lockfileVersion":2,"requires":true,"packages":{
+                "":{"name":"root","version":"1.0.0","dependencies":{"a":"1"}},
+                "node_modules/a":{"version":"1.0.0","dependencies":deps}
+            }
+        });
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for version in [1, 2] {
+            let output = tree.lockfile_with_version(Some(version)).unwrap();
+            assert_eq!(
+                output["dependencies"]["a"]["requires"],
+                json!({
+                    "self":"file:","first":"file:leaf","second":"file:../../leaf",
+                    "third":"file:../kit","last":"file:../b.tgz"
+                })
+            );
+            if version == 2 {
+                assert_eq!(output["packages"]["node_modules/a"]["dependencies"], deps);
+            }
+        }
     }
 
     // npm/cli 7acc3775 shrinkwrap.js #buildLegacyLockfile and relpath.js.

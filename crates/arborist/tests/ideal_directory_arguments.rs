@@ -177,3 +177,30 @@ fn replacing_an_authorized_directory_with_a_link_is_rejected() {
     assert!(arb.local_package("file:../source").is_err());
     assert!(arb.authorize_directory("file:../source").is_err());
 }
+
+// npm/cli 7acc3775 lib/shrinkwrap.js metaFromNode checks both the
+// request name and the folder name. npm 11.21.3 buildIdealTree + commit.
+#[test]
+fn external_link_retains_a_package_name_different_from_the_folder() {
+    for folder in ["lib", "source"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("project");
+        let target = format!("../{folder}");
+        let spec = format!("file:{target}");
+        package(&root, json!({"name":"root","dependencies":{"lib":spec}}));
+        package(
+            &tmp.path().join(folder),
+            json!({"name":"lib","version":"1.0.0"}),
+        );
+        let mut arb = Arborist::new(&root).with_install_links(false);
+        arb.authorize_directory(&spec).unwrap();
+        let tree = build(&arb);
+        check(&tree, "lib", Some(&target));
+        for lock in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+            let row = &lock["packages"][&target];
+            let expected = (folder != "lib").then_some("lib");
+            assert_eq!(row.get("name").and_then(Value::as_str), expected);
+            assert_eq!(row["version"], "1.0.0");
+        }
+    }
+}

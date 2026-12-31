@@ -619,6 +619,15 @@ impl Tree {
         self.bundle_members(true)
     }
 
+    // The forward bundle walk is a superset. getBundler shares its
+    // visited set across the parent and incoming-edge walks, so a
+    // cycle through the owner can exclude a hoisted dependency.
+    pub(crate) fn inspected_bundle_members(&self) -> HashSet<&str> {
+        let mut bundled = self.bundle_members(false);
+        bundled.retain(|loc| self.bundler(loc).is_some());
+        bundled
+    }
+
     // Lock projection may infer missing flags from live declarations.
     // A stored inBundle marker alone cannot confer membership on others.
     pub(crate) fn bundle_members(&self, include_recorded: bool) -> HashSet<&str> {

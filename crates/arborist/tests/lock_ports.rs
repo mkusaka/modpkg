@@ -270,3 +270,27 @@ fn symlinks_do_not_redirect_saves() {
     assert!(LockfileEditor::load(dir.path()).is_err());
     assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
 }
+
+// npm/cli 7acc3775 test/shrinkwrap.js "loading in empty dir gets empty
+// lockfile", extended to a previous manifest. npm 11.21.3 keeps the
+// header version but drops the old root row even with a stale inBundle.
+#[test]
+fn empty_root_replaces_the_previous_manifest_row() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("empty");
+    fs::create_dir(&root).unwrap();
+    let data = json!({
+        "name":"old","version":"1.2.3","lockfileVersion":3,"requires":true,
+        "packages":{"":{"name":"old","version":"1.2.3"}}
+    });
+    fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
+    for pkg in [json!({}), json!({"inBundle":true})] {
+        let mut editor = LockfileEditor::load(&root).unwrap();
+        let owner = Node::new("", pkg).unwrap();
+        editor.add(&owner, Flags::default()).unwrap();
+        let lock = editor.commit(None).unwrap();
+        assert_eq!(lock["name"], "empty");
+        assert_eq!(lock["version"], "1.2.3");
+        assert_eq!(lock["packages"], json!({}));
+    }
+}

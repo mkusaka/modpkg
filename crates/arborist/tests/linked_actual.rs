@@ -468,7 +468,10 @@ mod store {
             package(
                 root,
                 &owner,
-                json!({"name":"dep","version":"1.0.0","optionalDependencies":{"leaf":"1"}}),
+                json!({
+                    "name":"dep","version":"1.0.0",
+                    "optionalDependencies":{"leaf":"1"},"devDependencies":{"tool":"1"}
+                }),
             );
             package(root, &sibling, json!({"name":"leaf","version":"1.0.0"}));
             package(
@@ -480,6 +483,13 @@ mod store {
             symlink(root.join(&owner), link).unwrap();
             let mut tree = Arborist::new(root).load_actual_force().unwrap();
             tree.synthesize_workspace_links().unwrap();
+            // npm 11.21.3 attaches the link target and sibling to the
+            // same dummy parent, despite the target having no edgesIn.
+            assert_eq!(tree.node_depth(&owner, false), Some(1));
+            assert_eq!(tree.node_depth(&sibling, false), Some(1));
+            // npm/cli 7acc3775 lib/node.js fsTop stops at each child.
+            assert_eq!(tree.fs_top_node(&owner).unwrap().location, owner);
+            assert_eq!(tree.fs_top_node(&sibling).unwrap().location, sibling);
             let dep = tree.inventory.get(&owner).unwrap();
             assert_eq!(dep.is_in_store(), key.starts_with(".store/"));
             let edge = &dep.edges_out["leaf"];
@@ -493,6 +503,7 @@ mod store {
                 editor.original_version = Some(version);
                 let lock = editor.commit_actual(&tree).unwrap();
                 assert_eq!(lock["packages"][&parent], json!({}));
+                assert!(lock["packages"][&owner].get("devDependencies").is_none());
                 assert_eq!(lock["packages"][&sibling]["optional"], true);
                 if version == 2 {
                     let dep = &lock["dependencies"]["app"]["dependencies"]["dep"];
@@ -500,6 +511,11 @@ mod store {
                     assert!(dep.get("dependencies").is_none());
                 }
             }
+            let editor = LockfileEditor::reset(root, true).unwrap();
+            let hidden = editor.commit_actual(&tree).unwrap();
+            assert!(hidden["packages"].get("").is_none());
+            assert_eq!(hidden["packages"][&parent], json!({}));
+            assert_eq!(hidden["packages"][&sibling]["optional"], true);
         }
     }
 
@@ -518,7 +534,10 @@ mod store {
             package(
                 root,
                 &owner,
-                json!({"name":"dep","version":"1.0.0","optionalDependencies":{"leaf":"1"}}),
+                json!({
+                    "name":"dep","version":"1.0.0",
+                    "optionalDependencies":{"leaf":"1"},"devDependencies":{"tool":"1"}
+                }),
             );
             package(
                 root,
@@ -527,6 +546,8 @@ mod store {
             );
             symlink(root.join(&owner), root.join("node_modules/dep")).unwrap();
             let tree = Arborist::new(root).load_actual_force().unwrap();
+            assert_eq!(tree.node_depth(&owner, false), Some(0));
+            assert_eq!(tree.fs_top_node(&owner).unwrap().location, "");
             let mut editor = LockfileEditor::reset(root, false).unwrap();
             for version in [2, 3] {
                 editor.original_version = Some(version);
@@ -534,8 +555,53 @@ mod store {
                 let packages = &lock["packages"];
                 assert!(packages.get(&parent).is_none());
                 assert_eq!(packages[&owner]["version"], "1.0.0");
+                // npm/cli 7acc3775 Shrinkwrap.metaFromNode checks isTop
+                // even for a .store package with no development edges.
+                assert_eq!(packages[&owner]["devDependencies"]["tool"], "1");
                 assert_eq!(packages["node_modules/leaf"]["optional"], true);
             }
+        }
+    }
+
+    // npm/cli 7acc3775 #loadFSNode and Node.#loadDeps. npm 11.21.3
+    // loads a detached target's dev tool even if no other sibling
+    // causes a lookup, and ignores it inside the linked npm store.
+    #[test]
+    fn display_loads_dev_edges_only_for_non_npm_store_targets() {
+        for (slot, expected) in [
+            ("node_modules/.pnpm/dep@1", true),
+            ("node_modules/.store/dep@1", false),
+            ("cache", true),
+            ("vendor/cache", true),
+        ] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            let slot = format!("{slot}/node_modules");
+            let owner = format!("{slot}/dep");
+            let tool = format!("{slot}/tool");
+            package(root, "", json!({"name":"root","dependencies":{"dep":"1"}}));
+            package(
+                root,
+                &owner,
+                json!({"name":"dep","version":"1.0.0","devDependencies":{"tool":"1"}}),
+            );
+            package(root, &tool, json!({"name":"tool","version":"1.0.0"}));
+            fs::create_dir_all(root.join("node_modules")).unwrap();
+            symlink(root.join(&owner), root.join("node_modules/dep")).unwrap();
+            let arb = Arborist::new(root);
+            let tree = arb.load_actual_for_query().unwrap();
+            let node = tree.inventory.get(&owner).unwrap();
+            if expected {
+                let edge = &node.edges_out["tool"];
+                assert!(edge.dev());
+                assert_eq!(edge.to.as_deref(), Some(tool.as_str()));
+                assert!(tree.calc_dep_flags(Default::default())[tool.as_str()].dev);
+            } else {
+                assert!(!node.edges_out.contains_key("tool"));
+                assert!(tree.inventory.get(&tool).is_none());
+            }
+            let diff = arb.load_actual_for_diff().unwrap();
+            assert!(diff.inventory.get(&tool).is_none());
         }
     }
 
@@ -1963,6 +2029,35 @@ fn display_resolves_link_targets_inside_an_installed_package() {
     let diff = arb.load_actual_for_diff().unwrap();
     assert!(diff.inventory.get(x).is_none());
     assert!(diff.inventory.get(y).is_none());
+    // npm 11.21.3 loadActual + Shrinkwrap.commit emits an empty
+    // lookup parent even though it never loads a package from there.
+    let slot = "node_modules/host/packages";
+    for lock in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+        assert_eq!(lock["packages"][slot], json!({}));
+        assert_eq!(lock["packages"][y]["optional"], true);
+        assert!(lock["packages"].get(other).is_none());
+    }
+    for version in [2, 3] {
+        let lock = json!({"lockfileVersion":version,"requires":true,"packages":{}});
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        let editor = modpkg_arborist::shrinkwrap::LockfileEditor::load(root).unwrap();
+        let actual = editor.commit_actual(&tree).unwrap();
+        assert_eq!(actual["packages"][slot], json!({}));
+        assert!(actual["packages"].get(other).is_none());
+        if version == 2 {
+            let deps = &actual["dependencies"];
+            assert_eq!(deps["lib"]["requires"]["x"], "1");
+            assert_eq!(deps["x"]["version"], "2.0.0");
+            assert!(deps["host"].get("dependencies").is_none());
+        }
+    }
+    let editor = modpkg_arborist::shrinkwrap::LockfileEditor::reset(root, true).unwrap();
+    let hidden = editor.commit_actual(&tree).unwrap();
+    assert!(hidden["packages"].get("").is_none());
+    assert_eq!(hidden["packages"][slot], json!({}));
+    assert_eq!(hidden["packages"][y]["optional"], true);
+    assert!(hidden["packages"].get(other).is_none());
+    assert!(tree.inventory.get(slot).is_none());
 }
 
 // npm/cli 7acc3775 test/edge.js "peer dep below top level, nesting
@@ -2058,6 +2153,97 @@ fn linked_workspace_synthesis_reserves_string_indices() {
                 project.declares_isolated_dependency(name, omit),
                 declared && field == "dependencies"
             );
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js depth, canDedupe and load-actual.js
+// #findMissingEdges. npm 11.21.3 loadActual sees packages as x's
+// parent and as the lookup location for y's replacement.
+#[test]
+fn display_dedupe_counts_a_dummy_parent_and_grandparent() {
+    let x = "packages/node_modules/x";
+    let y = "packages/node_modules/x/node_modules/y";
+    for version in ["1.0.0", "2.0.0"] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        package(
+            root,
+            "",
+            json!({"name":"root","workspaces":["packages/member"]}),
+        );
+        package(
+            root,
+            "packages/member",
+            json!({"name":"member","version":"1.0.0","dependencies":{"x":"1","y":"1"}}),
+        );
+        package(
+            root,
+            x,
+            json!({"name":"x","version":"1.0.0","dependencies":{"y":"1"}}),
+        );
+        package(root, y, json!({"name":"y","version":"1.0.0"}));
+        package(
+            root,
+            "packages/node_modules/y",
+            json!({"name":"y","version":version}),
+        );
+        package(
+            root,
+            "node_modules/x",
+            json!({"name":"x","version":version}),
+        );
+        let tree = Arborist::new(root).load_actual_for_query().unwrap();
+        for (slot, depth) in [(x, 1), (y, 2)] {
+            assert_eq!(tree.node_depth(slot, false), Some(depth));
+            assert_eq!(tree.can_dedupe(slot, false, false), version == "1.0.0");
+        }
+        assert!(tree.inventory.get("packages").is_none());
+    }
+}
+
+// npm/cli 7acc3775 Shrinkwrap.commit drops only direct extraneous
+// fsChildren. A dummy parent can protect another target in that folder
+// even if only its sibling declared the dependency that created it.
+#[cfg(unix)]
+#[test]
+fn stale_lookup_parent_retains_its_nested_targets() {
+    use modpkg_arborist::shrinkwrap::LockfileEditor;
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    package(root, "", json!({"name":"root"}));
+    package(
+        root,
+        "cache/lib",
+        json!({"name":"lib","version":"1.0.0","optionalDependencies":{"x":"1"}}),
+    );
+    package(
+        root,
+        "cache/other",
+        json!({"name":"other","version":"1.0.0"}),
+    );
+    package(
+        root,
+        "cache/node_modules/x",
+        json!({"name":"x","version":"1.0.0"}),
+    );
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    for name in ["lib", "other"] {
+        let link = root.join("node_modules").join(name);
+        std::os::unix::fs::symlink(root.join("cache").join(name), link).unwrap();
+    }
+    let tree = Arborist::new(root).load_actual_for_query().unwrap();
+    let editor = LockfileEditor::reset(root, true).unwrap();
+    for table in [
+        editor.commit_actual(&tree).unwrap(),
+        tree.lockfile_v3().unwrap(),
+        tree.hidden_lockfile().unwrap(),
+    ] {
+        let rows = &table["packages"];
+        assert!(rows.get("cache").is_none());
+        for slot in ["cache/lib", "cache/other", "cache/node_modules/x"] {
+            assert_eq!(rows[slot]["extraneous"], true, "{slot}");
         }
     }
 }

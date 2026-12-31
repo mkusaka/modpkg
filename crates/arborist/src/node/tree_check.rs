@@ -42,7 +42,12 @@ impl Tree {
     /// starts its own filesystem tree even if its owner is a workspace.
     pub fn fs_top_node(&self, location: &str) -> Option<&Node> {
         let mut node = self.inventory.get(location)?;
-        while let Some(parent) = self.fs_parent_of(&node.location) {
+        // A dummy lookup directory is a package parent. The nearest
+        // inventoried ancestor beyond it is not this node's fsParent.
+        while self.lookup_parent_slot(node).is_none() {
+            let Some(parent) = self.fs_parent_of(&node.location) else {
+                break;
+            };
             node = parent;
         }
         Some(node)

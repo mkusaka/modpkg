@@ -687,3 +687,40 @@ fn npm_enumerates_array_indices_before_preferred_and_scalar_keys() {
         format!("{expected:#}\n")
     );
 }
+
+// npm/cli 7acc3775 lib/shrinkwrap.js #buildLegacyLockfile. npm 11.21.3
+// install retains a loaded header after deleting the manifest version,
+// without copying that version into the fresh root package entry.
+#[test]
+fn removed_version_keeps_the_header_independent_of_the_previous_root() {
+    use modpkg_arborist::shrinkwrap::LockfileEditor;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data = json!({
+        "name":"old","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{"":{"name":"old","version":"1.0.0"}}
+    });
+    std::fs::write(tmp.path().join("package-lock.json"), data.to_string()).unwrap();
+    let editor = LockfileEditor::load(tmp.path()).unwrap();
+    for version in [None, Some(""), Some("2.0.0")] {
+        let mut root = json!({"name":"new"});
+        if let Some(version) = version {
+            root["version"] = version.into();
+        }
+        let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, Some(root)).unwrap();
+        let live = version.filter(|v| !v.is_empty());
+        for output in [
+            tree.lockfile_v3().unwrap(),
+            tree.hidden_lockfile().unwrap(),
+            editor.commit_actual(&tree).unwrap(),
+        ] {
+            assert_eq!(output["name"], "new");
+            assert_eq!(output["version"], live.unwrap_or("1.0.0"));
+            if let Some(entry) = output["packages"].get("") {
+                assert_eq!(entry["name"], "new");
+                assert_eq!(entry["version"].as_str(), live);
+            }
+        }
+    }
+}

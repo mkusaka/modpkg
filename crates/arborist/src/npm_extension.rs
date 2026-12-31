@@ -300,7 +300,9 @@ impl Run {
     }
 
     pub(crate) fn annotate(&self, lock: &mut Value, public: bool) {
-        lock["lockfileVersion"] = 4.into();
+        // reify.js resets the hidden cache to the default format.
+        // Shrinkwrap.commit upgrades only the public graph for extensions.
+        lock["lockfileVersion"] = Value::from(if public { 4 } else { 3 });
         let packages = &mut lock["packages"];
         if public {
             packages[""]["npmExtensionHash"] = self.hash.clone().into();

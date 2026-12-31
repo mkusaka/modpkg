@@ -319,8 +319,7 @@ impl Node {
     }
 
     fn obsolete_file_url(&self, url: &str) -> bool {
-        let from = self.package["_where"].as_str();
-        url.starts_with("file:") && from.is_some_and(|s| !s.is_empty())
+        url.starts_with("file:") && crate::node::truthy(&self.package["_where"])
     }
 
     pub fn resolved_from(&self, base: &Path) -> Option<String> {
@@ -348,14 +347,45 @@ impl Tree {
 
     pub fn node_depth(&self, location: &str, global: bool) -> Option<usize> {
         let top = self.top_node(location, global)?;
-        self.ancestry(location)
-            .position(|node| std::ptr::eq(node, top))
+        let depth = self
+            .ancestry(location)
+            .position(|node| std::ptr::eq(node, top))?;
+        Some(depth + usize::from(self.lookup_parent_slot(top).is_some()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cli 7acc3775 test/node.js "do not rely on legacy _resolved
+    // for file: nodes". npm 11.21.3 checks _where for truthiness even
+    // when it is not a path, after normalizing the legacy resolution.
+    #[test]
+    fn legacy_file_pins_respect_non_string_origin_markers() {
+        let base = Path::new(".");
+        for (origin, stale) in [
+            (json!(null), false),
+            (json!(""), false),
+            (json!(false), false),
+            (json!(0), false),
+            (json!("/old"), true),
+            (json!(true), true),
+            (json!(1), true),
+            (json!([]), true),
+            (json!({}), true),
+        ] {
+            for source in ["file:lib", "./lib", "https://example.test/a.tgz"] {
+                let pkg = json!({"name":"a","_where":origin,"_resolved":source});
+                let node = Node::new("node_modules/a", pkg).unwrap();
+                assert_eq!(
+                    node.resolved_from(base).is_none(),
+                    stale && !source.starts_with("https:"),
+                    "{origin} {source}"
+                );
+            }
+        }
+    }
 
     // npm/cli@7acc3775 lib/node.js _loadDeps and build-ideal-tree.js
     // #virtualRoot. Replacing the package still checks the source top.

@@ -454,3 +454,36 @@ fn preview_does_not_repair_an_incompatible_fallback_for_an_archive_bundle() {
     }
     assert!(!tmp.path().join("node_modules").exists());
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #problemEdges checks bundled
+// names before attempting to resolve registry tags or npm: aliases.
+#[test]
+fn missing_local_bundle_edges_do_not_fetch_or_extract() {
+    for field in ["dependencies", "optionalDependencies", "peerDependencies"] {
+        for spec in ["1", "latest", "npm:real@1"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let owner = tmp.path().join("owner");
+            fs::create_dir(&owner).unwrap();
+            let root = json!({"name":"root","dependencies":{"owner":"file:owner"}});
+            let package = json!({
+                "name":"owner","version":"1.0.0",
+                (field):{"util":spec},"bundleDependencies":["util"]
+            });
+            fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+            fs::write(owner.join("package.json"), package.to_string()).unwrap();
+            let arb = Arborist::new(tmp.path());
+            let ideal = arb
+                .build_ideal_tree_at(root, None, &[], |_| panic!("fetched {field} {spec}"))
+                .unwrap();
+            let tree = arb
+                .reify_tree(ideal, Default::default(), |_, _| {
+                    panic!("extracted {field} {spec}")
+                })
+                .unwrap();
+            let edge = &tree.inventory.get("owner").unwrap().edges_out["util"];
+            assert!(edge.to.is_none());
+            assert!(tree.inventory.get("node_modules/util").is_none());
+            assert!(!owner.join("node_modules").exists());
+        }
+    }
+}

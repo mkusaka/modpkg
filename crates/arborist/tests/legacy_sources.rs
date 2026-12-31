@@ -133,3 +133,33 @@ fn invalid_remote_request_cannot_replace_a_valid_registry_request() {
         }
     }
 }
+
+// npm/cli 7acc3775 Shrinkwrap.metaFromNode and override-resolves.js.
+// npm 11.21.3 loadVirtual + commit bases omission on the incoming specs
+// even when a registry range has a nonstandard pin in the loaded lock.
+#[test]
+fn registry_omission_uses_requests_instead_of_the_recorded_url_scheme() {
+    for source in [
+        "HTTPS://example.test/a.tgz",
+        "Http://example.test/a.tgz",
+        "file:a.tgz",
+        "git+https://example.test/a.git#abc",
+    ] {
+        let slot = "node_modules/a";
+        let data = json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"a":"1","remote":URL}},
+                (slot):{"version":"1.0.0","resolved":source},
+                "node_modules/remote":{"version":"1.0.0","resolved":URL}
+            }
+        });
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let mut output = tree.lockfile_v3().unwrap();
+        assert_eq!(output["packages"][slot]["resolved"], source);
+        tree.omit_registry_urls(&mut output);
+        assert!(output["packages"][slot].get("resolved").is_none());
+        assert_eq!(output["packages"]["node_modules/remote"]["resolved"], URL);
+        assert_eq!(tree.inventory.get(slot).unwrap().package["resolved"], source);
+    }
+}

@@ -1571,11 +1571,52 @@ impl Tree {
                 .iter()
                 .any(|edge| edge.optional() || edge.from.is_empty());
         let root_provider = |edge: &Edge| {
-            let request = root.edges_out.get(&edge.name)?;
-            (matches!(request.kind, Prod | Dev | Optional | Peer)
-                && request.to == edge.to
-                && self.edge_valid(request))
-            .then_some(request.kind)
+            root.edges_out.get(&edge.name).is_some_and(|request| {
+                direct_peer_owner(request) && request.to == edge.to && self.edge_valid(request)
+            })
+        };
+        // A different direct dependency can anchor a shared optional
+        // peer. Its valid request must survive independently of the
+        // displaced slot, without crossing a private package or bundle.
+        let anchored_peer = |edge: &Edge, dep: &Node| {
+            root_provider(edge)
+                || dep.edges_in.iter().any(|(from, name)| {
+                    if from == &slot || !top(from) {
+                        return false;
+                    }
+                    let Some(source) = self.inventory.get(from) else {
+                        return false;
+                    };
+                    let Some(request) = source.edges_out.get(name) else {
+                        return false;
+                    };
+                    plain(source)
+                        && !root.bundles(&source.name)
+                        && !source.bundles(name)
+                        && matches!(request.kind, Prod | Optional | Peer)
+                        && self.edge_valid(request)
+                        && root.edges_out.get(&source.name).is_some_and(|pin| {
+                            direct_peer_owner(pin)
+                                && pin.to.as_ref() == Some(from)
+                                && self.edge_valid(pin)
+                        })
+                })
+        };
+        // Pruning a sole optional peer can also discard its unshared
+        // leaves. The normal traversal below still checks their identity,
+        // placement, ranges and bundle boundaries.
+        let isolated_children = |parent: &Node| {
+            parent.edges_out.values().all(|edge| {
+                edge.to
+                    .as_deref()
+                    .and_then(|loc| self.inventory.get(loc))
+                    .is_some_and(|child| {
+                        child.edges_in.len() == 1
+                            && child.edges_out.is_empty()
+                            && !child.requested_optional_peer
+                            && !root.bundles(&child.name)
+                    })
+            })
         };
         // The winner must see the same root dependencies after moving.
         // Below those anchors, private children and cycles can stay put.
@@ -1620,10 +1661,19 @@ impl Tree {
                         }
                         return false;
                     };
-                    // A resolved optional peer must remain independently
-                    // reachable. A required peer supplies its own demand.
-                    let stable_peer =
-                        root_peer && (!edge.optional() || root_provider(edge) == Some(Prod));
+                    // A stale peer subtree must not block promotion
+                    // before the first prune removes its unreachable nodes.
+                    let stale_peer = root_peer
+                        && edge.optional()
+                        && anchored
+                        && owner.location == node.location
+                        && node.location != slot
+                        && !dep.requested_optional_peer
+                        && dep.edges_in.len() == 1
+                        && isolated_children(dep)
+                        && !root.bundles(&dep.name);
+                    let stable_peer = root_peer
+                        && (!edge.optional() || stale_peer || anchored_peer(edge, dep));
                     let private = owner.location != node.location
                         && dep.in_node_modules() == Some(owner.location.as_str());
                     if !(top(&dep.location) || private && !edge.peer())
@@ -1670,7 +1720,7 @@ impl Tree {
                 // Later placements must retain every existing binding.
                 || old.edges_out.values().any(|prior| {
                     !(anchored && matches!(prior.kind, Prod | Optional))
-                        && root_provider(prior).is_none()
+                        && !root_provider(prior)
                         && node
                             .edges_out
                             .get(&prior.name)

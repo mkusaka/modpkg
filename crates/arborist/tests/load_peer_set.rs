@@ -2532,3 +2532,123 @@ fn independent_peer_groups_reuse_manifests_but_keep_distinct_placements() {
         assert_eq!(top.version(), "1.0.0");
     }
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode (#9249).
+// npm 11.21.3 reuses the private util and its optional peer when the
+// project pins that peer independently, preserving its original flags.
+#[test]
+fn promoted_provider_keeps_independently_requested_optional_peers() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let slot = "node_modules/util";
+    let nested = "node_modules/b/node_modules/util";
+    let child = "node_modules/ch";
+    // Also cover the same peer pinned by a separate root dependency.
+    for (owner, field) in [
+        ("", ""),
+        ("", "dependencies"),
+        ("", "devDependencies"),
+        ("", "optionalDependencies"),
+        ("", "peerDependencies"),
+        ("dependencies", "dependencies"),
+        ("dependencies", "optionalDependencies"),
+        ("dependencies", "peerDependencies"),
+        ("devDependencies", "dependencies"),
+        ("devDependencies", "optionalDependencies"),
+        ("devDependencies", "peerDependencies"),
+    ] {
+        let mut packages = json!({
+            "":{"name":"root","dependencies":{"b":"1","plugin":"1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+            "node_modules/plugin":{
+                "version":"1.0.0","peerDependencies":{"util":"2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            (slot):{"version":"1.0.0"},
+            (nested):{
+                "version":"2.0.0","peerDependencies":{"ch":"1"},
+                "peerDependenciesMeta":{"ch":{"optional":true}}
+            },
+            (child):{"version":"1.0.0"}
+        });
+        if !owner.is_empty() {
+            packages[""][owner]["other"] = json!("1");
+            packages["node_modules/other"] = json!({"version":"1.0.0",(field):{"ch":"1"}});
+        } else if !field.is_empty() {
+            packages[""][field]["ch"] = json!("1");
+        }
+        let root = packages[""].clone();
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":packages});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let tree = Arborist::build_ideal_tree_with_lock(root, Some(&current), |edge| {
+            panic!("unexpected request for {}@{}", edge.name, edge.spec)
+        })
+        .unwrap();
+        assert!(tree.inventory.get(nested).is_none());
+        let winner = tree.inventory.get(slot).unwrap();
+        assert_eq!(winner.version(), "2.0.0", "{field}");
+        let peer = &winner.edges_out["ch"];
+        if field.is_empty() {
+            assert!(peer.to.is_none());
+            assert!(tree.inventory.get(child).is_none());
+            continue;
+        }
+        assert_eq!(peer.to.as_deref(), Some(child));
+        assert!(tree.edge_valid(peer));
+        let state = tree.calc_dep_flags(Default::default())[child];
+        assert!(!state.extraneous && !state.dev);
+        let dev = owner == "devDependencies" || field == "devDependencies";
+        assert_eq!(state.dev_optional, dev && field != "optionalDependencies");
+        assert_eq!(state.optional, field == "optionalDependencies");
+        assert_eq!(state.peer, field == "peerDependencies");
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode (#9249).
+// npm 11.21.3 drops ch and its unshared child after promoting util,
+// whether the child is hoisted or private to ch.
+#[test]
+fn promotion_drops_the_unrequested_optional_peer_subtree() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let slot = "node_modules/util";
+    let nested = "node_modules/b/node_modules/util";
+    let child = "node_modules/ch";
+    for (field, leaf) in [
+        ("dependencies", "node_modules/y"),
+        ("optionalDependencies", "node_modules/y"),
+        ("peerDependencies", "node_modules/y"),
+        ("dependencies", "node_modules/ch/node_modules/y"),
+        ("optionalDependencies", "node_modules/ch/node_modules/y"),
+    ] {
+        let root = json!({"name":"root","dependencies":{"b":"1","plugin":"1"}});
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":root,
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+            "node_modules/plugin":{
+                "version":"1.0.0","peerDependencies":{"util":"2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            (slot):{"version":"1.0.0"},
+            (nested):{
+                "version":"2.0.0","peerDependencies":{"ch":"1"},
+                "peerDependenciesMeta":{"ch":{"optional":true}}
+            },
+            (child):{"version":"1.0.0",(field):{"y":"1"}},
+            (leaf):{"version":"1.0.0"}
+        }});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let tree = Arborist::build_ideal_tree_with_lock(root, Some(&current), |edge| {
+            panic!("unexpected request for {}@{}", edge.name, edge.spec)
+        })
+        .unwrap();
+        let winner = tree.inventory.get(slot).unwrap();
+        assert_eq!(winner.version(), "2.0.0", "{field} / {leaf}");
+        assert!(winner.edges_out["ch"].to.is_none());
+        for location in [nested, child, leaf] {
+            assert!(tree.inventory.get(location).is_none(), "{field} / {location}");
+        }
+    }
+}

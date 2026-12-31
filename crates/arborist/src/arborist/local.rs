@@ -114,7 +114,7 @@ impl Tree {
         use EdgeType::{Dev, Optional, Prod};
         if edge.from.is_empty()
             || edge.from.starts_with("node_modules/")
-            || !matches!(edge.kind, Prod | Optional)
+            || !(matches!(edge.kind, Prod | Optional) || edge.peer() && edge.to.is_none())
             || edge.raw_spec != edge.spec
         {
             return false;
@@ -122,10 +122,15 @@ impl Tree {
         let Some(owner) = self.inventory.get(&edge.from) else {
             return false;
         };
-        if !owner.is_top()
-            || !owner.bundles(&edge.name)
-            || self.is_workspace(owner)
-            || modpkg_node_semver::Range::parse(&edge.spec).is_err()
+        if !owner.is_top() || !owner.bundles(&edge.name) || self.is_workspace(owner) {
+            return false;
+        }
+        // Missing registry tags and aliases are bundled by name too.
+        // Keep the narrower range check for existing project fallbacks.
+        if modpkg_node_semver::Range::parse(&edge.spec).is_err()
+            && (edge.to.is_some()
+                || !modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))
+                    .is_ok_and(|spec| spec.registry == Some(true)))
         {
             return false;
         }

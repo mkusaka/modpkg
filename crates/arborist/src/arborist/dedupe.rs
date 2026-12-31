@@ -26,13 +26,26 @@ impl Tree {
         // npm walks resolveParent twice, including filesystem parents
         // of workspace targets. Mutating dedupe still requires an actual
         // nested package slot and checks its replacement separately.
-        let Some(ancestor) = self.ancestry(location).nth(2) else {
+        let mut parents = self.ancestry(location).skip(1);
+        let Some(parent) = parents.next() else {
+            return false;
+        };
+        // Dummy lookup parents are not inventory nodes. Count their
+        // step when finding resolveParent.resolveParent and allow the
+        // grandparent itself to be a dummy hosting a sibling provider.
+        let ancestor = if self.lookup_parent_slot(node).is_some() {
+            parent.location.as_str()
+        } else if let Some(slot) = self.lookup_parent_slot(parent) {
+            slot
+        } else if let Some(grandparent) = parents.next() {
+            grandparent.location.as_str()
+        } else {
             return false;
         };
         if node.edges_in.is_empty() {
             return true;
         }
-        let Some(other) = self.resolve(&ancestor.location, &node.name) else {
+        let Some(other) = self.resolve(ancestor, &node.name) else {
             return false;
         };
         let replacement = &self.inventory.nodes[&other];

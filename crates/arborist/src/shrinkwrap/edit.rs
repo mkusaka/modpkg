@@ -6,6 +6,7 @@ use super::{legacy, Shrinkwrap};
 use crate::{Error, Flags, Node};
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
@@ -107,9 +108,13 @@ fn editor_packages(data: &Value) -> Result<serde_json::Map<String, Value>, Error
     Ok(packages)
 }
 
-fn stale_top(tree: &crate::Tree, node: &Node) -> bool {
+pub(super) fn stale_top(tree: &crate::Tree, node: &Node, parents: &BTreeMap<&str, bool>) -> bool {
     !node.location.is_empty()
         && node.is_top()
+        && !node
+            .location
+            .match_indices('/')
+            .any(|(i, _)| parents.contains_key(&node.location[..i]))
         && tree
             .fs_parent_of(&node.location)
             .is_none_or(|parent| parent.location.is_empty())
@@ -136,6 +141,34 @@ fn add_lookup_parents(tree: &crate::Tree, packages: &mut serde_json::Map<String,
         {
             packages.entry(parent).or_insert_with(|| json!({}));
         }
+    }
+}
+
+// Shrinkwrap.commit retains dummy parents of active workspace
+// dependencies. Extraneous filesystem tops are dropped unless nested
+// under another package, just like ordinary filesystem children.
+pub(super) fn add_display_parents(
+    tree: &crate::Tree,
+    packages: &mut serde_json::Map<String, Value>,
+    parents: &BTreeMap<&str, bool>,
+) {
+    for (&slot, &extraneous) in parents {
+        if slot.starts_with("../") {
+            continue;
+        }
+        let meta = if extraneous {
+            let nested = slot.split('/').any(|part| part == "node_modules")
+                || slot.match_indices('/').any(|(i, _)| {
+                    tree.inventory.get(&slot[..i]).is_some() || parents.contains_key(&slot[..i])
+                });
+            if !nested {
+                continue;
+            }
+            json!({"extraneous":true})
+        } else {
+            json!({})
+        };
+        packages.insert(slot.into(), meta);
     }
 }
 
@@ -335,10 +368,16 @@ impl LockfileEditor {
             if !name.is_empty() {
                 self.data["name"] = name.into();
             }
-            if let Some(version) = &node.version {
-                self.data["version"] = version.clone().into();
+            if !node.version().is_empty() {
+                self.data["version"] = node.version().into();
             }
             if meta == json!({}) {
+                // Shrinkwrap.commit replaces the root row. An empty
+                // replacement must not retain the previous manifest.
+                self.data["packages"]
+                    .as_object_mut()
+                    .unwrap()
+                    .shift_remove("");
                 return Ok(());
             }
         }
@@ -482,22 +521,24 @@ impl LockfileEditor {
         let project = tree
             .root()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing project root"))?;
+        let display = tree.inventory.display_ancestors;
         if self.original_version == Some(2) && !self.hidden {
             let inspected = tree
                 .inventory
                 .iter()
                 .any(|(loc, node)| loc.starts_with("../") || node.sibling_slot().is_some());
-            if !inspected {
+            if !display && !inspected {
                 // Build the legacy table before removing stale physical
                 // targets. The compatibility entry still needs their flags.
                 let mut lock = tree.lockfile_with_version(Some(2))?;
+                let parents = BTreeMap::new();
                 if let Some(packages) = lock["packages"].as_object_mut() {
                     packages.retain(|loc, meta| {
                         meta["extraneous"] != true
                             || tree
                                 .inventory
                                 .get(loc)
-                                .is_none_or(|node| !stale_top(tree, node))
+                                .is_none_or(|node| !stale_top(tree, node, &parents))
                     });
                 }
                 return Ok(lock);
@@ -506,7 +547,8 @@ impl LockfileEditor {
             // Its legacy section follows only the logical dependency tree.
             let mut lock = tree.lockfile_with_version(Some(3))?;
             if lock["lockfileVersion"] == 3 {
-                add_lookup_parents(tree, lock["packages"].as_object_mut().unwrap());
+                let packages = lock["packages"].as_object_mut().unwrap();
+                add_lookup_parents(tree, packages);
                 let deps = tree.actual_legacy_dependencies(&lock["packages"])?;
                 lock["lockfileVersion"] = 2.into();
                 if !deps.is_empty() {
@@ -517,9 +559,17 @@ impl LockfileEditor {
         }
         let mut editor = Self::reset(root, self.hidden)?;
         editor.original_version = self.original_version;
+        if let Some(version) = self.data["version"].as_str() {
+            editor.data["version"] = version.into();
+        }
         let flags = tree.calc_dep_flags(Flags::default());
-        let bundled = tree.bundled_locations();
+        let bundled = tree.inspected_bundle_members();
         let linked = root.is_symlink();
+        let parents = if display && !linked {
+            tree.lookup_parent_flags(|loc| !flags[loc].extraneous)
+        } else {
+            BTreeMap::new()
+        };
         let real = root.canonicalize().map_err(io_error)?;
         let prefix = if linked {
             crate::relpath::relpath(root, &real)
@@ -538,14 +588,14 @@ impl LockfileEditor {
         let packages = editor.data["packages"].as_object_mut().unwrap();
         for (location, node) in tree.inventory.iter() {
             let state = flags[location];
-            if node.inert() && node.version.is_none() {
+            if node.inert() && !crate::node::truthy(&node.package["version"]) {
                 continue;
             }
             if let Some(error) = node.errors.iter().find(|e| e.code != "ENOENT") {
                 return Err(error.clone());
             }
             // Keep nested filesystem dependencies of another package.
-            if state.extraneous && stale_top(tree, node) {
+            if state.extraneous && stale_top(tree, node, &parents) {
                 continue;
             }
             let key = if linked && !location.is_empty() {
@@ -583,8 +633,10 @@ impl LockfileEditor {
                 }
             }
         }
-        if !self.hidden && !linked {
+        // Hidden commits omit the project but retain lookup directories.
+        if !linked {
             add_lookup_parents(tree, packages);
+            add_display_parents(tree, packages, &parents);
         }
         editor.commit(None)
     }
@@ -675,5 +727,41 @@ impl LockfileEditor {
         }
         tmp.persist(&self.filename).map_err(|e| io_error(e.error))?;
         Ok(())
+    }
+}
+
+// npm/cli 7acc3775 test/shrinkwrap.js "skip inert nodes in commit".
+// npm 11.21.3 reads the current manifest when an optional package
+// gains or loses its version after the inventory was populated.
+#[cfg(test)]
+#[test]
+fn inert_commit_reads_the_current_package_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let editor = LockfileEditor::reset(tmp.path(), false).unwrap();
+    let slot = "node_modules/a";
+    for initial in [None, Some("1.0.0")] {
+        let mut package = json!({"name":"a"});
+        if let Some(version) = initial {
+            package["version"] = version.into();
+        }
+        let data = json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","optionalDependencies":{"a":"*"}},
+                (slot):package
+            }
+        });
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let mut tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for version in ["", "2.0.0"] {
+            let child = &mut tree.inventory.nodes[slot];
+            child.failed_optional = true;
+            child.package["version"] = version.into();
+            let lock = editor.commit_actual(&tree).unwrap();
+            let entry = lock["packages"].get(slot);
+            assert_eq!(entry.is_some(), !version.is_empty());
+            if let Some(meta) = entry {
+                assert_eq!(meta["version"], version);
+            }
+        }
     }
 }

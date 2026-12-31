@@ -121,3 +121,81 @@ fn actual_v2_commit_excludes_stale_direct_targets_and_keeps_nested_ones() {
     assert_eq!(result["dependencies"]["a"]["extraneous"], true);
     assert_eq!(fs::read_to_string(path).unwrap(), data.to_string());
 }
+
+// npm/cli 7acc3775 lib/node.js getBundler and Shrinkwrap.metaFromNode.
+// npm 11.21.3 loadActual + commit visits x through the owner first
+// when x also depends on a. Its sibling z then has no live bundler.
+#[test]
+fn actual_bundle_markers_respect_owner_cycles() {
+    let x = "node_modules/a/node_modules/x";
+    let z = "node_modules/a/node_modules/z";
+    for cycle in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_package(root, "", &json!({"name":"root","dependencies":{"a":"1"}}));
+        write_package(
+            root,
+            "node_modules/a",
+            &json!({
+                "name":"a","version":"1.0.0","dependencies":{"x":"1"},"bundleDependencies":["x"]
+            }),
+        );
+        let mut deps = json!({"z":"1"});
+        if cycle {
+            deps["a"] = json!("1");
+        }
+        write_package(
+            root,
+            x,
+            &json!({"name":"x","version":"1.0.0","dependencies":deps}),
+        );
+        write_package(
+            root,
+            z,
+            &json!({"name":"z","version":"1.0.0","inBundle":true}),
+        );
+        let tree = Arborist::new(root).load_actual().unwrap();
+        let editor = LockfileEditor::reset(root, false).unwrap();
+        for lock in [
+            editor.commit_actual(&tree).unwrap(),
+            tree.lockfile_v3().unwrap(),
+            tree.hidden_lockfile().unwrap(),
+        ] {
+            assert_eq!(lock["packages"][x]["inBundle"], true);
+            let sibling = &lock["packages"][z];
+            assert_eq!(sibling["version"], "1.0.0");
+            assert_eq!(sibling.get("inBundle"), (!cycle).then_some(&Value::Bool(true)));
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/shrinkwrap.js commit and test/arborist/reify.js
+// #9433. npm 11.21.3 discards only the stale direct filesystem entry,
+// keeping its nested child and the logical node_modules slots.
+#[test]
+fn inspected_commits_exclude_only_direct_stale_targets() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data = json!({
+        "lockfileVersion":3,"requires":true,"packages":{
+            "":{"name":"root"},
+            "lib":{"name":"lib","version":"1.0.0","extraneous":true},
+            "lib/child":{"name":"child","version":"1.0.0","extraneous":true},
+            "node_modules/lib":{"link":true,"resolved":"lib"},
+            "node_modules/unused":{"version":"1.0.0","extraneous":true}
+        }
+    });
+    let lock = Shrinkwrap::from_json(data).unwrap();
+    let tree = Arborist::new(tmp.path())
+        .load_inspection_tree(lock, None)
+        .unwrap();
+    for output in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+        let packages = &output["packages"];
+        assert!(packages.get("lib").is_none());
+        assert_eq!(packages["lib/child"]["extraneous"], true);
+        assert_eq!(packages["node_modules/lib"]["resolved"], "lib");
+        assert_eq!(packages["node_modules/unused"]["extraneous"], true);
+    }
+    assert!(tree.inventory.get("lib").is_some());
+}

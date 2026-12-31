@@ -845,6 +845,24 @@ impl Arborist {
                     node = Node::for_install(&target, node.package, self.legacy_peer_deps)?;
                 }
             }
+            // #loadFSNode constructs a link target in a detached package
+            // slot as a top before #findMissingEdges attaches its parent.
+            // Only npm's own .store suppresses the target's dev edges.
+            if matches!(&links, LinkPolicy::Display)
+                && path.as_os_str() != actual.as_os_str()
+                && node.package.get("devDependencies").is_some()
+                && node.in_node_modules().is_some_and(|slot| {
+                    !slot.is_empty()
+                        && crate::node::package_parent(slot).is_none()
+                        && inventory.get(slot).is_none()
+                })
+                && !actual
+                    .ancestors()
+                    .skip(1)
+                    .any(|parent| parent.ends_with("node_modules/.store"))
+            {
+                node.inspect_as_top()?;
+            }
             if target.is_empty() && !node.package["workspaces"].is_null() {
                 // loadActual checks direct declarations before installing
                 // workspace edges, which may shadow those declarations.

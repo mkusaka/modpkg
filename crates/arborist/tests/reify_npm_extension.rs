@@ -111,6 +111,10 @@ fn cjs_lock_and_manifest() {
     let installed = read(path, "node_modules/foo/package.json");
     assert!(installed.get("dependencies").is_none());
     let hidden = read(path, "node_modules/.package-lock.json");
+    // npm/cli 7acc3775 reify-npm-extension.js "lockfile records hash,
+    // provenance, effective deps, and version 4" plus the hidden commit.
+    assert_eq!(hidden["lockfileVersion"], 3);
+    assert!(hidden["packages"].get("").is_none());
     assert_eq!(hidden["packages"]["node_modules/foo"], *foo);
 }
 
@@ -341,7 +345,11 @@ fn linked_provenance() {
         let foo = tree.inventory.get("node_modules/foo").unwrap();
         assert_eq!(foo.package[field], meta);
         let hidden = read(root, "node_modules/.package-lock.json");
+        // "provenance round-trips under install-strategy=linked".
+        assert_eq!(lock["lockfileVersion"], 4);
+        assert_eq!(hidden["lockfileVersion"], 3);
         let packages = &hidden["packages"];
+        assert!(packages.get("").is_none());
         let link = &packages["node_modules/foo"];
         assert_eq!(link["link"], true);
         let target = link["resolved"].as_str().unwrap();

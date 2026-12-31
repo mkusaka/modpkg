@@ -169,41 +169,11 @@ impl Tree {
         } else {
             self.calc_dep_flags(Flags::default())
         };
-        // load-actual.js #findMissingEdges creates dummy parents when
-        // resolving a sibling under a workspace or physical store. Keep
-        // them out of the install inventory and never read their manifests.
-        let mut lookup_parents = BTreeMap::new();
-        if !virtual_tree {
-            for (_, node) in self.inventory.iter() {
-                let Some(slot) = node.in_node_modules() else {
-                    continue;
-                };
-                if !node.edges_in.is_empty()
-                    && !self.inventory.nodes.contains_key(slot)
-                    && (self.inventory.display_ancestors || node.sibling_slot() == Some(slot))
-                {
-                    lookup_parents.insert(slot, true);
-                }
-            }
-            if !lookup_parents.is_empty() {
-                // calc-dep-flags.js clears extraneous on all resolveParents
-                // of a required node, including these otherwise empty slots.
-                for (path, data) in &flags {
-                    if !data.extraneous {
-                        for (end, _) in path.match_indices('/') {
-                            if let Some(flag) = lookup_parents.get_mut(&path[..end]) {
-                                *flag = false;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // The forward bundle walk is a superset. getBundler shares its
-        // visited set across the parent and incoming-edge walks, so a
-        // cycle through the owner can exclude a hoisted dependency.
-        let mut bundled = self.bundle_members(false);
-        bundled.retain(|loc| self.bundler(loc).is_some());
+        let lookup_parents = if virtual_tree {
+            BTreeMap::new()
+        } else {
+            self.lookup_parent_flags(|loc| flags.get(loc).is_some_and(|f| !f.extraneous))
+        };
         Ok(QueryView {
             lookup_parents,
             global_prefix: None,
@@ -211,8 +181,43 @@ impl Tree {
             tree: self,
             warn: &|_| {},
             flags,
-            bundled,
+            bundled: self.inspected_bundle_members(),
         })
+    }
+
+    // load-actual.js #findMissingEdges creates dummy parents when
+    // resolving a sibling under a workspace or physical store. Keep
+    // them out of the install inventory and never read their manifests.
+    pub(crate) fn lookup_parent_flags(
+        &self,
+        required: impl Fn(&str) -> bool,
+    ) -> BTreeMap<&str, bool> {
+        let mut lookup_parents = BTreeMap::new();
+        for (_, node) in self.inventory.iter() {
+            let Some(slot) = node.in_node_modules() else {
+                continue;
+            };
+            if !node.edges_in.is_empty()
+                && !self.inventory.nodes.contains_key(slot)
+                && (self.inventory.display_ancestors || node.sibling_slot() == Some(slot))
+            {
+                lookup_parents.insert(slot, true);
+            }
+        }
+        if !lookup_parents.is_empty() {
+            // calc-dep-flags.js clears extraneous on all resolveParents
+            // of a required node, including these otherwise empty slots.
+            for (path, _) in self.inventory.iter() {
+                if required(path) {
+                    for (end, _) in path.match_indices('/') {
+                        if let Some(flag) = lookup_parents.get_mut(&path[..end]) {
+                            *flag = false;
+                        }
+                    }
+                }
+            }
+        }
+        lookup_parents
     }
 }
 

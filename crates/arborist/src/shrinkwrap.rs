@@ -500,11 +500,20 @@ impl Shrinkwrap {
         let mut meta = Self::extension_metadata(node)?;
         // The root directory is a fallback for the lock header only.
         // packages[""] reflects the manifest's own package name.
-        if let Some(name) = pkg["name"]
-            .as_str()
-            .filter(|name| !name.is_empty() && (node.location.is_empty() || *name != node.name))
+        let virtual_row = tree.is_some_and(|tree| tree.inventory.virtual_inspection);
+        let name = &pkg["name"];
+        // For authorized siblings the graph name can already be the
+        // manifest name. npm also compares nameFromFolder(node.realpath).
+        let renamed_sibling = node
+            .location
+            .strip_prefix("../")
+            .is_some_and(|dir| !dir.contains('/') && name.as_str() != Some(dir));
+        let alias = name.as_str() != Some(node.name.as_str());
+        if (name.is_string() || virtual_row)
+            && crate::node::truthy(name)
+            && (node.location.is_empty() || alias || renamed_sibling)
         {
-            meta.insert("name".to_owned(), name.into());
+            meta.insert("name".to_owned(), name.clone());
         }
         for &key in PACKAGE_FIELDS {
             if key == "bundleDependencies" {
@@ -527,9 +536,10 @@ impl Shrinkwrap {
                 meta.insert("funding".into(), serde_json::json!({"url":value}));
                 continue;
             }
-            // Top-level project and workspace manifests come directly from
-            // disk. Normalize their bin maps as npm does before serialization.
-            if key == "bin" && (value.is_string() || node.is_top()) {
+            // loadVirtual normalizes the live manifests before insertion.
+            // Its lock-only rows go through syncNormalize, which leaves
+            // bin declarations intact even for a physical top.
+            if key == "bin" && (value.is_string() || node.is_top()) && !virtual_row {
                 let bins = modpkg_bin_links::bins(pkg);
                 if !bins.is_empty() {
                     meta.insert(
@@ -553,15 +563,25 @@ impl Shrinkwrap {
         // A partial lock may only have a filesystem ancestor. Standalone
         // metadata has no inventory to distinguish these orphaned slots.
         if crate::node::truthy(&pkg["devDependencies"])
-            && !node.is_in_store()
             && tree.map_or_else(
-                || node.in_node_modules().is_none(),
-                |tree| tree.is_top_for_peers(node),
+                || !node.is_in_store() && node.in_node_modules().is_none(),
+                |tree| {
+                    (tree.inventory.scanned_packages
+                        || tree.inventory.virtual_inspection
+                        || !node.is_in_store())
+                        && tree.is_top_for_peers(node)
+                },
             )
         {
             meta.insert("devDependencies".into(), pkg["devDependencies"].clone());
         }
+        // With a tree, package_table_with_flags derives inBundle from
+        // the live graph after all records have been projected. Even
+        // without a tree, a filesystem top has no bundling parent.
         for key in ["integrity", "inBundle", "resolved", "patched"] {
+            if key == "inBundle" && (tree.is_some() || node.in_node_modules().is_none()) {
+                continue;
+            }
             if meaningful(&pkg[key]) {
                 meta.insert(key.into(), pkg[key].clone());
             }
@@ -731,17 +751,40 @@ impl crate::Tree {
             }
         } else {
             for key in ["name", "version"] {
-                if meaningful(&root.package[key]) {
-                    lock.insert(key.into(), root.package[key].clone());
+                // Root identity in inspected locks uses JavaScript truthiness
+                // even when a legacy field is an empty array or object.
+                let value = &root.package[key];
+                let present = if self.inventory.virtual_inspection {
+                    crate::node::truthy(value)
+                } else {
+                    meaningful(value)
+                };
+                if present {
+                    lock.insert(key.into(), value.clone());
                 }
             }
             if !lock.contains_key("name") && !root.name.is_empty() {
                 lock.insert("name".into(), root.name.clone().into());
             }
+            // #buildLegacyLockfile only assigns a truthy root version.
+            // Removing it leaves the loaded header intact, even when
+            // the previous packages[""] record also had a version.
+            if let Some(version) = self.original.as_ref().and_then(|sw| sw.header[1].as_ref()) {
+                lock.entry("version")
+                    .or_insert_with(|| version.clone().into());
+            }
         }
         lock.insert("lockfileVersion".into(), 3.into());
         lock.insert("requires".into(), true.into());
         let mut packages = Map::with_capacity(capacity);
+        let live = self.inventory.scanned_packages || self.inventory.uses_virtual_metadata();
+        // Even a stale dummy parent omitted from the table distinguishes
+        // its nested filesystem children from direct stale project targets.
+        let parents = if self.inventory.display_ancestors {
+            self.lookup_parent_flags(|loc| include(loc).is_some_and(|flags| !flags.extraneous))
+        } else {
+            Default::default()
+        };
         let mut aliased_targets = Vec::new();
         // The hidden table omits the root record, but the root still
         // participates in Node.getBundler.
@@ -760,6 +803,12 @@ impl crate::Tree {
             }
             if let Some(err) = node.errors.first() {
                 return Err(err.clone());
+            }
+            // Inspection can leave a removed workspace or file: target
+            // in the inventory. Only drop direct extraneous fsChildren;
+            // nested ones can still be needed by a later npm ci.
+            if live && flags.extraneous && edit::stale_top(self, node, &parents) {
+                continue;
             }
             if let Some(target) = node
                 .target
@@ -802,7 +851,14 @@ impl crate::Tree {
             packages.insert(loc.into(), meta);
         }
         if has_bundles {
-            for loc in self.bundle_members(false) {
+            // Inspections use Node.getBundler. Installation still needs
+            // the complete validated archive closure for future replays.
+            let members = if live {
+                self.inspected_bundle_members()
+            } else {
+                self.bundle_members(false)
+            };
+            for loc in members {
                 if let Some(meta) = packages.get_mut(loc).filter(|m| m["link"] != true) {
                     meta["inBundle"] = true.into();
                 }
@@ -899,6 +955,9 @@ impl crate::Tree {
                 }
             }
         }
+        // Mirror Shrinkwrap.commit for display-only lookup directories
+        // without inserting synthetic nodes into the actual inventory.
+        edit::add_display_parents(self, &mut packages, &parents);
         packages.sort_keys();
         lock.insert("packages".into(), Value::Object(packages));
         Ok(Value::Object(lock))
@@ -929,6 +988,129 @@ mod projection {
                 assert_eq!(entry["version"], "1.0.0");
                 assert_eq!(entry.get("devDependencies").is_some(), !attached);
             }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/arborist/load-virtual.js #loadNode does
+    // not set isInStore. A later dummy parent affects metaFromNode
+    // without removing the dev edges read before attachment.
+    #[test]
+    fn virtual_store_dev_metadata_depends_on_parent_presence() {
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = "node_modules/.store/lib@1";
+        let owner = "node_modules/.store/lib@1/node_modules/lib";
+        for attached in [false, true] {
+            let mut packages = json!({
+                "":{"name":"root","dependencies":{"lib":"1"}},
+                "node_modules/lib":{"link":true,"resolved":owner},
+                (owner):{"version":"1.0.0","devDependencies":{"tool":"1"}}
+            });
+            if attached {
+                packages[parent] = json!({});
+            }
+            let data = json!({"lockfileVersion":3,"requires":true,"packages":packages});
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            let tree = crate::Arborist::new(tmp.path())
+                .load_inspection_tree(lock, None)
+                .unwrap();
+            assert!(tree.inventory.get(owner).unwrap().edges_out["tool"].dev());
+            for table in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+                let row = &table["packages"][owner];
+                assert_eq!(row.get("devDependencies").is_some(), !attached);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 Shrinkwrap.metaFromNode reads Node.inBundle,
+    // not package.inBundle. npm 11.21.3 loadVirtual + commit recalculates
+    // membership even when the original package row says the opposite.
+    #[test]
+    fn bundle_markers_follow_the_live_graph_in_both_tables() {
+        use serde_json::json;
+
+        let slot = "node_modules/a";
+        for declared in [false, true] {
+            for recorded in [false, true] {
+                let mut packages = json!({
+                    "":{"name":"root","dependencies":{"a":"1"}},
+                    (slot):{"version":"1.0.0","inBundle":recorded}
+                });
+                if declared {
+                    packages[""]["bundleDependencies"] = json!(["a"]);
+                }
+                let data = json!({"lockfileVersion":3,"packages":packages});
+                let lock = Shrinkwrap::from_json(data).unwrap();
+                let tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+                for lock in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+                    let entry = &lock["packages"][slot];
+                    assert_eq!(entry["version"], "1.0.0");
+                    assert_eq!(entry.get("inBundle"), declared.then_some(&Value::Bool(true)));
+                }
+                assert_eq!(tree.inventory.get(slot).unwrap().package["inBundle"], recorded);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/arborist/load-virtual.js #loadNode and
+    // Shrinkwrap.metaFromNode. npm 11.21.3 loadVirtual + commit keeps
+    // the original bin shape when no on-disk manifest replaced it.
+    #[test]
+    fn virtual_bin_projection_distinguishes_loaded_manifests() {
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let arb = crate::Arborist::new(tmp.path());
+        for (bin, normalized) in [
+            (json!("./cli"), json!({"root":"cli"})),
+            (json!(["./cli"]), json!({"cli":"cli"})),
+            (json!({"run":"./cli"}), json!({"run":"cli"})),
+        ] {
+            for live in [false, true] {
+                let root = json!({"name":"root","dependencies":{"a":"1"},"bin":bin});
+                let data = json!({
+                    "lockfileVersion":3,"requires":true,"packages":{
+                        "":root,
+                        "node_modules/a":{"version":"1.0.0","bin":bin}
+                    }
+                });
+                let lock = Shrinkwrap::from_json(data).unwrap();
+                let manifest = live.then_some(root);
+                let tree = arb.load_inspection_tree(lock, manifest).unwrap();
+                let output = tree.lockfile_v3().unwrap();
+                let expected = if live { &normalized } else { &bin };
+                assert_eq!(&output["packages"][""]["bin"], expected);
+                assert_eq!(output["packages"]["node_modules/a"]["bin"], bin);
+                let hidden = tree.hidden_lockfile().unwrap();
+                assert_eq!(hidden["packages"]["node_modules/a"]["bin"], bin);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 Shrinkwrap.metaFromNode and #buildLegacyLockfile
+    // consult Node.packageName, not the folder fallback. npm 11.21.3
+    // loadVirtual + commit preserves a truthy non-string name verbatim.
+    #[test]
+    fn inspected_lock_names_preserve_uncoerced_values() {
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let arb = crate::Arborist::new(tmp.path());
+        for name in [json!(1), json!(true), json!([]), json!({}), json!(["a"])] {
+            let data = json!({
+                "lockfileVersion":3,"requires":true,"packages":{
+                    "":{"name":name,"version":"1.0.0","dependencies":{"a":"1"}},
+                    "node_modules/a":{"name":name,"version":"1.0.0"}
+                }
+            });
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            let tree = arb.load_inspection_tree(lock, None).unwrap();
+            let output = tree.lockfile_v3().unwrap();
+            assert_eq!(output["name"], name);
+            assert_eq!(output["packages"][""]["name"], name);
+            assert_eq!(output["packages"]["node_modules/a"]["name"], name);
+            assert_eq!(tree.inventory.get("node_modules/a").unwrap().name, "a");
         }
     }
 
