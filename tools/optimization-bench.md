@@ -2910,3 +2910,29 @@ peak process RSS differed by less than one page. Shared-host wall times
 vary; the output and process CPU checks are independent of the wall clock.
 Keep the direct Linux writer. Do not reverse the existing Windows
 decision or claim a result on physical disk, macOS, or another workload.
+
+Two follow-up read strategies used the same independent npm comparison, 12
+paired rounds per strategy, and fresh direct-baseline measurements. The
+predeclared screen required the candidate to win at least nine of 12 pairs
+and improve the paired median by at least 5% of the direct median for
+**both** extraction wall time and process CPU. Positive deltas below mean
+the candidate took longer. Each comparison passed all 26 output checks
+(including warmups) against the same 756 regular-file oracle and complete
+extraction-tree digest.
+
+| Read strategy | Wall delta, ms | Wall wins | Process CPU delta, ms | CPU wins |
+|---|---:|---:|---:|---:|
+| 64 KiB buffer inside large tar members only | +8.19 | 6/12 | -31.52 | 8/12 |
+| 64 KiB buffer between gzip decoding and tar parsing | -2.74 | 7/12 | -6.21 | 7/12 |
+
+Neither passed. Do not select a strategy using the difference of independent
+medians instead of the measured within-pair differences. In particular,
+reader lookahead would also need independent error-order and gzip trailer
+qualification before any change; valid archives alone cannot establish
+that behavior. No shipping defaults changed.
+
+The same 756 tar entries used borrowed paths in tar 0.4.47. An isolated
+counting allocator around the second `entry.path()` lookup recorded zero
+allocations and zero bytes on this input, just like converting the already
+validated Unix path bytes. Removing a lookup is not evidence of savings
+for this project or proof about longer, prefixed names in other archives.
