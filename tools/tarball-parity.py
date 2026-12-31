@@ -435,8 +435,32 @@ def gzip_samples():
     return valid, members, checked, optional, bad_header
 
 
+def zstd_samples():
+    # npm/cli 7acc3775 recognizes the .tgz spec, then node-tar detects
+    # the payload by magic. Use CI's Node 24.24.0 for both clients' input.
+    raw = archive(tarfile.USTAR_FORMAT, False)
+    script = """
+        const { zstdCompressSync, constants } = require('node:zlib')
+        const data = require('node:fs').readFileSync(0)
+        process.stdout.write(zstdCompressSync(data, {
+          params: { [constants.ZSTD_c_checksumFlag]: 1 },
+        }))
+    """
+
+    def frame(data):
+        encoded = subprocess.check_output(["node", "-e", script], input=data, timeout=20)
+        if not encoded.startswith(b"\x28\xb5\x2f\xfd") or not encoded[4] & 4:
+            raise AssertionError("expected a Zstandard frame with checksum")
+        return encoded
+
+    split = raw.index(BUFFERED_BODY) + 65535
+    note = b"\x50\x2a\x4d\x18\x03\0\0\0npm"
+    return (("zstd", frame(raw)),
+            ("zstd-multiple", frame(raw[:200]) + note + frame(raw[200:split]) + frame(raw[split:])))
+
+
 def replay_valid(mod, npm, mask, valid, members, checked, optional):
-    for kind, payload in (("concatenated", members), ("zero-padded", members + bytes(32)),
+    for kind, payload in (*zstd_samples(), ("concatenated", members), ("zero-padded", members + bytes(32)),
                           ("optional-header", optional), ("large-checked-header", checked),
                           ("encoded-modes", encoded_modes()),
                           ("padding-before-junk", valid + b"\0junk")):
@@ -452,7 +476,7 @@ def replay_valid(mod, npm, mask, valid, members, checked, optional):
                     for name, mode in (("empty", 0o644), ("binary", 0o644), ("public", 0o755),
                                        ("hello world", 0o644), ("buffered", 0o644)):
                         assert (lib / name).stat().st_mode & 0o777 == mode, (client, name)
-            print(kind, "gzip members match including hidden lock")
+            print(kind, "archive matches including hidden lock")
     for filename, compressed in (("sample.tar", True), ("sample.tgz", False)):
         payload = archive(tarfile.USTAR_FORMAT, compressed, special=True)
         with tempfile.TemporaryDirectory() as tmp:
