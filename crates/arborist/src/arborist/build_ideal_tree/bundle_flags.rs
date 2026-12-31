@@ -1,11 +1,11 @@
-//! Fresh flag contributions prior to loading bundled children.
+//! Flag contributions from before loading bundled children.
 use crate::Tree;
 
 impl Tree {
     // npm calculates flags before transplanted archive children shadow their
     // original hoisted providers. Keep that contribution for this plan only.
     // Actual dependency edges must continue to resolve to the archive.
-    pub(super) fn remember_required_bundle_providers(&mut self) {
+    pub(in crate::arborist) fn remember_required_bundle_providers(&mut self) {
         let root = &self.inventory.nodes[""];
         for direct in root.edges_out.values() {
             let Some(owner) = direct.to.as_deref().and_then(|loc| self.inventory.get(loc)) else {

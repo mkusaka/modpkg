@@ -2,8 +2,8 @@
 use crate::{Arborist, EdgeType, Error, Flags, InstallStrategy, ReifyOptions, Tree};
 
 impl Arborist {
-    /// The configured registry is used only to recognize a pinned, wholly
-    /// omitted archive. This setting does not grant permission to download it.
+    /// Recognize a direct registry archive in an omitted-project lock. This
+    /// does not select a transport or waive source or content verification.
     pub fn with_frozen_omission_registry(mut self, registry: &str) -> Self {
         self.frozen_omission_registry = (registry != self.registry()).then(|| registry.to_owned());
         self
@@ -14,8 +14,27 @@ impl Arborist {
         tree: &Tree,
         options: ReifyOptions,
     ) -> Result<Option<String>, Error> {
-        if !(options.omit.dev || options.omit.optional)
-            || self.linked
+        if !(options.omit.dev || options.omit.optional) {
+            return Ok(None);
+        }
+        let Some(loc) = self.direct_frozen_bundle_pin(tree)? else {
+            return Ok(None);
+        };
+        let flags = tree.calc_dep_flags(Flags::default());
+        if tree
+            .inventory
+            .iter()
+            .any(|(key, _)| !key.is_empty() && !tree.should_omit_at(key, flags[key], options.omit))
+        {
+            return Ok(None);
+        }
+        Ok(Some(loc))
+    }
+
+    // The private materializing path may use this identity only with the
+    // ordinary verified archive extractor, followed by complete graph checks.
+    pub(super) fn direct_frozen_bundle_pin(&self, tree: &Tree) -> Result<Option<String>, Error> {
+        if self.linked
             || self.global_install
             || !self.overlays.is_empty()
             || self.install_strategy != InstallStrategy::Hoisted
@@ -29,8 +48,7 @@ impl Arborist {
             return Ok(None);
         }
         let edge = root.edges_out.values().next().unwrap();
-        if !(edge.kind == EdgeType::Dev && options.omit.dev
-            || edge.kind == EdgeType::Optional && options.omit.optional)
+        if !matches!(edge.kind, EdgeType::Dev | EdgeType::Optional)
             || edge.name.contains('/')
             || edge.spec != edge.raw_spec
             || modpkg_node_semver::Range::parse(&edge.raw_spec).is_err()
@@ -52,7 +70,7 @@ impl Arborist {
             return Ok(None);
         }
         // No local files, Git, redirects, query strings, arbitrary origins
-        // or unverified lock-only identities qualify. No fetch occurs here.
+        // or unverified lock-only identities qualify. The predicate does no I/O.
         let base = self
             .frozen_omission_registry
             .as_deref()
@@ -82,13 +100,11 @@ impl Arborist {
             return Ok(None);
         }
         let nested = format!("{}/node_modules/", owner.location);
-        let flags = tree.calc_dep_flags(Flags::default());
-        if tree.inventory.iter().any(|(loc, node)| {
-            !loc.is_empty()
-                && (node.target.is_some()
-                    || loc.starts_with(&nested)
-                    || !tree.should_omit_at(loc, flags[loc], options.omit))
-        }) {
+        if tree
+            .inventory
+            .iter()
+            .any(|(loc, node)| node.target.is_some() || loc.starts_with(&nested))
+        {
             return Ok(None);
         }
         Ok(Some(owner.location.clone()))

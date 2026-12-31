@@ -460,6 +460,15 @@ impl Arborist {
     }
 
     fn read_frozen_tree(&self, options: ReifyOptions, preview: bool) -> Result<Tree, Error> {
+        self.read_frozen_tree_for(options, preview, None)
+    }
+
+    fn read_frozen_tree_for(
+        &self,
+        options: ReifyOptions,
+        preview: bool,
+        pending: Option<&mut Option<String>>,
+    ) -> Result<Tree, Error> {
         let _loading = crate::timing::start_load_trees();
         let mut lock = Shrinkwrap::load(&self.path)?;
         if lock.packages.is_empty() {
@@ -569,7 +578,12 @@ impl Arborist {
         tree.repair_shadowed_edges()?;
         self.verify_patches(&tree)?;
         let omitted = self.unmaterialized_frozen_bundle(&tree, options)?;
-        self.validate_graph_omitting(&tree, true, omitted.as_deref())?;
+        let mut deferred = omitted;
+        if let Some(pending) = pending.filter(|_| deferred.is_none()) {
+            *pending = self.direct_frozen_bundle_pin(&tree)?;
+            deferred.clone_from(pending);
+        }
+        self.validate_graph_omitting(&tree, true, deferred.as_deref())?;
         // Validate the original link graph first. A different install-links
         // setting changes the materialized tree, never the public lock.
         if !copies.is_empty() {
@@ -1081,6 +1095,36 @@ impl Arborist {
         Ok(())
     }
 
+    // Never return an active, partially validated graph. Only this private
+    // reify path can defer a pinned carrier until the verified extractor has
+    // produced its actual members for normal validation.
+    fn hydrated_frozen_tree(
+        &self,
+        options: ReifyOptions,
+        mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+    ) -> Result<Tree, Error> {
+        let mut pending = None;
+        let mut tree = self.read_frozen_tree_for(options, false, Some(&mut pending))?;
+        if let Some(location) = pending {
+            if tree.inert(options)?.contains(&location) || self.outside_selection(&location) {
+                return Err(Error::new("EINVALIDBUNDLE", location));
+            }
+            let mut loads = None;
+            tree.load_bundle(&location, &mut extract, false, None, &mut loads)?;
+            drop(loads);
+            // This lock came from an omitted install: the bundle's hoisted
+            // provider was still visible before the archived child appeared.
+            tree.remember_required_bundle_providers();
+            self.verify_patches(&tree)?;
+            self.validate_graph(&tree, true)?;
+            if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
+                tree.preflight_scripts(self, options)?;
+            }
+        }
+        self.hydrate_linked_bundles(&mut tree, options, &mut extract)?;
+        Ok(tree)
+    }
+
     pub fn reify(
         &self,
         extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
@@ -1093,8 +1137,7 @@ impl Arborist {
         options: ReifyOptions,
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
-        let mut tree = self.frozen_tree_with_options(options)?;
-        self.hydrate_linked_bundles(&mut tree, options, &mut extract)?;
+        let tree = self.hydrated_frozen_tree(options, &mut extract)?;
         self.install_tree(tree, options, InstallMode::Frozen, 1, None, |jobs| {
             scheduler::serial(jobs, &mut extract)
         })
@@ -1208,10 +1251,8 @@ impl Arborist {
                 t
             }
             None => {
-                let mut tree = self.frozen_tree_with_options(options)?;
-                self.hydrate_linked_bundles(&mut tree, options, |node, path| {
-                    extract(node, path, false)
-                })?;
+                let mut tree =
+                    self.hydrated_frozen_tree(options, |node, path| extract(node, path, false))?;
                 tree.inflate_legacy(&[], &mut fetch, self.legacy_warnings);
                 tree
             }

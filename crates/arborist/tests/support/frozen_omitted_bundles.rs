@@ -54,6 +54,75 @@ fn frozen_omission_never_extracts_a_missing_root_registry_bundle() {
         assert_eq!(fs::read_to_string(&lockpath).unwrap(), source);
         // With no matching omit this is not a complete, materializable lock.
         assert_eq!(arb.frozen_tree().unwrap_err().code, "EINVALIDBUNDLE");
+        // The materializing path must see the authenticated provider before
+        // resolving its archive-owned child; failed transport never stages it.
+        let full = ReifyOptions {
+            ignore_scripts: true,
+            ..Default::default()
+        };
+        let attempts = Cell::new(0);
+        let error = arb
+            .reify_with_options(full, |n, _| {
+                assert_eq!(n.name, "outer");
+                attempts.set(attempts.get() + 1);
+                Err(modpkg_arborist::Error::new(
+                    "EOFFLINE",
+                    "ordinary test archive is unavailable",
+                ))
+            })
+            .unwrap_err();
+        assert_eq!(error.code, "EOFFLINE");
+        assert_eq!(attempts.get(), 1);
+        assert!(!temp.path().join("node_modules/outer").exists());
+        assert_eq!(fs::read_to_string(&lockpath).unwrap(), source);
+        let restored = arb
+            .reify_with_options(full, |n, dest| {
+                let mut pkg = json!({"name":n.name,"version":"1.0.0"});
+                if n.name == "outer" {
+                    pkg["dependencies"] = json!({"b":"1","c":"1"});
+                    pkg["bundleDependencies"] = json!(["b"]);
+                    let child = dest.join("node_modules/b");
+                    fs::create_dir_all(&child).unwrap();
+                    fs::write(
+                        child.join("package.json"),
+                        r#"{"name":"b","version":"1.0.0","archiveMarker":true}"#,
+                    )
+                    .unwrap();
+                } else if n.name == "c" {
+                    pkg["optionalDependencies"] = json!({"b":"1"});
+                }
+                fs::write(dest.join("package.json"), pkg.to_string()).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        let archived = "node_modules/outer/node_modules/b";
+        assert_eq!(
+            restored
+                .inventory
+                .get("node_modules/outer")
+                .unwrap()
+                .edges_out["b"]
+                .to
+                .as_deref(),
+            Some(archived)
+        );
+        assert_eq!(
+            restored.inventory.get("node_modules/c").unwrap().edges_out["b"]
+                .to
+                .as_deref(),
+            Some("node_modules/b")
+        );
+        let flags = restored.calc_dep_flags(Flags::default())["node_modules/b"];
+        assert_eq!(
+            (flags.dev, flags.optional),
+            (flag == "dev", flag == "optional")
+        );
+        assert!(restored.is_archive_member(restored.inventory.get(archived).unwrap()));
+        let payload = fs::read_to_string(temp.path().join(archived).join("package.json")).unwrap();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&payload).unwrap()["archiveMarker"] == true
+        );
+        assert_eq!(fs::read_to_string(&lockpath).unwrap(), source);
         // A separate ordinary local mirror cannot identify this registry pin.
         let other =
             Arborist::new(temp.path()).with_frozen_omission_registry("https://mirror.example.org/");
