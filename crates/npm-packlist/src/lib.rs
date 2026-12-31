@@ -639,6 +639,29 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
             escaped = format!("\\{line}");
             line = &escaped;
         }
+        // Minimatch.slashSplit collapses repeated separators before
+        // matching. Preserve the leading double slash of Windows UNC paths.
+        let mut collapsed;
+        if line.contains("//") && !line.contains('\\') {
+            let pattern = line.strip_prefix('!').unwrap_or(line);
+            collapsed = String::with_capacity(line.len());
+            for c in line.chars() {
+                if c != '/' || !collapsed.ends_with('/') {
+                    collapsed.push(c);
+                }
+            }
+            if cfg!(windows) && pattern.starts_with("//") && !pattern.starts_with("///") {
+                collapsed.insert(line.len() - pattern.len(), '/');
+            }
+            line = &collapsed;
+        }
+        // Ignore files use the same minimatch character classes as files[].
+        // Translate these before GitignoreBuilder rejects a reversed pair.
+        let ordered;
+        if line.contains('[') && line.contains('-') {
+            ordered = modpkg_map_workspaces::ordered_ranges(line);
+            line = ordered.as_deref().unwrap_or(line);
+        }
         // GitignoreBuilder drops empty brace alternatives. Keep each
         // variant adjacent to its siblings with the original rule sign.
         let ranged;

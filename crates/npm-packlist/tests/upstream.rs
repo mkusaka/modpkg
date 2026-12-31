@@ -1409,6 +1409,50 @@ fn ignore_rule_negation_toggles_for_each_leading_bang() {
 }
 
 // npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
+// onReadIgnoreFile uses minimatch's default slashSplit in both directions.
+#[test]
+fn ignore_rules_collapse_repeated_separators_before_matching() {
+    for name in [".npmignore", ".gitignore"] {
+        let tmp = tempfile::tempdir().unwrap();
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json": "{}",
+                "lib": {"a.js": "", "b.js": "", "other": {"c.js": ""}},
+                "other": {"lib": {"a.js": ""}}
+            }),
+        );
+        let rules = "/lib///**//*.js\n!lib//b.js\n";
+        fs::write(tmp.path().join(name), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(tmp.path(), &serde_json::json!({})).unwrap();
+        assert_eq!(files, ["other/lib/a.js", "lib/b.js", "package.json"]);
+    }
+}
+
+// npm/cli 7acc3775 ignore-walk onReadIgnoreFile and minimatch parseClass.
+#[test]
+fn ignore_rules_drop_reversed_ranges_without_losing_other_members() {
+    for name in [".npmignore", ".gitignore"] {
+        let tmp = tempfile::tempdir().unwrap();
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json": "{}", "a.txt": "", "b.txt": "", "z.txt": "",
+                "x.txt": "", "y.txt": "", "dir": {"a.txt": ""}
+            }),
+        );
+        let path = tmp.path().join(name);
+        let pkg = serde_json::json!({});
+        let files = || modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+        fs::write(&path, "[z-a].txt\n[!z-a].txt\n[x-yz-a].txt\n").unwrap();
+        let expected = ["package.json", "a.txt", "dir/a.txt", "b.txt", "z.txt"];
+        assert_eq!(files(), expected);
+        fs::write(&path, "*.txt\n![z-ab].txt\n").unwrap();
+        assert_eq!(files(), ["package.json", "b.txt"]);
+    }
+}
+
+// npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
 // uses JavaScript whitespace before Minimatch compilation.
 #[test]
 fn ignore_patterns_strip_a_bom_but_not_next_line() {

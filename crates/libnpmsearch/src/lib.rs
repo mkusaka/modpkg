@@ -161,14 +161,16 @@ fn results(
     mut response: Value,
     detailed: bool,
 ) -> Result<impl Iterator<Item = Result<Value, String>>, String> {
-    let Value::Array(objects) = response
-        .get_mut("objects")
-        .ok_or("invalid search results")?
-        .take()
-    else {
-        return Err("invalid search results".into());
+    // npm-registry-fetch/lib/json-stream.js matches objects.* by depth.
+    // Both keyed and indexed children stream in wire order. Null entries
+    // are skipped before mapJSON reads the package.
+    let objects = match response.get_mut("objects").map(Value::take) {
+        Some(Value::Array(items)) => items,
+        Some(Value::Object(items)) => items.into_iter().map(|(_, item)| item).collect(),
+        _ => return Err("invalid search results".into()),
     };
-    Ok(objects.into_iter().map(move |mut obj| {
+    let entries = objects.into_iter().filter(|item| !item.is_null());
+    Ok(entries.map(move |mut obj| {
         let pkg = obj
             .get_mut("package")
             .filter(|p| p.is_object())
@@ -220,6 +222,30 @@ mod tests {
             url.query(),
             Some("text=demo&size=20&from=0&quality=0&popularity=1e-7&maintenance=1e%2B21")
         );
+    }
+
+    // npm/cli 7acc3775 workspaces/libnpmsearch/test/index.js "search.stream"
+    // and "detailed format" with the JSONStream objects.* selector.
+    #[test]
+    fn stream_skips_null_children_and_keeps_keyed_response_order() {
+        let first = json!({"package": {"name": "first"}});
+        let last = json!({"package": {"name": "last"}});
+        for objects in [
+            json!([first, null, last]),
+            json!({"z": first, "skip": null, "a": last}),
+        ] {
+            let data = json!({"objects": objects});
+            let detail = results(data.clone(), true)
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(detail, [first.clone(), last.clone()]);
+            let packages = results(data, false)
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(packages, [first["package"].clone(), last["package"].clone()]);
+        }
     }
 
     #[test]

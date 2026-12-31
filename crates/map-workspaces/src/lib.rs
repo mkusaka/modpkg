@@ -64,10 +64,10 @@ pub fn compile_glob(
     Ok(glob.compile_matcher())
 }
 
-// minimatch parseClass discards descending pairs, not the entire class.
-// A class with no members never matches, even when negated. Use NUL,
-// which cannot occur in a file name. Leave escapes and nested classes alone.
-fn ordered_ranges(mut pattern: &str) -> Option<String> {
+/// Minimatch parseClass discards descending pairs, not the entire class.
+/// A class with no members never matches, even when negated. Use NUL,
+/// which cannot occur in a file name. Leave escapes and nested classes alone.
+pub fn ordered_ranges(mut pattern: &str) -> Option<String> {
     if pattern.contains('\\') {
         return None;
     }

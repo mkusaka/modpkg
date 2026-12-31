@@ -83,7 +83,10 @@ fn publication_time(date: &str) -> Option<i64> {
         let day = NaiveDate::from_ymd_opt(year, month, 1)?;
         return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
     }
-    if date.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+    let bytes = date.as_bytes();
+    if (bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        || bytes.get(1) == Some(&b' ')
+        || bytes.get(2) == Some(&b' '))
         && let Some(ms) = js_date_string(date)
     {
         return Some(ms);
@@ -210,12 +213,15 @@ fn js_date_string(date: &str) -> Option<i64> {
     } else {
         date
     };
-    // The legacy parser accepts month-first dates with or without a
-    // weekday. Require an explicit zone so the host clock cannot affect
-    // which version is selected.
-    let (month, rest) = date.trim_ascii_start().split_once(' ')?;
-    let (day, rest) = rest.trim_ascii_start().split_once(' ')?;
-    let day = day.strip_suffix(',').unwrap_or(day);
+    // V8 accepts either order around a named month, with or without a
+    // weekday. Keep the explicit zone requirement for deterministic cutoffs.
+    let (first, rest) = date.trim_ascii_start().split_once(' ')?;
+    let (second, rest) = rest.trim_ascii_start().split_once(' ')?;
+    let (month, day) = if clock_field(first) {
+        (second, first)
+    } else {
+        (first, second.strip_suffix(',').unwrap_or(second))
+    };
     let (year, rest) = rest.trim_ascii_start().split_at_checked(4)?;
     if !clock_field(day)
         || !year.bytes().all(|c| c.is_ascii_digit())
@@ -267,6 +273,11 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "Mon Jan 1, 2024 1:2:3Z",
         "Jan 1, 2024 01:02:03Z (UTC)",
         "January 01 2024 02:02:03 +0100",
+        "1 January 2024 01:02:03 UTC",
+        "01 Jan 2024 10:02:03 GMT+0900 (Japan Standard Time)",
+        "31 December 2023 17:02:03 PST",
+        "Mon 1 Jan 2024 01:02:03Z",
+        "Tue, 01 January 2024 01:02:03 GMT",
         "2024-01-01 10:02:03 GMT+0900 (Japan Standard Time)",
         "2023/12/31 17:02:03 -0800 (Pacific Standard Time)",
         "2024-01-01 01:02:03Z (UTC)",
@@ -286,6 +297,7 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
     assert_eq!(publication_time("Jan 1 2024 +0100"), None);
     let midnight = timestamp("2024-01-01T00:00:00Z");
     assert_eq!(publication_time("January 1, 2024 UTC"), midnight);
+    assert_eq!(publication_time("1 January 2024 GMT"), midnight);
     assert_eq!(publication_time("Mon Jan  1 2024 GMT"), midnight);
 }
 

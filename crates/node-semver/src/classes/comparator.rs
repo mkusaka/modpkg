@@ -108,30 +108,31 @@ impl Comparator {
                 return Ok(range.test(version));
             }
         }
-        Ok(self.intersects_parsed(other, options))
+        self.intersects_parsed(other, options)
     }
     pub fn intersects(&self, other: &Self, o: Options) -> bool {
         self.try_intersects(Some(other), o).unwrap_or(false)
     }
-    fn intersects_parsed(&self, other: &Self, o: Options) -> bool {
+    fn intersects_parsed(&self, other: &Self, o: Options) -> Result<bool, Error> {
         let Some(a) = &self.semver else {
-            return true;
+            return Ok(true);
         };
         let Some(b) = &other.semver else {
             // node-semver tests an exact left operand against Range("")
             // before checking the right-hand ANY sentinel. That range
             // excludes prereleases unless explicitly requested.
-            return !self.operator.is_empty() || o.include_prerelease || a.prerelease.is_empty();
+            let any = !self.operator.is_empty() || o.include_prerelease;
+            return Ok(any || a.prerelease.is_empty());
         };
         for (lhs, rhs, v) in [(self, other, a), (other, self, b)] {
             if lhs.operator.is_empty() {
-                return rhs.test(v)
+                return Ok(rhs.test(v)
                     && (o.include_prerelease
                         || v.prerelease.is_empty()
                         || rhs
                             .semver
                             .as_ref()
-                            .is_some_and(|r| !r.prerelease.is_empty() && r.core() == v.core()));
+                            .is_some_and(|r| !r.prerelease.is_empty() && r.core() == v.core())));
             }
         }
         // Compare the parsed components directly. Formatting both operands
@@ -140,15 +141,25 @@ impl Comparator {
             op == "<" && v.core() == [0, 0, 0] && (!o.include_prerelease || v.prerelease == ["0"])
         };
         if empty(self.operator, a) || empty(other.operator, b) {
-            return false;
+            return Ok(false);
         }
         let increasing = self.operator.starts_with('>');
-        let (low, high) = if increasing { (a, b) } else { (b, a) };
-        increasing == other.operator.starts_with('>')
+        if increasing == other.operator.starts_with('>')
             || (self.operator.ends_with('=')
                 && other.operator.ends_with('=')
                 && self.same_version(other))
-            || low.compare_npm(high).is_lt()
+        {
+            return Ok(true);
+        }
+        // Only opposite bounds reach cmp, which reconstructs both
+        // SemVer instances with the intersection options.
+        for v in [a, b] {
+            if v.options.loose && !v.prerelease.is_empty() {
+                let _ = SemVer::from_version(v, o)?;
+            }
+        }
+        let (low, high) = if increasing { (a, b) } else { (b, a) };
+        Ok(low.compare_npm(high).is_lt())
     }
 }
 impl fmt::Display for Comparator {
@@ -158,6 +169,29 @@ impl fmt::Display for Comparator {
         }
         Ok(())
     }
+}
+
+// npm/node-semver 10745038 test/ranges/intersects.js "intersect comparators"
+// with an overlength normalized prerelease at the final cmp call.
+#[test]
+fn opposite_intersections_convert_only_after_shortcuts() {
+    let opts = Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    let raw = format!("1.2.3{}bbb", "a.".repeat(124));
+    let left = format!(">={raw}");
+    let check = |right: &str| crate::intersects_with(left.as_str(), right, opts);
+    assert_eq!(check("<3.0.0"), Err(Error::InvalidVersion));
+    assert_eq!(check(">1.0.0"), Ok(true));
+    assert_eq!(check(&format!("<={raw}")), Ok(true));
+    assert_eq!(check("<0.0.0-0"), Ok(false));
+
+    let bad = Comparator::parse_with(">=1.2.3-09007199254740991", opts).unwrap();
+    let strict = Options::default();
+    let upper = Comparator::parse_with("<=2.0.0", strict).unwrap();
+    let result = bad.try_intersects(Some(&upper), strict);
+    assert_eq!(result, Err(Error::InvalidVersion));
 }
 
 // npm/node-semver 10745038 test/ranges/intersects.js "intersect comparators"

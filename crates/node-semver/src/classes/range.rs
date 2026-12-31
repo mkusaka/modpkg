@@ -161,7 +161,16 @@ impl Range {
     /// Parse a string with the range's options. An invalid version never
     /// matches, even when the range contains an ANY comparator.
     pub fn test_str(&self, raw: &str) -> bool {
-        SemVer::parse_with(raw, self.test_options()).is_ok_and(|version| self.test(&version))
+        self.try_test_str(raw).unwrap_or(false)
+    }
+
+    /// Range.test catches errors parsing the candidate string, but
+    /// comparison may still fail after the candidate has been parsed.
+    pub fn try_test_str(&self, raw: &str) -> Result<bool, Error> {
+        match SemVer::parse_with(raw, self.test_options()) {
+            Ok(version) => self.try_test(&version),
+            Err(_) => Ok(false),
+        }
     }
 
     // The Comparator constructor branch returns before assigning loose.
@@ -174,21 +183,50 @@ impl Range {
     }
 
     pub fn test(&self, v: &SemVer) -> bool {
-        if self.direct_comparator && !v.prerelease.is_empty() {
-            // A failed comparator returns false; passing reaches an
-            // undefined options object. try_test distinguishes the two.
-            return false;
+        self.try_test(v).unwrap_or(false)
+    }
+
+    pub(crate) fn recheck_bounds(raw: &str, options: Options) -> bool {
+        options.loose && options.include_prerelease && raw.len() >= crate::MAX_LENGTH
+    }
+
+    fn test_bounds(&self, v: &SemVer) -> Result<bool, Error> {
+        if self.direct_comparator || !Self::recheck_bounds(&self.raw, self.options) {
+            return Ok(self.set.iter().any(|g| test_group(g, v, self.options)));
         }
-        self.set.iter().any(|g| test_group(g, v, self.options))
+        // Comparator.parse constructs each bound with only the loose flag.
+        // cmp reconstructs it with includePrerelease, so an inserted hyphen
+        // may push its normalized text over MAX_LENGTH. Check only bounds
+        // actually reached by the short-circuiting range test.
+        'groups: for group in &self.set {
+            for comparator in group.iter() {
+                if let Some(bound) = &comparator.semver
+                    && !bound.prerelease.is_empty()
+                {
+                    let _ = SemVer::from_version(bound, self.options)?;
+                }
+                if !comparator.test(v) {
+                    continue 'groups;
+                }
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Preserve errors from npm's comparator conversion or from testing
     /// a matching prerelease against a directly supplied Comparator.
     pub fn try_test(&self, v: &SemVer) -> Result<bool, Error> {
-        if !v.prerelease.is_empty()
+        // An incremented SemVer may have a core above MAX_SAFE_INTEGER
+        // or a prerelease longer than MAX_LENGTH. JS revalidates only
+        // when a non-wildcard comparator changes the parsing options.
+        let oversized = v.options != self.options
+            && v.core().into_iter().any(|n| n > crate::MAX_SAFE_INTEGER);
+        let needs_check = !v.prerelease.is_empty() || oversized;
+        if needs_check
             && let Some(first) = self.set.first().and_then(|group| group.first())
         {
-            if self.direct_comparator {
+            if self.direct_comparator && !v.prerelease.is_empty() {
                 // new Range(comparator) returns before setting options.
                 // testSet reads includePrerelease only after a match.
                 if let Some(bound) = &first.semver {
@@ -199,12 +237,12 @@ impl Range {
                 }
                 return Err(Error::MissingRangeOptions);
             }
-            if v.options.loose && first.semver.is_some() {
+            if !self.direct_comparator && v.options != self.options && first.semver.is_some() {
                 let version = SemVer::from_version(v, self.options)?;
-                return Ok(self.test(&version));
+                return self.test_bounds(&version);
             }
         }
-        Ok(self.test(v))
+        self.test_bounds(v)
     }
 
     // The predicate only needs one result per group. Parse every branch:
@@ -235,11 +273,20 @@ impl Range {
         }
         wildcard.unwrap_or(matched)
     }
+    // Range.intersects forwards the method's options argument. Omitting
+    // it does not inherit the flags used to parse the left-hand range.
     pub fn try_intersects(&self, other: Option<&Self>) -> Result<bool, Error> {
-        self.intersect_sets(other.ok_or(Error::MissingRange)?, self.options)
+        self.try_intersects_with(other, Options::default())
+    }
+    pub fn try_intersects_with(
+        &self,
+        other: Option<&Self>,
+        comparison: Options,
+    ) -> Result<bool, Error> {
+        self.intersect_sets(other.ok_or(Error::MissingRange)?, comparison)
     }
     pub fn intersects(&self, other: &Self) -> bool {
-        self.intersects_with(other, self.options)
+        self.intersects_with(other, Options::default())
     }
 
     /// Compare existing bounds with explicit intersection options. Unlike
@@ -751,6 +798,24 @@ impl Range {
 mod tests {
     use super::*;
 
+    // npm/node-semver 10745038 test/classes/range.js "ranges intersect".
+    // ranges/intersects.js forwards its options after construction.
+    #[test]
+    fn intersection_method_options_default_independently_of_constructor_flags() {
+        let opts = Options {
+            loose: false,
+            include_prerelease: true,
+        };
+        let left = Range::parse_with("1.2.3-beta", opts).unwrap();
+        for raw in [">=1.0.0", "*"] {
+            let right = Range::parse_with(raw, opts).unwrap();
+            assert!(!left.intersects(&right));
+            assert_eq!(left.try_intersects(Some(&right)), Ok(false));
+            assert!(left.intersects_with(&right, opts));
+            assert_eq!(crate::intersects_with(&left, &right, opts), Ok(true));
+        }
+    }
+
     // npm/node-semver 10745038 test/ranges/intersects.js "ranges intersect".
     // Direct Comparator inputs retain their original loose parsing mode.
     #[test]
@@ -812,6 +877,11 @@ mod tests {
             assert_eq!(direct.try_test(&candidate), Err(Error::MissingRangeOptions));
             assert!(!direct.test(&candidate));
             assert!(direct.test_str("2.0.0"));
+            assert_eq!(direct.try_test_str("not-a-version"), Ok(false));
+            assert_eq!(direct.try_test_str("02.0.0-rc"), Ok(false));
+            assert_eq!(direct.try_test_str("1.0.0-rc"), Ok(false));
+            let matched = direct.try_test_str("2.0.0-rc");
+            assert_eq!(matched, Err(Error::MissingRangeOptions));
             let rebuilt = Range::from_input(direct.as_ref(), options).unwrap();
             assert_eq!(rebuilt.try_test(&candidate), Ok(true));
             let versions = ["2.0.0-rc"];
@@ -824,6 +894,68 @@ mod tests {
                 Err(Error::MissingRangeOptions)
             );
         }
+    }
+
+    // npm/node-semver 10745038 test/functions/satisfies.js and
+    // classes/comparator.js test(), with a loose bound at MAX_LENGTH.
+    #[test]
+    fn normalized_loose_bounds_are_rechecked_in_evaluation_order() {
+        let raw = format!("1.2.3{}bbb", "a.".repeat(124));
+        assert_eq!(raw.len(), crate::MAX_LENGTH);
+        let options = Options {
+            loose: true,
+            include_prerelease: true,
+        };
+        let invalid = Err(Error::InvalidVersion);
+        for (spec, expected) in [
+            (format!(">={raw}"), invalid.clone()),
+            (format!(">3.0.0 >={raw}"), Ok(false)),
+            (format!(">={raw} >3.0.0"), invalid.clone()),
+            (format!("2.0.0 || >={raw}"), Ok(true)),
+            (format!(">={raw} || *"), Ok(true)),
+            (format!(">={raw} || 2.0.0"), invalid),
+        ] {
+            let range = Range::parse_with(&spec, options).unwrap();
+            let candidate = SemVer::parse("2.0.0").unwrap();
+            assert_eq!(range.try_test(&candidate), expected);
+            let checked = crate::try_satisfies_input("2.0.0", &spec, options);
+            assert_eq!(checked, expected);
+            assert_eq!(range.test_str("2.0.0"), expected.unwrap_or(false));
+        }
+        let loose = Options {
+            include_prerelease: false,
+            ..options
+        };
+        let spec = format!(">={raw}");
+        assert!(crate::satisfies_with("2.0.0", &spec, loose));
+    }
+
+    // npm/node-semver 10745038 classes/semver.js inc() and
+    // classes/comparator.js test() with different constructor options.
+    #[test]
+    fn changed_options_revalidate_incremented_versions_except_for_any() {
+        let mut high = crate::RawSemVer::parse("9007199254740991.0.0").unwrap();
+        high.inc("major", "", Some(false)).unwrap();
+        let mut long = crate::RawSemVer::parse("1.2.3").unwrap();
+        let id = format!("{}bbb", "a.".repeat(124));
+        long.inc("prerelease", &id, Some(false)).unwrap();
+        let strict = Options::default();
+        let pre = Options {
+            include_prerelease: true,
+            ..strict
+        };
+        let any = Range::parse_with("*", pre).unwrap();
+        let checked = Range::parse_with(">=1.0.0", pre).unwrap();
+        for version in [&high, &long] {
+            assert_eq!(any.try_test(version.parsed()), Ok(true));
+            let tested = checked.try_test(version.parsed());
+            assert_eq!(tested, Err(Error::InvalidVersion));
+            let result = crate::try_satisfies_input(version, ">=1.0.0", pre);
+            assert_eq!(result, Err(Error::InvalidVersion));
+        }
+        let same = Range::parse(">=1.0.0").unwrap();
+        assert_eq!(same.try_test(high.parsed()), Ok(true));
+        assert_eq!(same.try_test(long.parsed()), Ok(false));
     }
 
     // npm/node-semver 10745038 classes/range.js keeps one all-null

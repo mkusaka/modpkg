@@ -98,6 +98,36 @@ fn portable_modes_retain_private_reads_and_executable_bits() {
     }
 }
 
+// npm/cli 7acc3775 workspaces/libnpmpack/test/index.js "packs from local
+// directory" and "writes tarball to file when dryRun === false". The
+// libnpmpack and pacote hook environments do not require a CLI command.
+#[cfg(unix)]
+#[test]
+fn directory_pack_assigns_tarball_metadata_by_lifecycle_event() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let command = concat!(
+        r#"printf '%s\n' "$npm_package_resolved" "$npm_package_from" "#,
+        r#""$npm_package_integrity" >"$npm_lifecycle_event""#,
+    );
+    manifest(
+        &root,
+        json!({"prepack": command, "prepare": command, "postpack": command}),
+    );
+    let package = Package::load(&root).unwrap();
+    let contents = package.pack(&options(&root)).unwrap();
+    let read = |event: &str| fs::read_to_string(root.join(event)).unwrap();
+    let path = root.display();
+    let inherited = std::env::var("npm_package_resolved").unwrap_or_default();
+    assert_eq!(read("prepack").lines().next(), Some(inherited.as_str()));
+    let from = std::env::var("npm_package_from").unwrap_or_default();
+    assert_eq!(read("prepare"), format!("{path}\n{from}\nnull\n"));
+    let integrity = contents["integrity"].as_str().unwrap();
+    let source = path.to_string().replace('\\', "/");
+    let post = format!("{path}\nfile:{source}\n{integrity}\n");
+    assert_eq!(read("postpack"), post);
+}
+
 // npm/cli 7acc3775 workspaces/libnpmpack/lib/index.js passes pkg: manifest
 // to both hooks. pacote/lib/dir.js reads the new bin for prepare.
 #[test]

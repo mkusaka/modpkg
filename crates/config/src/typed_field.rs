@@ -200,12 +200,15 @@ fn date_string(s: &str) -> Option<i64> {
     } else {
         s
     };
-    // The legacy parser accepts month-first dates with or without a
-    // weekday. Require an explicit zone so the host clock cannot affect
-    // which version is selected.
-    let (month, rest) = date.trim_ascii_start().split_once(' ')?;
-    let (day, rest) = rest.trim_ascii_start().split_once(' ')?;
-    let day = day.strip_suffix(',').unwrap_or(day);
+    // V8 accepts either order around a named month, with or without a
+    // weekday. Keep the explicit zone requirement for deterministic cutoffs.
+    let (first, rest) = date.trim_ascii_start().split_once(' ')?;
+    let (second, rest) = rest.trim_ascii_start().split_once(' ')?;
+    let (month, day) = if clock_field(first) {
+        (second, first)
+    } else {
+        (first, second.strip_suffix(',').unwrap_or(second))
+    };
     let (year, rest) = rest.trim_ascii_start().split_at_checked(4)?;
     if !clock_field(day)
         || !year.bytes().all(|c| c.is_ascii_digit())
@@ -271,7 +274,10 @@ pub fn timestamp(s: &str) -> Option<i64> {
         let day = NaiveDate::from_ymd_opt(year, month, 1)?;
         return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
     }
-    if s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+    let bytes = s.as_bytes();
+    if (bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        || bytes.get(1) == Some(&b' ')
+        || bytes.get(2) == Some(&b' '))
         && let Some(ms) = date_string(s)
     {
         return Some(ms);
@@ -488,6 +494,11 @@ fn before_reads_the_numeric_offset_from_date_strings() {
         "Mon Jan 1, 2024 1:2:3Z",
         "Jan 1, 2024 01:02:03Z (UTC)",
         "January 01 2024 02:02:03 +0100",
+        "1 January 2024 01:02:03 UTC",
+        "01 Jan 2024 10:02:03 GMT+0900 (Japan Standard Time)",
+        "31 December 2023 17:02:03 PST",
+        "Mon 1 Jan 2024 01:02:03Z",
+        "Tue, 01 January 2024 01:02:03 GMT",
         "2024-01-01 10:02:03 GMT+0900 (Japan Standard Time)",
         "2023/12/31 17:02:03 -0800 (Pacific Standard Time)",
         "2024-01-01 01:02:03Z (UTC)",
@@ -499,6 +510,7 @@ fn before_reads_the_numeric_offset_from_date_strings() {
     assert_eq!(timestamp("Jan 1 2024 +0100"), None);
     let midnight = timestamp("2024-01-01T00:00:00Z");
     assert_eq!(timestamp("January 1, 2024 UTC"), midnight);
+    assert_eq!(timestamp("1 January 2024 GMT"), midnight);
     assert_eq!(timestamp("Mon Jan  1 2024 GMT"), midnight);
     assert_eq!(timestamp("Mon Jan 01 2024 25:00:00 GMT+0900"), None);
     assert_eq!(timestamp("Mon Jan 32 2024 10:02:03 GMT-0800"), None);

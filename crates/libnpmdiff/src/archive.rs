@@ -108,7 +108,22 @@ fn unpack(
         saw_header = true;
         let kind = entry.header().entry_type();
         let flag = kind.as_byte();
-        if matches!(flag, b'N' | b'X') {
+        let vendor = modpkg_pacote::vendor_tar_flag(flag);
+        // parse.js rejects nameless metadata before handling EX. It must
+        // neither replace the pending name nor consume it as a vendor
+        // entry. Dump directories still accept a pending path.
+        let metadata = matches!(flag, b'N' | b'X');
+        if (metadata || vendor && flag != b'D')
+            && entry.header().as_bytes()[0] == 0
+            && entry.path_bytes().is_empty()
+        {
+            if metadata && entry.size() > 1024 * 1024 {
+                return Err(io::Error::other("oversized tar metadata"));
+            }
+            drain(&mut entry)?;
+            continue;
+        }
+        if metadata {
             if entry.header().as_bytes()[157] != 0 {
                 return Err(io::Error::other("invalid metadata link"));
             }
@@ -118,7 +133,6 @@ fn unpack(
         if kind.is_pax_global_extensions() {
             continue;
         }
-        let vendor = modpkg_pacote::vendor_tar_flag(flag);
         let link = kind.is_symlink() || kind.is_hard_link();
         let target = entry.header().as_bytes()[157] != 0;
         // node-tar rejects a missing or forbidden linkpath before

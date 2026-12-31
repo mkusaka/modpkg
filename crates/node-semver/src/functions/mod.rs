@@ -44,7 +44,9 @@ pub fn try_satisfies_input<'a>(
     options: Options,
 ) -> Result<bool, Error> {
     let (version, range) = (version.into(), range.into());
-    if let (VersionInput::Text(raw), RangeInput::Raw(spec)) = (version, range) {
+    if let (VersionInput::Text(raw), RangeInput::Raw(spec)) = (version, range)
+        && !Range::recheck_bounds(spec, options)
+    {
         let Some(version) = parse_with(raw, options) else {
             return Ok(false);
         };

@@ -178,20 +178,23 @@ impl Package {
         // libnpmpack passes tarball metadata to postpack, while pacote
         // supplies the source directory for prepare. Neither adds these
         // fields to prepack's manifest environment.
-        let packing = matches!(self.script_context, Some(("pack", _)));
-        if !packing || event != "prepack" {
+        if event != "prepack" {
             let root = self.root.to_string_lossy();
             let resolved = root.strip_prefix(r"\\?\").unwrap_or(&root);
             opts.env
                 .insert("npm_package_resolved".into(), resolved.into());
-            if packing && event == "postpack" {
+            if event == "postpack" {
                 opts.env.insert(
                     "npm_package_from".into(),
                     format!("file:{}", resolved.replace('\\', "/")),
                 );
             }
         }
-        if let Some(sri) = integrity {
+        // DirFetcher supplies a null integrity before creating the tarball.
+        // Node serializes the explicit null as "null" in the child environment.
+        if event == "prepare" {
+            opts.env.insert("npm_package_integrity".into(), "null".into());
+        } else if let Some(sri) = integrity {
             opts.env
                 .insert("npm_package_integrity".into(), sri.to_owned());
         }

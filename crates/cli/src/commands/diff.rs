@@ -1,4 +1,5 @@
 //! Local and named registry --diff specs from npm/cli lib/commands/diff.js.
+use modpkg_config::typed_field::js_space;
 use modpkg_libnpmdiff::{Options, RegistryTarball, diff_with_registry};
 mod specs;
 
@@ -70,6 +71,18 @@ pub fn diff(args: &[String]) -> Result<(), String> {
                             .ok_or("EUSAGE: missing diff option value")?
                             .as_str(),
                     ),
+                };
+                // nopt trims string flags. libnpmdiff falls back to the default
+                // on an empty prefix, even when a previous flag set a value.
+                let prefix = |default| match value.trim_matches(js_space) {
+                    "" => default,
+                    text => text,
+                };
+                let value = match key {
+                    "--diff-src-prefix" => prefix("a/"),
+                    "--diff-dst-prefix" => prefix("b/"),
+                    "--tag-version-prefix" => prefix("v"),
+                    _ => value,
                 };
                 if value.is_empty() {
                     return Err("EUSAGE: missing diff option value".into());

@@ -722,6 +722,28 @@ fn empty_diff_paths_wait_for_a_new_metadata_name() {
     }
 }
 
+// npm/cli 7acc3775 node-tar parse.js rejects an empty metadata path
+// before dispatching to META or clearing EX on a vendor entry.
+#[test]
+fn unnamed_metadata_does_not_replace_or_consume_a_pending_diff_name() {
+    for (flag, body) in [
+        (b'N', &b"package/other\0"[..]),
+        (b'X', &b"22 path=package/other\n"[..]),
+        (b'V', &[]),
+        (b'Z', &[]),
+    ] {
+        let bytes = archive_with_flags(&[
+            ("package/package.json", b'0', b"{}"),
+            ("package/header", b'X', b"24 path=package/foo.txt\n"),
+            ("", flag, body),
+            ("package/physical", b'0', b"changed"),
+        ]);
+        let source = crate::archive::read_from(bytes.as_slice(), |_| true).unwrap();
+        assert_eq!(source.files, ["package.json", "foo.txt"]);
+        assert_eq!(source.refs["foo.txt"].data, b"changed");
+    }
+}
+
 // npm/cli 7acc3775 node-tar parse.js validates linkpath before EX
 // is cleared, so untar.js sees the next valid file under the PAX name.
 #[test]

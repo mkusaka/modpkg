@@ -232,6 +232,20 @@ fn diff_switches_and_operands_work_before_or_after_the_command() {
         compare(&["diff", "--no-diff-name-only", "false"]),
         "demo.js\n"
     );
+    // npm/cli 7acc3775 workspaces/libnpmdiff/lib/format-diff.js,
+    // prefix fallbacks from "noPrefix" and "respect --tag-version-prefix option".
+    assert_eq!(
+        compare(&[
+            "diff",
+            "--diff-src-prefix=custom/",
+            "--diff-src-prefix=",
+            "--diff-dst-prefix=\u{feff} ",
+            "--tag-version-prefix=",
+        ]),
+        compare(&["diff"])
+    );
+    let trimmed = compare(&["diff", "--diff-dst-prefix=  y/  "]);
+    assert!(trimmed.contains("diff --git a/demo.js y/demo.js"));
     let patch = compare(&["--global", "false", "diff", "--diff-no-prefix=true"]);
     assert!(patch.contains("diff --git demo.js demo.js"));
     assert_eq!(

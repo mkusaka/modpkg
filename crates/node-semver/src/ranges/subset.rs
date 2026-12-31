@@ -29,6 +29,10 @@ pub fn subset_with<'a>(
     });
     let sub = Range::from_input(sub, o)?;
     let dom = Range::from_input(dom, o)?;
+    // A loose comparator may normalize to a spelling that cannot be
+    // reparsed. In particular an added hyphen can exceed MAX_LENGTH.
+    let longest = sub.raw.len().max(dom.raw.len());
+    let loose_operand = loose_operand || o.loose && longest >= crate::MAX_LENGTH;
     let min = [Comparator::parse_with(
         if o.include_prerelease {
             ">=0.0.0-0"
@@ -60,8 +64,12 @@ pub fn subset_with<'a>(
 // Direct Comparator inputs bypass the Range parser. For an exact subset,
 // satisfies(eq, String(c), options) treats an invalid domain as a miss,
 // but a non-wildcard comparison can throw when converting the version.
-fn exact_subset(v: &SemVer, dom: &[Comparator], o: Options) -> Result<bool, Error> {
-    for c in dom {
+fn exact_subset<'a>(
+    v: &SemVer,
+    bounds: impl IntoIterator<Item = &'a Comparator>,
+    o: Options,
+) -> Result<bool, Error> {
+    for c in bounds {
         let Ok(range) = Range::parse_with(&c.to_string(), o) else {
             return Ok(false);
         };
@@ -98,6 +106,15 @@ fn simple_subset(
     }
     let sub = if any(sub) { min } else { sub };
     let dom = if any(dom) { min } else { dom };
+    let validate = |a: &Comparator, b: &Comparator| -> Result<(), Error> {
+        if loose_operand {
+            for bound in [a, b] {
+                let version = bound.semver.as_ref().ok_or(Error::InvalidVersion)?;
+                let _ = SemVer::from_version(version, o)?;
+            }
+        }
+        Ok(())
+    };
     let (mut eq, mut gt, mut lt) = (None, None, None);
     for c in sub {
         let lower = c.operator.starts_with('>');
@@ -108,13 +125,18 @@ fn simple_subset(
             eq = c.semver.as_ref();
         } else {
             let bound = if lower { &mut gt } else { &mut lt };
-            if bound.is_none_or(|prev| tighter(prev, c, lower)) {
-                *bound = Some(c);
+            if let Some(prev) = *bound {
+                validate(prev, c)?;
+                if !tighter(prev, c, lower) {
+                    continue;
+                }
             }
+            *bound = Some(c);
         }
     }
     let mut same = false;
     if let (Some(g), Some(l)) = (gt, lt) {
+        validate(g, l)?;
         let low = g.semver.as_ref().ok_or(Error::InvalidVersion)?;
         let high = l.semver.as_ref().ok_or(Error::InvalidVersion)?;
         let order = low.compare_npm(high);
@@ -124,6 +146,12 @@ fn simple_subset(
         }
     }
     if let Some(v) = eq {
+        if loose_operand {
+            if !exact_subset(v, gt.into_iter().chain(lt), o)? {
+                return Ok(None);
+            }
+            return exact_subset(v, dom, o).map(Some);
+        }
         let passes = |c: &Comparator| {
             c.test(v)
                 && (o.include_prerelease
@@ -134,9 +162,6 @@ fn simple_subset(
         };
         if !gt.into_iter().chain(lt).all(passes) {
             return Ok(None);
-        }
-        if loose_operand {
-            return exact_subset(v, dom, o).map(Some);
         }
         return Ok(Some(dom.iter().all(passes)));
     }
@@ -151,17 +176,21 @@ fn simple_subset(
             let v = bound.semver.as_ref().ok_or(Error::InvalidVersion)?;
             let lower = bound.operator.starts_with('>');
             if !c.operator.is_empty() && c.operator.starts_with('>') == lower {
-                if loose_operand {
-                    let target = c.semver.as_ref().ok_or(Error::InvalidVersion)?;
-                    let _ = SemVer::from_version(v, o)?;
-                    let _ = SemVer::from_version(target, o)?;
-                }
+                validate(bound, c)?;
                 if tighter(bound, c, lower) {
                     return Ok(Some(false));
                 }
             } else if bound.operator.ends_with('=') {
                 if loose_operand && let Some(target) = &c.semver {
-                    let _ = SemVer::from_version(v, target.options)?;
+                    // Comparator.test uses its own loose flag. Ordinary
+                    // range bounds were constructed with includePrerelease
+                    // disabled even when the comparator enables it.
+                    let options = Options {
+                        include_prerelease: o.include_prerelease,
+                        ..target.options
+                    };
+                    let _ = SemVer::from_version(v, options)?;
+                    let _ = SemVer::from_version(target, options)?;
                 }
                 if !c.test(v) {
                     return Ok(Some(false));
@@ -193,6 +222,49 @@ fn simple_subset(
         }
     }
     Ok(Some(true))
+}
+
+// npm/node-semver 10745038 ranges/subset.js calls satisfies(eq, String(c))
+// for both the subset's own bounds and the enclosing domain.
+#[test]
+fn exact_subsets_reparse_long_loose_comparators() {
+    let raw = format!("1.2.3{}bbb", "a.".repeat(124));
+    for include_prerelease in [false, true] {
+        let opts = Options {
+            loose: true,
+            include_prerelease,
+        };
+        let check = |a: &str, b: &str| subset_with(a, b, opts);
+        assert_eq!(check("1.2.3-z", &format!(">={raw}")), Ok(false));
+        assert_eq!(check(&format!("1.2.3-z >={raw}"), ">=2.0.0"), Ok(true));
+        let expected = if include_prerelease {
+            Err(Error::InvalidVersion)
+        } else {
+            Ok(true)
+        };
+        assert_eq!(check(&raw, ">=1.2.3-0"), expected);
+    }
+}
+
+// npm/node-semver 10745038 ranges/subset.js calls compare in higherGT,
+// lowerLT and the interval check, and Comparator.test across directions.
+#[test]
+fn subset_orders_normalized_bounds_with_the_requested_options() {
+    let raw = format!("1.2.3{}bbb", "a.".repeat(124));
+    let opts = Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    for (sub, dom) in [
+        (format!(">={raw}"), ">=1.2.3-0"),
+        (format!(">={raw}"), "<3.0.0"),
+        (format!(">={raw} <3.0.0"), "<3.0.0"),
+        (format!(">={raw} >=1.0.0"), ">=1.2.3-0"),
+    ] {
+        let result = subset_with(sub.as_str(), dom, opts);
+        assert_eq!(result, Err(Error::InvalidVersion));
+        assert_eq!(subset_with(sub.as_str(), "*", opts), Ok(true));
+    }
 }
 
 // npm/node-semver 10745038 ranges/subset.js uses compare for both

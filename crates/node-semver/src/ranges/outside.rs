@@ -34,7 +34,7 @@ pub fn outside_input<'a>(
     };
     // outside calls satisfies on the constructed Range. A range made
     // directly from a Comparator is rebuilt from its normalized spelling.
-    if crate::satisfies_input(version.as_ref(), range.as_ref(), o) {
+    if crate::try_satisfies_input(version.as_ref(), range.as_ref(), o)? {
         return Ok(false);
     }
     // gtfn compares the first bound with itself before checking direction.
@@ -56,6 +56,16 @@ pub fn outside_input<'a>(
     });
     let strict = std::cell::LazyCell::new(|| SemVer::from_version(&version, Options::default()));
     for set in &range.set {
+        // outside.js compares every bound in the current group before
+        // checking the high edge, even if satisfies stopped at an earlier
+        // comparator. IncludePrerelease forces SemVer to reparse the bound.
+        if Range::recheck_bounds(&range.raw, o) {
+            for bound in set.iter().filter_map(|c| c.semver.as_ref()) {
+                if !bound.prerelease.is_empty() {
+                    let _ = SemVer::from_version(bound, o)?;
+                }
+            }
+        }
         let mut iter = set
             .iter()
             .map(|c| if c.semver.is_none() { &ANY } else { c });
@@ -90,6 +100,25 @@ pub fn outside_input<'a>(
         }
     }
     Ok(true)
+}
+
+// npm/node-semver 10745038 test/ranges/outside.js "ltr tests" and
+// "gtr tests", extending both to the normalized loose length boundary.
+#[test]
+fn outside_checks_reached_groups_even_after_failed_conjunctions() {
+    let raw = format!("1.2.3{}bbb", "a.".repeat(124));
+    let opts = Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    for direction in ["<", ">"] {
+        let check = |spec: &str| outside("2.0.0", spec, direction, opts);
+        let error = Err(Error::InvalidVersion);
+        assert_eq!(check(&format!(">={raw} || 2.0.0")), error);
+        assert_eq!(check(&format!(">3.0.0 >={raw}")), error);
+        assert_eq!(check(&format!("2.0.0 || >={raw}")), Ok(false));
+        assert_eq!(check(&format!(">={raw} || *")), Ok(false));
+    }
 }
 
 // npm/node-semver 10745038 test/ranges/outside.js "ltr tests" and

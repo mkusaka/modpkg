@@ -96,7 +96,8 @@ fn depends_on_vulnerable(manifest: &Value, dep: &str, spec: &str, vuln: &Vuln) -
         .as_array()
         .is_some_and(|names| names.iter().any(|name| name == dep));
     if bundled {
-        return Range::parse_with(vuln.range(), opts).is_ok_and(|r| wanted.intersects(&r));
+        return Range::parse_with(vuln.range(), opts)
+            .is_ok_and(|r| wanted.intersects_with(&r, opts));
     }
     vuln.test_spec(spec)
 }
