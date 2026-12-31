@@ -1,5 +1,10 @@
 use super::RunOptions;
-use std::{env, ffi::OsString, io, path::Path};
+use std::{
+    env,
+    ffi::OsString,
+    io,
+    path::{Component, Path, PathBuf},
+};
 
 #[cfg(test)]
 fn set_path(opts: &RunOptions, cwd: &Path, shim: Option<&Path>) -> io::Result<OsString> {
@@ -14,6 +19,56 @@ pub(super) fn spawn_path(
     set_path_with(opts, cwd, shim, |warning| {
         eprintln!("mod warn run-script {warning}")
     })
+}
+
+// Resolve each relative dirname independently, as Node does. Making the
+// project absolute before walking it would also add every parent of the
+// launching directory. No entry needs to exist for spawn metadata.
+fn project_bins(project: &Path, cwd: &Path) -> io::Result<Vec<PathBuf>> {
+    if project.has_root() || matches!(project.components().next(), Some(Component::Prefix(_))) {
+        return Ok(cwd
+            .ancestors()
+            .map(|p| p.join("node_modules").join(".bin"))
+            .collect());
+    }
+    let caller = env::current_dir()?;
+    let bin_for = |p: &Path| {
+        let mut dir = caller.clone();
+        for c in p.components() {
+            match c {
+                Component::Normal(part) => dir.push(part),
+                Component::ParentDir => {
+                    dir.pop();
+                }
+                _ => {}
+            }
+        }
+        dir.join("node_modules").join(".bin")
+    };
+    let mut bins = Vec::new();
+    if let Some(mut p) = project.to_str() {
+        // Node's dirname retains interior dot components. Keep the original
+        // spelling for the walk, even when two entries resolve to the same bin.
+        loop {
+            bins.push(bin_for(Path::new(p)));
+            if p == "." {
+                break;
+            }
+            let trimmed = p.trim_end_matches(std::path::is_separator);
+            p = trimmed
+                .rfind(std::path::is_separator)
+                .map_or(".", |i| &trimmed[..i]);
+        }
+    } else {
+        // Native callers can also supply non-Unicode paths. Preserve their bytes.
+        for p in project.ancestors() {
+            bins.push(bin_for(p));
+            if p == Path::new(".") {
+                break;
+            }
+        }
+    }
+    Ok(bins)
 }
 
 fn set_path_with(
@@ -44,10 +99,7 @@ fn set_path_with(
         prefix.push(bin);
         prefix.push(delimiter);
     }
-    let mut paths = Vec::new();
-    for dir in cwd.ancestors() {
-        paths.push(dir.join("node_modules").join(".bin"));
-    }
+    let mut paths = project_bins(&opts.path, cwd)?;
     // npm gives every project .bin priority over the node-gyp shim.
     if let Some(shim) = shim {
         paths.push(shim.to_owned());

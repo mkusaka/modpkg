@@ -53,6 +53,90 @@ fn spawn_defaults_and_overrides() {
     assert_eq!(script_command(&opts, &pkg), Some("echo weird"));
 }
 
+// @npmcli/run-script v11 lib/set-path.js walks dirname(projectPath),
+// resolving the .bin directory for each original spelling before moving up.
+#[test]
+fn relative_projects_stop_at_the_callers_bin_without_changing_absolute_ancestry() {
+    let caller = std::env::current_dir().unwrap();
+    let project = caller.join("project");
+    let nested = project.join("nested");
+    let tail = caller.join("caller-path-tail");
+    let expected_absolute: Vec<_> = nested.ancestors().map(Path::to_owned).collect();
+    let cases = [
+        (Path::new("."), vec![caller.clone()]),
+        (Path::new("project"), vec![project.clone(), caller.clone()]),
+        (
+            Path::new("project/nested"),
+            vec![nested.clone(), project.clone(), caller.clone()],
+        ),
+        (
+            Path::new("project/./nested"),
+            vec![
+                nested.clone(),
+                project.clone(),
+                project.clone(),
+                caller.clone(),
+            ],
+        ),
+        (
+            Path::new("project/../nested"),
+            vec![
+                caller.join("nested"),
+                caller.clone(),
+                project.clone(),
+                caller.clone(),
+            ],
+        ),
+        (Path::new("./"), vec![caller.clone(), caller.clone()]),
+        (
+            Path::new("./project"),
+            vec![project.clone(), caller.clone()],
+        ),
+        (Path::new("././"), vec![caller.clone(), caller.clone()]),
+        (
+            Path::new("project//nested"),
+            vec![nested.clone(), project.clone(), caller.clone()],
+        ),
+        (
+            Path::new("project/../"),
+            vec![caller.clone(), project.clone(), caller.clone()],
+        ),
+        (
+            Path::new("project/."),
+            vec![project.clone(), project.clone(), caller.clone()],
+        ),
+        (
+            Path::new("../"),
+            vec![
+                caller.parent().unwrap_or(&caller).to_owned(),
+                caller.clone(),
+            ],
+        ),
+        (nested.as_path(), expected_absolute),
+    ];
+    for (project_path, ancestors) in cases {
+        let mut opts = RunOptions::new(project_path, "metadata");
+        opts.env
+            .insert("PATH".into(), tail.to_str().unwrap().to_owned());
+        let command = make_spawn_args(&opts, &json!({}), "echo").unwrap();
+        let path = command
+            .get_envs()
+            .find(|(key, _)| key.eq_ignore_ascii_case(std::ffi::OsStr::new("PATH")))
+            .and_then(|(_, value)| value)
+            .unwrap();
+        let mut expected: Vec<_> = ancestors
+            .iter()
+            .map(|dir| dir.join("node_modules").join(".bin"))
+            .collect();
+        expected.push(tail.clone());
+        assert_eq!(
+            path,
+            std::env::join_paths(expected).unwrap(),
+            "{project_path:?}"
+        );
+    }
+}
+
 #[test]
 fn gyp_install_defaults() {
     let cwd = tempfile::tempdir().unwrap();
