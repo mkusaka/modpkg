@@ -130,9 +130,13 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     // local owner's engines, including lock-only queries.
     super::run_script::engines::check_project_developer(&config)?;
     let frozen = config.get("package-lock-only") == Some("true");
-    let expected = config
-        .get("expect-results")
-        .and_then(|s| s.parse::<bool>().ok());
+    // BaseCommand.checkExpected distinguishes an explicit null from
+    // the default, then applies Boolean(null) for the result check.
+    let expected = match config.get("expect-results") {
+        Some("false" | "null") => Some(false),
+        Some("true") => Some(true),
+        _ => None,
+    };
     let count = config
         .get("expect-result-count")
         .map(super::ls::inspection_number);

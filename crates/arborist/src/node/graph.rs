@@ -288,7 +288,7 @@ impl Tree {
         let Some(parent) = self.parent_of(&node.location) else {
             return Ok(vec![]);
         };
-        let source = if self.inventory.virtual_inspection {
+        let source = if self.inventory.virtual_inspection || self.inventory.hydrated_root {
             node
         } else {
             node.target
@@ -436,6 +436,41 @@ mod tests {
                 assert!(root.matches_in(&before, after.root().unwrap(), &after));
                 assert_eq!(root.matches_in(&before, b, &after), version == "1.0.0");
             }
+        }
+    }
+
+    // npm/cli@7acc3775 Node.binPaths reads the link's package even
+    // after a package assignment changes the live Link.version.
+    #[test]
+    fn supplied_virtual_links_keep_their_bin_snapshot_after_target_edits() {
+        use crate::{Arborist, Shrinkwrap};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path();
+        let arb = Arborist::new(path);
+        let root = json!({"name":"root","dependencies":{"cli":"file:lib"}});
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":root,"lib":{"name":"cli","version":"1.0.0","bin":{"old":"run"}},
+            "node_modules/cli":{"link":true,"resolved":"lib"}
+        }});
+        std::fs::write(path.join("package-lock.json"), data.to_string()).unwrap();
+        for supplied in [false, true] {
+            let initial = json!({"lockfileVersion":3,"packages":{"":root}});
+            let source = Shrinkwrap::from_json(initial).unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(source, None).unwrap();
+            let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+            let metadata = supplied.then_some(lock);
+            arb.load_virtual_into(&mut tree, metadata).unwrap();
+            let slot = "node_modules/cli";
+            let link = tree.inventory.get(slot).unwrap();
+            let before = tree.bin_paths(link, path, false).unwrap();
+            assert!(before.contains(&path.join("node_modules/.bin/old")));
+            tree.inventory.nodes["lib"].package =
+                json!({"name":"cli","version":"2.0.0","bin":{"fresh":"new"}});
+            tree.reload_edges().unwrap();
+            let link = tree.inventory.get(slot).unwrap();
+            assert_eq!(link.version(), "2.0.0");
+            assert_eq!(tree.bin_paths(link, path, false).unwrap(), before);
         }
     }
 

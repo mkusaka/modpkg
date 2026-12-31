@@ -547,11 +547,7 @@ fn excluded(lower: &str, kind: Kind, required: bool) -> bool {
 // The surrogate path is used only for matching, never for filesystem I/O.
 fn glob_match(path: &Path, matcher: &GlobMatcher) -> bool {
     let pat = matcher.glob().glob();
-    if path.as_os_str().is_ascii()
-        || !pat.contains(['?', '['])
-        || !pat.is_ascii()
-        || pat.contains('\0')
-    {
+    if path.as_os_str().is_ascii() || !pat.contains(['?', '[']) || pat.contains('\0') {
         return matcher.is_match(path);
     }
     let Some(key) = path.to_str() else {

@@ -1220,3 +1220,59 @@ fn inspection_options_use_javascript_whitespace_for_lists_and_numbers() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/ls.js:4404 "node.name fallback if
+// missing root package name" and getJsonOutputItem's truthiness check.
+#[test]
+fn short_json_preserves_truthy_root_names_before_the_folder_fallback() {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    for (name, expected) in [
+        (json!(42), json!(42)),
+        (json!(true), json!(true)),
+        (json!([]), json!([])),
+        (json!({}), json!({})),
+        (json!(false), json!("project")),
+        (json!(0), json!("project")),
+    ] {
+        let pkg = json!({"name":name,"version":"1.0.0"});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&root)
+            .args(["ls", "--json", "--no-long", "--offline"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data["name"], expected, "{pkg}");
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/ls.js "--long", "should output
+// long json info". Extend _dependencies coverage to indexed properties.
+#[test]
+fn long_json_spreads_indexed_optional_dependencies_into_the_summary() {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for (optional, summary) in [
+        (json!(["foo", "bar@^2"]), json!({"0":"foo","1":"bar@^2"})),
+        (json!("ab"), json!({"0":"a","1":"b"})),
+    ] {
+        let pkg = json!({"name":"app","optionalDependencies":optional});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["ls", "--json", "--long", "--offline"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data["_dependencies"], summary);
+        assert_eq!(data["optionalDependencies"], optional);
+    }
+}

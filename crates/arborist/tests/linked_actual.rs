@@ -1596,3 +1596,32 @@ fn actual_pkgid_interpolates_truthy_non_string_manifest_names() {
         assert_eq!(dep.declared_name(), None);
     }
 }
+
+// npm/cli@7acc3775 lib/node.js #loadDepType reads Object.entries.
+// _loadDeps separately checks that the peer declaration is an object.
+#[test]
+fn inspected_strings_use_numeric_requests_without_changing_install_inputs() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"root","dependencies":"123","optionalDependencies":"4",
+        "devDependencies":{"1":"5"},"peerDependencies":"6789"
+    });
+    package(root, "", pkg);
+    package(root, "node_modules/0", json!({"name":"0","version":"4.0.0"}));
+    let arb = Arborist::new(root);
+    let tree = arb.load_actual_force().unwrap();
+    let node = tree.root().unwrap();
+    assert_eq!(node.package["dependencies"], "123");
+    assert_eq!(node.package["optionalDependencies"], "4");
+    let edges = &node.edges_out;
+    assert!(edges.keys().eq(["2", "0", "1"]));
+    assert_eq!(edges["0"].kind, EdgeType::Optional);
+    assert_eq!(edges["0"].spec, "4");
+    assert_eq!(edges["0"].to.as_deref(), Some("node_modules/0"));
+    assert_eq!(edges["1"].kind, EdgeType::Dev);
+    assert_eq!(edges["2"].kind, EdgeType::Prod);
+    assert_eq!(edges["2"].spec, "3");
+    let strict = Arborist::new(root).load_actual().unwrap();
+    assert!(strict.root().unwrap().edges_out.keys().eq(["1"]));
+}

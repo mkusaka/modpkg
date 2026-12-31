@@ -395,7 +395,9 @@ pub(super) fn listing_option<'a>(
     };
     let value = inline.or_else(|| {
         iter.next_if(|arg| {
-            matches!(arg.as_str(), "true" | "false") || name == "color" && arg.as_str() == "always"
+            matches!(arg.as_str(), "true" | "false")
+                || name == "color" && arg.as_str() == "always"
+                || matches!(name, "yes" | "expect-results") && arg.as_str() == "null"
         })
         .map(String::as_str)
     });
@@ -404,7 +406,9 @@ pub(super) fn listing_option<'a>(
             "Exit prior to config file resolving\ncause\n--{name} cannot be provided when using --{other}"
         ));
     }
-    if name == "color" && value == Some("always") {
+    if matches!(name, "yes" | "expect-results") && value == Some("null") {
+        cli.insert(name.into(), "null".into());
+    } else if name == "color" && value == Some("always") {
         cli.insert(name.into(), "always".into());
     } else {
         // nopt separates an inline non-boolean as an ordinary operand.
@@ -491,15 +495,27 @@ fn details(
     let Value::Object(mut fields) = node.inspection_manifest(cwd, lock_only)? else {
         return Err("EINVALIDPACKAGEDATA: invalid package metadata".into());
     };
-    let mut deps = match fields.shift_remove("dependencies") {
-        Some(Value::Object(deps)) => deps,
-        _ => serde_json::Map::new(),
-    };
-    if let Some(extra) = fields
-        .get("optionalDependencies")
-        .and_then(Value::as_object)
-    {
-        deps.extend(extra.clone());
+    // getJsonOutputItem spreads both fields. Indexed entries from
+    // arrays and strings participate in the same optional override.
+    let mut deps = serde_json::Map::new();
+    for field in [
+        fields.shift_remove("dependencies"),
+        fields.get("optionalDependencies").cloned(),
+    ] {
+        match field {
+            Some(Value::Object(map)) => deps.extend(map),
+            Some(Value::Array(items)) => {
+                for (i, value) in items.into_iter().enumerate() {
+                    deps.insert(i.to_string(), value);
+                }
+            }
+            Some(Value::String(s)) if s.chars().all(|c| c.len_utf16() == 1) => {
+                for (i, c) in s.chars().enumerate() {
+                    deps.insert(i.to_string(), Value::String(c.to_string()));
+                }
+            }
+            _ => {}
+        }
     }
     // npm writes the install name before assigning packageInfo. The
     // manifest can replace its value without changing the key position.
@@ -699,6 +715,10 @@ pub fn ls(
         if long {
             output["name"] = json!(root_name);
         }
+    } else if json && !global && truthy(&root.package["name"]) {
+        // getJsonOutputItem uses the raw package name for the project.
+        // Only the fallback and the tree's lookup key must be strings.
+        output["name"] = root.package["name"].clone();
     } else if display_name && !root_name.is_empty() {
         output["name"] = json!(root_name);
     }

@@ -1029,12 +1029,17 @@ fn color_operand(value: &str) -> bool {
     matches!(value, "true" | "false" | "always")
 }
 
-// nopt consumes only literal true and false after a boolean. Count
-// those values during command discovery so neither becomes the command.
-fn nullable_install_boolean(flag: &str) -> bool {
+// nopt also binds a literal null for nullable booleans. During command
+// discovery the operand must never become the command itself.
+fn nullable_boolean(flag: &str) -> bool {
     matches!(
         flag,
-        "--production" | "--no-production" | "--optional" | "--no-optional"
+        "--production"
+            | "--no-production"
+            | "--optional"
+            | "--no-optional"
+            | "--expect-results"
+            | "--no-expect-results"
     )
 }
 
@@ -1254,7 +1259,7 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, install: bo
         if !opaque && flag.starts_with("-f=") {
             flag.replace_range(..2, "--force");
         }
-        let nullable = nullable_install_boolean(flag)
+        let nullable = nullable_boolean(flag)
             || (install && matches!(flag.as_str(), "--yes" | "--no-yes" | "-y" | "-n" | "--no"));
         let color = (run || inspect || install || command == "pkg" || registry)
             && matches!(flag.as_str(), "--color" | "--no-color");
@@ -1680,7 +1685,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             || inspection_boolean(a)
             || matches!(a.as_str(), "-l" | "--progress" | "--no-progress")
         {
-            let nullable = nullable_install_boolean(a);
+            let nullable = nullable_boolean(a);
             i += 1;
             if args
                 .get(i)

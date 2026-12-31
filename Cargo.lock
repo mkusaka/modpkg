@@ -1413,6 +1413,7 @@ name = "modpkg-libnpmfund"
 version = "0.1.0"
 dependencies = [
  "modpkg-arborist",
+ "modpkg-package-json",
  "serde_json",
  "url",
 ]

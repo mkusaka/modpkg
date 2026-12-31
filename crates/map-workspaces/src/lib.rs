@@ -110,28 +110,48 @@ fn ordered_ranges(mut pattern: &str) -> Option<String> {
     Some(fixed)
 }
 
+// Preserve UTF-8 bytes in literal prefixes and suffixes. Only collapse
+// the part consumed by an ASCII wildcard expression.
+fn wildcard_parts<'a>(pat: &'a str, key: &'a str) -> Option<(&'a str, &'a str, &'a str)> {
+    if pat.is_ascii() {
+        return Some(("", key, ""));
+    }
+    let start = pat.find(['?', '*', '[', '{'])?;
+    let last = pat.rfind(['?', '*', ']', '}'])?;
+    if pat.contains('\\') || !pat.get(start..=last)?.is_ascii() {
+        return None;
+    }
+    let (prefix, suffix) = (&pat[..start], &pat[last + 1..]);
+    let subject = key.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    Some((prefix, subject, suffix))
+}
+
 /// Match the code units used by minimatch against globset's byte patterns.
 /// Ordinary wildcards consume UTF-16 units. A basename using `[:cntrl:]`
 /// instead enables Unicode mode and tests one scalar for category Cc.
 /// Reserve a byte outside ASCII so ordinary letters never look like NUL.
 pub fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
     let pat = matcher.glob().glob();
-    if key.is_ascii() || !pat.contains(['?', '[']) || !pat.is_ascii() || pat.contains('\0') {
+    if key.is_ascii() || !pat.contains(['?', '[']) || pat.contains('\0') {
         return matcher.is_match(key);
     }
-    let units: Vec<u8> = if !pat.contains('/') && pat.contains("[:cntrl:]") {
-        key.chars()
-            .map(|c| match c {
-                '\0'..='\x7f' => c as u8,
-                _ if c.is_control() => 0x7f,
-                _ => u8::MAX,
-            })
-            .collect()
-    } else {
-        key.encode_utf16()
-            .map(|unit| if unit < 128 { unit as u8 } else { u8::MAX })
-            .collect()
+    let Some((prefix, subject, suffix)) = wildcard_parts(pat, key) else {
+        return matcher.is_match(key);
     };
+    let mut units = Vec::with_capacity(key.len());
+    units.extend_from_slice(prefix.as_bytes());
+    if !pat.contains('/') && pat.contains("[:cntrl:]") {
+        units.extend(subject.chars().map(|c| match c {
+            '\0'..='\x7f' => c as u8,
+            _ if c.is_control() => 0x7f,
+            _ => u8::MAX,
+        }));
+    } else {
+        for unit in subject.encode_utf16() {
+            units.push(if unit < 128 { unit as u8 } else { u8::MAX });
+        }
+    }
+    units.extend_from_slice(suffix.as_bytes());
     matcher.is_match_candidate(&globset::Candidate::from_bytes(&units))
 }
 
@@ -1990,13 +2010,17 @@ mod tests {
     fn workspace_wildcards_count_utf16_units() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        let mut lock = workspace_fixture(root, &["pkg-α", "pkg-漢", "pkg-𐐨"]);
+        let names = ["pkg-α", "pkg-漢", "pkg-𐐨", "漢α字", "漢𐐨字"];
+        let mut lock = workspace_fixture(root, &names);
         for (patterns, expected) in [
             (json!(["pkg-?"]), vec!["pkg-α", "pkg-漢"]),
             (json!(["pkg-??"]), vec!["pkg-𐐨"]),
             (json!(["pkg-[!z]?"]), vec!["pkg-𐐨"]),
             (json!(["pkg-*", "!pkg-??"]), vec!["pkg-α", "pkg-漢"]),
             (json!(["pkg-???"]), vec![]),
+            (json!(["漢?字"]), vec!["漢α字"]),
+            (json!(["漢??字"]), vec!["漢𐐨字"]),
+            (json!(["漢[!z]字"]), vec!["漢α字"]),
             // npm/cli 7acc3775 minimatch brace-expressions.js uses Unicode Cc.
             (json!(["pkg?[[:cntrl:]]"]), vec![]),
             (json!(["pkg?[![:cntrl:]]?"]), vec![]),

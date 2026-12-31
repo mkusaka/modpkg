@@ -1,7 +1,8 @@
 //! Port of npm/cli workspaces/libnpmfund/lib/index.js.
 use modpkg_arborist::{Node, Tree};
+use modpkg_package_json::{PackageJson, field_label};
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 use url::Url;
 
 pub fn normalize_funding(funding: &Value) -> Value {
@@ -38,9 +39,27 @@ pub fn is_valid_funding(value: &Value) -> bool {
         })
 }
 
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(s) => !s.is_empty(),
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        _ => true,
+    }
+}
+
+// readTree copies the original truthy value. Only tracked() needs
+// String(version), so a numeric version stays numeric in JSON output.
+fn attach_version(record: &mut Value, package: &Value) {
+    let version = &package["version"];
+    if truthy(version) {
+        record["version"] = version.clone();
+    }
+}
+
 #[derive(Default)]
 struct Visit<'a> {
-    seen: HashSet<(&'a str, Option<&'a str>)>,
+    seen: HashSet<(Cow<'a, str>, Cow<'a, str>)>,
     count: usize,
     count_only: bool,
     selected: Option<&'a HashSet<&'a str>>,
@@ -72,16 +91,21 @@ impl<'a> Visit<'a> {
             {
                 continue;
             }
-            if self
-                .seen
-                .insert((node.package_name(), node.version.as_deref()))
-            {
-                direct.push(node);
+            // Unlike the root fallback, both tracked() and the output
+            // key use the declared name, not the installation slot.
+            let name = match node.manifest_name_value() {
+                None => Cow::Borrowed("undefined"),
+                Some(Value::Null) => Cow::Borrowed("null"),
+                Some(value) => field_label(value)?,
+            };
+            let version = PackageJson::version_key(&node.package)?;
+            if self.seen.insert((name.clone(), version)) {
+                direct.push((node, name));
             }
         }
         let mut result = Map::new();
         let mut trailing = Map::new();
-        for node in direct {
+        for (node, name) in direct {
             let children = self.dependencies(tree, node, depth + 1)?;
             let funding = &node.package["funding"];
             if is_valid_funding(funding) {
@@ -92,14 +116,12 @@ impl<'a> Visit<'a> {
                     continue;
                 }
                 let mut item = json!({});
-                if let Some(v) = node.version.as_deref().filter(|s| !s.is_empty()) {
-                    item["version"] = v.into();
-                }
+                attach_version(&mut item, &node.package);
                 item["funding"] = normalize_funding(funding);
                 if !children.is_empty() {
                     item["dependencies"] = Value::Object(children);
                 }
-                result.insert(node.package_name().into(), item);
+                result.insert(name.into_owned(), item);
             } else {
                 trailing.extend(children);
             }
@@ -129,15 +151,13 @@ pub fn read_tree_with_options(
     if count_only {
         return Ok(json!({"length":visit.count}));
     }
-    let name = root.package["name"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .or_else(|| (!root.name.is_empty()).then_some(root.name.as_str()))
-        .or(path);
-    let mut result = json!({"length":visit.count,"name":name});
-    if let Some(version) = root.version.as_deref().filter(|s| !s.is_empty()) {
-        result["version"] = version.into();
-    }
+    let mut result = json!({"length":visit.count});
+    result["name"] = match root.manifest_name_value() {
+        Some(name) if truthy(name) => name.clone(),
+        _ if !root.name.is_empty() => Value::from(root.name.as_str()),
+        _ => path.map_or(Value::Null, Value::from),
+    };
+    attach_version(&mut result, &root.package);
     if is_valid_funding(&root.package["funding"]) {
         result["funding"] = normalize_funding(&root.package["funding"]);
     }

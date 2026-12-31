@@ -7,8 +7,41 @@ fn read_json(path: &Path) -> Option<Value> {
     if !path.symlink_metadata().ok()?.is_file() {
         return None;
     }
-    let data: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let bytes = fs::read(path).ok()?;
+    let raw = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let data: Value = serde_json::from_slice(raw).ok()?;
     data.is_object().then_some(data)
+}
+
+fn request_metadata(pkg: &Value) -> Option<&Value> {
+    let npx = &pkg["_npx"];
+    if npx.is_null() || npx == false || npx == "" || npx.as_f64() == Some(0.0) {
+        return None;
+    }
+    Some(npx)
+}
+
+fn description(pkg: &Value) -> Result<String, String> {
+    let Some(npx) = request_metadata(pkg) else {
+        return Ok("(unknown)".into());
+    };
+    // cache.js calls Array.join directly. A malformed _npx is distinct
+    // from a valid package with no cached request metadata.
+    let missing = |kind: &str| format!("Cannot read properties of {kind} (reading 'join')");
+    let packages = match npx.get("packages") {
+        None => return Err(missing("undefined")),
+        Some(Value::Null) => return Err(missing("null")),
+        Some(Value::Array(packages)) => packages,
+        Some(_) => return Err("pkg._npx.packages.join is not a function".into()),
+    };
+    let mut result = String::new();
+    for (i, value) in packages.iter().enumerate() {
+        if i > 0 {
+            result.push_str(", ");
+        }
+        result.push_str(&modpkg_package_json::field_label(value)?);
+    }
+    Ok(result)
 }
 
 fn style(color: bool, code: u8, s: &str) -> String {
@@ -46,10 +79,9 @@ fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
     let tree = Arborist::load_from_shrinkwrap(lock, Some(pkg.clone())).ok()?;
     let child = |name: &str| tree.inventory.get(&format!("node_modules/{name}"));
     let mut out = vec![];
-    if let Some(packages) = pkg["_npx"]["packages"].as_array() {
+    if let Some(npx) = request_metadata(pkg) {
         out.push("packages:".to_string());
-        for item in packages {
-            let spec = item.as_str()?;
+        let mut add = |spec: &str| {
             let parsed = npa(spec, path).ok()?;
             let mut line = format!("- {}", style(color, 36, spec));
             if parsed.kind != Kind::Directory {
@@ -57,15 +89,27 @@ fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
                 line.push_str(&format!(" ({})", style(color, 34, &id)));
             }
             out.push(line);
+            Some(())
+        };
+        // Unlike ls, info uses for-of. Strings are iterable, whereas
+        // missing or non-iterable request lists invalidate this entry.
+        match &npx["packages"] {
+            Value::Array(items) => {
+                for item in items {
+                    add(item.as_str()?)?;
+                }
+            }
+            Value::String(text) => {
+                for ch in text.chars() {
+                    add(ch.encode_utf8(&mut [0; 4]))?;
+                }
+            }
+            _ => return None,
         }
     } else {
         out.push("packages: (unknown)".to_string());
         out.push("dependencies:".to_string());
-        for name in pkg["dependencies"]
-            .as_object()
-            .into_iter()
-            .flat_map(|m| m.keys())
-        {
+        let mut add = |name: &str| {
             let node = child(name);
             let link = links
                 .get(name)
@@ -87,6 +131,25 @@ fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
                 node?.pkgid()
             };
             out.push(format!("- {}", style(color, 36, &id)));
+            Some(())
+        };
+        // cache.js uses for-in. Integer keys precede named properties,
+        // and array/string declarations enumerate their own indices.
+        if let Some(map) = pkg["dependencies"].as_object() {
+            let mut names: Vec<_> = map.keys().collect();
+            names.sort_by_key(|key| modpkg_cli::display::array_index(key).unwrap_or(u32::MAX));
+            for name in names {
+                add(name)?;
+            }
+        } else {
+            let len = match &pkg["dependencies"] {
+                Value::Array(items) => items.len(),
+                Value::String(text) => text.encode_utf16().count(),
+                _ => 0,
+            };
+            for i in 0..len {
+                add(&i.to_string())?;
+            }
         }
     }
     Some(out)
@@ -155,6 +218,10 @@ pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), Stri
             }
         }
     }
+    if action != "rm" {
+        // Object.keys enumerates canonical array indices before other keys.
+        selected.sort_by_key(|id| modpkg_cli::display::array_index(id).unwrap_or(u32::MAX));
+    }
     let color = matches!(cfg.get("color"), Some("true" | "always"));
     for id in selected {
         let path = root.join(id);
@@ -169,16 +236,7 @@ pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), Stri
         if action == "ls" {
             let desc = match pkg {
                 None => "(empty/invalid)".to_owned(),
-                Some(p) => p["_npx"]["packages"]
-                    .as_array()
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .unwrap_or_else(|| "(unknown)".into()),
+                Some(p) => description(&p)?,
             };
             println!("{id}: {}", style(false, 0, &desc));
             continue;

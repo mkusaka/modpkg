@@ -458,6 +458,38 @@ impl Node {
         self.read_deps(true, true)
     }
 
+    // Object.entries on a string enumerates UTF-16 code units. Display
+    // scans use the ordinary array loader for those numeric requests,
+    // preserving the original manifest and strict install inputs.
+    pub(crate) fn inspect_string_deps(&mut self) -> Result<(), Error> {
+        if self.target.is_some() {
+            return Ok(());
+        }
+        let mut original = Vec::new();
+        for field in ["dependencies", "optionalDependencies", "devDependencies"] {
+            let Some(value) = self.package[field].as_str().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            // Rust strings cannot hold isolated surrogate halves. Keep
+            // their separate numeric slots and use a replacement in each.
+            let entries = value
+                .encode_utf16()
+                .map(|unit| Value::String(String::from_utf16_lossy(&[unit])))
+                .collect();
+            original.push((field, self.package[field].take()));
+            self.package[field] = Value::Array(entries);
+        }
+        if original.is_empty() {
+            return Ok(());
+        }
+        self.edges_out.clear();
+        let result = self.read_deps(true, false);
+        for (field, value) in original {
+            self.package[field] = value;
+        }
+        result
+    }
+
     fn read_deps(&mut self, attach_edges: bool, inspect_top: bool) -> Result<(), Error> {
         // npm tests whether the node has a package parent. A linked
         // directory can live inside another package without occupying

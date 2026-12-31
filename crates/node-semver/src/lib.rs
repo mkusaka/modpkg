@@ -53,6 +53,7 @@ pub enum Error {
     InvalidDirection,
     MissingComparator,
     MissingRange,
+    MissingRangeOptions,
     InvalidComparator(String),
     InvalidRangeInput(String),
 }
@@ -61,6 +62,9 @@ impl std::fmt::Display for Error {
         f.write_str(match self {
             Self::MissingComparator => "a Comparator is required",
             Self::MissingRange => "a Range is required",
+            Self::MissingRangeOptions => {
+                "Cannot read properties of undefined (reading 'includePrerelease')"
+            }
             Self::InvalidComparator(input) => return write!(f, "Invalid comparator: {input}"),
             Self::InvalidRangeInput(input) => return write!(f, "Invalid SemVer Range: {input}"),
             Self::InvalidVersion => "Invalid version",

@@ -508,6 +508,16 @@ fn visit_archive(reader: impl io::Read, dest: &Path, mode: ArchiveMode) -> io::R
     visit_entries(reader, dest, mode, &mut saw_entry).map(drop)
 }
 
+fn ordinary_tar_flag(flag: u8) -> bool {
+    matches!(flag, 0 | b'0'..=b'7')
+}
+
+/// node-tar ignores unknown type flags, including nonprintable bytes.
+/// Keep long names, sparse files and extended headers on their own paths.
+pub fn vendor_tar_flag(flag: u8) -> bool {
+    !ordinary_tar_flag(flag) && !matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X' | b'g' | b'x')
+}
+
 // npm/cli 7acc3775 node-tar pax.js: OldExtendedHeader uses byte lengths,
 // permits '=' inside values and merges successive records in order.
 // tar-rs handles ordinary PAX headers but leaves the old 'X' flag to us.
@@ -563,8 +573,13 @@ impl LegacyTarMetadata {
     }
 
     /// A metadata size cannot change the physical member boundary.
+    /// An explicitly empty name rejects the member and stays pending
+    /// until another metadata record supplies a usable name.
     pub fn take_path(&mut self, size: u64) -> io::Result<Option<String>> {
         self.check_size(size)?;
+        if self.path.as_deref() == Some("") {
+            return Ok(Some(String::new()));
+        }
         self.size = None;
         Ok(self.path.take())
     }
@@ -783,11 +798,8 @@ fn visit_entries(
         };
         let kind = entry.header().entry_type();
         let flag = kind.as_byte();
-        // Unknown flags need not be printable. NUL is a legacy regular
-        // file, and standard metadata and sparse flags retain their policy.
-        let reserved = matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X' | b'g' | b'x');
-        let ordinary = matches!(flag, 0 | b'0'..=b'7');
-        let vendor = !ordinary && !reserved;
+        let ordinary = ordinary_tar_flag(flag);
+        let vendor = vendor_tar_flag(flag);
         // node-tar types.js normalFsTypes includes GNU dump directories
         // but excludes other vendor records and intermediary metadata.
         let normal_fs = ordinary || flag == b'D';

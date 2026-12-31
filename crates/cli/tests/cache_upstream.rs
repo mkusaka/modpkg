@@ -515,6 +515,12 @@ fn cache_ls_does_not_confuse_scoped_tarballs_with_bare_packages() {
     assert_eq!(list("@team/foo@^1"), format!("{scoped}\n{key}\n"));
     assert_eq!(run("@team/foo@^1", &["--json"]), list("@team/foo@^1"));
     assert_eq!(list("@team/foo@^2"), format!("{key}\n"));
+    // json-parse-even-better-errors accepts a BOM. The lookup interpolates
+    // dist.tarball into a cache key before checking for exact membership.
+    let data = json!({"versions":{"1.0.0":{"dist":{"tarball":[url]}}}});
+    let encoded = format!("\u{feff}{data}");
+    put(&cache, &key, encoded.as_bytes(), Default::default()).unwrap();
+    assert_eq!(list("@team/foo@^1"), format!("{scoped}\n{key}\n"));
     assert_eq!(list("foo"), format!("{bare}\n"));
 }
 
@@ -613,4 +619,168 @@ fn cache_clean_preserves_data_and_respects_the_warning_level() {
     assert!(summary.contains("`mod cache verify`"));
     assert!(summary.ends_with("with --force."));
     assert_eq!(fs::read(&existing).unwrap(), b"retained");
+}
+
+// npm/cli 7acc3775 cache.js "cache npx ls: some entries" and
+// "entry with unknown package", including Object.keys and Array.join.
+#[test]
+fn npx_listing_orders_index_keys_and_reads_bom_manifests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache/_npx");
+    for (id, pkg) in [
+        ("b", json!({"_npx":{"packages":["tool@1"]}})),
+        ("001", json!({})),
+        ("10", json!({"_npx":false})),
+        ("2", json!({"_npx":{"packages":["a",5,null,{},["p","q"]]}})),
+    ] {
+        let path = cache.join(id);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("package.json"), format!("\u{feff}{pkg}")).unwrap();
+    }
+    let out = command(root).args(["cache", "npx", "ls"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
+        "2: a, 5, , [object Object], p,q\n10: (unknown)\n001: (unknown)\nb: tool@1\n"
+    );
+}
+
+#[test]
+fn npx_listing_reports_malformed_request_metadata_without_removing_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("cache/_npx/abc123");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("package.json");
+    for (npx, part) in [
+        (json!({}), "properties of undefined"),
+        (json!({"packages":null}), "properties of null"),
+        (json!({"packages":5}), "join is not a function"),
+    ] {
+        let body = json!({"_npx":npx}).to_string();
+        fs::write(&path, &body).unwrap();
+        let out = command(root)
+            .args(["cache", "npx", "ls", "--json"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert!(summary.contains(part), "{report}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), body);
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/cache.js "cache npx info: valid
+// and invalid entry". The request list is iterated inside a per-key try.
+#[test]
+fn npx_info_distinguishes_missing_metadata_from_non_iterable_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (id, npx) in [
+        ("a", json!({})),
+        ("b", json!({"packages":null})),
+        ("c", json!({"packages":5})),
+        ("d", json!({"packages":""})),
+        ("e", json!(false)),
+        ("f", json!({"packages":[]})),
+    ] {
+        let dir = root.join("cache/_npx").join(id);
+        fs::create_dir_all(&dir).unwrap();
+        let pkg = json!({"name":"demo","version":"1.0.0","_npx":npx});
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        let lock = json!({"lockfileVersion":3,"requires":true,"packages":{"":pkg}});
+        fs::write(dir.join("package-lock.json"), lock.to_string()).unwrap();
+    }
+    let out = command(root)
+        .args(["cache", "npx", "info", "a", "b", "c", "d", "e", "f"])
+        .arg("--no-color")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let details = stdout
+        .lines()
+        .filter(|s| !s.is_empty() && !s.starts_with("location:"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        details,
+        [
+            "invalid npx cache entry with key a",
+            "invalid npx cache entry with key b",
+            "invalid npx cache entry with key c",
+            "valid npx cache entry with key d",
+            "packages:",
+            "valid npx cache entry with key e",
+            "packages: (unknown)",
+            "dependencies:",
+            "valid npx cache entry with key f",
+            "packages:",
+        ]
+    );
+}
+
+// npm/cli 7acc3775 cache.js searchCachePackage catches parse failures,
+// but a null record throws when the requested version actually matches.
+#[test]
+fn cache_ls_distinguishes_null_records_from_invalid_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache/_cacache");
+    let key = format!("{HTTP_KEY}https://registry.example.org/foo");
+    let run = |body: &str, spec: &str| {
+        put(&cache, &key, body.as_bytes(), Default::default()).unwrap();
+        command(root)
+            .args(["cache", "ls", spec, "--json"])
+            .output()
+            .unwrap()
+    };
+    let pack = r#"{"versions":{"1.0.0":null}}"#;
+    for (body, field) in [("null", "versions"), (pack, "dist")] {
+        let out = run(body, "foo@1");
+        assert!(!out.status.success(), "{out:?}");
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = format!("Cannot read properties of null (reading '{field}')");
+        assert_eq!(data["error"]["summary"], summary);
+    }
+    for body in ["not json", pack] {
+        let out = run(body, "foo@2");
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), key);
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/cache.js:589 "cache npx info:
+// valid entry with dependencies", extended to JavaScript key order.
+#[test]
+fn npx_info_enumerates_dependency_keys_before_looking_up_children() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let entry = root.join("cache/_npx/a");
+    fs::create_dir_all(&entry).unwrap();
+    let pkg = r#"{"dependencies":{"z":"1","10":"1","a":"1","2":"1"}}"#;
+    let mut lock = json!({"lockfileVersion":3,"packages":{}});
+    lock["packages"][""] = serde_json::from_str(pkg).unwrap();
+    for name in ["z", "10", "a", "2"] {
+        lock["packages"][format!("node_modules/{name}")] = json!({"version":"1.0.0"});
+    }
+    fs::write(entry.join("package-lock.json"), lock.to_string()).unwrap();
+    let info = |manifest: &str| {
+        fs::write(entry.join("package.json"), manifest).unwrap();
+        let out = command(root)
+            .args(["cache", "npx", "info", "a", "--no-color"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let stdout = info(pkg);
+    let ids = stdout.lines().filter_map(|s| s.strip_prefix("- "));
+    let expected = ["2@1.0.0", "10@1.0.0", "z@1.0.0", "a@1.0.0"];
+    assert_eq!(ids.collect::<Vec<_>>(), expected);
+    for malformed in [r#"{"dependencies":["foo"]}"#, r#"{"dependencies":"x"}"#] {
+        let stdout = info(malformed);
+        assert!(stdout.starts_with("invalid npx cache entry with key a"));
+    }
 }

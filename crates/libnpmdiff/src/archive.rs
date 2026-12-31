@@ -58,13 +58,13 @@ pub(super) fn diagnostic(error: io::Error) -> String {
     format!("{code}: {detail}")
 }
 
-fn checked_name(path: &str, empty_file: bool) -> io::Result<(&str, bool)> {
+fn checked_name(path: &str, regular: bool) -> io::Result<(&str, bool)> {
     let (prefix, name) = path
         .split_once('/')
         .ok_or_else(|| io::Error::other("missing package prefix"))?;
-    // node-tar treats empty regular headers ending in a slash as
-    // directories. Keep validating the directory components.
-    let directory = empty_file && path.ends_with('/');
+    // node-tar recognizes legacy directory markers before considering
+    // the recorded size. Keep validating the directory components.
+    let directory = regular && path.ends_with('/');
     let member = if directory {
         name.strip_suffix('/').unwrap_or(name)
     } else {
@@ -81,6 +81,13 @@ fn checked_name(path: &str, empty_file: bool) -> io::Result<(&str, bool)> {
         return Err(io::Error::other("invalid tarball path"));
     }
     Ok((name, directory))
+}
+
+fn drain(entry: &mut tar::Entry<'_, impl Read>) -> io::Result<()> {
+    if io::copy(entry, &mut io::sink())? != entry.size() {
+        return Err(io::Error::other("truncated archive entry"));
+    }
+    Ok(())
 }
 
 fn unpack(
@@ -100,7 +107,8 @@ fn unpack(
         };
         saw_header = true;
         let kind = entry.header().entry_type();
-        if matches!(kind.as_byte(), b'N' | b'X') {
+        let flag = kind.as_byte();
+        if matches!(flag, b'N' | b'X') {
             if entry.header().as_bytes()[157] != 0 {
                 return Err(io::Error::other("invalid metadata link"));
             }
@@ -110,18 +118,39 @@ fn unpack(
         if kind.is_pax_global_extensions() {
             continue;
         }
-        let override_path = pending.take_path(entry.size())?;
-        if kind.is_dir() || kind.is_symlink() || kind.is_hard_link() {
+        let vendor = modpkg_pacote::vendor_tar_flag(flag);
+        let link = kind.is_symlink() || kind.is_hard_link();
+        let target = entry.header().as_bytes()[157] != 0;
+        // node-tar rejects a missing or forbidden linkpath before
+        // consuming pending metadata. Still validate physical file names
+        // and drain the declared bytes without following a target.
+        if link != target && (vendor || matches!(flag, 0 | b'0'..=b'7')) {
+            if kind.is_file() || kind.is_contiguous() {
+                let raw = entry.path_bytes();
+                let path = std::str::from_utf8(&raw).map_err(io::Error::other)?;
+                checked_name(path, kind.is_file())?;
+            }
+            drain(&mut entry)?;
+            continue;
+        }
+        // As in pacote, a vendor record outside node-tar's normalFsTypes
+        // consumes pending metadata without applying its name or size.
+        // GNU dump directories are in normalFsTypes despite being filtered.
+        let override_path = if vendor && flag != b'D' {
+            pending = modpkg_pacote::LegacyTarMetadata::default();
+            None
+        } else {
+            pending.take_path(entry.size())?
+        };
+        if kind.is_dir() || link {
             continue;
         }
         // untar.js selects only File entries. Devices, FIFOs and the
         // vendor records skipped by node-tar carry no file contents for
         // the comparison. Consume their bounded bodies without creating
         // paths. Keep sparse and path-changing metadata separate.
-        if b"346ADIMV".contains(&kind.as_byte()) {
-            if io::copy(&mut entry, &mut io::sink())? != entry.size() {
-                return Err(io::Error::other("truncated archive entry"));
-            }
+        if matches!(flag, b'3' | b'4' | b'6') || vendor {
+            drain(&mut entry)?;
             continue;
         }
         if !kind.is_file() && !kind.is_contiguous() {
@@ -129,17 +158,24 @@ fn unpack(
         }
         let raw = entry.path_bytes();
         let physical = std::str::from_utf8(&raw).map_err(io::Error::other)?;
-        let empty_file = kind.is_file() && entry.size() == 0;
-        let (name, directory) = checked_name(physical, empty_file)?;
+        let (name, directory) = checked_name(physical, kind.is_file())?;
+        if override_path.as_deref() == Some("") {
+            drain(&mut entry)?;
+            continue;
+        }
         let (path, name, directory) = if let Some(path) = override_path.as_deref() {
-            let (name, directory) = checked_name(path, empty_file)?;
+            let (name, directory) = checked_name(path, kind.is_file())?;
             (path, name, directory)
         } else {
             (physical, name, directory)
         };
+        if directory {
+            drain(&mut entry)?;
+            continue;
+        }
         // pacote accepts ContiguousFile for the manifest, but untar.js
         // adds only ordinary File entries to the diff.
-        let selected = !directory && kind.is_file() && include(path);
+        let selected = kind.is_file() && include(path);
         if name != "package.json" && !selected {
             continue;
         }

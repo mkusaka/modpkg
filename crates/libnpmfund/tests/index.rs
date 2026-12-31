@@ -140,6 +140,75 @@ fn empty_versions_are_omitted_from_funding_records() {
     assert!(child.get("version").is_none());
 }
 
+// npm/cli 7acc3775 workspaces/libnpmfund/test/index.js "duplicate
+// items along the tree": tracked coerces versions, readTree does not.
+#[test]
+fn funding_versions_are_strings_only_for_duplicate_detection() {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":{}}})).unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let child = |version: serde_json::Value| {
+        json!({"to":{"package":{
+            "name":"demo","version":version,"funding":"https://example.test/demo"
+        }}})
+    };
+    let input = json!({
+        "package":{"name":"root","version":42},
+        "edgesOut":{"a":child(json!(1)),"b":child(json!("1")),"c":child(json!(2))}
+    });
+    insert_fixture(&mut tree, "", &input);
+    let info = read_tree(&tree).unwrap();
+    assert_eq!(info["length"], 2);
+    assert_eq!(info["version"], 42);
+    assert_eq!(info["dependencies"]["demo"]["version"], 2);
+    let count = modpkg_libnpmfund::read_tree_with_options(&tree, None, true, None).unwrap();
+    assert_eq!(count, json!({"length":2}));
+}
+
+// npm/cli 7acc3775 workspaces/libnpmfund/lib/index.js uses
+// res[node.package.name] even when the install directory has a name.
+#[test]
+fn dependency_funding_keys_distinguish_absent_and_null_names() {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":{}}})).unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let input = json!({
+        "package":{"name":"root"},
+        "edgesOut":{
+            "a":{"to":{"name":"a","package":{"funding":"https://example.test/a"}}},
+            "b":{"to":{"name":"b","package":{"name":null,"funding":"https://example.test/b"}}},
+            "c":{"to":{"name":"c","package":{"name":1,"funding":"https://example.test/c"}}}
+        }
+    });
+    insert_fixture(&mut tree, "", &input);
+    let info = read_tree(&tree).unwrap();
+    assert_eq!(info["length"], 3);
+    for (key, slot) in [("undefined", "a"), ("null", "b"), ("1", "c")] {
+        assert_eq!(
+            info["dependencies"][key]["funding"]["url"],
+            format!("https://example.test/{slot}")
+        );
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmfund/test/index.js "use path if
+// name is missing". Only a falsy package name triggers the fallback.
+#[test]
+fn root_funding_names_preserve_truthy_values_before_fallback() {
+    for (name, expected) in [
+        (json!(1), json!(1)),
+        (json!([]), json!([])),
+        (json!({}), json!({})),
+        (json!(""), json!("slot")),
+        (json!(false), json!("slot")),
+        (json!(0), json!("slot")),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":{}}})).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let input = json!({"name":"slot","package":{"name":name}});
+        insert_fixture(&mut tree, "", &input);
+        assert_eq!(read_tree(&tree).unwrap()["name"], expected);
+    }
+}
+
 #[test]
 fn upstream_funding_cases() {
     let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("cases.json")).unwrap();

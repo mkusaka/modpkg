@@ -9,7 +9,7 @@ pub fn min_version_with<'a>(
     let r = Range::from_input(s, o)?;
     for start in ["0.0.0", "0.0.0-0"] {
         let v = SemVer::parse(start)?;
-        if r.test(&v) {
+        if r.try_test(&v)? {
             return Ok(Some(v));
         }
     }
@@ -43,7 +43,21 @@ pub fn min_version_with<'a>(
             min = Some(v);
         }
     }
-    Ok(min.filter(|v| r.test(v)))
+    match min {
+        Some(version) if r.try_test(&version)? => Ok(Some(version)),
+        _ => Ok(None),
+    }
+}
+
+// npm/node-semver 10745038 ranges/min-version.js tests both the
+// initial 0.0.0-0 candidate and the calculated lower bound.
+#[test]
+fn minimum_propagates_missing_direct_comparator_options() {
+    for raw in ["<0.0.0", ">=1.0.0-0", ">1.2.3-beta.0"] {
+        let cmp = crate::Comparator::parse_with(raw, Default::default()).unwrap();
+        assert_eq!(min_version(&cmp), Err(Error::MissingRangeOptions));
+        assert_eq!(min_version(raw).unwrap().is_none(), raw == "<0.0.0");
+    }
 }
 
 // npm/node-semver 10745038 ranges/min-version.js uses gt within a

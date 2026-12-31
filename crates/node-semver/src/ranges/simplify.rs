@@ -75,7 +75,10 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
     let strict_strings = o.loose && !r.test_options().loose;
     for (i, (v, raw)) in sorted.iter().enumerate() {
         let included = if strict_strings && let VersionInput::Text(text) = (*raw).into() {
-            r.test_str(text)
+            match SemVer::parse(text) {
+                Ok(version) => r.try_test(&version)?,
+                Err(_) => false,
+            }
         } else {
             r.try_test(v)?
         };

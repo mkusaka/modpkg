@@ -1320,3 +1320,76 @@ fn version_string_options_use_nopt_negation_and_separator_rules() {
         assert_eq!(read(root, "package.json")["version"], version);
     }
 }
+
+// npm/cli 7acc3775 workspaces/libnpmversion/test/version.js "invalid
+// version", extended to semver.clean(current) before the release hooks.
+#[test]
+fn malformed_current_versions_stop_before_hooks_and_lockfile_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("package.json");
+    let lock = root.join("package-lock.json");
+    let before = r#"{"lockfileVersion":3,"version":"1.0.0"}"#;
+    fs::write(&lock, before).unwrap();
+    for value in [json!(42), json!(true), json!([]), json!({})] {
+        let pkg = json!({
+            "name": "app",
+            "version": value,
+            "scripts": {"preversion": "echo started > seen"}
+        });
+        let bytes = pkg.to_string();
+        fs::write(&file, &bytes).unwrap();
+        for request in ["patch", "2.0.0"] {
+            let out = run(root, &[request, "--json", "--no-git-tag-version"], false);
+            let report: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(report["error"]["summary"], "version.trim is not a function");
+            assert_eq!(fs::read_to_string(&file).unwrap(), bytes);
+            assert_eq!(fs::read_to_string(&lock).unwrap(), before);
+            assert!(!root.join("seen").exists());
+        }
+    }
+    for value in [json!(null), json!(false), json!(0), json!("")] {
+        let pkg = json!({"name":"app","version":value});
+        fs::write(&file, pkg.to_string()).unwrap();
+        let out = run(root, &["patch", "--no-git-tag-version"], true);
+        assert_eq!(out, "v0.0.1");
+        assert_eq!(read(root, "package.json")["version"], "0.0.1");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmversion/test/version.js "covers
+// lockfile with packages[""] and git dir missing a lockfile". A parse
+// error also leaves lockUpdated false in lib/version.js.
+#[test]
+fn version_skips_an_unparseable_lock_without_skipping_the_release_hook() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name": "app",
+        "version": "1.0.0",
+        "scripts": {"version": "echo started > seen"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let lock = root.join("package-lock.json");
+    let bytes = "not valid json\n";
+    fs::write(&lock, bytes).unwrap();
+    run(root, &["patch", "--no-git-tag-version"], true);
+    assert_eq!(read(root, "package.json")["version"], "1.0.1");
+    assert_eq!(fs::read_to_string(lock).unwrap(), bytes);
+    assert!(root.join("seen").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn version_rejects_a_symlinked_lock_even_when_its_target_is_invalid() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"name":"app","version":"1.0.0"}"#;
+    let file = root.join("package.json");
+    fs::write(&file, pkg).unwrap();
+    fs::write(root.join("other"), "invalid").unwrap();
+    std::os::unix::fs::symlink("other", root.join("package-lock.json")).unwrap();
+    run(root, &["patch", "--no-git-tag-version"], false);
+    assert_eq!(fs::read_to_string(file).unwrap(), pkg);
+    assert_eq!(fs::read_to_string(root.join("other")).unwrap(), "invalid");
+}

@@ -517,6 +517,7 @@ fn files_wildcards_use_utf16_widths_for_unicode_paths() {
     fs::write(root.join("package.json"), "{}").unwrap();
     for tag in ["α", "漢", "𐐨"] {
         fs::write(root.join(format!("pkg-{tag}.js")), "").unwrap();
+        fs::write(root.join(format!("漢{tag}字.js")), "").unwrap();
         let dir = root.join(format!("dir-{tag}"));
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("a.js"), "").unwrap();
@@ -528,6 +529,9 @@ fn files_wildcards_use_utf16_widths_for_unicode_paths() {
         (vec!["pkg-*.js", "!pkg-?.js"], vec!["pkg-𐐨.js"]),
         (vec!["dir-?"], vec!["dir-α/a.js", "dir-漢/a.js"]),
         (vec!["dir-??/*"], vec!["dir-𐐨/a.js"]),
+        (vec!["漢?字.js"], vec!["漢α字.js", "漢漢字.js"]),
+        (vec!["漢??字.js"], vec!["漢𐐨字.js"]),
+        (vec!["漢[!z]?字.js"], vec!["漢𐐨字.js"]),
         // npm-packlist's globSync uses Unicode mode for POSIX cntrl.
         (vec!["pkg?[[:cntrl:]].js"], vec![]),
         (vec!["pkg?[![:cntrl:]]?.js"], vec![]),

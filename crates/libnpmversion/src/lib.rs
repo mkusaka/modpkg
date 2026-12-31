@@ -135,11 +135,17 @@ fn update(
     env: &BTreeMap<String, String>,
     git: &Git<'_>,
 ) -> Result<String, String> {
-    let old = pkg.content["version"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("0.0.0")
-        .to_owned();
+    // version.js falls back to 0.0.0 only for falsy values. semver.clean
+    // calls trim on every other value before checking even an explicit
+    // new version, running hooks or writing either file.
+    let current = &pkg.content["version"];
+    let missing = current.is_null() || current == false || current == "";
+    let old = if missing || current.as_f64() == Some(0.0) {
+        "0.0.0"
+    } else {
+        current.as_str().ok_or("version.trim is not a function")?
+    }
+    .to_owned();
     let new = next_version(git, &old, requested, opts)?;
     let do_git = git::preflight(root, git, &new, opts)?;
     let hook = |event: &str, pkg: &PackageJson| -> Result<(), String> {
@@ -166,13 +172,15 @@ fn update(
     };
     hook("preversion", pkg)?;
     let path = root.join("package-lock.json");
-    let mut lock = if path.try_exists().map_err(|e| e.to_string())? {
-        if path.is_symlink() {
+    // libnpmversion treats a missing or unreadable package-lock as an
+    // absent lock. Never stage it in Git or overwrite its original bytes.
+    // Keep the symlink guard and surface failures saving a parsed lock.
+    let mut lock = match path.symlink_metadata() {
+        Ok(meta) if meta.is_symlink() => {
             return Err("Refusing to update a symlinked lockfile".into());
         }
-        Some(PackageJson::load_file(&path)?)
-    } else {
-        None
+        Ok(meta) if meta.is_file() => PackageJson::load_file(&path).ok(),
+        _ => None,
     };
     pkg.content["version"] = new.clone().into();
     pkg.content.as_object_mut().unwrap().shift_remove("_id");

@@ -1,5 +1,4 @@
 //! Read and repair only an isolated cache fixture.
-use serde_json::Value;
 use std::{fs, process::Command};
 #[test]
 fn cache_verify() {
@@ -9,30 +8,38 @@ fn cache_verify() {
     fs::create_dir_all(&content).unwrap();
     let path = content.join("16bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     fs::write(&path, b"abc").unwrap();
-    let run = || {
-        Command::new(env!("CARGO_BIN_EXE_mod"))
+    // npm/cli 7acc3775 test/lib/commands/cache.js "cache verify" and
+    // "cache verify w/ extra output" use standard output even with --json.
+    let run = |flags: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(d.path())
             .env("HOME", d.path())
+            .env("USERPROFILE", d.path())
             .env("PREFIX", d.path())
             .args(["cache", "verify", "--cache"])
             .arg(&cache)
-            .arg("--json")
+            .args(flags)
             .output()
-            .unwrap()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let output = String::from_utf8(out.stdout).unwrap();
+        let mut lines = output.lines();
+        let first = lines.next().unwrap();
+        assert!(first.starts_with("Cache verified and compressed ("), "{first}");
+        let elapsed = lines.next_back().unwrap();
+        assert!(elapsed.starts_with("Finished in ") && elapsed.ends_with('s'));
+        lines.collect::<Vec<_>>().join("\n")
     };
-    let out = run();
-    assert!(out.status.success(), "{out:?}");
-    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(data["verifiedContent"], 1);
-    assert_eq!(data["keptSize"], 3);
-    assert_eq!(data["badContentCount"], 0);
+    for flags in [&["--json"][..], &[]] {
+        assert_eq!(run(flags), "Content verified: 1 (3 bytes)\nIndex entries: 0");
+        assert_eq!(fs::read(&path).unwrap().as_slice(), b"abc");
+    }
     fs::write(&path, b"bad").unwrap();
-    let out = run();
-    assert!(out.status.success(), "{out:?}");
-    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(data["verifiedContent"], 0);
-    assert_eq!(data["badContentCount"], 1);
-    assert_eq!(data["reclaimedSize"], 3);
+    assert_eq!(
+        run(&["--json", "--silent"]),
+        "Content verified: 0 (0 bytes)\nCorrupted content removed: 1\n\
+         Content garbage-collected: 1 (3 bytes)\nIndex entries: 0"
+    );
     assert!(!path.exists());
 }
 

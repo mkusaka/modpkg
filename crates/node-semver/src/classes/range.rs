@@ -174,25 +174,35 @@ impl Range {
     }
 
     pub fn test(&self, v: &SemVer) -> bool {
+        if self.direct_comparator && !v.prerelease.is_empty() {
+            // A failed comparator returns false; passing reaches an
+            // undefined options object. try_test distinguishes the two.
+            return false;
+        }
         self.set.iter().any(|g| test_group(g, v, self.options))
     }
 
-    // Comparator.test calls cmp on a parsed version. A loose numeric
-    // prerelease may not be valid in strict mode. The wildcard returns
-    // before cmp, and a direct Comparator retains its own parser options.
-    pub(crate) fn try_test(&self, v: &SemVer) -> Result<bool, Error> {
-        if v.options.loose
-            && !v.prerelease.is_empty()
+    /// Preserve errors from npm's comparator conversion or from testing
+    /// a matching prerelease against a directly supplied Comparator.
+    pub fn try_test(&self, v: &SemVer) -> Result<bool, Error> {
+        if !v.prerelease.is_empty()
             && let Some(first) = self.set.first().and_then(|group| group.first())
-            && let Some(bound) = &first.semver
         {
-            let options = if self.direct_comparator {
-                bound.options
-            } else {
-                self.options
-            };
-            let version = SemVer::from_version(v, options)?;
-            return Ok(self.test(&version));
+            if self.direct_comparator {
+                // new Range(comparator) returns before setting options.
+                // testSet reads includePrerelease only after a match.
+                if let Some(bound) = &first.semver {
+                    let version = SemVer::from_version(v, bound.options)?;
+                    if !first.test(&version) {
+                        return Ok(false);
+                    }
+                }
+                return Err(Error::MissingRangeOptions);
+            }
+            if v.options.loose && first.semver.is_some() {
+                let version = SemVer::from_version(v, self.options)?;
+                return Ok(self.test(&version));
+            }
         }
         Ok(self.test(v))
     }
@@ -783,6 +793,37 @@ mod tests {
         assert_eq!(direct.format(), ">=0.0.0");
         let rebuilt = Range::from_input(direct.as_ref(), loose).unwrap();
         assert_eq!(rebuilt.format(), "");
+    }
+
+    // npm/node-semver 10745038 classes/range.js constructor and testSet:
+    // a direct Comparator lacks options until rebuilt from its raw text.
+    #[test]
+    fn direct_prerelease_checks_reach_options_only_after_comparison() {
+        let candidate = SemVer::parse("2.0.0-rc").unwrap();
+        for loose in [false, true] {
+            let options = Options {
+                loose,
+                include_prerelease: true,
+            };
+            let cmp = Comparator::parse_with(">=1.0.0", options).unwrap();
+            let direct = Range::from_input(&cmp, options).unwrap();
+            let low = SemVer::parse("1.0.0-rc").unwrap();
+            assert_eq!(direct.try_test(&low), Ok(false));
+            assert_eq!(direct.try_test(&candidate), Err(Error::MissingRangeOptions));
+            assert!(!direct.test(&candidate));
+            assert!(direct.test_str("2.0.0"));
+            let rebuilt = Range::from_input(direct.as_ref(), options).unwrap();
+            assert_eq!(rebuilt.try_test(&candidate), Ok(true));
+            let versions = ["2.0.0-rc"];
+            assert_eq!(
+                crate::try_max_satisfying_input(&versions, &cmp, options),
+                Err(Error::MissingRangeOptions)
+            );
+            assert_eq!(
+                crate::simplify_with(&versions, &cmp, options),
+                Err(Error::MissingRangeOptions)
+            );
+        }
     }
 
     // npm/node-semver 10745038 classes/range.js keeps one all-null

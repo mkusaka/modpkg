@@ -630,11 +630,12 @@ fn diff_filters_non_file_headers_independently_of_manifest_loading() {
 }
 
 // npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js entry.type ===
-// 'File', with the special records named in node-tar types.js.
+// 'File'. node-tar read-entry.js ignores unknown types too, even
+// nonprintable flags. Their data must still be consumed in full.
 #[test]
 fn non_file_payloads_do_not_hide_later_diff_members() {
     let mut tar = tar::Builder::new(Vec::new());
-    for flag in *b"346ADIMV" {
+    for flag in *b"Z346ADIMV 89\x7f\xff" {
         let mut header = tar::Header::new_ustar();
         header.set_entry_type(tar::EntryType::new(flag));
         header.set_size(5);
@@ -654,25 +655,128 @@ fn non_file_payloads_do_not_hide_later_diff_members() {
     assert!(crate::archive::read_from(&bytes[..514], |_| true).is_err());
 }
 
+fn archive_with_flags(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
+    let mut tar = tar::Builder::new(Vec::new());
+    for &(name, flag, data) in entries {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::new(flag));
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        // Preserve literal trailing slashes and invalid components.
+        header.as_mut_bytes()[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_cksum();
+        tar.append(&header, data).unwrap();
+    }
+    tar.into_inner().unwrap()
+}
+
+// npm/cli 7acc3775 node-tar header.js maps regular names ending in
+// slash to Directory, so untar.js never includes their declared bodies.
+#[test]
+fn legacy_directory_payloads_do_not_hide_later_diff_files() {
+    for flag in *b"05" {
+        let bytes = archive_with_flags(&[
+            ("package/package.json", b'0', b"{}"),
+            ("package/index.js", b'0', b"keep"),
+            ("package/index.js/", flag, b"skip"),
+            ("package/dist/", flag, &[b'x'; 513]),
+            ("package/dist/tool.js", b'0', b"tool"),
+        ]);
+        let source = crate::archive::read_from(bytes.as_slice(), |_| true).unwrap();
+        assert_eq!(source.files, ["package.json", "index.js", "dist/tool.js"]);
+        assert_eq!(source.refs["index.js"].data, b"keep");
+        assert_eq!(source.refs["dist/tool.js"].data, b"tool");
+    }
+    let bad = archive_with_flags(&[
+        ("package/package.json", b'0', b"{}"),
+        ("package/../dist/", b'0', b"skip"),
+    ]);
+    assert!(crate::archive::read_from(bad.as_slice(), |_| true).is_err());
+}
+
+// npm/cli 7acc3775 node-tar parse.js rejects empty paths without
+// clearing EX. Empty metadata bodies, by contrast, do not set a path.
+#[test]
+fn empty_diff_paths_wait_for_a_new_metadata_name() {
+    for (flag, body) in [
+        (b'N', &b"\0"[..]),
+        (b'X', &b"8 path=\n"[..]),
+        (b'N', &[]),
+        (b'X', &[]),
+    ] {
+        let bytes = archive_with_flags(&[
+            ("package/package.json", b'0', b"{}"),
+            ("package/header", flag, body),
+            ("package/one", b'0', &[]),
+            ("package/two", b'0', &[]),
+            ("package/other", b'N', b"package/keep\0"),
+            ("package/physical", b'0', b"changed"),
+        ]);
+        let source = crate::archive::read_from(bytes.as_slice(), |_| true).unwrap();
+        if body.is_empty() {
+            assert_eq!(source.files, ["package.json", "one", "two", "keep"]);
+        } else {
+            assert_eq!(source.files, ["package.json", "keep"]);
+        }
+        assert_eq!(source.refs["keep"].data, b"changed");
+    }
+}
+
+// npm/cli 7acc3775 node-tar parse.js validates linkpath before EX
+// is cleared, so untar.js sees the next valid file under the PAX name.
+#[test]
+fn invalid_links_preserve_pending_diff_names() {
+    for flag in *b"01234567VZ" {
+        let mut tar = tar::Builder::new(Vec::new());
+        for (name, kind, data) in [
+            ("package/package.json", b'0', &b"{}"[..]),
+            ("package/header", b'X', &b"24 path=package/foo.txt\n"[..]),
+            ("package/middle", flag, &[]),
+            ("package/physical", b'0', &b"changed"[..]),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(tar::EntryType::new(kind));
+            if name == "package/middle" && !matches!(flag, b'1' | b'2') {
+                header.set_link_name("ordinary.js").unwrap();
+            }
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, data).unwrap();
+        }
+        let bytes = tar.into_inner().unwrap();
+        let source = crate::archive::read_from(bytes.as_slice(), |_| true).unwrap();
+        assert_eq!(source.files, ["package.json", "foo.txt"]);
+        assert_eq!(source.refs["foo.txt"].data, b"changed");
+    }
+}
+
+// npm/cli 7acc3775 node-tar header.js only applies pending extensions
+// to normalFsTypes. A volume header retains its own physical boundary.
+#[test]
+fn skipped_volume_consumes_old_pax_fields_without_resizing() {
+    let pax = b"24 path=package/foo.txt\n10 size=7\n";
+    let bytes = archive_with_flags(&[
+        ("package/package.json", b'0', b"{}"),
+        ("package/header", b'X', pax),
+        ("package/volume", b'V', b"extra"),
+        ("package/physical", b'0', b"changed"),
+    ]);
+    let source = crate::archive::read_from(bytes.as_slice(), |_| true).unwrap();
+    assert_eq!(source.files, ["package.json", "physical"]);
+    assert_eq!(source.refs["physical"].data, b"changed");
+}
+
 // npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js filters and
 // strips node-tar's effective path, including old GNU and PAX names.
 #[test]
 fn legacy_metadata_applies_to_one_diff_member_and_preserves_path_checks() {
     let read = |flag: u8, body: &[u8]| {
-        let mut tar = tar::Builder::new(Vec::new());
-        for (name, kind, bytes) in [
-            ("package/package.json", b'0', &b"{}"[..]),
+        let bytes = archive_with_flags(&[
+            ("package/package.json", b'0', b"{}"),
             ("package/meta", flag, body),
-            ("package/physical", b'0', &b"changed"[..]),
-            ("package/next", b'0', &b"next"[..]),
-        ] {
-            let mut header = tar::Header::new_ustar();
-            header.set_entry_type(tar::EntryType::new(kind));
-            header.set_size(bytes.len() as u64);
-            header.set_mode(0o644);
-            tar.append_data(&mut header, name, bytes).unwrap();
-        }
-        let bytes = tar.into_inner().unwrap();
+            ("package/physical", b'0', b"changed"),
+            ("package/next", b'0', b"next"),
+        ]);
         crate::archive::read_from(bytes.as_slice(), |p| p != "package/physical")
     };
     for (flag, body) in [

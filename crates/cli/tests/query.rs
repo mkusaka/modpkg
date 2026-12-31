@@ -303,3 +303,41 @@ fn explain_checks_the_owners_bundle_list_for_installed_packages() {
         assert_eq!(rows[0]["bundled"], expected);
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/query.js "false, has entries"
+// and "false, no entries", extended to the nullable Boolean in nopt.
+#[test]
+fn explicit_null_expectation_checks_the_result_without_becoming_a_selector() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"owner"}"#).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["query", "--expect-results=null", ":root"][..],
+        &["query", "--no-expect-results", "null", ":root"],
+        &["--expect-results", "null", "query", ":root"],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        let rows: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rows.len(), 1);
+        let warning = String::from_utf8(out.stderr).unwrap();
+        assert!(warning.contains("Expected no results, got 1"), "{warning}");
+    }
+    let empty = run(&["query", "--expect-results", "null", "#absent"]);
+    assert!(empty.status.success(), "{empty:?}");
+    assert_eq!(String::from_utf8(empty.stdout).unwrap().trim(), "[]");
+    let normal = run(&["query", "--yes=null", ":root"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let rows: Vec<Value> = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(rows.len(), 1);
+}

@@ -124,6 +124,9 @@ fn load_with_scratch(
                 .any(|parent| parent.ends_with("node_modules/.store"));
         let dev = skip_dev.then(|| pkg["devDependencies"].take());
         let mut node = Node::with_target_mode(location, pkg, target, legacy)?;
+        if scratch.inspect {
+            node.inspect_string_deps()?;
+        }
         if let Some(dev) = dev {
             node.package["devDependencies"] = dev;
         }
