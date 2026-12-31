@@ -17,7 +17,8 @@ validate = release["validate"]
 
 def lines(trace=False, comparisons=()):
     result = []
-    for cli in ("mod", "mod-serial", *comparisons):
+    labels = ("mod", "mod-serial", *comparisons)
+    for position, cli in enumerate(labels):
         for warm in (True, False):
             row = dict(cli=cli, warm=warm, packages=12, unique=3, extra_files=4,
                        file_bytes=4096, requests=[0 if warm else 3] * 3)
@@ -32,7 +33,8 @@ def lines(trace=False, comparisons=()):
                            median_calls=13, median_errors=1,
                            median_metadata_calls=6, median_metadata_errors=1)
             else:
-                row.update(resources=[{"max_rss_bytes": 1024}] * 3, samples_ms=[7, 8, 6],
+                row.update(position_in_round=[(position - i) % len(labels) for i in range(3)],
+                           resources=[{"max_rss_bytes": 1024}] * 3, samples_ms=[7, 8, 6],
                            median_ms=7, archive_corpus_sha256="a" * 64, payload_tree_sha256="d" * 64)
             result.append(json.dumps(row))
     return result
@@ -79,6 +81,18 @@ class ReleaseEvidence(unittest.TestCase):
                     data = lines(comparisons=["npm"])
                     data[-1] = json.dumps({**json.loads(data[-1]), key: value})
                     validate("\n".join(data), 3, False, ["npm"])
+
+    def test_untraced_order_requires_real_round_robin_positions(self):
+        data = lines(comparisons=["npm", "bun"])
+        for replacement in ([0, 0, 0], [1, 0, 3], [True, 3, 2], [4, 3, 2], [0, 3]):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "positions"):
+                rows = list(data)
+                rows[0] = json.dumps({**json.loads(rows[0]), "position_in_round": replacement})
+                validate("\n".join(rows), 3, False, ["npm", "bun"])
+        for i in (2, 3):
+            data[i] = json.dumps({**json.loads(data[i]), "position_in_round": [0, 3, 2]})
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            validate("\n".join(data), 3, False, ["npm", "bun"])
 
     def test_inconsistent_syscall_reports(self):
         for key, invalid in [("platform", "darwin"), ("runs", 7), ("trace", "all"),

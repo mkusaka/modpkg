@@ -52,6 +52,7 @@ def validate(raw, runs, trace, comparisons=()):
     remaining = {(cli, warm) for cli in labels for warm in (False, True)}
     rows = []
     digests = {}
+    first_positions = {}
     for line in raw.splitlines():
         row = json.loads(line)
         key = row["cli"], row["warm"]
@@ -71,6 +72,15 @@ def validate(raw, runs, trace, comparisons=()):
         if trace:
             validate_trace(row, runs, metadata_count)
         else:
+            # Record the actual position, not just the nominal run count.
+            # Every binary moves one slot earlier each round; cold and warm
+            # use the same order and no two tools may start in the same slot.
+            positions = row.get("position_in_round")
+            if (not isinstance(positions, list) or len(positions) != runs
+                    or any(type(n) is not int or not 0 <= n < len(labels) for n in positions)
+                    or any(n != (positions[0] - i) % len(labels) for i, n in enumerate(positions))
+                    or first_positions.setdefault(row["cli"], positions[0]) != positions[0]):
+                raise ValueError("invalid release run positions")
             # bench.py rotates all binaries through one generated archive corpus.
             # Compare digests within this invocation, not across zlib versions.
             for field in ("archive_corpus_sha256", "payload_tree_sha256"):
@@ -93,6 +103,8 @@ def validate(raw, runs, trace, comparisons=()):
         rows.append(row)
     if remaining:
         raise ValueError("missing benchmark group")
+    if not trace and len(set(first_positions.values())) != len(labels):
+        raise ValueError("release run positions overlap")
     return rows
 
 
@@ -124,7 +136,10 @@ def npm_cli(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--runs", type=int, choices=(3, 7), default=3)
+    length = parser.add_mutually_exclusive_group()
+    length.add_argument("--runs", type=int, choices=(3, 7))
+    length.add_argument("--cycles", type=int, choices=(1, 2, 3),
+                        help="Complete order rotations; every tool appears in every position once per cycle")
     parser.add_argument("--trace", action="store_true")
     parser.add_argument("--baseline", type=Path, help="Earlier native release binary")
     parser.add_argument("--oracle", type=Path, help="Local npm 12.2.3 bin/npm-cli.js")
@@ -139,13 +154,14 @@ def main():
     if args.bun:
         comparisons["bun"] = args.bun.resolve(strict=True)
     digests = {name: sha256(path) for name, path in {"mod": binary, **comparisons}.items()}
+    runs = args.cycles * (2 + len(comparisons)) if args.cycles else (args.runs or 3)
     common = ["--count", "12", "--unique", "3", "--extra-files", "4",
-              "--file-bytes", "4096", "--runs", str(args.runs)]
+              "--file-bytes", "4096", "--runs", str(runs)]
     status = trace_status(args.trace)
     info = dict(schema=1, commit=os.getenv("GITHUB_SHA"), run_id=os.getenv("GITHUB_RUN_ID"),
                 attempt=os.getenv("GITHUB_RUN_ATTEMPT"), os=platform.system(),
                 arch=platform.machine(), kernel=platform.release(), python=platform.python_version(),
-                tracing=status, runs=args.runs)
+                tracing=status, runs=runs, requested_order_cycles=args.cycles)
     if args.oracle:
         info.update(npm="12.2.3", node=subprocess.check_output(["node", "--version"],
                                                              text=True, timeout=10).strip())
@@ -172,7 +188,7 @@ def main():
         trace = tool == "bench-syscalls.py"
         cmd = [sys.executable, str(Path(__file__).with_name(tool)), *options, *common]
         data = subprocess.check_output(cmd, text=True, timeout=600)
-        for row in validate(data, args.runs, trace, () if trace else comparisons):
+        for row in validate(data, runs, trace, () if trace else comparisons):
             if subject == "baseline":
                 row["cli"] = row["cli"].replace("mod", "baseline", 1)
             label = row["cli"].removesuffix("-serial")

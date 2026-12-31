@@ -325,11 +325,13 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
                 f"@pool{i}:registry={url}/\n" for i, url in enumerate(origins)))
         (base / "package.json").write_text(json.dumps(manifest))
         (base / "package-lock.json").write_text(json.dumps(dict(lockfileVersion=3, packages=packages)))
+    positions = {label: [] for label, _ in cases}
     # Rotate tool order between rounds so a change in host load does not
     # systematically favour the last executable. Each tool owns its cache.
     for run in range(args.runs):
         start = run % len(cases)
-        for label, cmd in cases[start:] + cases[:start]:
+        for position, (label, cmd) in enumerate(cases[start:] + cases[:start]):
+            positions[label].append(position)
             for warm in (False, True):
                 samples[label, warm].append(trial(cmd, Path(tmp) / label, warm, args.resources))
     # Public and hidden locks contain the ephemeral loopback origin; keep
@@ -353,7 +355,8 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
         print(json.dumps(dict(platform=sys.platform, machine=platform.machine(),
                               logical_cpus=os.cpu_count(), python=platform.python_version(),
                               archive_corpus_sha256=corpus.hexdigest(), payload_tree_sha256=payload_tree,
-                              cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
+                              cli=label, position_in_round=positions[label],
+                              packages=args.count, warm=warm, delay_ms=args.delay_ms,
                               tls=args.tls, origins=args.origins, requests_per_origin=gets,
                               connections_per_origin=sockets,
                               archive_bytes=sum(map(len, payload.values())),

@@ -848,7 +848,7 @@ python3 tools/bench-release.py target/release/mod \
   --baseline /path/to/previous/mod \
   --oracle /path/to/node_modules/npm/bin/npm-cli.js \
   --bun /path/to/bun \
-  --runs 7 > comparison.jsonl
+  --cycles 2 > comparison.jsonl
 ```
 
 The wrapper checks the oracle package version (12.2.3). It does not
@@ -861,7 +861,12 @@ payload tree digest (excluding lockfiles at the project root and at the root of
 `node_modules`) alongside the independent input archive corpus digest. The
 unmodified input lock is checked on every trial. Results are emitted
 only after all comparisons pass. Each additional reference adds cold and
-offline rows. Cold request counts can differ if the reference downloads
+offline rows. Use `--cycles 2` for two complete order rotations on a quiet
+machine: every executable occupies each position exactly twice. The untraced
+records contain the actual zero-based positions for each round; the report
+rejects skipped, repeated or inconsistent positions. Number of rounds depends
+on the number of tools; `--runs 3` remains a shorter smoke test, not necessarily
+a balanced comparison. Cold request counts can differ if the reference downloads
 one archive per alias. Offline requests must remain zero for every tool.
 
 Group by `measurement.cli`, `measurement.warm` and `tool`. Each row's
