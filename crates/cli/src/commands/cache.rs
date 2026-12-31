@@ -322,6 +322,11 @@ fn add(cfg: &Config, specs: &[String]) -> Result<(), String> {
         let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
         // Like pacote, use the alias target for registry selection and cache keys.
         let arg = arg.sub_spec.as_deref().unwrap_or(&arg);
+        if arg.kind == Kind::Git
+            && modpkg_pacote::fetcher::Fetcher::get_with_policy(arg, cfg, Some(true)).is_err()
+        {
+            return Err(super::install::blocked_source(arg, false).to_string());
+        }
         if arg.kind == Kind::Directory {
             modpkg_pacote::fetcher::Fetcher::get_with_policy(arg, cfg, Some(true))?;
             // npm cache add passes neither a tree nor Arborist to pacote.

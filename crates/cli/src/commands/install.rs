@@ -23,7 +23,7 @@ fn public_tarball(url: &str) -> bool {
             .is_some_and(|version| modpkg_node_semver::valid(version).as_deref() == Some(version))
 }
 
-fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
+pub(super) fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
     let (code, source) = if spec.kind == Kind::Git {
         ("EALLOWGIT", "git")
     } else {
@@ -32,15 +32,20 @@ fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
     let qualifier = if non_root { " non-root" } else { "" };
     let mut message =
         format!(r#"Fetching{qualifier} packages of type "{source}" have been disabled"#);
-    let prefix = if spec.hosted == Some("github")
-        && spec
+    let (prefix, raw) = if spec.hosted == Some("github") {
+        let path = spec
             .raw_spec
+            .strip_prefix("github:")
+            .unwrap_or(&spec.raw_spec);
+        if !path
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-/".contains(&c))
-    {
-        "github:"
+        {
+            return Error::new(code, message);
+        }
+        ("github:", path)
     } else if spec.kind == Kind::Remote && public_tarball(&spec.raw_spec) {
-        ""
+        ("", spec.raw_spec.as_str())
     } else {
         return Error::new(code, message);
     };
@@ -48,10 +53,7 @@ fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
         .name
         .as_ref()
         .map_or_else(String::new, |name| format!("{name}@"));
-    message.push_str(&format!(
-        "\nRefusing to fetch \"{name}{prefix}{}\"",
-        spec.raw_spec
-    ));
+    message.push_str(&format!("\nRefusing to fetch \"{name}{prefix}{raw}\""));
     Error::new(code, message)
 }
 
