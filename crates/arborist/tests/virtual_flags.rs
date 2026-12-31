@@ -393,6 +393,7 @@ fn inspected_directory_requests_allow_a_separate_accepted_provider() {
             }))
             .unwrap();
             let arb = Arborist::new(".");
+            assert_supplied_file_request(&lock, "", valid);
             let tree = arb.load_inspection_tree(lock, None).unwrap();
             let edge = &tree.root().unwrap().edges_out["lib"];
             assert_eq!(tree.edge_valid(edge), valid, "{spec} {accept} {linked}");
@@ -435,6 +436,7 @@ fn inspected_links_use_the_requesting_archive_directory() {
                 }
             }))
             .unwrap();
+            assert_supplied_file_request(&lock, owner, valid);
             let tree = arb.load_inspection_tree(lock, None).unwrap();
             let node = tree.inventory.get(owner).unwrap();
             let edge = &node.edges_out["lib"];
@@ -677,4 +679,226 @@ fn direct_virtual_queries_combine_recorded_classes_and_incoming_edges() {
             .collect();
         assert_eq!(names, expected, "{selector}");
     }
+}
+
+// npm/cli@7acc3775 node.js #loadDepType and load-virtual.js #checkRootEdges.
+// Only _loadDeps checks the peer field's type. A peer string still
+// invalidates stale flags when the lock declarations are compared.
+#[test]
+fn virtual_string_fields_use_indexed_specs_and_preserve_original_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for field in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
+        let root = serde_json::json!({"name":"root",(field):"12"});
+        let data = serde_json::json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":root,"node_modules/0":{"version":"1.0.0","peer":true},
+            "node_modules/1":{"version":"2.0.0","optional":true}
+        }});
+        fs::write(dir.join("package.json"), root.to_string()).unwrap();
+        fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+        let tree = Arborist::new(dir).load_virtual().unwrap();
+        let node = tree.root().unwrap();
+        let peer = field == "peerDependencies";
+        assert_eq!(node.package[field], "12");
+        assert_eq!(node.edges_out.is_empty(), peer);
+        if !peer {
+            assert_eq!(node.edges_out["0"].spec, "1");
+            assert_eq!(node.edges_out["1"].spec, "2");
+            assert!(tree.edge_valid(&node.edges_out["0"]));
+        }
+        assert_eq!(tree.flags_suspect(true).unwrap(), peer);
+        let flags = tree.virtual_flags().unwrap();
+        assert_eq!(flags["node_modules/0"].extraneous, peer);
+        assert!(flags["node_modules/0"].peer);
+        assert!(flags["node_modules/1"].optional);
+        let original = tree.loaded_lock_snapshot().unwrap();
+        assert_eq!(original.packages[""][field], "12");
+    }
+}
+
+// npm/cli@7acc3775 load-virtual.js #checkRootEdges. npm 11.21.3 checks
+// only the lock root here, in peer-before-production order.
+#[test]
+fn virtual_shadowing_diagnostics_follow_the_locked_string_indices() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let arb = Arborist::new(dir);
+    fs::write(dir.join("package.json"), "{}").unwrap();
+    for (root, property) in [
+        (json!({"dependencies":"1","optionalDependencies":"2"}), "0"),
+        (
+            json!({"dependencies":"1","optionalDependencies":{"length":"*"}}),
+            "length",
+        ),
+        (
+            json!({
+                "peerDependencies":"12","peerDependenciesMeta":{"1":{"optional":true}},
+                "dependencies":"1","optionalDependencies":"2"
+            }),
+            "1",
+        ),
+    ] {
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{"":root}});
+        fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+        let error = arb.load_virtual().unwrap_err();
+        assert_eq!(error.code, "EINVALIDPACKAGEDATA");
+        assert_eq!(
+            error.message,
+            format!("Cannot delete property '{property}' of [object String]")
+        );
+    }
+    let bad = json!({"peerDependenciesMeta":{"peer":null}});
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{"":bad}});
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    let error = arb.load_virtual().unwrap_err();
+    assert_eq!(
+        error.message,
+        "Cannot read properties of null (reading 'optional')"
+    );
+    let valid = json!({"dependencies":"1","optionalDependencies":{"1":"*","01":"*"}});
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{"":valid}});
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    arb.load_virtual().unwrap();
+}
+
+// npm/cli@7acc3775 load-virtual.js #loadFromShrinkwrap and dep-valid.js
+// compare file requests in the same way for both supplied-root branches.
+fn assert_supplied_file_request(lock: &Shrinkwrap, owner: &str, valid: bool) {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":lock.packages});
+    fs::write(tmp.path().join("package-lock.json"), data.to_string()).unwrap();
+    for supplied in [false, true] {
+        let initial = json!({"lockfileVersion":3,"packages":{"":lock.packages[""]}});
+        let source = Shrinkwrap::from_json(initial).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(source, None).unwrap();
+        let metadata = supplied.then(|| lock.clone());
+        arb.load_virtual_into(&mut tree, metadata).unwrap();
+        let request = &tree.inventory.get(owner).unwrap().edges_out["lib"];
+        assert_eq!(tree.edge_valid(request), valid, "{supplied}: {request:?}");
+        assert_eq!(tree.edge_error(request), (!valid).then_some("INVALID"));
+    }
+}
+
+// npm/cli@7acc3775 lib/dep-valid.js linkValid and tarballValid, with
+// the project and requesting sibling in separate temporary directories.
+// Resolving an inventory identity conveys no permission to open it.
+#[test]
+fn inspected_sibling_requests_compare_paths_without_reading_the_sibling() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("app");
+    let sibling = tmp.path().join("sibling");
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    let foreign = json!({"name":"lib","version":"9.0.0"});
+    fs::write(sibling.join("package.json"), foreign.to_string()).unwrap();
+    let arb = Arborist::new(&dir);
+    let parent = tmp.path().to_string_lossy().replace('\\', "/");
+    let link = format!("file:{parent}/sibling");
+    let other = format!("file:{parent}-copy/sibling");
+    let archive = format!("file:{parent}/app/../archives/lib.tgz");
+    let wrong = format!("file:{parent}/other/archives/lib.tgz");
+    for owner in ["", "../owner"] {
+        for (spec, linked, valid) in [
+            (link.as_str(), true, true),
+            (other.as_str(), true, false),
+            (archive.as_str(), false, true),
+            (wrong.as_str(), false, false),
+            ("file:../sibling", true, true),
+            ("file:./lib/../../sibling", true, true),
+            ("file:../other", true, false),
+            ("file:../../sibling", true, false),
+            ("file:../archives/lib.tgz", false, true),
+            ("file:../archives/other.tgz", false, false),
+        ] {
+            let slot = if owner.is_empty() {
+                "node_modules/lib"
+            } else {
+                "../owner/node_modules/lib"
+            };
+            let mut packages = json!({
+                "":{"name":"root","dependencies":{"owner":"file:../owner"}}
+            });
+            packages[owner] = json!({
+                "name":"owner","version":"1.0.0","dependencies":{"lib":spec}
+            });
+            if !owner.is_empty() {
+                packages["node_modules/owner"] = json!({"link":true,"resolved":owner});
+            }
+            if linked {
+                packages["../sibling"] = json!({"name":"lib","version":"1.0.0"});
+                packages[slot] = json!({"link":true,"resolved":"../sibling"});
+            } else {
+                packages[slot] = json!({
+                    "version":"1.0.0","resolved":"file:../archives/lib.tgz"
+                });
+            }
+            let data = json!({"lockfileVersion":3,"requires":true,"packages":packages});
+            if owner.is_empty() && spec == "file:../sibling" {
+                fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+                let error = arb.load_virtual_for_install().unwrap_err();
+                assert_eq!(error.code, "EINVALIDLOCATION");
+            }
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            let tree = arb
+                .load_inspection_tree(lock, Some(packages[""].clone()))
+                .unwrap();
+            let node = tree.inventory.get(owner).unwrap();
+            let edge = &node.edges_out["lib"];
+            assert_eq!(tree.edge_valid(edge), valid, "{owner} {spec}");
+            if linked {
+                assert_eq!(tree.link(slot).unwrap().version(), "1.0.0");
+            }
+        }
+    }
+}
+
+// npm/cli@7acc3775 dep-valid.js linkValid and tarballValid compare
+// absolute identities. No file or directory exists at the target here.
+#[test]
+fn virtual_absolute_requests_use_the_loading_project_as_origin() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("app");
+    let base = project.to_string_lossy().replace('\\', "/");
+    let arb = Arborist::new(&project);
+    for linked in [false, true] {
+        let path = if linked { "lib" } else { "files/lib.tgz" };
+        let absolute = format!("file:{base}/{path}");
+        let url = format!("file:///{}/{path}", base.trim_start_matches('/'));
+        let relative = format!("file:{path}");
+        for (spec, resolved, valid) in [
+            (absolute.clone(), relative.clone(), true),
+            (url, relative.clone(), true),
+            (format!("file:{base}/other/{path}"), relative.clone(), false),
+            (format!("file:{base}-copy/{path}"), relative.clone(), false),
+            (relative, absolute, true),
+        ] {
+            let mut packages = json!({"":{"name":"root","dependencies":{"lib":spec}}});
+            if linked {
+                packages[path] = json!({"name":"lib","version":"1.0.0"});
+                packages["node_modules/lib"] = json!({"link":true,"resolved":path});
+            } else {
+                packages["node_modules/lib"] = json!({"version":"1.0.0","resolved":resolved});
+            }
+            let data = json!({"lockfileVersion":3,"requires":true,"packages":packages});
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            let tree = arb.load_inspection_tree(lock, None).unwrap();
+            let edge = &tree.root().unwrap().edges_out["lib"];
+            assert_eq!(tree.edge_valid(edge), valid, "{spec} {linked}");
+        }
+    }
+    assert!(!project.exists());
 }

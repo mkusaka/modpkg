@@ -454,7 +454,7 @@ impl Tree {
             // Virtual inspection applies dep-valid.js to both requests.
             // A copied directory's resolved field alone does not make it
             // a link. Install-time directory grants are checked separately.
-            if self.inventory.virtual_inspection && !edge.workspace() {
+            if self.inventory.uses_virtual_metadata() && !edge.workspace() {
                 return self.satisfied_by(edge, target);
             }
             // loadActual synthesizes absolute file: edges for global links.
@@ -540,24 +540,28 @@ impl Tree {
             // npm resolves directory requests from the requesting package.
             // The candidate can belong to a virtual placement group, so it
             // need not occupy the edge's currently installed location.
-            if let (true, Some(location)) = (self.inventory.virtual_inspection, &target.target) {
+            let inspect = self.inventory.uses_virtual_metadata();
+            let project = self.inventory.virtual_base.as_deref();
+            if let (true, Some(location)) = (inspect, &target.target) {
                 let matches = |request: &str| {
-                    use crate::arborist::local;
+                    use crate::arborist::local::{
+                        inspected_directory, inspected_directory_matches as linked,
+                    };
 
-                    if local::inspected_directory(request) {
-                        return local::inspected_directory_matches(source, edge, request, location);
+                    if inspected_directory(request) {
+                        return linked(project, source, edge, request, location);
                     }
                     target.dep_valid(request)
                 };
                 return matches(spec) || accept.is_some_and(matches);
             }
-            if self.inventory.virtual_inspection {
+            if inspect {
                 use crate::arborist::local::{inspected_tarball, inspected_tarball_matches};
 
                 let resolution = target.package["resolved"].as_str();
                 if let Some(url) = resolution.filter(|s| inspected_tarball(s)) {
                     let matches = |request: &str| {
-                        inspected_tarball_matches(source, edge, request, url)
+                        inspected_tarball_matches(project, source, edge, request, url)
                             .unwrap_or_else(|| target.dep_valid(request))
                     };
                     return matches(spec) || accept.is_some_and(matches);

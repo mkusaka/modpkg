@@ -1625,3 +1625,32 @@ fn inspected_strings_use_numeric_requests_without_changing_install_inputs() {
     let strict = Arborist::new(root).load_actual().unwrap();
     assert!(strict.root().unwrap().edges_out.keys().eq(["1"]));
 }
+
+// npm/cli@7acc3775 load-actual.js resets extraneous on every node,
+// including a cached link back to the loaded project (npm 11.21.3).
+#[cfg(unix)]
+#[test]
+fn hidden_self_link_must_be_reached_independently_of_the_root() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let slot = "node_modules/root";
+    fs::create_dir(root.join("node_modules")).unwrap();
+    std::os::unix::fs::symlink("..", root.join(slot)).unwrap();
+    let arb = Arborist::new(root);
+    for declared in [false, true] {
+        let mut pkg = json!({"name":"root","version":"1.0.0"});
+        if declared {
+            pkg["dependencies"] = json!({"root":"file:."});
+        }
+        package(root, "", pkg);
+        hidden(root, json!({(slot):{"resolved":"","link":true}}));
+        let (tree, rejection) = arb.load_actual_with_cache_status().unwrap();
+        assert!(rejection.is_none());
+        let flags = tree.virtual_flags().unwrap();
+        assert!(!flags[""].extraneous);
+        assert_eq!(flags[slot].extraneous, !declared);
+        assert!(!flags[slot].dev && !flags[slot].optional && !flags[slot].peer);
+        let hits = tree.query_selector_all(":extraneous", "").unwrap();
+        assert_eq!(hits.len(), usize::from(!declared));
+    }
+}

@@ -168,8 +168,13 @@ impl Edge {
         if self.workspace() {
             return None;
         }
-        let raw =
-            dependency_metadata(&source.package["acceptDependencies"], &self.name)?.as_str()?;
+        let declared = &source.package["acceptDependencies"];
+        let ranges = if declared.is_string() {
+            source.indexed_accept()?
+        } else {
+            declared
+        };
+        let raw = dependency_metadata(ranges, &self.name)?.as_str()?;
         Some(if raw.is_empty() { "*" } else { raw })
     }
 

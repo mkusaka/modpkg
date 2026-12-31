@@ -63,7 +63,7 @@ impl Tree {
             let all = flags.get_or_insert_with(|| {
                 // loadVirtual trusts recorded flags until checkRootEdges
                 // detects drift. Actual and ideal graphs use reachability.
-                if self.inventory.virtual_inspection || self.inventory.hydrated_root {
+                if self.inventory.uses_virtual_metadata() {
                     if let Ok(locked) = self.virtual_flags() {
                         return locked;
                     }

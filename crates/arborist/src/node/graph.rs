@@ -288,7 +288,7 @@ impl Tree {
         let Some(parent) = self.parent_of(&node.location) else {
             return Ok(vec![]);
         };
-        let source = if self.inventory.virtual_inspection || self.inventory.hydrated_root {
+        let source = if self.inventory.uses_virtual_metadata() {
             node
         } else {
             node.target

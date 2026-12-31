@@ -125,6 +125,49 @@ impl VirtualLoad {
     }
 }
 
+// #checkRootEdges partitions peers before removing optional names
+// from production. String index and length properties cannot be deleted.
+// Check the original lock without mutating either declaration table.
+fn check_root_declarations(root: &Value) -> Result<(), Error> {
+    use crate::node::{dependency_entries, indexed_string, optional_peer};
+
+    for (field, shadow, peer) in [
+        ("peerDependencies", "peerDependenciesMeta", true),
+        ("dependencies", "optionalDependencies", false),
+    ] {
+        let text = root[field].as_str().filter(|s| !s.is_empty());
+        if !peer && text.is_none() {
+            continue;
+        }
+        let len = text.map(|s| s.encode_utf16().count());
+        let array = indexed_string(&root[shadow]);
+        for (key, value) in dependency_entries(array.as_ref().unwrap_or(&root[shadow])) {
+            if peer {
+                if value.is_null() {
+                    return Err(Error::new(
+                        "EINVALIDPACKAGEDATA",
+                        "Cannot read properties of null (reading 'optional')",
+                    ));
+                }
+                if !optional_peer(value) {
+                    continue;
+                }
+            }
+            let Some(length) = len else {
+                continue;
+            };
+            let index = modpkg_run_script::array_index(&key);
+            if key == "length" || index.is_some_and(|i| (i as usize) < length) {
+                return Err(Error::new(
+                    "EINVALIDPACKAGEDATA",
+                    format!("Cannot delete property '{key}' of [object String]"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 // npm/cli 7acc3775 #loadNode derives the install name from the path,
 // even when the project declares a different registry name.
 fn virtual_root_folder(path: &std::path::Path) -> Option<String> {
@@ -315,6 +358,9 @@ impl Arborist {
         if mode.reads_disk() {
             crate::node::inspect_id(&mut root_node.package, live_root)?;
         }
+        if records.reads_disk() {
+            root_node.inspect_deps(false)?;
+        }
         if let RootSource::Supplied(source, _) = origin {
             // Loading into an existing project does not re-infer its
             // installation name from the published package.
@@ -344,6 +390,11 @@ impl Arborist {
                 modpkg_map_workspaces::map_virtual_entries(&root_node.package, entries, base)
                     .map_err(|e| Error::new(e.code, e.message))?;
             root_node.load_workspaces(workspaces, base)?;
+        }
+        if records.reads_disk() && !lock.ancient {
+            if let Some(metadata) = lock.packages.get("") {
+                check_root_declarations(metadata)?;
+            }
         }
         let count = lock.packages.len() + usize::from(!has_root);
         let link_count = lock
@@ -399,13 +450,12 @@ impl Arborist {
                 // npm constructs non-links in lock order. A later parent
                 // changes isTop but does not undo the initial dev edges.
                 // Install paths never trust dev specs from nested records.
-                if records.reads_disk()
-                    && matches!(meta["devDependencies"], Value::Object(_) | Value::Array(_))
-                    && node
-                        .in_node_modules()
-                        .is_some_and(|parent| inventory.get(parent).is_none())
-                {
-                    node.inspect_as_top()?;
+                if records.reads_disk() {
+                    let as_top = !meta["devDependencies"].is_null()
+                        && node
+                            .in_node_modules()
+                            .is_some_and(|parent| inventory.get(parent).is_none());
+                    node.inspect_deps(as_top)?;
                 }
                 // Non-links are loaded before links. When Node.root later
                 // attaches a Link it detaches the old physical subtree at
@@ -497,6 +547,9 @@ impl Arborist {
         }
         inventory.virtual_inspection = mode.reads_disk();
         inventory.hydrated_root = supplied;
+        if inventory.uses_virtual_metadata() {
+            inventory.virtual_base = std::path::absolute(&self.path).ok().map(Into::into);
+        }
         let mut tree = Tree::from_inventory(inventory, self.legacy_peer_deps);
         tree.original = Some(lock);
         // #setWorkspaces discovers the live names before checking root
@@ -545,7 +598,19 @@ impl Tree {
         use crate::node::{dependency_entries, dependency_metadata, optional_peer};
         use crate::EdgeType::*;
         let peers = &pkg["peerDependenciesMeta"];
-        let optional = &pkg["optionalDependencies"];
+        // checkRootEdges uses for..in on every declaration, including
+        // a malformed peer string that Node._loadDeps ignored.
+        let indexed = |value| {
+            if self.inventory.uses_virtual_metadata() {
+                crate::node::indexed_string(value)
+            } else {
+                None
+            }
+        };
+        let indexed_optional = indexed(&pkg["optionalDependencies"]);
+        let optional = indexed_optional
+            .as_ref()
+            .unwrap_or(&pkg["optionalDependencies"]);
         let mut count = 0;
         let mut changed = false;
         for (field, kind) in [
@@ -554,7 +619,9 @@ impl Tree {
             ("peerDependencies", Peer),
             ("dependencies", Prod),
         ] {
-            for (key, raw) in dependency_entries(&pkg[field]) {
+            let array = indexed(&pkg[field]);
+            let values = array.as_ref().unwrap_or(&pkg[field]);
+            for (key, raw) in dependency_entries(values) {
                 let name = key.as_ref();
                 if kind == Prod && dependency_metadata(optional, name).is_some() {
                     continue;
@@ -664,7 +731,14 @@ impl Tree {
             // flags from the target when constructing each link.
             let target = node.target.as_deref().unwrap_or(loc);
             if target.is_empty() {
-                flags.insert(loc, crate::Flags::default());
+                // The project is always required. A self-link starts
+                // with the same flags, but loadActual independently
+                // resets its extraneous bit before walking root edges.
+                let value = crate::Flags {
+                    extraneous: hidden && !loc.is_empty(),
+                    ..Default::default()
+                };
+                flags.insert(loc, value);
                 continue;
             }
             let meta = lock.packages.get(target).unwrap_or(&Value::Null);

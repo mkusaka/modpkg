@@ -108,6 +108,18 @@ pub(crate) fn dependency_entries(
     map.chain(indices)
 }
 
+// Object.entries on strings enumerates UTF-16 code units. Rust cannot
+// hold isolated surrogate halves. Keep their separate numeric slots and
+// use one replacement character per unpaired unit.
+pub(crate) fn indexed_string(field: &Value) -> Option<Value> {
+    let text = field.as_str().filter(|s| !s.is_empty())?;
+    let entries = text
+        .encode_utf16()
+        .map(|unit| Value::String(String::from_utf16_lossy(&[unit])))
+        .collect();
+    Some(Value::Array(entries))
+}
+
 // Most nodes have neither an explicit directory grant nor an incoming
 // workspace URL. Keep both independent capabilities out of the common
 // node layout. Neither is populated from serialized package metadata.
@@ -118,6 +130,11 @@ struct Sources {
     // The workspace map is case sensitive, unlike edgesOut. Retain its
     // relative paths only on workspace owners and share them across clones.
     members: Option<Arc<modpkg_map_workspaces::Workspaces>>,
+    // Only display trees retain the indexed form of a string-valued
+    // acceptDependencies field. Never populate it from install inputs.
+    indexed_accept: Option<Arc<Value>>,
+    // A workspace reassignment must replay the same inspected fields.
+    indexed_declarations: bool,
     // Diagnostics only. These refs do not authorize a download or a path.
     git_requests: std::collections::BTreeMap<String, String>,
 }
@@ -229,6 +246,7 @@ impl Node {
         if grant.is_none()
             && self.workspace_source().is_none()
             && self.workspace_map().is_none()
+            && !self.has_indexed_fields()
             && !self.locked_git
         {
             self.sources = None;
@@ -251,6 +269,7 @@ impl Node {
         if request.is_none()
             && self.directories().is_none()
             && self.workspace_map().is_none()
+            && !self.has_indexed_fields()
             && !self.locked_git
         {
             self.sources = None;
@@ -454,40 +473,59 @@ impl Node {
     // loadVirtual constructs the node before subsequent package records
     // can supply a parent. Only read-only inspection uses this fallback.
     pub(crate) fn inspect_as_top(&mut self) -> Result<(), Error> {
-        self.edges_out.clear();
-        self.read_deps(true, true)
+        self.inspect_deps(true)
     }
 
-    // Object.entries on a string enumerates UTF-16 code units. Display
-    // scans use the ordinary array loader for those numeric requests,
+    // Display scans use the ordinary array loader for numeric requests,
     // preserving the original manifest and strict install inputs.
-    pub(crate) fn inspect_string_deps(&mut self) -> Result<(), Error> {
+    pub(crate) fn inspect_deps(&mut self, as_top: bool) -> Result<(), Error> {
         if self.target.is_some() {
             return Ok(());
         }
+        let accept = &self.package["acceptDependencies"];
+        let has_length = accept.is_array() || accept.as_str().is_some_and(|s| !s.is_empty());
+        if let Some(entries) = indexed_string(accept) {
+            let sources = self.sources.get_or_insert_with(Default::default);
+            sources.indexed_accept = Some(Arc::new(entries));
+        }
         let mut original = Vec::new();
         for field in ["dependencies", "optionalDependencies", "devDependencies"] {
-            let Some(value) = self.package[field].as_str().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            // Rust strings cannot hold isolated surrogate halves. Keep
-            // their separate numeric slots and use a replacement in each.
-            let entries = value
-                .encode_utf16()
-                .map(|unit| Value::String(String::from_utf16_lossy(&[unit])))
-                .collect();
-            original.push((field, self.package[field].take()));
-            self.package[field] = Value::Array(entries);
+            if let Some(entries) = indexed_string(&self.package[field]) {
+                original.push((field, self.package[field].take()));
+                self.package[field] = entries;
+            }
         }
-        if original.is_empty() {
-            return Ok(());
+        if !original.is_empty() {
+            let sources = self.sources.get_or_insert_with(Default::default);
+            sources.indexed_declarations = true;
         }
-        self.edges_out.clear();
-        let result = self.read_deps(true, false);
-        for (field, value) in original {
-            self.package[field] = value;
+        if !original.is_empty() || as_top {
+            self.edges_out.clear();
+            let result = self.read_deps(true, as_top);
+            for (field, value) in original {
+                self.package[field] = value;
+            }
+            result?;
         }
-        result
+        // ad[name] also reads the numeric length property. Unlike an
+        // absent range it fails the Edge constructor's string check.
+        if has_length && self.edges_out.contains_key("length") {
+            return Err(Error::new(
+                "EINVALIDSPEC",
+                "accept field must be a string if provided",
+            ));
+        }
+        Ok(())
+    }
+
+    fn has_indexed_fields(&self) -> bool {
+        self.sources
+            .as_ref()
+            .is_some_and(|s| s.indexed_declarations || s.indexed_accept.is_some())
+    }
+
+    pub(crate) fn indexed_accept(&self) -> Option<&Value> {
+        self.sources.as_ref()?.indexed_accept.as_deref()
     }
 
     fn read_deps(&mut self, attach_edges: bool, inspect_top: bool) -> Result<(), Error> {
@@ -625,8 +663,12 @@ impl Node {
             return Ok(());
         };
         if sources.members.take().is_some() {
+            let indexed = sources.indexed_declarations;
             self.edges_out.clear();
             self.load_deps()?;
+            if indexed {
+                self.inspect_deps(false)?;
+            }
         }
         Ok(())
     }

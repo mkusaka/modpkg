@@ -154,7 +154,7 @@ impl Tree {
         if selector.trim().is_empty() {
             return Ok(vec![]);
         }
-        let virtual_tree = self.inventory.virtual_inspection || self.inventory.hydrated_root;
+        let virtual_tree = self.inventory.uses_virtual_metadata();
         self.query_view(virtual_tree)?
             .query_with_providers_at(selector, scope, project, manifest, outdated, fetch)
     }

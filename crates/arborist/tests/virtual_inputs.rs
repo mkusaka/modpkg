@@ -1002,3 +1002,69 @@ fn supplied_alias_retains_its_snapshot_when_the_target_detaches() {
         }
     }
 }
+
+// npm/cli@7acc3775 Node.#loadDepType passes ad[name] to Edge. A string
+// exposes the same numeric slots as a corresponding array during inspection.
+#[test]
+fn inspected_numeric_requests_can_use_string_accept_ranges() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    let root = json!({
+        "name":"root","dependencies":{"0":"1","1":"1"},"acceptDependencies":"23"
+    });
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        "":root,"node_modules/0":{"version":"2.0.0"},"node_modules/1":{"version":"3.0.0"}
+    }});
+    fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    for (name, version) in [("0", "2.0.0"), ("1", "3.0.0")] {
+        let slot = dir.join("node_modules").join(name);
+        fs::create_dir_all(&slot).unwrap();
+        let pkg = json!({"name":name,"version":version});
+        fs::write(slot.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let arb = Arborist::new(dir);
+    let actual = arb.load_actual_force().unwrap();
+    for tree in [actual, arb.load_virtual().unwrap()] {
+        let node = tree.root().unwrap();
+        assert_eq!(node.package["acceptDependencies"], "23");
+        for (name, range) in [("0", "2"), ("1", "3")] {
+            let edge = &node.edges_out[name];
+            assert_eq!(edge.accept(node), Some(range));
+            assert!(tree.edge_valid(edge));
+        }
+    }
+    let lock = Shrinkwrap::from_json(data).unwrap();
+    let strict = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let node = strict.root().unwrap();
+    assert_eq!(node.edges_out["0"].accept(node), None);
+}
+
+// npm/cli@7acc3775 node.js #loadDepType and edge.js constructor.
+// A falsy acceptDependencies defaults to {}, but [] exposes length.
+#[test]
+fn inspected_accept_length_requires_a_string_range() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    for (accept, invalid) in [
+        (json!("12"), true),
+        (json!([]), true),
+        (json!(["2"]), true),
+        (json!(""), false),
+        (json!({}), false),
+        (json!({"length":"*"}), false),
+    ] {
+        let root = json!({"dependencies":{"length":"1"},"acceptDependencies":accept});
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{"":root}});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let result = arb.load_inspection_tree(lock, Some(root));
+        if invalid {
+            let error = result.unwrap_err();
+            assert_eq!(error.code, "EINVALIDSPEC");
+            assert_eq!(error.message, "accept field must be a string if provided");
+        } else {
+            let tree = result.unwrap();
+            assert!(tree.root().unwrap().edges_out.contains_key("length"));
+        }
+    }
+}

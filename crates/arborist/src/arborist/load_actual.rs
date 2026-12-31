@@ -125,7 +125,7 @@ fn load_with_scratch(
         let dev = skip_dev.then(|| pkg["devDependencies"].take());
         let mut node = Node::with_target_mode(location, pkg, target, legacy)?;
         if scratch.inspect {
-            node.inspect_string_deps()?;
+            node.inspect_deps(false)?;
         }
         if let Some(dev) = dev {
             node.package["devDependencies"] = dev;

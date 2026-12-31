@@ -819,3 +819,30 @@ fn workspace_map_rejects_archive_specs_without_replacing_existing_members() {
         assert!(tree.root().unwrap().edges_out["other"].workspace());
     }
 }
+
+// npm/cli@7acc3775 lib/node.js set workspaces runs _loadDeps again,
+// including indexed declarations temporarily masked by workspace names.
+#[test]
+fn reassigning_workspaces_replays_displayed_string_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"root","dependencies":"12","optionalDependencies":{"lib":"1"}});
+    std::fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut tree = Arborist::new(root).load_actual_force().unwrap();
+    let base = root.join("packages");
+    for (names, order) in [
+        (&["lib"][..], ["lib", "0", "1"]),
+        (&["0"][..], ["0", "1", "lib"]),
+        (&[][..], ["0", "1", "lib"]),
+    ] {
+        let members = member_map(&base, names);
+        tree.set_workspaces(members, root).unwrap();
+        let node = tree.root().unwrap();
+        assert_eq!(node.package["dependencies"], "12");
+        assert!(node.edges_out.keys().eq(order));
+        for key in ["lib", "0", "1"] {
+            assert_eq!(node.edges_out[key].workspace(), names.contains(&key));
+        }
+    }
+    assert_eq!(tree.root().unwrap().edges_out["0"].spec, "1");
+}

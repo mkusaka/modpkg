@@ -918,12 +918,13 @@ pub(crate) fn inspected_directory(spec: &str) -> bool {
 // lib/from-path.js and dep-valid.js linkValid. This is only a comparison
 // of inventory identities. Never return a path that could authorize I/O.
 pub(crate) fn inspected_directory_matches(
+    project: Option<&Path>,
     source: &Node,
     edge: &crate::Edge,
     request: &str,
     target: &str,
 ) -> bool {
-    inspected_request(source, edge, request).is_some_and(|location| {
+    inspected_request(project, source, edge, request).is_some_and(|location| {
         location == target || cfg!(windows) && location.eq_ignore_ascii_case(target)
     })
 }
@@ -931,19 +932,31 @@ pub(crate) fn inspected_directory_matches(
 // npm-package-arg resolves dot components lexically. This helper is
 // confined to comparisons on virtual trees. Physical paths still go
 // through relative_request, which rejects cancellation across symlinks.
-fn inspected_location(base: &Path, raw: &str) -> Option<String> {
-    if !base.components().all(|c| matches!(c, Component::Normal(_))) {
-        return None;
-    }
+fn inspected_location(project: Option<&Path>, base: &Path, raw: &str) -> Option<String> {
     let relative = raw.strip_prefix("file:").unwrap_or(raw);
+    #[cfg(windows)]
+    let relative = relative.strip_prefix("///").unwrap_or(relative);
+    let input = Path::new(relative);
+    // fromPath ignores the requesting package for an absolute request.
+    if input.is_absolute() {
+        // Match the lock's relative keys even when the target is a sibling.
+        // relpath resolves dot components lexically, without opening a file.
+        return Some(crate::relpath::relpath(project?, input));
+    }
     if relative.contains([':', '\\']) {
         return None;
     }
-    let mut path = base.to_owned();
-    for component in Path::new(relative).components() {
+    // A sibling is a legitimate virtual identity. Preserve unmatched
+    // parent components instead of dropping them or treating them as a
+    // grant to inspect the referenced directory.
+    let mut path = PathBuf::new();
+    for component in base.components().chain(input.components()) {
         match component {
             Component::CurDir => (),
-            Component::ParentDir if path.pop() => (),
+            Component::ParentDir if path.file_name().is_some() => {
+                path.pop();
+            }
+            Component::ParentDir => path.push(".."),
             Component::Normal(name) => path.push(name),
             _ => return None,
         }
@@ -951,7 +964,12 @@ fn inspected_location(base: &Path, raw: &str) -> Option<String> {
     Some(path.to_str()?.replace('\\', "/"))
 }
 
-fn inspected_request(source: &Node, edge: &crate::Edge, request: &str) -> Option<String> {
+fn inspected_request(
+    project: Option<&Path>,
+    source: &Node,
+    edge: &crate::Edge,
+    request: &str,
+) -> Option<String> {
     let base = if edge.override_key.is_some() {
         Path::new("")
     } else {
@@ -963,12 +981,12 @@ fn inspected_request(source: &Node, edge: &crate::Edge, request: &str) -> Option
     if let Some(file) = archive {
         // loadVirtual normalizes the lock resolution before fromPath
         // takes its parent, including ./ and file:./ spellings.
-        inspected_location(Path::new(""), file).and_then(|path| {
+        inspected_location(project, Path::new(""), file).and_then(|path| {
             let parent = Path::new(&path).parent()?;
-            inspected_location(parent, request)
+            inspected_location(project, parent, request)
         })
     } else {
-        inspected_location(base, request)
+        inspected_location(project, base, request)
     }
 }
 
@@ -977,6 +995,7 @@ fn inspected_request(source: &Node, edge: &crate::Edge, request: &str) -> Option
 // is still relative to the declaring package. Compare their declarations
 // without producing a filename that can be used to open the archive.
 pub(crate) fn inspected_tarball_matches(
+    project: Option<&Path>,
     source: &Node,
     edge: &crate::Edge,
     request: &str,
@@ -985,13 +1004,13 @@ pub(crate) fn inspected_tarball_matches(
     if !inspected_tarball(request) {
         return None;
     }
-    let location = inspected_location(Path::new(""), resolved)?;
+    let location = inspected_location(project, Path::new(""), resolved)?;
     let raw = if edge.override_key.is_none() && request == edge.spec {
         &edge.raw_spec
     } else {
         request
     };
-    let expected = inspected_request(source, edge, raw);
+    let expected = inspected_request(project, source, edge, raw);
     Some(expected.as_ref() == Some(&location))
 }
 
