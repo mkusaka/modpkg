@@ -35,6 +35,61 @@ pub(super) fn virtual_tree(arb: &Arborist) -> Result<(Tree, bool), String> {
     Ok((tree, legacy))
 }
 
+/// npm loadActual reads the root manifest, then loadVirtual constructs
+/// installed children from a fresh hidden lock. Match that long JSON
+/// projection without replacing the independently observed install graph.
+pub(super) fn listing_manifest(
+    node: &Node,
+    cwd: &Path,
+    lock_only: bool,
+    display_lock: Option<(&Shrinkwrap, &modpkg_config::Config)>,
+    manifest_integrity: Option<&Option<Value>>,
+) -> Result<Value, String> {
+    if !lock_only
+        && !node.is_top()
+        && node.target.is_none()
+        && node.errors.is_empty()
+        && node.package_name() == node.name
+        && let Some((lock, config)) = display_lock.filter(|(lock, _)| lock.version == 3)
+        && let Some(row) = lock.packages.get(&node.location)
+        && row.is_object()
+        && row["link"] != true
+        && row["version"].as_str() == node.version.as_deref()
+        && row["name"].as_str().unwrap_or(&node.name) == node.name
+        && row["integrity"]
+            .as_str()
+            .is_some_and(|sri| modpkg_ssri::Integrity::parse(sri).is_ok())
+        && row["resolved"].as_str().is_some_and(|raw| {
+            modpkg_npm_registry_fetch::in_registry(config.registry_for(node.package_name()), raw)
+        })
+    {
+        // Eligibility is only a parsed pin and the configured registry URI,
+        // not authentication of archive bytes. Use the same normalization as
+        // a virtual child. Never read a path named by this metadata, use it
+        // to install, or modify the lock.
+        let mut package = modpkg_package_json::PackageJson::create(cwd);
+        package.content = row.clone();
+        if package.content["name"].is_null() {
+            package.content["name"] = node.name.clone().into();
+        }
+        package.sync_normalize()?;
+        return Ok(package.content);
+    }
+    let mut manifest = node.inspection_manifest(cwd, lock_only)?;
+    if let Some(original) = manifest_integrity {
+        // Reify/validation may need the public-lock pin in the graph, but
+        // npm's long JSON actual manifest does not enumerate an added pin.
+        // Restore exactly the independently observed field, including null
+        // and absence, only in this already-normalized display copy.
+        if let Some(value) = original {
+            manifest["integrity"] = value.clone();
+        } else if let Some(fields) = manifest.as_object_mut() {
+            fields.shift_remove("integrity");
+        }
+    }
+    Ok(manifest)
+}
+
 // npm displays the last known URL on extraneous directories with no
 // package.json. No other fields (including version) are inferred here.
 pub(super) fn missing_urls(root: &Path) -> std::collections::BTreeMap<String, String> {

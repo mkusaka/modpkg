@@ -161,6 +161,7 @@ fn decorate_actual(
     force_actual: bool,
     reference: Option<&InstallReference<'_>>,
     display: Option<&mut bool>,
+    manifest_integrities: Option<&mut HashMap<String, Option<Value>>>,
 ) {
     // A fresh install has no installed dependencies to decorate.
     if tree.inventory.iter().len() <= 1 {
@@ -185,7 +186,15 @@ fn decorate_actual(
         reference.filter(|s| s.original.version != 1 && s.bytes.len() as u64 == metadata.len())
     {
         match fs::File::open(&path).and_then(|file| changed_lock(file, source.bytes)) {
-            Ok(None) => return decorate_packages(root, tree, force_actual, &source.original),
+            Ok(None) => {
+                return decorate_packages(
+                    root,
+                    tree,
+                    force_actual,
+                    &source.original,
+                    manifest_integrities,
+                );
+            }
             Ok(Some(bytes)) => bytes,
             Err(_) => return,
         }
@@ -196,14 +205,20 @@ fn decorate_actual(
         bytes
     };
     if let Ok((lock, fields)) = crate::Shrinkwrap::parse_at(root, &bytes) {
-        decorate_packages(root, tree, force_actual, &lock);
+        decorate_packages(root, tree, force_actual, &lock, manifest_integrities);
         if display.is_some() {
             inspection_git::project(tree, &lock, &fields);
         }
     }
 }
 
-fn decorate_packages(root: &Path, tree: &mut Tree, force_actual: bool, lock: &crate::Shrinkwrap) {
+fn decorate_packages(
+    root: &Path,
+    tree: &mut Tree,
+    force_actual: bool,
+    lock: &crate::Shrinkwrap,
+    mut manifest_integrities: Option<&mut HashMap<String, Option<Value>>>,
+) {
     for (location, meta) in &lock.packages {
         let Some(node) = tree.inventory.nodes.get_mut(location) else {
             continue;
@@ -264,6 +279,31 @@ fn decorate_packages(root: &Path, tree: &mut Tree, force_actual: bool, lock: &cr
         // Query's forceActual path reports the installed manifest plus a
         // resolved URL. Lock-only integrity is not an enumerable manifest field.
         if let Some(value) = integrity.filter(|_| !force_actual) {
+            // Shrinkwrap.add supplies Node.integrity separately from the
+            // manifest. A listing can retain the original enumerable field
+            // without removing provenance from the independently loaded graph.
+            // Both v2 and v3 require an explicit packages table when
+            // parsed. V1/hydrated legacy documents remain outside this path.
+            if let Some(original) = manifest_integrities.as_deref_mut().filter(|_| {
+                matches!(lock.version, 2 | 3)
+                    && node.package_name() == node.name
+                    && node.package["integrity"].as_str() != Some(value)
+                    && modpkg_ssri::Integrity::parse(value).is_ok()
+                    && meta["resolved"].as_str().is_some_and(|raw| {
+                        (raw.starts_with("https://") || raw.starts_with("http://"))
+                            && !raw.contains('\\')
+                            && !raw.chars().any(char::is_control)
+                            && url::Url::parse(raw).is_ok_and(|uri| {
+                                uri.host_str().is_some()
+                                    && uri.username().is_empty()
+                                    && uri.password().is_none()
+                                    && uri.query().is_none()
+                                    && uri.fragment().is_none()
+                            })
+                    })
+            }) {
+                original.insert(location.clone(), node.package.get("integrity").cloned());
+            }
             node.package["integrity"] = value.into();
         }
     }
@@ -431,7 +471,18 @@ impl Arborist {
     /// Returns the tree, any hidden-lock rejection and whether its existing
     /// public-lock lookup found no file (not an unreadable or rejected file).
     pub fn inspect_actual(&self, force: bool) -> Result<(Tree, Option<Error>, bool), Error> {
-        self.read_actual_with_display(false, force, None, true)
+        self.read_actual_with_display(false, force, None, true, None)
+    }
+
+    /// As inspect_actual(false), with the original manifest integrity values
+    /// changed by public-lock decoration returned separately for long JSON.
+    /// This side map has no effect on graph validation or install provenance.
+    pub fn inspect_actual_listing(
+        &self,
+        manifest_integrities: &mut HashMap<String, Option<Value>>,
+    ) -> Result<(Tree, Option<Error>, bool), Error> {
+        manifest_integrities.clear();
+        self.read_actual_with_display(false, false, None, true, Some(manifest_integrities))
     }
 
     fn read_actual(
@@ -440,7 +491,7 @@ impl Arborist {
         force_actual: bool,
         reference: Option<&InstallReference<'_>>,
     ) -> Result<(Tree, Option<Error>), Error> {
-        self.read_actual_with_display(files, force_actual, reference, false)
+        self.read_actual_with_display(files, force_actual, reference, false, None)
             .map(|(tree, rejection, _)| (tree, rejection))
     }
 
@@ -450,6 +501,7 @@ impl Arborist {
         force_actual: bool,
         reference: Option<&InstallReference<'_>>,
         display: bool,
+        manifest_integrities: Option<&mut HashMap<String, Option<Value>>>,
     ) -> Result<(Tree, Option<Error>, bool), Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut tree = self.scan_actual(&root, files, None)?;
@@ -489,6 +541,7 @@ impl Arborist {
                 force_actual,
                 reference,
                 display.then_some(&mut missing_public_lock),
+                manifest_integrities,
             );
             if !force_actual && self.yarn_hints && crate::Shrinkwrap::no_npm_lock(&root) {
                 if let Some(yarn) = crate::Shrinkwrap::load_yarn(&root) {

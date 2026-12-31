@@ -1,7 +1,7 @@
 //! Breadth-first listing from npm/cli lib/commands/ls.js.
 use modpkg_arborist::{Arborist, EdgeType, Flags, Node};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::IsTerminal;
 
 mod display;
@@ -441,8 +441,12 @@ fn details(
     node: &Node,
     cwd: &std::path::Path,
     lock_only: bool,
+    display_lock: Option<(&modpkg_arborist::Shrinkwrap, &modpkg_config::Config)>,
+    manifest_integrity: Option<&Option<Value>>,
 ) -> Result<(), String> {
-    let Value::Object(mut fields) = node.inspection_manifest(cwd, lock_only)? else {
+    let Value::Object(mut fields) =
+        metadata::listing_manifest(node, cwd, lock_only, display_lock, manifest_integrity)?
+    else {
         return Err("EINVALIDPACKAGEDATA: invalid package metadata".into());
     };
     let mut deps = match fields.shift_remove("dependencies") {
@@ -575,13 +579,20 @@ pub fn ls(
     let arb = Arborist::new(&cwd);
     let mut headerless = false;
     let mut missing_public_lock = false;
+    let mut manifest_integrities = HashMap::new();
     let (mut tree, legacy) = if lock_only {
         metadata::virtual_tree(&arb)?
     } else if global_tree {
         let actual = super::prefix::inspection_tree(&arb).map_err(|e| e.to_string())?;
         (actual, false)
     } else {
-        let (actual, rejection, missing) = arb.inspect_actual(false).map_err(|e| e.to_string())?;
+        let (actual, rejection, missing) =
+            if long && json && config.get("install-strategy") != Some("linked") {
+                arb.inspect_actual_listing(&mut manifest_integrities)
+            } else {
+                arb.inspect_actual(false)
+            }
+            .map_err(|e| e.to_string())?;
         missing_public_lock = missing;
         headerless = rejection.is_some_and(|e| e.code == "EINVALIDLOCK");
         (actual, false)
@@ -600,6 +611,15 @@ pub fn ls(
         None
     } else {
         tree.loaded_lock_snapshot().or(fallback.as_ref())
+    };
+    // A valid v3 hidden cache is a display source for ordinary installed
+    // packages, not a replacement for the independently scanned graph.
+    let display_lock = if long && json && !lock_only && !global_tree && !linked {
+        tree.loaded_lock_snapshot()
+            .filter(|lock| lock.version == 3)
+            .map(|lock| (lock, &config))
+    } else {
+        None
     };
     let missing = if !lock_only
         && !global_tree
@@ -659,7 +679,7 @@ pub fn ls(
         output["name"] = json!(root_name);
     }
     if long && json {
-        details(&mut output, root, &cwd, lock_only)?;
+        details(&mut output, root, &cwd, lock_only, None, None)?;
         if global_target.is_some() {
             // The global wildcard requests exist on the target only.
             output["_dependencies"] = json!({});
@@ -851,7 +871,25 @@ pub fn ls(
                     output["overridden"] = json!(tree.overridden(n));
                 }
                 if long && json {
-                    details(&mut output, n, modules_root, lock_only)?;
+                    let manifest_integrity = (!headerless)
+                        .then(|| manifest_integrities.get(&n.location))
+                        .flatten()
+                        .filter(|_| {
+                            n.package["resolved"].as_str().is_some_and(|raw| {
+                                modpkg_npm_registry_fetch::in_registry(
+                                    config.registry_for(n.package_name()),
+                                    raw,
+                                )
+                            })
+                        });
+                    details(
+                        &mut output,
+                        n,
+                        modules_root,
+                        lock_only,
+                        display_lock,
+                        manifest_integrity,
+                    )?;
                 }
                 let path = node_path(modules_root, &n.location);
                 if let Some(e) = edge
