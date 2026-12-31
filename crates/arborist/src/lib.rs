@@ -41,6 +41,8 @@ pub struct Error {
     pub message: String,
     /// Offset in UTF-16 code units when a local package manifest could not be parsed.
     pub json_position: Option<usize>,
+    /// The public registry lookup found no metadata record, not a missing archive.
+    pub(crate) uncached_public_packument: bool,
     /// Only set when publication failed and rollback itself was incomplete.
     pub rollback: Option<Box<RollbackDetails>>,
 }
@@ -77,11 +79,21 @@ impl std::fmt::Display for RollbackFailure {
 }
 
 impl Error {
+    /// Mark only a cache-only registry manifest miss with no previous
+    /// public response. Keep the usual error for any mandatory consumer.
+    pub fn uncached_public_packument(message: impl Into<String>) -> Self {
+        Self {
+            uncached_public_packument: true,
+            ..Self::new("ENOTCACHED", message)
+        }
+    }
+
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
             json_position: None,
+            uncached_public_packument: false,
             rollback: None,
         }
     }

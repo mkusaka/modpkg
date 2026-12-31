@@ -25,6 +25,24 @@ pub fn bucket_path(cache: &Path, key: &str) -> Result<PathBuf> {
     bucket(cache, "index-v5", key)
 }
 
+/// True only if neither HTTP bucket exists. A stale record, unreadable
+/// directory or dangling link is not evidence that a response was never cached.
+pub fn no_http_record(cache: &Path, url: &str) -> bool {
+    let key = format!("{HTTP_KEY}{url}");
+    ["mod-index-v1", "index-v5"].into_iter().all(|index| {
+        let Ok(path) = bucket(cache, index, &key) else {
+            return false;
+        };
+        match crate::util::check_parent(cache, &path, false) {
+            Ok(false) => true,
+            Ok(true) => path
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == ErrorKind::NotFound),
+            Err(_) => false,
+        }
+    })
+}
+
 fn existing_entries(path: &Path) -> Result<Vec<Value>> {
     match bucket_entries(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),

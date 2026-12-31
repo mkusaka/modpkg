@@ -121,6 +121,28 @@ impl Arborist {
         Ok(preview)
     }
 
+    fn absent_root_optional(&self, lock: Option<&Tree>, name: &str) -> bool {
+        let location = crate::can_place_dep::child_location("", name);
+        if lock.is_some_and(|previous| previous.inventory.get(&location).is_some()) {
+            return false;
+        }
+        // Do not use a metadata miss to discard an earlier installation,
+        // archive pin, dangling link or an ambiguous node_modules parent.
+        let mut path = self.path.clone();
+        for component in std::path::Path::new(&location).components() {
+            let std::path::Component::Normal(part) = component else {
+                return false;
+            };
+            path.push(part);
+            match path.symlink_metadata() {
+                Ok(info) if info.is_dir() => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     fn conflicting_peer(&self, tree: &Tree, edge: &Edge, dep: &Node) -> Option<Value> {
         let target = tree.deepest_nesting_target(&edge.from, &edge.name)?;
         let provider = dep.edges_out.values().find_map(|peer| {
@@ -594,6 +616,10 @@ impl Arborist {
                                     && tree.calc_dep_flags(Flags::default())[from.as_str()]
                                         .optional)
                             && (matches!(e.code, "ETARGET" | "E404" | "EINCOMPLETEMANIFEST")
+                                || e.uncached_public_packument
+                                    && edge.from.is_empty()
+                                    && edge.kind == crate::EdgeType::Optional
+                                    && self.absent_root_optional(lock, &edge.name)
                                 || e.code == "EFETCH"
                                     && (e.message.starts_with("ETARGET:")
                                         || e.message.starts_with("E404:"))) =>
@@ -615,7 +641,7 @@ impl Arborist {
                                 "ETARGET" | "E404" | "EALLOWGIT" | "EALLOWREMOTE"
                             ) =>
                     {
-                        continue
+                        continue;
                     }
                     other => other?,
                 };

@@ -111,3 +111,64 @@ fn required_failures_and_mismatched_identities_are_not_optional() {
     .unwrap_err();
     assert_eq!(bad.code, "ETARGET");
 }
+
+#[test]
+fn only_the_confirmed_uncached_root_optional_packument_is_inert() {
+    let root =
+        json!({"name":"fixture","version":"1.0.0","optionalDependencies":{"missing":"1.0.0"}});
+    let tree = Arborist::build_ideal_tree(root.clone(), |_| {
+        Err(Error::uncached_public_packument("offline"))
+    })
+    .unwrap();
+    let n = tree.inventory.get("node_modules/missing").unwrap();
+    assert!(n.inert());
+    assert_eq!(n.errors[0].code, "ENOTCACHED");
+    let lock = tree.lockfile_v3().unwrap();
+    assert_eq!(
+        lock["packages"][""]["optionalDependencies"],
+        root["optionalDependencies"]
+    );
+    assert!(lock["packages"].get("node_modules/missing").is_none());
+
+    let prior = Arborist::build_ideal_tree(root.clone(), |_| {
+        Ok(json!({"name":"missing","version":"1.0.0"}))
+    })
+    .unwrap();
+    let changed = json!({"optionalDependencies":{"missing":"2.0.0"}});
+    let err = Arborist::build_ideal_tree_with_lock(changed, Some(&prior), |_| {
+        Err(Error::uncached_public_packument("changed pin"))
+    })
+    .unwrap_err();
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        ("ENOTCACHED", "changed pin")
+    );
+
+    for (code, msg) in [
+        ("ENOTCACHED", "archive not cached"),
+        (
+            "EFETCH",
+            "ENOTCACHED: registry metadata unavailable offline",
+        ),
+        ("EINTEGRITY", "archive does not match"),
+        ("EFETCH", "Invalid registry URL"),
+    ] {
+        let err =
+            Arborist::build_ideal_tree(root.clone(), |_| Err(Error::new(code, msg))).unwrap_err();
+        assert_eq!((err.code, err.message.as_str()), (code, msg));
+    }
+    for root in [
+        json!({"dependencies":{"missing":"1"}}),
+        json!({"optionalDependencies":{"missing":"1"},"devDependencies":{"missing":"1"}}),
+        json!({"peerDependencies":{"missing":"1"}}),
+    ] {
+        let err = Arborist::build_ideal_tree(root, |_| {
+            Err(Error::uncached_public_packument("mandatory"))
+        })
+        .unwrap_err();
+        assert_eq!(
+            (err.code, err.message.as_str()),
+            ("ENOTCACHED", "mandatory")
+        );
+    }
+}

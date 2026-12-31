@@ -200,6 +200,30 @@ fn index_path(url: &str, c: &Config) -> std::io::Result<std::path::PathBuf> {
     let key = modpkg_ssri::from_data(url.as_bytes(), "sha256")?.hex_digest();
     Ok(c.cache().join("mod-packuments-v1").join(key))
 }
+/// An optional install may omit a never-cached public packument, not one
+/// with unavailable, corrupt or private evidence. Never reinterpret a missing
+/// content blob as a missing index record.
+pub fn uncached_public_packument(url: &str, c: &Config) -> bool {
+    use std::io::ErrorKind;
+    if !c.offline() || !super::public_metadata(url, c).unwrap_or(false) {
+        return false;
+    }
+    let Ok(pointer) = index_path(url, c) else {
+        return false;
+    };
+    let cache = c.cache();
+    let absent_or_dir = |path: &Path| match path.symlink_metadata() {
+        Ok(info) => info.is_dir(),
+        Err(err) => err.kind() == ErrorKind::NotFound,
+    };
+    absent_or_dir(&cache)
+        && pointer.parent().is_some_and(absent_or_dir)
+        && pointer
+            .symlink_metadata()
+            .is_err_and(|err| err.kind() == ErrorKind::NotFound)
+        && modpkg_cacache::entry_index::no_http_record(&cache, url)
+}
+
 fn read_packument(path: &Path, url: &str, c: &Config) -> std::io::Result<Value> {
     use std::io::ErrorKind;
     let cache = c.cache();
@@ -541,6 +565,56 @@ fn fetch(
 mod tests {
     use super::*;
     use std::{collections::BTreeMap, fs};
+    #[test]
+    fn only_never_cached_public_records_can_be_pruned_as_optional() {
+        use std::{collections::BTreeMap, fs};
+        let d = tempfile::tempdir().unwrap();
+        let url = "https://registry.npmjs.org/missing";
+        let env = BTreeMap::from([
+            (
+                "npm_config_cache".into(),
+                d.path().join("cache").to_string_lossy().into_owned(),
+            ),
+            ("npm_config_offline".into(), "true".into()),
+        ]);
+        let c = Config::load_from(d.path(), &env, &Default::default(), None).unwrap();
+        assert!(uncached_public_packument(url, &c));
+        let private = Config::load_from(
+            d.path(),
+            &env,
+            &BTreeMap::from([(
+                "//registry.npmjs.org/:_authToken".into(),
+                "test-only".into(),
+            )]),
+            None,
+        )
+        .unwrap();
+        assert!(!uncached_public_packument(url, &private));
+        let pointer = index_path(url, &c).unwrap();
+        let npm = modpkg_cacache::entry_index::bucket_path(
+            &c.cache(),
+            &format!("make-fetch-happen:request-cache:{url}"),
+        )
+        .unwrap();
+        let native = c
+            .cache()
+            .join("mod-index-v1")
+            .join(npm.strip_prefix(c.cache().join("index-v5")).unwrap());
+        for path in [pointer, npm, native] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "stale or corrupt record").unwrap();
+            assert!(!uncached_public_packument(url, &c));
+            fs::remove_file(&path).unwrap();
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink("missing-record", &path).unwrap();
+                assert!(!uncached_public_packument(url, &c));
+                fs::remove_file(&path).unwrap();
+            }
+            assert!(uncached_public_packument(url, &c));
+        }
+    }
+
     #[test]
     fn metadata_cache_is_scoped_and_validated() {
         let d = tempfile::tempdir().unwrap();
