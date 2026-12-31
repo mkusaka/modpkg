@@ -1488,6 +1488,7 @@ dependencies = [
  "globset",
  "icu_collator",
  "icu_locale_core",
+ "icu_properties",
  "indexmap",
  "modpkg-package-json",
  "serde_json",

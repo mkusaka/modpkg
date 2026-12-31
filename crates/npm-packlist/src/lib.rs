@@ -154,7 +154,9 @@ fn files_matcher(entry: &str) -> Option<FilesMatcher> {
     // globSync folds ordinary parent pairs even if the intermediate
     // directory does not exist. Match only paths from the root walk,
     // never join the user's pattern to a filesystem path.
-    if !entry.starts_with('/')
+    // processPackage removes one leading slash before globSync runs.
+    // Keep multiple leading separators out of relative parent folding.
+    if !entry.starts_with("//")
         && !entry.contains('\\')
         && let Some(folded) = modpkg_map_workspaces::fold_parents(&pattern)
     {
@@ -435,7 +437,10 @@ fn excluded(lower: &str, kind: Kind, required: bool) -> bool {
 // The surrogate path is used only for matching, never for filesystem I/O.
 fn glob_match(path: &Path, matcher: &GlobMatcher) -> bool {
     let pat = matcher.glob().glob();
-    if path.as_os_str().is_ascii() || !pat.contains(['?', '[']) || pat.contains('\0') {
+    if path.as_os_str().is_ascii() && !pat.contains("[:punct:]")
+        || !pat.contains(['?', '['])
+        || pat.contains('\0')
+    {
         return matcher.is_match(path);
     }
     let Some(key) = path.to_str() else {

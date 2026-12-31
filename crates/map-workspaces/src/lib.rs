@@ -138,19 +138,24 @@ fn wildcard_parts<'a>(pat: &'a str, key: &'a str) -> Option<(&'a str, &'a str, &
 }
 
 /// Match the code units used by minimatch against globset's byte patterns.
-/// Ordinary wildcards consume UTF-16 units. A component using `[:cntrl:]`
-/// instead enables Unicode mode and tests one scalar for category Cc.
+/// Ordinary wildcards consume UTF-16 units. Named Unicode classes
+/// enable scalar matching for the entire path component.
 /// Reserve a byte outside ASCII so ordinary letters never look like NUL.
 pub fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
     let pat = matcher.glob().glob();
-    if key.is_ascii() || !pat.contains(['?', '[']) || pat.contains('\0') {
+    // POSIX punctuation includes ASCII symbols such as '+' in globset.
+    // Minimatch uses Unicode P, so even an ASCII key can need projection.
+    if key.is_ascii() && !pat.contains("[:punct:]")
+        || !pat.contains(['?', '['])
+        || pat.contains('\0')
+    {
         return matcher.is_match(key);
     }
     let mut units = Vec::with_capacity(key.len());
     // A single globstar must consume exactly the excess components.
     // Leave ambiguous alignments to the original full-path matcher.
     if pat.contains('/')
-        && (!pat.is_ascii() || pat.contains("[:cntrl:]"))
+        && (!pat.is_ascii() || pat.contains("[:"))
         && !pat.contains(['\\', '{', '}'])
         && pat.split('/').filter(|&s| s == "**").count() <= 1
     {
@@ -182,7 +187,82 @@ pub fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
     matcher.is_match_candidate(&globset::Candidate::from_bytes(&units))
 }
 
+// One byte mapping can serve repeated occurrences of the same class,
+// even when some are negated. Leave mixed or compound ranges intact.
+fn repeated_class(mut body: &str) -> Option<&str> {
+    let mut previous = None;
+    loop {
+        body = body.trim_start_matches(['*', '?']);
+        if body.is_empty() {
+            return previous;
+        }
+        let class = body.strip_prefix('[')?;
+        let class = class.strip_prefix(['!', '^']).unwrap_or(class);
+        let end = class.find("]]")? + 1;
+        let name = &class[..end];
+        if previous.is_some_and(|old| old != name) {
+            return None;
+        }
+        previous = Some(name);
+        body = &class[end + 1..];
+    }
+}
+
+// globset expands POSIX classes to ASCII byte ranges. For a single
+// Unicode class surrounded by ? or * we can project each scalar to a
+// matching or nonmatching byte. Keep the literal prefix and suffix
+// intact so this projection cannot turn a different name into a match.
+fn append_class_units(units: &mut Vec<u8>, pat: &str, key: &str) -> Option<()> {
+    use icu_properties::props::{GeneralCategory, GeneralCategoryGroup as Group};
+
+    let start = pat.find(['?', '*', '['])?;
+    let end = pat.rfind(['?', '*', ']'])? + 1;
+    let name = repeated_class(pat.get(start..end)?)?;
+    let letters = Group::Letter.union(Group::LetterNumber);
+    let (group, matched) = match name {
+        "[:alpha:]" => (letters, b'A'),
+        "[:alnum:]" => (letters.union(Group::DecimalNumber), b'A'),
+        "[:digit:]" => (Group::DecimalNumber, b'0'),
+        "[:lower:]" => (Group::LowercaseLetter, b'a'),
+        "[:upper:]" => (Group::UppercaseLetter, b'A'),
+        "[:space:]" => (Group::Separator, b' '),
+        "[:blank:]" => (Group::SpaceSeparator, b' '),
+        "[:punct:]" => (Group::Punctuation, b'!'),
+        "[:graph:]" => (Group::Separator.union(Group::Other), b'!'),
+        _ => return None,
+    };
+    // Preserve the original bytes for globset to compare. ASCII stems
+    // and extensions can differ in case when globSync enables nocase.
+    if pat.contains(['{', '}', '\\']) {
+        return None;
+    }
+    let (prefix, tail) = key.split_at_checked(start)?;
+    let width = tail.len().checked_sub(pat.len() - end)?;
+    let (subject, suffix) = tail.split_at_checked(width)?;
+    let categories = icu_properties::CodePointMapData::<GeneralCategory>::new();
+    units.extend_from_slice(prefix.as_bytes());
+    units.extend(subject.chars().map(|c| {
+        if c == '/' || c.is_ascii() && name != "[:punct:]" {
+            return c as u8;
+        }
+        let category = categories.get(c);
+        // Preserve opposite case for globset's case-insensitive mode.
+        match (name, category) {
+            ("[:lower:]", GeneralCategory::UppercaseLetter) => b'A',
+            ("[:upper:]", GeneralCategory::LowercaseLetter) => b'a',
+            _ if group.contains(category) != (name == "[:graph:]") => matched,
+            _ => u8::MAX,
+        }
+    }));
+    units.extend_from_slice(suffix.as_bytes());
+    Some(())
+}
+
 fn append_units(units: &mut Vec<u8>, pat: &str, key: &str) {
+    let named = pat.contains("[:") && !pat.contains('/');
+    if named && append_class_units(units, pat, key).is_some() {
+        return;
+    }
     let Some((prefix, subject, suffix)) = wildcard_parts(pat, key) else {
         units.extend_from_slice(key.as_bytes());
         return;
@@ -2754,6 +2834,85 @@ mod tests {
                 keys.sort_unstable();
                 assert_eq!(keys, expected);
             }
+        }
+    }
+
+    // npm/cli 7acc3775 minimatch/dist/commonjs/brace-expressions.js:
+    // alpha includes letter numbers, digit includes only Nd, and the
+    // Unicode flag applies even to a preceding question mark.
+    #[test]
+    fn unicode_workspace_classes_use_scalar_categories_per_component() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["p/a漢", "p/bⅧ", "p/c𐐨", "p/dΔ", "p/e²", "p/𐐨２"];
+        let mut lock = workspace_fixture(root, &names);
+        for (pattern, indices) in [
+            ("p/?[[:alpha:]]", vec![0, 1, 2, 3]),
+            ("p/?[![:alpha:]]", vec![4, 5]),
+            ("p/?[[:alnum:]]", vec![0, 1, 2, 3, 5]),
+            ("p/?[[:digit:]]", vec![5]),
+            ("p/?[[:lower:]]", vec![2]),
+            ("p/?[[:upper:]]", vec![3]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            assert_eq!(disk, cached, "{pattern}");
+            let expected: Vec<_> = indices.into_iter().map(|i| names[i]).collect();
+            assert_eq!(cached.into_keys().collect::<Vec<_>>(), expected, "{pattern}");
+        }
+        let blank = compile("a[[:blank:]]b").unwrap();
+        let space = compile("a[[:space:]]b").unwrap();
+        assert!(glob_match(&blank, "a\u{3000}b"));
+        assert!(!glob_match(&blank, "a\u{2028}b"));
+        assert!(glob_match(&space, "a\u{2028}b"));
+    }
+
+    // npm/cli 7acc3775 minimatch combines adjacent Unicode classes in
+    // a single /u expression, including negative classes and wildcards.
+    #[test]
+    fn repeated_classes_preserve_literal_stems_and_scalar_widths() {
+        let digits = compile("release-[[:digit:]][[:digit:]]").unwrap();
+        assert!(glob_match(&digits, "release-２٣"));
+        assert!(!glob_match(&digits, "release-２²"));
+        let prefix = compile("release-[![:digit:]]?[[:digit:]]").unwrap();
+        assert!(glob_match(&prefix, "release-漢𐐨２"));
+        assert!(!glob_match(&prefix, "release-２𐐨２"));
+        let letters = compile("lib-[[:alpha:]]*[[:alpha:]].js").unwrap();
+        assert!(glob_match(&letters, "lib-α2漢.js"));
+        assert!(!glob_match(&letters, "lib-α2漢.ts"));
+    }
+
+    // npm-packlist uses globSync's native nocase default for files.
+    // Both modes must compare the filename surrounding a Unicode class.
+    #[test]
+    fn class_projection_leaves_literal_case_to_the_matcher() {
+        let pattern = "Pkg-[[:alpha:]].JS";
+        for nocase in [false, true] {
+            let matcher = compile_glob(pattern, true, nocase).unwrap();
+            assert!(glob_match(&matcher, "Pkg-漢.JS"));
+            assert_eq!(glob_match(&matcher, "pkg-漢.js"), nocase);
+            assert!(!glob_match(&matcher, "app-漢.js"));
+            assert!(!glob_match(&matcher, "Pkg-漢.TS"));
+        }
+    }
+
+    // npm/cli 7acc3775 minimatch brace-expressions.js uses P for
+    // punctuation and excludes Z and C for graphical characters.
+    #[test]
+    fn posix_punctuation_and_graphical_symbols_are_distinct() {
+        let punct = compile("pkg-[[:punct:]]").unwrap();
+        let graph = compile("pkg-[[:graph:]]").unwrap();
+        for (name, punctuation, graphical) in [
+            ("pkg-。", true, true),
+            ("pkg-_", true, true),
+            ("pkg-+", false, true),
+            ("pkg-🐱", false, true),
+            ("pkg-\u{a0}", false, false),
+            ("pkg-\u{200b}", false, false),
+        ] {
+            assert_eq!(glob_match(&punct, name), punctuation, "{name}");
+            assert_eq!(glob_match(&graph, name), graphical, "{name}");
         }
     }
 

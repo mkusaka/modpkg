@@ -300,7 +300,28 @@ fn js_date_string(date: &str) -> Option<i64> {
     let rest = rest.trim_start_matches(padding);
     // An explicit named zone can follow the last digit directly
     // (01-Jan-2024Z). Do not infer a zone for a host-local date.
-    let (third, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit())?);
+    let (third, suffix) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit())?);
+    // Unix date and git log put the clock before the year. Require
+    // the explicit zone on either side of the year to stay host-independent.
+    let reordered;
+    let (third, rest) = if suffix.starts_with(':') && clock_field(third) {
+        let mut fields = rest.split_ascii_whitespace();
+        let clock = fields.next()?;
+        let a = fields.next()?;
+        let b = fields.next()?;
+        if fields.next().is_some() {
+            return None;
+        }
+        let (year, zone) = if a.bytes().all(|c| c.is_ascii_digit()) {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        reordered = format!(" {clock} {zone}");
+        (year, reordered.as_str())
+    } else {
+        (third, suffix)
+    };
     if !rest.starts_with([' ', ',']) && !rest.as_bytes()[0].is_ascii_alphabetic() {
         return None;
     }
@@ -401,6 +422,10 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "Dec 31, 2023 17:02:03 PST",
         "Mon Jan 1 2024 01:02:03 UTC",
         "Mon Jan  1 2024 01:02:03 UTC",
+        "Mon Jan  1 01:02:03 2024 GMT",
+        "Mon Jan  1 10:02:03 +0900 2024",
+        "Sun Dec 31 17:02:03 PST 2023",
+        "Sun Dec 31 17:02:03 2023 GMT-0800",
         "Jan   1,  2024  01:02:03 UTC",
         "Mon, Jan 1 2024 01:02:03 UTC",
         "Mon Jan 1, 2024 1:2:3Z",

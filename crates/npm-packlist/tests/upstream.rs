@@ -596,6 +596,11 @@ fn files_wildcards_use_utf16_widths_for_unicode_paths() {
             vec!["p/*/*/[![:cntrl:]].js"],
             vec!["p/a/漢/α.js", "p/a/漢/漢.js", "p/a/漢/𐐨.js"],
         ),
+        (
+            vec!["pkg-[[:alpha:]].js"],
+            vec!["pkg-α.js", "pkg-漢.js", "pkg-𐐨.js"],
+        ),
+        (vec!["pkg-*.js", "!pkg-[[:alpha:]].js"], vec![]),
         // npm-packlist's globSync uses Unicode mode for POSIX cntrl.
         (vec!["pkg?[[:cntrl:]].js"], vec![]),
         (vec!["pkg?[![:cntrl:]]?.js"], vec![]),
@@ -609,6 +614,25 @@ fn files_wildcards_use_utf16_widths_for_unicode_paths() {
         assert_eq!(paths.pop().as_deref(), Some("package.json"));
         paths.sort_unstable();
         assert_eq!(paths, expected);
+    }
+}
+
+// npm/npm-packlist v11.3.0 processPackage delegates POSIX classes to
+// globSync. Its nocase default follows the host for magic patterns.
+#[test]
+fn files_posix_classes_keep_native_case_and_exclude_symbols_from_punctuation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for file in ["package.json", "α.js", "Δ.js", "漢.js", "+.js", "_.js"] {
+        fs::write(root.join(file), "{}").unwrap();
+    }
+    let pkg = serde_json::json!({"files":["[[:upper:]].js","[[:punct:]].js"]});
+    let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    paths.sort_unstable();
+    if cfg!(any(windows, target_os = "macos")) {
+        assert_eq!(paths, ["_.js", "package.json", "Δ.js", "α.js"]);
+    } else {
+        assert_eq!(paths, ["_.js", "package.json", "Δ.js"]);
     }
 }
 
@@ -699,6 +723,9 @@ fn file_patterns_normalize_internal_separators_before_negation() {
         vec!["/./lib/sub/a.js"],
         vec!["/./lib/sub/*.js", "!/./lib/sub/b.js"],
         vec!["absent/../lib/sub/a.js"],
+        vec!["/absent/../lib/sub/a.js"],
+        vec!["/lib/sub/*.js", "!/lib/sub/absent/../b.js"],
+        vec!["/lib/sub/a.js", "/lib/../../outside.js"],
         vec!["lib/*/../sub/*.js", "!lib/sub/absent/../b.js"],
         vec!["lib/sub/a.js", "../outside.js", "lib/../../outside.js"],
     ] {
