@@ -336,3 +336,59 @@ fn offline_boolean_options_do_not_change_local_sbom_graphs_or_lock_errors() {
         }
     }
 }
+
+#[test]
+fn spdx_relationships_keep_physical_sources_but_collapse_duplicate_alias_edges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"root","version":"1.0.0",
+                    "dependencies":{"a":"1.0.0","b":"1.0.0","c":"1.0.0","leaf":"1.0.0"}});
+    write(root, "", pkg.clone());
+    let mut entries = json!({"":pkg,"node_modules/leaf":{"name":"leaf","version":"1.0.0"}});
+    for name in ["a", "b", "c"] {
+        let parent = format!("node_modules/{name}");
+        let owner = format!("{parent}/node_modules/owner");
+        entries[parent] = json!({"name":name,"version":"1.0.0","dependencies":{"owner":"1.0.0"}});
+        let mut deps = json!({"leaf":"*"});
+        if name == "a" {
+            deps["leaf-alias"] = "npm:leaf@1.0.0".into();
+            entries[format!("{owner}/node_modules/leaf-alias")] =
+                json!({"name":"leaf","version":"1.0.0"});
+        }
+        if name == "c" {
+            entries[format!("{owner}/node_modules/leaf")] =
+                json!({"name":"leaf","version":"2.0.0"});
+        }
+        entries[owner] = json!({"name":"owner","version":"1.0.0","dependencies":deps});
+    }
+    std::fs::write(
+        root.join("package-lock.json"),
+        json!({
+            "name":"root","version":"1.0.0","lockfileVersion":3,"packages":entries
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let bom = report(root, &["--sbom-format=spdx", "--package-lock-only"]);
+    let packages = bom["packages"].as_array().unwrap();
+    assert_eq!(packages.iter().filter(|p| p["name"] == "owner").count(), 1);
+    let rels = bom["relationships"].as_array().unwrap();
+    let from_owner = rels
+        .iter()
+        .filter(|r| r["relatedSpdxElement"] == "SPDXRef-Package-owner-1.0.0")
+        .map(|r| {
+            (
+                r["spdxElementId"].as_str().unwrap(),
+                r["relationshipType"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        from_owner,
+        [
+            ("SPDXRef-Package-leaf-1.0.0", "DEPENDENCY_OF"),
+            ("SPDXRef-Package-leaf-1.0.0", "DEPENDENCY_OF"),
+            ("SPDXRef-Package-leaf-2.0.0", "DEPENDENCY_OF"),
+        ]
+    );
+}

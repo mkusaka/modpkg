@@ -33,7 +33,14 @@ pub(super) fn output(report: &Report) -> Value {
     let mut relationships = vec![
         json!({"spdxElementId":"SPDXRef-DOCUMENT","relatedSpdxElement":id,"relationshipType":"DESCRIBES"}),
     ];
-    for (item, edges) in report.items.iter().zip(&report.edges) {
+    // npm deduplicates package descriptions by ID, but relationships by
+    // physical source node. Aliases within one node still collapse below.
+    for source in &report.sources {
+        let item = &report.items[source.item];
+        let edges = source
+            .duplicate
+            .as_ref()
+            .map_or(&report.edges[source.item], |d| &d.0);
         let mut seen = HashSet::new();
         // npm's Node loads workspaces before ordinary dependencies.
         // SPDX emits relationships in that order, retaining each group's order.
@@ -55,7 +62,15 @@ pub(super) fn output(report: &Report) -> Value {
             }
         }
     }
-    for item in report.items.iter().filter(|item| item.flags.extraneous) {
+    for source in &report.sources {
+        let item = &report.items[source.item];
+        if !source
+            .duplicate
+            .as_ref()
+            .map_or(item.flags.extraneous, |d| d.1)
+        {
+            continue;
+        }
         relationships.push(json!({"spdxElementId":item.spdx_id(),"relatedSpdxElement":id,"relationshipType":"OPTIONAL_DEPENDENCY_OF"}));
     }
     json!({"spdxVersion":"SPDX-2.3","dataLicense":"CC0-1.0","SPDXID":"SPDXRef-DOCUMENT","name":root.id,

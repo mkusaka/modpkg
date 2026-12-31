@@ -34,9 +34,17 @@ impl Item<'_> {
     }
 }
 
+// Reports describe unique package IDs, but each physical source node owns
+// its own set of outgoing relationships. Most sources need no extra data.
+struct SpdxSource {
+    item: usize,
+    duplicate: Option<(Vec<(usize, EdgeType)>, bool)>,
+}
+
 struct Report<'a> {
     items: Vec<Item<'a>>,
     edges: Vec<Vec<(usize, EdgeType)>>,
+    sources: Vec<SpdxSource>,
     package_type: String,
     timestamp: String,
     uuid: String,
@@ -215,6 +223,7 @@ fn collect<'a>(
     let mut items = vec![];
     let mut seen = BTreeMap::new();
     let mut indices = BTreeMap::new();
+    let mut physical = Vec::with_capacity(nodes.len());
     for (loc, node) in nodes {
         let location = links
             .iter()
@@ -231,34 +240,41 @@ fn collect<'a>(
                 display.optional || pkg["dev"] == true || pkg["devOptional"] == true;
         }
         let item = item(node, display, location)?;
+        let next = items.len();
         let index = *seen.entry(item.id.clone()).or_insert_with(|| {
             items.push(item);
             items.len() - 1
         });
         indices.insert(loc, index);
+        physical.push((index, (index != next).then_some((node, display.extraneous))));
     }
     if items.is_empty() {
         return Err("ESBOMPROBLEMS: missing project root".into());
     }
-    let edges = items
-        .iter()
-        .map(|item| {
-            item.node
-                .edges_out
-                .values()
-                .filter_map(|e| {
-                    let to = e.to.as_deref()?;
-                    indices
-                        .get(links.get(to).copied().unwrap_or(to))
-                        .map(|&index| (index, e.kind))
-                })
-                .collect()
+    let outgoing = |node: &Node| -> Vec<(usize, EdgeType)> {
+        node.edges_out
+            .values()
+            .filter_map(|e| {
+                let to = e.to.as_deref()?;
+                indices
+                    .get(links.get(to).copied().unwrap_or(to))
+                    .map(|&index| (index, e.kind))
+            })
+            .collect()
+    };
+    let edges = items.iter().map(|item| outgoing(item.node)).collect();
+    let sources = physical
+        .into_iter()
+        .map(|(item, duplicate)| SpdxSource {
+            item,
+            duplicate: duplicate.map(|(node, extraneous)| (outgoing(node), extraneous)),
         })
         .collect();
     let now = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now());
     Ok(Report {
         items,
         edges,
+        sources,
         package_type,
         timestamp: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         uuid: uuid()?,
