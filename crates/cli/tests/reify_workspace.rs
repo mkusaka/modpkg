@@ -239,6 +239,62 @@ fn filtered_install_and_ci_match_declared_dash_directories_before_mutating() {
 }
 
 #[test]
+fn safe_unmatched_install_selectors_report_the_npm_error_without_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_package(root, &json!({"name":"root","workspaces":["other"]}));
+    write_package(
+        &root.join("other"),
+        &json!({"name":"other","version":"1.0.0"}),
+    );
+    for (flags, selector) in [
+        (&["--workspace=-missing"][..], "-missing"),
+        (
+            &["--workspace=-missing", "--include-workspace-root"][..],
+            "-missing",
+        ),
+        (&["--workspace="][..], ""),
+    ] {
+        let run = |mut command: Command| {
+            command
+                .current_dir(root)
+                .args([
+                    "install",
+                    "--silent",
+                    "--json",
+                    "--offline",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                    "--cache",
+                    "cache",
+                ])
+                .args(flags)
+                .output()
+                .unwrap()
+        };
+        let out = run(Command::new(env!("CARGO_BIN_EXE_mod")));
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stderr.is_empty());
+        let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            value,
+            json!({"error":{"summary":format!("No workspaces found:\n  --workspace={selector}"),"detail":""}})
+        );
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut node = Command::new("node");
+            node.arg(std::path::absolute(oracle).unwrap());
+            let npm = run(node);
+            assert_eq!(out.status.code(), npm.status.code());
+            assert_eq!(out.stdout, npm.stdout);
+            assert_eq!(out.stderr, npm.stderr);
+        }
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+#[test]
 fn no_args() {
     let p = Project::mkdirp(true);
     p.layout(true, true, false);

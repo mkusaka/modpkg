@@ -419,20 +419,21 @@ fn select_at_inner(
     // A workspace option has already consumed its operand. A directory can
     // start with a dash, and another filter may select a declared member.
     // Do not let option-shaped input fall back to a root-only mutation.
-    let option_shaped = |f: &&str| f.is_empty() || f.starts_with('-');
-    if !inspection && selected.values().all(|path| path == &root) {
-        // Keep accidental option assignments out of script error messages.
-        // Simple nopt operands still appear in npm's ordinary no-match error.
-        let unsafe_to_echo = |f: &&str| {
-            option_shaped(f)
-                && !f
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        };
-        if (!scripts && filters.iter().any(option_shaped))
-            || (scripts && filters.iter().any(unsafe_to_echo))
-        {
+    if !inspection
+        && selected.values().all(|path| path == &root)
+        && filters.iter().any(|f| f.is_empty() || f.starts_with('-'))
+    {
+        // Simple nopt operands can appear in npm's no-match diagnostic.
+        // Never copy a mistaken assignment (including a different selector)
+        // into an error, even when it accompanies an otherwise harmless name.
+        if !filters.iter().all(|f| {
+            f.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        }) {
             return Err("EUSAGE: missing workspace".into());
+        }
+        if !scripts {
+            return Err(no_matches(&filters));
         }
     }
     if selected.is_empty() && matches!(lookup, Lookup::Parents | Lookup::ConfiguredRoot) {
