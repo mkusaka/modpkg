@@ -2405,3 +2405,49 @@ fn link_filters_lexical_self_arguments_before_planning_registration() {
     assert!(!app.join("node_modules").exists());
     assert!(!app.join("absent").exists());
 }
+
+// npm/cli 7acc3775 test/lib/commands/link.js "link global linked pkg to
+// local nm when using args", with PackageJson.normalize's binDir step.
+#[test]
+fn link_expands_directory_commands_without_editing_the_source_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let lib = root.join("lib");
+    let prefix = root.join("global");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir_all(lib.join("tools")).unwrap();
+    fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let source = r#"{"name":"lib","version":"1.0.0","directories":{"bin":"tools"}}"#;
+    fs::write(lib.join("package.json"), source).unwrap();
+    fs::write(lib.join("tools/tool"), "#!/usr/bin/env node\n").unwrap();
+    let link = |flag: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts", "--save"])
+            .args([flag, "../lib"])
+            .output()
+            .unwrap()
+    };
+    let (local, global) = if cfg!(windows) {
+        ("node_modules/.bin/tool.cmd", "tool.cmd")
+    } else {
+        ("node_modules/.bin/tool", "bin/tool")
+    };
+    for (flag, enabled) in [("--no-bin-links", false), ("--bin-links", true)] {
+        let out = link(flag);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(app.join(local).is_file(), enabled);
+        assert_eq!(prefix.join(global).is_file(), enabled);
+        for lock in ["package-lock.json", "node_modules/.package-lock.json"] {
+            let data = fs::read(app.join(lock)).unwrap();
+            let doc: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(doc["packages"]["../lib"]["bin"]["tool"], "tools/tool");
+        }
+        assert_eq!(fs::read_to_string(lib.join("package.json")).unwrap(), source);
+    }
+}

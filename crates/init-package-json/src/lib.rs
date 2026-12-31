@@ -387,7 +387,7 @@ fn load(dir: &Path) -> Result<PackageJson, String> {
         return Err("Refusing to update a symlinked manifest".into());
     }
     let mut pkg = if file.try_exists().map_err(|e| e.to_string())? {
-        PackageJson::load(dir)?
+        PackageJson::load_for_normalize(dir)?
     } else {
         PackageJson::create(dir)
     };

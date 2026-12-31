@@ -4191,3 +4191,43 @@ fn invalid_archive_manifests_fail_before_pack_or_installation() {
         }
     }
 }
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
+// normalizes directory manifests. Diff and removal must use the same bins.
+#[test]
+fn global_directory_bins_are_repaired_and_retired_with_their_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = root.join("lib");
+    let pkg = json!({"name":"lib","version":"1.0.0","directories":{"bin":"tools"}});
+    manifest(&source, pkg.clone());
+    fs::create_dir(source.join("tools")).unwrap();
+    let tool = source.join("tools/probe");
+    fs::write(&tool, "#!/usr/bin/env node\n").unwrap();
+    let prefix = root.join("global");
+    let bin = if cfg!(windows) {
+        prefix.join("probe.cmd")
+    } else {
+        prefix.join("bin/probe")
+    };
+    let run_global = |command: &str, spec: &str, dry: bool| {
+        let mut args = vec![command, "-g", "--json", "--prefix", prefix.to_str().unwrap()];
+        args.extend(["--ignore-scripts", spec]);
+        if dry {
+            args.push("--dry-run");
+        }
+        let out = run(root, &args, true);
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(run_global("install", "./lib", false)["added"], 1);
+    assert!(bin.is_file());
+    fs::remove_file(&bin).unwrap();
+    assert_eq!(run_global("install", "./lib", true)["changed"], 1);
+    assert!(bin.symlink_metadata().is_err());
+    assert_eq!(run_global("install", "./lib", false)["changed"], 1);
+    assert!(bin.is_file());
+    assert_eq!(run_global("uninstall", "lib", false)["removed"], 1);
+    assert!(bin.symlink_metadata().is_err());
+    assert!(tool.is_file());
+    assert_eq!(read(&source, "package.json"), pkg);
+}

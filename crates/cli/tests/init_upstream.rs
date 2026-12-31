@@ -698,3 +698,36 @@ fn workspace_mkdir_distinguishes_a_file_from_a_blocked_parent() {
         }
     }
 }
+
+// npm/cli 7acc3775 init-package-json/lib/init-package-json.js loads with
+// create:true, then normalizes the existing content before asking questions.
+#[test]
+fn init_normalizes_falsy_manifests_before_writing_or_registering_a_member() {
+    for workspace in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let owner = r#"{"name":"owner"}"#;
+        let mut args = vec!["-y", "--json", "--silent"];
+        let file = if workspace {
+            args.extend(["-w", "lib"]);
+            fs::write(root.join("package.json"), owner).unwrap();
+            fs::create_dir(root.join("lib")).unwrap();
+            root.join("lib/package.json")
+        } else {
+            root.join("package.json")
+        };
+        for content in ["null", "false", "0", "\"\""] {
+            fs::write(&file, content).unwrap();
+            let out = invoke(root, &args, false);
+            let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let error = json!({"summary":"Can not normalize without content","detail":""});
+            assert_eq!(result["error"], error);
+            assert_eq!(fs::read_to_string(&file).unwrap(), content);
+            if workspace {
+                assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), owner);
+            }
+            assert!(!root.join("node_modules").exists());
+            assert!(!root.join("package-lock.json").exists());
+        }
+    }
+}

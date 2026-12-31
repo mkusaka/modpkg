@@ -59,8 +59,9 @@ fn style(color: bool, code: u8, s: &str) -> String {
 }
 
 fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
-    let mut raw = read_object(&path.join("npm-shrinkwrap.json"))
-        .or_else(|| read_object(&path.join("package-lock.json")))?;
+    // npm 12 Shrinkwrap.#filenameSet loads package-lock.json for the
+    // virtual tree. A legacy shrinkwrap neither supplies nor overrides it.
+    let mut raw = read_object(&path.join("package-lock.json"))?;
     // A legacy npx lock may point to a sibling of the cache entry.
     // Display these paths lexically, without loading or following outside links.
     let mut links = std::collections::HashMap::new();

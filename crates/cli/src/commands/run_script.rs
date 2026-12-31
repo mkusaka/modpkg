@@ -217,9 +217,16 @@ pub fn run(
     exit: &mut crate::utils::exit_handler::ExitHandler,
 ) -> Result<i32, String> {
     if let Some(prefix) = crate::utils::cmd_list::missing_project_prefix() {
-        return Err(crate::utils::error_message::missing_manifest(
-            &prefix.join("package.json"),
-        ));
+        // PackageJson.normalize reports the failed manifest open, not
+        // chdir. The OS can distinguish a file ancestor from a missing one.
+        let file = prefix.join("package.json");
+        if file
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotADirectory)
+        {
+            return Err(crate::utils::error_message::non_directory_manifest(&file));
+        }
+        return Err(crate::utils::error_message::missing_manifest(&file));
     }
     let selection = super::workspaces::select_for_scripts(input)?;
     let args = &selection.args;

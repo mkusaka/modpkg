@@ -122,6 +122,24 @@ fn missing_bins(
     Ok(Some(serde_json::json!({"bin":missing})))
 }
 
+// Link.linkInstall reads directory sources through PackageJson.normalize.
+// Expand implicit commands for both placement and lock serialization without
+// rewriting the source or changing the treatment of explicit bin entries.
+fn source_package(source: &Path) -> Result<PackageJson, String> {
+    let mut pkg = super::pkg::load_for_normalize(source)?;
+    PackageJson::validate_bin_declarations(&pkg.content)?;
+    expand_directory_bins(&mut pkg)?;
+    Ok(pkg)
+}
+
+pub(super) fn expand_directory_bins(pkg: &mut PackageJson) -> Result<(), String> {
+    use modpkg_package_json::has_content;
+    if !has_content(&pkg.content["bin"]) && has_content(&pkg.content["directories"]["bin"]) {
+        pkg.normalize_steps(&["binDir"], None)?;
+    }
+    Ok(())
+}
+
 fn place_tracked(
     source: &Path,
     modules: &Path,
@@ -131,8 +149,7 @@ fn place_tracked(
     changes: &mut batch::Changes,
 ) -> Result<(String, Placement), String> {
     let source = source.canonicalize().map_err(|e| e.to_string())?;
-    let mut manifest = super::pkg::load_for_normalize(&source)?.content;
-    PackageJson::validate_bin_declarations(&manifest)?;
+    let mut manifest = source_package(&source)?.content;
     let name = manifest["name"]
         .as_str()
         .ok_or("Missing name in local package")?

@@ -128,12 +128,15 @@ fn install_tree(
     let (name, request, file) = match arg.kind {
         Kind::Directory => {
             let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
-            let package = super::pkg::load_for_normalize(source)?;
+            let mut package = super::pkg::load_for_normalize(source)?;
             super::link::check_directory(&package.content, cfg)?;
             let bins = cfg.get("bin-links") != Some("false");
             let modules = base.join("node_modules");
             let (name, added) = super::link::place_with_status(source, &modules, true, bins, dry)?;
             let path = modules.join(&name);
+            if !added && bins {
+                super::link::expand_directory_bins(&mut package)?;
+            }
             let manifest = &package.content;
             let version = manifest["version"].as_str();
             // Arborist's diff treats a missing executable as a change even
@@ -1168,7 +1171,13 @@ fn plan_removal(
         }
         return Ok(0);
     }
-    let pkg = PackageJson::load(&path)?.content;
+    let mut package = PackageJson::load(&path)?;
+    if path.is_symlink() {
+        // Match placement while checking ownership against the installed
+        // link itself. Never remove a command claimed by another package.
+        super::link::expand_directory_bins(&mut package)?;
+    }
+    let pkg = package.content;
     if pkg["name"] != name {
         return Err("Package name mismatch".into());
     }

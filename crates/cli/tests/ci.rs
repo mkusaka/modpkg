@@ -4402,3 +4402,63 @@ else fs.writeFileSync('package.json', data === 'blank' ? '' : data)
         }
     }
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js loads directory links through
+// PackageJson.normalize. normalize.js expands binDir only for falsy bin.
+#[test]
+fn workspace_bin_directory_fallback_uses_javascript_truthiness() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = json!({"name":"app","workspaces":["packages/*"]});
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    let bins = [json!(false), json!(""), json!(0), json!({})];
+    for (index, bin) in bins.iter().enumerate() {
+        let name = format!("tool-{index}");
+        let dir = root.join("packages").join(&name);
+        fs::create_dir_all(dir.join("tools")).unwrap();
+        let pkg = json!({
+            "name":name, "version":"1.0.0", "bin":bin, "directories":{"bin":"tools"}
+        });
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(dir.join("tools").join(name), "#!/usr/bin/env node\n").unwrap();
+    }
+    invoke(root, &["install"]);
+    for lock in ["package-lock.json", "node_modules/.package-lock.json"] {
+        let document = read(root, lock);
+        let packages = &document["packages"];
+        for (index, bin) in bins.iter().enumerate() {
+            let name = format!("tool-{index}");
+            let location = format!("packages/{name}");
+            let target = &packages[&location]["bin"][&name];
+            if bin.is_object() {
+                assert!(target.is_null(), "{lock} {name}");
+            } else {
+                assert_eq!(target, &json!(format!("tools/{name}")), "{lock} {name}");
+            }
+            assert_eq!(read(root, &format!("{location}/package.json"))["bin"], *bin);
+        }
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js and @npmcli/package-json/read-package.js
+// use UTF-8 text reads for workspace and explicit file: link targets alike.
+#[test]
+fn local_link_metadata_uses_utf8_substitution_without_rewriting_the_member() {
+    for owner in [
+        json!({"name":"app","workspaces":["lib"]}),
+        json!({"name":"app","dependencies":{"lib":"file:lib"}}),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("lib");
+        fs::create_dir(&dir).unwrap();
+        fs::write(root.join("package.json"), owner.to_string()).unwrap();
+        let member = b"{\"name\":\"lib\",\"version\":\"1.0.0\",\"license\":\"X-\xff\"}";
+        fs::write(dir.join("package.json"), member).unwrap();
+        invoke(root, &["install", "--package-lock-only"]);
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["packages"]["lib"]["license"], "X-\u{fffd}");
+        assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], "lib");
+        assert_eq!(fs::read(dir.join("package.json")).unwrap(), member.as_slice());
+    }
+}

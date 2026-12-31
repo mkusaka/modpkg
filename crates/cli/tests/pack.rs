@@ -515,6 +515,8 @@ fn explicit_workspace_root() {
     for (before, after) in [
         (&["--color", "always"][..], &[][..]),
         (&[][..], &["--color=always"][..]),
+        (&["--no-color", "always"][..], &[][..]),
+        (&[][..], &["--no-color=always"][..]),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(cwd)

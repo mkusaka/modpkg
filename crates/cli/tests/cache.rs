@@ -210,6 +210,21 @@ fn cache_add_usage_honors_project_json_and_cli_negation() {
     }
 }
 
+fn inspect_npx(root: &std::path::Path, args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["cache", "npx"])
+        .args(args)
+        .args(["--offline", "--no-color", "--cache"])
+        .arg(root.join("fixture"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
+}
+
 // npm/cli 7acc3775 test/lib/commands/cache.js "cache npx ls: some entries"
 // and "cache npx info: valid entry with _npx directory package".
 #[test]
@@ -223,20 +238,7 @@ fn npx_inspection_decodes_manifest_and_lock_as_utf8_without_rewriting_them() {
     let lock = b"{\"lockfileVersion\":3,\"packages\":{\"\":{\"description\":\"\xff\"}}}";
     fs::write(entry.join("package.json"), pkg).unwrap();
     fs::write(entry.join("package-lock.json"), lock).unwrap();
-    let inspect = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-            .current_dir(root)
-            .env("HOME", root)
-            .env("USERPROFILE", root)
-            .args(["cache", "npx"])
-            .args(args)
-            .args(["--offline", "--no-color", "--cache"])
-            .arg(&cache)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
-    };
+    let inspect = |args: &[&str]| inspect_npx(root, args);
     assert_eq!(inspect(&["ls"]), "abcd: ./local-\u{fffd}\n");
     let info = inspect(&["info", "ab"]);
     let title = "valid npx cache entry with key abcd\n";
@@ -246,4 +248,24 @@ fn npx_inspection_decodes_manifest_and_lock_as_utf8_without_rewriting_them() {
     let read = |name: &str| fs::read(entry.join(name)).unwrap();
     assert_eq!(read("package.json"), pkg.as_slice());
     assert_eq!(read("package-lock.json"), lock.as_slice());
+}
+
+// npm/cli 7acc3775 cache.js npxInfo loads a virtual tree. Arborist's
+// load-virtual.js requires the package-lock.json read by shrinkwrap.js.
+#[test]
+fn npx_info_requires_the_public_lock_even_when_a_legacy_shrinkwrap_exists() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let entry = root.join("fixture/_npx/abcd");
+    fs::create_dir_all(&entry).unwrap();
+    fs::write(entry.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let legacy = entry.join("npm-shrinkwrap.json");
+    let lock = r#"{"lockfileVersion":3,"packages":{"":{"name":"app"}}}"#;
+    fs::write(&legacy, lock).unwrap();
+    let inspect = || inspect_npx(root, &["info", "abcd"]);
+    assert!(inspect().starts_with("invalid npx cache entry with key abcd"));
+    fs::write(entry.join("package-lock.json"), lock).unwrap();
+    fs::write(&legacy, r#"{"lockfileVersion":99}"#).unwrap();
+    assert!(inspect().starts_with("valid npx cache entry with key abcd"));
+    assert_eq!(fs::read_to_string(legacy).unwrap(), r#"{"lockfileVersion":99}"#);
 }

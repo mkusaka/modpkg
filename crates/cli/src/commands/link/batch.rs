@@ -536,7 +536,7 @@ impl Changes {
         let mut omitted = Vec::new();
         for input in sources {
             let source = &input.source;
-            let pkg = PackageJson::load(source)?;
+            let pkg = super::source_package(source)?;
             let name = pkg.content["name"].as_str().ok_or("Missing package name")?;
             let mut flags = Flags {
                 dev: true,

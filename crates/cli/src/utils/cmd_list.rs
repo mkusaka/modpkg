@@ -2472,7 +2472,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                                 command.as_str(),
                                 "exec" | "pkg" | "ci" | "install-ci-test"
                             ))
-                            && e.kind() == std::io::ErrorKind::NotFound =>
+                            && (e.kind() == std::io::ErrorKind::NotFound
+                                || run && e.kind() == std::io::ErrorKind::NotADirectory) =>
                     {
                         if install_target {
                             let _ = MISSING_INSTALL_PREFIX.set(prefix);

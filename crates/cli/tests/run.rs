@@ -4238,3 +4238,35 @@ fn malformed_owner_bins_take_precedence_over_dev_engines() {
         assert!(!root.join("marker").exists());
     }
 }
+
+// npm/cli 7acc3775 config loadLocalPrefix accepts the CLI prefix before
+// run.js calls PackageJson.normalize. POSIX readFile reports ENOTDIR.
+#[cfg(unix)]
+#[test]
+fn script_prefix_reports_a_file_ancestor_without_running_the_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let pkg = r#"{"scripts":{"test":"echo unexpected > marker"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    fs::write(root.join("blocked"), "keep").unwrap();
+    for prefix in ["blocked", "blocked/child"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&root)
+            .args(["test", "--prefix", prefix, "--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(236), "{out:?}");
+        let response: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let file = root.join(prefix).join("package.json");
+        let summary = format!(
+            "Could not read package.json: Error: ENOTDIR: not a directory, open '{}'",
+            file.display()
+        );
+        assert_eq!(response["error"]["code"], "ENOTDIR");
+        assert_eq!(response["error"]["summary"], summary);
+        assert_eq!(response["error"]["detail"], "");
+        assert!(out.stderr.is_empty());
+        assert_eq!(fs::read_to_string(root.join("blocked")).unwrap(), "keep");
+        assert!(!root.join("marker").exists());
+    }
+}

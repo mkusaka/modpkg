@@ -344,8 +344,12 @@ impl Arborist {
         }
         let bytes = fs::read(manifest).map_err(|e| Error::new("EIO", e.to_string()))?;
         let input = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-        let pkg: Value = serde_json::from_slice(input).map_err(|e| {
-            Error::new("EJSONPARSE", modpkg_package_json::syntax_error(input, &e))
+        // Match the UTF-8 read used for workspace discovery. This read is
+        // for the ideal tree only and must never rewrite the source file.
+        let text = String::from_utf8_lossy(input);
+        let pkg: Value = serde_json::from_str(&text).map_err(|e| {
+            let message = modpkg_package_json::syntax_error(text.as_bytes(), &e);
+            Error::new("EJSONPARSE", message)
         })?;
         if !pkg.is_object() {
             let detail = if modpkg_package_json::has_content(&pkg) {
@@ -538,9 +542,11 @@ impl Arborist {
             }
             // Normalize the source manifest before Node::new supplies a name
             // from the install location. That fallback is not a bin name.
-            if (!edge.workspace() && pkg.get("bin").is_some())
-                || (pkg["bin"].is_null() && pkg["directories"]["bin"].is_string())
-            {
+            // normalize.js tests !data.bin before expanding directories.bin.
+            // An empty object suppresses the fallback, but false, "" and 0 do not.
+            let directory_bins = !modpkg_package_json::has_content(&pkg["bin"])
+                && pkg["directories"]["bin"].is_string();
+            if directory_bins || !edge.workspace() && pkg.get("bin").is_some() {
                 let mut manifest =
                     modpkg_package_json::PackageJson::create(&self.path.join(&target));
                 manifest.content = pkg;

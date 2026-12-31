@@ -97,9 +97,10 @@ pub fn pack(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
                 options.global_ignore_file = Some(s["--global-ignore-file=".len()..].into())
             }
             _ if key == Some("color") => {
-                if flag == "--color"
-                    && (inline == Some("always")
-                        || (inline.is_none() && iter.next_if(|s| *s == "always").is_some()))
+                // nopt negates boolean operands only. The explicit string
+                // alternative wins even when the option has a no- prefix.
+                if inline == Some("always")
+                    || (inline.is_none() && iter.next_if(|s| *s == "always").is_some())
                 {
                     registry_args.push("--color=always".into());
                 } else {
