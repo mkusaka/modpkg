@@ -96,7 +96,8 @@ fn depends_on_vulnerable(manifest: &Value, dep: &str, spec: &str, vuln: &Vuln) -
         .as_array()
         .is_some_and(|names| names.iter().any(|name| name == dep));
     if bundled {
-        return Range::parse_with(vuln.range(), opts).is_ok_and(|r| wanted.intersects(&r));
+        return Range::parse_with(vuln.range(), opts)
+            .is_ok_and(|r| wanted.intersects_with(&r, opts));
     }
     vuln.test_spec(spec)
 }
@@ -315,5 +316,27 @@ impl AuditReport<'_> {
             }
         }
         Ok(summary)
+    }
+}
+
+// npm's metavuln-calculator passes its prerelease policy to semver.intersects
+// for a bundled dependency; the class-level default is not used here.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_advisory_uses_explicit_prerelease_intersection_policy() {
+        let manifest = json!({"bundleDependencies": ["dep"]});
+        let affected = Vuln::new("dep", json!({"range": "<0.0.0"}));
+        assert!(depends_on_vulnerable(
+            &manifest,
+            "dep",
+            ">=0.0.0-alpha",
+            &affected
+        ));
+        assert!(!depends_on_vulnerable(
+            &manifest, "dep", ">=1.0.0", &affected
+        ));
     }
 }

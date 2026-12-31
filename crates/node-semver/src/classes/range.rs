@@ -154,14 +154,17 @@ impl Range {
         Ok(self.intersects(other.ok_or(Error::MissingRange)?))
     }
     pub fn intersects(&self, other: &Self) -> bool {
+        self.intersects_with(other, Options::default())
+    }
+    /// Intersection policy comes from this call, not either range constructor.
+    pub fn intersects_with(&self, other: &Self, options: Options) -> bool {
         let compatible = |a: &[Comparator], b: &[Comparator]| {
-            a.iter()
-                .all(|x| b.iter().all(|y| x.intersects(y, self.options)))
+            a.iter().all(|x| b.iter().all(|y| x.intersects(y, options)))
         };
         let satisfiable = |a: &[Comparator]| {
             a.iter()
                 .enumerate()
-                .all(|(i, x)| a[..i].iter().all(|y| x.intersects(y, self.options)))
+                .all(|(i, x)| a[..i].iter().all(|y| x.intersects(y, options)))
         };
         self.set
             .iter()

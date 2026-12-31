@@ -506,3 +506,36 @@ fn minimum_version_only_reparses_incremented_candidate_for_different_options() {
         );
     }
 }
+
+// npm/node-semver 10745038 classes/range.js: Range.intersects receives its
+// own options, independent of the options used to construct either input.
+#[test]
+fn range_intersection_does_not_inherit_constructor_prerelease_flags() {
+    let inclusive = Options {
+        include_prerelease: true,
+        ..Default::default()
+    };
+    for left in [Options::default(), inclusive] {
+        for right in [Options::default(), inclusive] {
+            for (a, b, default_result) in [
+                (">=0.0.0-alpha", "<0.0.0", false),
+                ("0.0.0-alpha", "<0.0.0", false),
+                (">=1.0.0-0 <1.0.0", ">=1.0.0-0", true),
+            ] {
+                let x = Range::parse_with(a, left).unwrap();
+                let y = Range::parse_with(b, right).unwrap();
+                assert_eq!(
+                    x.intersects(&y),
+                    default_result,
+                    "{a} {b} {left:?} {right:?}"
+                );
+                assert_eq!(y.intersects(&x), default_result);
+                assert!(x.intersects_with(&y, inclusive));
+                assert!(y.intersects_with(&x, inclusive));
+                assert_eq!(x.intersects_with(&y, Options::default()), default_result);
+                assert_eq!(intersects(a, b), Ok(default_result));
+                assert_eq!(intersects_with(a, b, inclusive), Ok(true));
+            }
+        }
+    }
+}

@@ -59,7 +59,7 @@ pub fn intersects_with<'a>(
     b: impl Into<RangeInput<'a>>,
     o: Options,
 ) -> Result<bool, crate::Error> {
-    Ok(Range::from_input(a, o)?.intersects(Range::from_input(b, o)?.as_ref()))
+    Ok(Range::from_input(a, o)?.intersects_with(Range::from_input(b, o)?.as_ref(), o))
 }
 pub fn to_comparators(s: &str) -> Result<Vec<Vec<String>>, crate::Error> {
     to_comparators_with(s, Options::default())
