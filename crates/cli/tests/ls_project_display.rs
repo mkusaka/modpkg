@@ -245,7 +245,14 @@ fn direct_installed_git_shorthand_uses_agreeing_public_lock_for_display_only() {
             serde_json::from_slice::<Value>(&output.stdout).unwrap(),
         )
     };
-    assert_eq!(run(&["ls", "--all"]).0, 1);
+    let (code, unlocked) = run(&["ls", "--all"]);
+    assert_eq!(code, 1);
+    assert!(
+        unlocked["dependencies"]["ghshort"]
+            .get("resolved")
+            .is_none()
+    );
+    assert!(unlocked["dependencies"]["ghshort"]["invalid"].is_string());
     let lock = json!({"name":"root","version":"1.0.0","lockfileVersion":1,"requires":true,
         "dependencies":{"ghshort":{"version":src,"from":request}}})
     .to_string();

@@ -46,9 +46,15 @@ fn display_verified_github_shorthand_without_changing_installer_provenance() {
             fs::write(&lockfile, lock.to_string()).unwrap();
         }
         for force in [false, true] {
-            let (tree, _) = arb.inspect_actual(force).unwrap();
+            let (tree, _, missing_public) = arb.inspect_actual(force).unwrap();
+            assert_eq!(missing_public, lock.is_null(), "{label}, force={force}");
             let edge = &tree.root().unwrap().edges_out["ghshort"];
             let node = tree.inventory.get("node_modules/ghshort").unwrap();
+            assert_eq!(
+                missing_public && node.uncorroborated_github_shorthand(edge),
+                lock.is_null(),
+                "Suppress raw shorthand only when no lock was found: {label}"
+            );
             assert_eq!(
                 node.package["resolved"].as_str(),
                 expected.as_deref(),

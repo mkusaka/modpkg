@@ -8,7 +8,7 @@ fn github(raw: &str) -> Option<GitHost> {
     (host.provider == "github" && host.auth.is_none()).then_some(host)
 }
 
-fn provenance(node: &Node, edge: &Edge, lock: &Shrinkwrap, raw: &Value) -> Option<String> {
+fn declared_pin(node: &Node, edge: &Edge) -> Option<(GitHost, GitHost)> {
     if !matches!(
         edge.kind,
         EdgeType::Prod | EdgeType::Dev | EdgeType::Optional
@@ -36,6 +36,27 @@ fn provenance(node: &Node, edge: &Edge, lock: &Shrinkwrap, raw: &Value) -> Optio
     if !same_origin(&installed) || node.package["_from"].as_str() != Some(edge.spec.as_str()) {
         return None;
     }
+    Some((request, installed))
+}
+
+impl Node {
+    /// A raw shorthand is not itself a resolved URL. Do not expose it
+    /// as one in ls when there is no public or hidden provenance.
+    pub fn uncorroborated_github_shorthand(&self, edge: &Edge) -> bool {
+        edge.from.is_empty()
+            && edge.to.as_deref() == Some(self.location.as_str())
+            && self.location == crate::can_place_dep::child_location("", &edge.name)
+            && self.package["_resolved"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("github:"))
+            && declared_pin(self, edge).is_some()
+    }
+}
+
+fn provenance(node: &Node, edge: &Edge, lock: &Shrinkwrap, raw: &Value) -> Option<String> {
+    let (request, installed) = declared_pin(node, edge)?;
+    let pin = installed.committish.as_deref()?;
+    let same_origin = |a: &GitHost| a.user == request.user && a.project == request.project;
     let compatible_integrity = |row: &Value| {
         node.package["integrity"]
             .as_str()

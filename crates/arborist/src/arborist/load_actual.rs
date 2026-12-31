@@ -160,15 +160,21 @@ fn decorate_actual(
     tree: &mut Tree,
     force_actual: bool,
     reference: Option<&InstallReference<'_>>,
-    display: bool,
+    display: Option<&mut bool>,
 ) {
     // A fresh install has no installed dependencies to decorate.
     if tree.inventory.iter().len() <= 1 {
         return;
     }
     let path = root.join("package-lock.json");
-    let Ok(metadata) = path.symlink_metadata() else {
-        return;
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            if let Some(missing_public_lock) = display {
+                *missing_public_lock = error.kind() == io::ErrorKind::NotFound;
+            }
+            return;
+        }
     };
     if !metadata.is_file() {
         return;
@@ -191,7 +197,7 @@ fn decorate_actual(
     };
     if let Ok((lock, fields)) = crate::Shrinkwrap::parse_at(root, &bytes) {
         decorate_packages(root, tree, force_actual, &lock);
-        if display {
+        if display.is_some() {
             inspection_git::project(tree, &lock, &fields);
         }
     }
@@ -422,7 +428,9 @@ impl Arborist {
 
     /// Ordinary local ls/query only. Keep display provenance out of install,
     /// prune, rebuild and other callers, even when they force a disk scan.
-    pub fn inspect_actual(&self, force: bool) -> Result<(Tree, Option<Error>), Error> {
+    /// Returns the tree, any hidden-lock rejection and whether its existing
+    /// public-lock lookup found no file (not an unreadable or rejected file).
+    pub fn inspect_actual(&self, force: bool) -> Result<(Tree, Option<Error>, bool), Error> {
         self.read_actual_with_display(false, force, None, true)
     }
 
@@ -433,6 +441,7 @@ impl Arborist {
         reference: Option<&InstallReference<'_>>,
     ) -> Result<(Tree, Option<Error>), Error> {
         self.read_actual_with_display(files, force_actual, reference, false)
+            .map(|(tree, rejection, _)| (tree, rejection))
     }
 
     fn read_actual_with_display(
@@ -441,10 +450,11 @@ impl Arborist {
         force_actual: bool,
         reference: Option<&InstallReference<'_>>,
         display: bool,
-    ) -> Result<(Tree, Option<Error>), Error> {
+    ) -> Result<(Tree, Option<Error>, bool), Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut tree = self.scan_actual(&root, files, None)?;
         let mut rejection = None;
+        let mut missing_public_lock = false;
         let hidden = if force_actual {
             None
         } else {
@@ -473,14 +483,20 @@ impl Arborist {
             }
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
-            decorate_actual(&root, &mut tree, force_actual, reference, display);
+            decorate_actual(
+                &root,
+                &mut tree,
+                force_actual,
+                reference,
+                display.then_some(&mut missing_public_lock),
+            );
             if !force_actual && self.yarn_hints && crate::Shrinkwrap::no_npm_lock(&root) {
                 if let Some(yarn) = crate::Shrinkwrap::load_yarn(&root) {
                     yarn.decorate(&root, &mut tree);
                 }
             }
         }
-        Ok((tree, rejection))
+        Ok((tree, rejection, missing_public_lock))
     }
 
     /// Read installed manifests and edges under a canonical project root.

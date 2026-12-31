@@ -574,13 +574,15 @@ pub fn ls(
     // and explain honor the supplied or inherited preference.
     let arb = Arborist::new(&cwd);
     let mut headerless = false;
+    let mut missing_public_lock = false;
     let (mut tree, legacy) = if lock_only {
         metadata::virtual_tree(&arb)?
     } else if global_tree {
         let actual = super::prefix::inspection_tree(&arb).map_err(|e| e.to_string())?;
         (actual, false)
     } else {
-        let (actual, rejection) = arb.inspect_actual(false).map_err(|e| e.to_string())?;
+        let (actual, rejection, missing) = arb.inspect_actual(false).map_err(|e| e.to_string())?;
+        missing_public_lock = missing;
         headerless = rejection.is_some_and(|e| e.code == "EINVALIDLOCK");
         (actual, false)
     };
@@ -805,7 +807,12 @@ pub fn ls(
                     .unwrap_or(&Value::Null);
                 let resolved = n.package["resolved"]
                     .as_str()
-                    .or_else(|| n.package["_resolved"].as_str())
+                    .or_else(|| {
+                        n.package["_resolved"].as_str().filter(|_| {
+                            !missing_public_lock
+                                || !edge.is_some_and(|e| n.uncorroborated_github_shorthand(e))
+                        })
+                    })
                     .or_else(|| meta["resolved"].as_str())
                     .or_else(|| {
                         n.errors
