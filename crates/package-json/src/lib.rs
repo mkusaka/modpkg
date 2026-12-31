@@ -14,7 +14,7 @@ mod normalize;
 mod prepare;
 mod sort;
 mod update_dependencies;
-pub use normalize::field_label;
+pub use normalize::{check_id_fields, field_label};
 pub use update_dependencies::update_dependencies;
 
 /// @npmcli/package-json's read-package.js retains the original read error.

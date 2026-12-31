@@ -334,6 +334,9 @@ impl crate::Archive {
             }
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes)?;
+            if bytes.len() as u64 != entry.size() {
+                return Err(Error::other("incomplete packed text"));
+            }
             // Match package-json's fs.readFile(..., 'utf8') for published
             // documentation. Other root-level files retain strict decoding.
             let stem = name.split_once('.').map_or(name, |(stem, _)| stem);
@@ -498,6 +501,24 @@ fn sample_archive(flag: u8, with_target: bool) -> Vec<u8> {
         tar.append_data(&mut header, path, body.as_bytes()).unwrap();
     }
     tar.into_inner().unwrap()
+}
+
+// npm/cli 7acc3775 node-tar parse.js warns TAR_BAD_ARCHIVE for
+// truncated bodies. Never publish the readable prefix as documentation.
+#[test]
+fn packed_text_rejects_incomplete_documentation() {
+    for flag in *b"07" {
+        let mut data = sample_archive(flag, false);
+        // package.json consumes two blocks. Only two of the four bytes
+        // promised by the following README header are available.
+        data.truncate(3 * 512 + 2);
+        let archive = crate::Archive {
+            contents: Value::Null,
+            manifest: Value::Null,
+            data,
+        };
+        assert!(archive.packed_text("README").is_err());
+    }
 }
 
 // npm/cli 7acc3775 node-tar parse.js emits GlobalExtendedHeader as

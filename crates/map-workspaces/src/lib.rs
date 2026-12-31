@@ -757,6 +757,16 @@ impl Pattern {
         !self.directory_only && glob_match(&self.full, key) && self.visible(key, true)
     }
 
+    // appendNegatedPatterns treats a positive declaration as a path
+    // before it is compiled. minimatch only changes its slashes on Windows.
+    fn matches_declaration(&self, declaration: &str) -> bool {
+        if cfg!(windows) && declaration.contains('\\') {
+            self.lock_match(&declaration.replace('\\', "/"))
+        } else {
+            self.lock_match(declaration)
+        }
+    }
+
     fn directory_match(&self, key: &str) -> bool {
         self.ignore_match(key) && self.visible(key, false)
     }
@@ -1095,9 +1105,9 @@ struct Patterns {
     negated: Vec<Pattern>,
 }
 
-// virtual() passes patterns directly to minimatch. Only disk discovery
-// sets windowsPathsNoEscape and treats a backslash as a path separator.
-fn virtual_pattern(source: &str) -> String {
+// virtual() and glob's Ignore pass patterns directly to minimatch.
+// Only positive disk patterns set windowsPathsNoEscape.
+fn minimatch_pattern(source: &str) -> String {
     if !source.contains('\\') {
         return workspace_pattern(source);
     }
@@ -1164,26 +1174,25 @@ fn append_negated_patterns(
             .strip_prefix("./")
             .unwrap_or(pattern)
             .trim_start_matches('/');
-        let pattern = normalize(pattern);
         if negate {
-            negated.push(Pattern::workspace(&pattern)?);
+            negated.push(Pattern::workspace(&minimatch_pattern(pattern))?);
         } else {
             // appendNegatedPatterns advances its index after splicing a
             // matching exclusion. Keep the next entry unconditionally,
             // without repeatedly shifting the remaining vector.
             let mut skip = false;
             negated.retain(|n| {
-                skip = !skip && n.lock_match(&pattern);
+                skip = !skip && n.matches_declaration(pattern);
                 !skip
             });
             positive.push(pattern);
         }
     }
-    positive.retain(|p| !negated.iter().any(|n| n.lock_match(p)));
+    positive.retain(|p| !negated.iter().any(|n| n.matches_declaration(p)));
     Ok(Patterns {
         patterns: positive
             .iter()
-            .map(|p| Pattern::workspace(p))
+            .map(|p| Pattern::workspace(&normalize(p)))
             .collect::<Result<_, _>>()?,
         negated,
     })
@@ -1279,7 +1288,7 @@ fn virtual_entries_from<'a>(
     entries: impl Iterator<Item = (&'a str, &'a Value)>,
     join: impl Fn(&str) -> Result<PathBuf, Error>,
 ) -> Result<Workspaces, Error> {
-    let patterns = append_negated_patterns(workspace_items(root)?, virtual_pattern)?;
+    let patterns = append_negated_patterns(workspace_items(root)?, minimatch_pattern)?;
     if patterns.patterns.is_empty() {
         return Ok(Workspaces::new());
     }
@@ -1411,8 +1420,13 @@ pub fn workspace_manifest(manifest: &Path, bytes: &[u8]) -> Result<Value, Error>
     // read-package.js reads the manifest in UTF-8 text mode. Invalid
     // bytes become U+FFFD before JSON parsing, as in PackageJson::load.
     let text = String::from_utf8_lossy(source);
-    let pkg: Value = serde_json::from_str(&text)
-        .map_err(|e| error("EJSONPARSE", format!("{}: {e}", manifest.display())))?;
+    let pkg: Value = serde_json::from_str(&text).map_err(|e| {
+        let message = match modpkg_package_json::blank_json_error(source) {
+            Some(reason) => format!("Invalid package.json: JSONParseError: {reason}"),
+            None => format!("{}: {e}", manifest.display()),
+        };
+        error("EJSONPARSE", message)
+    })?;
     // normalize() rejects missing content and cannot inspect dependency
     // fields on primitives. Arrays still reach the folder-name fallback.
     if !pkg.is_object() && !pkg.is_array() {
@@ -1421,6 +1435,8 @@ pub fn workspace_manifest(manifest: &Path, bytes: &[u8]) -> Result<Value, Error>
             format!("{}: expected a package object", manifest.display()),
         ));
     }
+    // asyncSteps interpolates pkgId before looking at any bin fields.
+    modpkg_package_json::check_id_fields(&pkg).map_err(|e| error("EINVALIDPACKAGEDATA", e))?;
     // map-workspaces calls PackageJson.normalize before selecting names.
     // Validate bin arrays and non-string directory declarations here.
     // Discovering workspaces does not need to walk valid bin directories.
@@ -1506,7 +1522,12 @@ fn map_patterns_with_reader(
         }
     }
     for p in ignore {
-        patterns.negated.push(disk_ignore(p, false)?);
+        if p.contains('\\') {
+            let escaped = minimatch_pattern(p);
+            patterns.negated.push(disk_ignore(&escaped, false)?);
+        } else {
+            patterns.negated.push(disk_ignore(p, false)?);
+        }
     }
     let mut matches = Vec::new();
     for entry in workspace_entries(cwd, &patterns) {
@@ -1581,7 +1602,19 @@ fn map_patterns_with_reader(
             {
                 continue;
             }
-            Err(e) => return Err(error("EIO", format!("{}: {e}", manifest.display()))),
+            Err(e) => {
+                use std::io::ErrorKind;
+
+                if e.kind() == ErrorKind::IsADirectory
+                    || (cfg!(windows)
+                        && e.kind() == ErrorKind::PermissionDenied
+                        && manifest.symlink_metadata().is_ok_and(|m| m.is_dir()))
+                {
+                    let message = modpkg_package_json::MANIFEST_IS_DIRECTORY;
+                    return Err(error("EISDIR", message.trim_start_matches("EISDIR: ")));
+                }
+                return Err(error("EIO", format!("{}: {e}", manifest.display())));
+            }
         };
         let pkg = workspace_manifest(&manifest, &bytes)?;
         let name = get_package_name(&pkg, &path);
@@ -1724,6 +1757,24 @@ mod tests {
         assert_eq!(names(&lock), ["packagesa"]);
     }
 
+    // npm/cli 7acc3775 @npmcli/map-workspaces getGlobOpts passes both
+    // ignore sources to glob's Ignore without windowsPathsNoEscape.
+    #[test]
+    fn disk_exclusions_keep_minimatch_backslash_quoting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["packages/a", "packagesa"]);
+        lock["packages"][""]["workspaces"] = json!(["packages*", "packages/*", r"!packages\a"]);
+        let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+        let virtual_map = map_virtual(&lock, root).unwrap();
+        assert_eq!(disk, virtual_map);
+        assert_eq!(disk.into_keys().collect::<Vec<_>>(), ["packages/a"]);
+
+        let pkg = json!({"workspaces":["packages*", "packages/*"]});
+        let ignored = map_workspaces(&pkg, root, &[r"packages\a"]).unwrap();
+        assert_eq!(ignored, virtual_map);
+    }
+
     // npm/cli 7acc3775 @npmcli/map-workspaces virtual() and minimatch
     // AST.fromGlob: a quoted parenthesis does not start an extglob.
     #[test]
@@ -1742,6 +1793,26 @@ mod tests {
             lock["packages"][""]["workspaces"] = json!([pattern]);
             let result = map_virtual(&lock, Path::new(".")).unwrap();
             assert_eq!(result.into_keys().collect::<Vec<_>>(), expected, "{pattern}");
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js,
+    // appendNegatedPatterns compares the authored escape, not the
+    // three characters in its internal globset spelling "[?]".
+    #[test]
+    fn virtual_exclusion_order_uses_the_authored_pattern_text() {
+        let mut lock = json!({"packages":{
+            "":{},
+            "pkg/abc":{"name":"excluded"},
+            "pkg/?":{"name":"quoted"}
+        }});
+        for patterns in [
+            json!(["pkg/*", "!pkg/???", r"pkg/\?"]),
+            json!([r"pkg/\?", "!pkg/???"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let result = map_virtual(&lock, Path::new(".")).unwrap();
+            assert_eq!(result.into_keys().collect::<Vec<_>>(), ["quoted"]);
         }
     }
 
@@ -2473,6 +2544,25 @@ mod tests {
         assert_eq!(names, ["b", "a", "two", "ten", "z"]);
     }
 
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js skips
+    // missing members but propagates read-package.js directory errors.
+    #[test]
+    fn directory_manifest_preserves_the_workspace_read_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("w")).unwrap();
+        let pkg = json!({"workspaces":["w"]});
+        assert!(map_workspaces(&pkg, root, &[]).unwrap().is_empty());
+
+        fs::create_dir(root.join("w/package.json")).unwrap();
+        let err = map_workspaces(&pkg, root, &[]).unwrap_err();
+        assert_eq!(err.code, "EISDIR");
+        assert_eq!(
+            format!("{}: {err}", err.code),
+            modpkg_package_json::MANIFEST_IS_DIRECTORY
+        );
+    }
+
     // npm/cli 7acc3775 node_modules/@npmcli/map-workspaces/lib/index.js
     // propagates non-ENOENT, non-ENOTDIR normalization failures.
     #[test]
@@ -2491,6 +2581,26 @@ mod tests {
         fs::write(&file, r#"{"name":"ok","bin":["bin/tool"]}"#).unwrap();
         let members = map_workspaces(&pkg, root, &[]).unwrap();
         assert_eq!(members["ok"], root.join("w"));
+    }
+
+    // npm/cli 7acc3775 @npmcli/package-json/lib/read-package.js and
+    // normalize.js run before map-workspaces can infer a folder name.
+    #[test]
+    fn workspace_discovery_propagates_parse_and_id_errors() {
+        let file = Path::new("w/package.json");
+        let err = workspace_manifest(file, b"\xef\xbb\xbf").unwrap_err();
+        assert_eq!(err.code, "EJSONPARSE");
+        assert_eq!(
+            err.message,
+            "Invalid package.json: JSONParseError: Unexpected end of JSON input while parsing empty string"
+        );
+        for bytes in [
+            r#"{"name":{"toString":1}}"#,
+            r#"{"version":[{"toString":false}],"bin":[1]}"#,
+        ] {
+            let err = workspace_manifest(file, bytes.as_bytes()).unwrap_err();
+            assert_eq!(err.message, "Cannot convert object to primitive value");
+        }
     }
 
     // npm/cli 7acc3775 @npmcli/map-workspaces calls pkgJson.normalize,

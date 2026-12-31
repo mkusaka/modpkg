@@ -704,9 +704,9 @@ fn unchanged_package_names_retain_their_buffer_in_both_modes() {
     }
 }
 
-// Both normalization passes interpolate pkgId even when _id is not
-// requested. Only structured JSON values can fail that conversion.
-fn check_id_fields(data: &Value) -> Result<(), String> {
+/// Both normalization passes interpolate pkgId even when _id is not
+/// requested. Only structured JSON values can fail that conversion.
+pub fn check_id_fields(data: &Value) -> Result<(), String> {
     for field in ["name", "version"] {
         let value = &data[field];
         if value.is_object() || value.is_array() {

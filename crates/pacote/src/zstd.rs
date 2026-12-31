@@ -36,28 +36,36 @@ fn decoder_error(error: impl std::error::Error + Send + Sync + 'static) -> Error
     Error::new(ErrorKind::InvalidData, error)
 }
 
-struct Decoder<R> {
+pub(super) struct Decoder<R> {
     input: R,
     frame: FrameDecoder,
     expected: Option<u64>,
     produced: u64,
-    failed: bool,
+    failure: Option<ErrorKind>,
 }
 
 pub fn reader(input: impl BufRead) -> io::Result<impl Read> {
+    extraction_reader(input)
+}
+
+pub(super) fn extraction_reader<R: BufRead>(input: R) -> io::Result<Decoder<R>> {
     // Retain ruzstd's streaming window cap even for single-segment frames.
     let mut decoder = Decoder {
         input,
         frame: FrameDecoder::new(),
         expected: None,
         produced: 0,
-        failed: false,
+        failure: None,
     };
     decoder.start().map_err(input_error)?;
     Ok(decoder)
 }
 
 impl<R: BufRead> Decoder<R> {
+    pub(super) fn truncation(&self) -> Option<Error> {
+        (self.failure == Some(ErrorKind::UnexpectedEof)).then(truncated)
+    }
+
     fn start(&mut self) -> io::Result<()> {
         // content_size() returns zero both when absent and for an
         // explicitly empty frame. The descriptor distinguishes the two.
@@ -118,11 +126,11 @@ impl<R: BufRead> Read for Decoder<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         // A tar reader may probe for a nearby codec error after an
         // invalid first header. Never resume a failed frame decoder.
-        if self.failed {
+        if self.failure.is_some() {
             return Err(Error::new(ErrorKind::InvalidData, "invalid zstd frame"));
         }
         let result = self.read_frame(buf);
-        self.failed = result.is_err();
+        self.failure = result.as_ref().err().map(Error::kind);
         result
     }
 }
@@ -214,6 +222,30 @@ mod tests {
         let error = crate::extract(&bad, dir.path()).unwrap_err();
         assert_eq!(crate::archive_error_code(&error), "Z_BUF_ERROR");
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    }
+
+    // node-tar parse.js waits for decompression before reporting a
+    // short tar block. A second frame can contain just the padding.
+    #[test]
+    fn truncated_frame_while_reading_member_padding_retains_the_codec_error() {
+        let mut header = tar::Header::new_ustar();
+        header.set_path("package/a").unwrap();
+        header.set_mode(0o644);
+        header.set_size(1);
+        header.set_cksum();
+        // A complete 513-byte raw frame ending immediately after the file.
+        let mut bytes = b"\x28\xb5\x2f\xfd\x60\x01\x01\x09\x10\0".to_vec();
+        bytes.extend_from_slice(header.as_bytes());
+        bytes.push(b'a');
+        let dir = tempfile::tempdir().unwrap();
+        let error = crate::extract(&bytes, dir.path()).unwrap_err();
+        assert_eq!(crate::archive_error_code(&error), "ETAR");
+
+        bytes.extend_from_slice(&MAGIC);
+        let dir = tempfile::tempdir().unwrap();
+        let error = crate::extract(&bytes, dir.path()).unwrap_err();
+        assert_eq!(crate::archive_error_code(&error), "Z_BUF_ERROR");
+        assert_eq!(error.to_string(), "unexpected end of file");
     }
 
     #[test]

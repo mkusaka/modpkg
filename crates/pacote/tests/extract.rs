@@ -22,6 +22,43 @@ fn archive(entries: &[(&str, EntryType, u32, &[u8])]) -> Vec<u8> {
     tar.into_inner().unwrap().finish().unwrap()
 }
 
+// npm/pacote v22.0.1 test/fetcher.js "extract" compares cached and
+// uncached outputs. Exercise node-tar's Zstandard signature across a
+// frame boundary inside a file, then recheck the installed bytes.
+#[test]
+fn verified_zstd_replay_checks_all_frames_and_isolates_writes() {
+    use modpkg_pacote::extracted::{
+        ExtractionCache, VerifiedContent, extract_verified, matches_verified,
+    };
+    use modpkg_ssri::{Integrity, from_data};
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+
+    let mut tar = Builder::new(Vec::new());
+    let mut header = Header::new_ustar();
+    header.set_mode(0o644);
+    header.set_size(5);
+    tar.append_data(&mut header, "package/item", &b"hello"[..])
+        .unwrap();
+    let plain = tar.into_inner().unwrap();
+    let mut bytes = compress_to_vec(&plain[..514], CompressionLevel::Fastest);
+    bytes.extend(compress_to_vec(&plain[514..], CompressionLevel::Fastest));
+    let digest = from_data(&bytes, "sha512").unwrap().to_string();
+    let pin = Integrity::parse(&digest).unwrap();
+    let content = || VerifiedContent::from_reader(&bytes[..], &pin, None).unwrap();
+    let cache = ExtractionCache::default();
+    for source in [None, Some(&cache), Some(&cache)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("item");
+        extract_verified(content(), &digest, dir.path(), source).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"hello");
+        assert!(matches_verified(content(), dir.path()).unwrap());
+        fs::write(&path, "other").unwrap();
+        let error = matches_verified(content(), dir.path()).unwrap_err();
+        assert_eq!(error.to_string(), "file contents changed");
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+    }
+}
+
 // npm/cli 7acc3775 node-tar unpack.js CHECKPATH, DEFAULT_MAX_DEPTH.
 #[test]
 fn depth_after_strip_counts_dot_components_before_normalizing() {

@@ -88,14 +88,21 @@ impl InstallConfig {
         let npm_cli_config = if let Some(args) = options.npm_cli_config {
             strings(args)
         } else {
-            let root = cache.parent().filter(|p| !p.as_os_str().is_empty());
+            // path.dirname of a filesystem root is the root itself.
+            // Only a bare relative component has the implicit parent ".".
+            let parent = cache.parent().unwrap_or(&cache);
+            let root = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
             let mut args = vec![
-                format!("--cache={}", root.unwrap_or(Path::new(".")).display()),
+                format!("--cache={}", root.display()),
                 format!("--prefer-offline={}", options.prefer_offline),
                 format!("--prefer-online={}", options.prefer_online),
                 format!("--offline={}", options.offline),
             ];
-            if let Some(before) = options.before {
+            if let Some(before) = options.before.filter(|s| !s.is_empty()) {
                 args.push(format!("--before={before}"));
             }
             args.extend(strings(&[

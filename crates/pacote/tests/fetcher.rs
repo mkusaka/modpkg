@@ -42,6 +42,20 @@ fn get() {
 fn installation_arguments() {
     use modpkg_pacote::fetcher::{InstallConfig, InstallOptions};
 
+    // npm/pacote v22.0.1 test/fetcher.js "snapshot the npmInstallCmd
+    // and npmInstallConfig" uses dirname(cache), and omits falsy before.
+    let root = std::path::MAIN_SEPARATOR_STR;
+    for (path, parent) in [(root, root), ("cache", "."), ("base/_cacache", "base")] {
+        let options = InstallOptions {
+            before: Some(""),
+            ..Default::default()
+        };
+        let config = InstallConfig::new(Path::new(path), options);
+        assert_eq!(config.npm_cli_config[0], format!("--cache={parent}"));
+        let args = &config.npm_cli_config;
+        assert!(!args.iter().any(|s| s.starts_with("--before=")));
+    }
+
     let cutoff = "1979-07-01T19:10:00.000Z";
     for before in [None, Some(cutoff)] {
         let config = InstallConfig::new(

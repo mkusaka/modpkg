@@ -432,8 +432,13 @@ fn unpack_stream(
         }
         result
     } else if prefix.starts_with(&zstd::MAGIC) {
-        let mut decoder = zstd::reader(reader)?;
+        let mut decoder = zstd::extraction_reader(reader)?;
         let result = visit_entries(&mut decoder, dest, mode, &mut saw_entry);
+        // A tar padding shortfall or a wrapped entry read error can
+        // obscure the original failure of a following Zstandard frame.
+        if let Some(error) = decoder.truncation() {
+            return Err(error);
+        }
         // As for gzip, a nearby truncated frame can precede the
         // unrecognized-tar diagnostic. Keep the same 16 KiB limit.
         if !checkout
