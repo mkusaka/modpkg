@@ -2015,6 +2015,8 @@ fn display_resolves_link_targets_inside_an_installed_package() {
     package(root, other, json!({"name":"junk","version":"1.0.0"}));
     std::os::unix::fs::symlink("host/packages/lib", root.join("node_modules/lib")).unwrap();
 
+    std::os::unix::fs::symlink("host/packages/lib", root.join("node_modules/unused")).unwrap();
+
     let arb = Arborist::new(root);
     let tree = arb.load_actual_for_query().unwrap();
     let owner = tree.inventory.get(target).unwrap();
@@ -2046,7 +2048,16 @@ fn display_resolves_link_targets_inside_an_installed_package() {
         assert!(actual["packages"].get(other).is_none());
         if version == 2 {
             let deps = &actual["dependencies"];
+            for output in [1, 2] {
+                let direct = tree.lockfile_with_version(Some(output)).unwrap();
+                assert_eq!(&direct["dependencies"], deps);
+            }
+            // npm/cli 7acc3775 #buildLegacyLockfile checks the link,
+            // so two aliases of one active target can disagree.
             assert_eq!(deps["lib"]["requires"]["x"], "1");
+            assert!(deps["lib"].get("extraneous").is_none());
+            assert_eq!(deps["unused"]["extraneous"], true);
+            assert_eq!(deps["unused"]["requires"]["x"], "1");
             assert_eq!(deps["x"]["version"], "2.0.0");
             assert!(deps["host"].get("dependencies").is_none());
         }
@@ -2244,6 +2255,81 @@ fn stale_lookup_parent_retains_its_nested_targets() {
         assert!(rows.get("cache").is_none());
         for slot in ["cache/lib", "cache/other", "cache/node_modules/x"] {
             assert_eq!(rows[slot]["extraneous"], true, "{slot}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 load-actual.js resets only extraneous when it
+// accepts a hidden lock. npm 11.21.3 Shrinkwrap.commit preserves the
+// flags left by that walk, unlike a fresh forceActual scan.
+#[test]
+fn actual_projection_uses_the_accepted_hidden_flags() {
+    use modpkg_arborist::shrinkwrap::LockfileEditor;
+
+    let a = "node_modules/a";
+    let b = "node_modules/b";
+    for (field, flag) in [
+        ("devDependencies", "dev"),
+        ("optionalDependencies", "optional"),
+        ("peerDependencies", "peer"),
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        package(root, "", json!({"name":"root",(field):{"a":"1","b":"1"}}));
+        package(root, a, json!({"name":"a","version":"1.0.0"}));
+        package(root, b, json!({"name":"b","version":"1.0.0"}));
+        hidden(
+            root,
+            json!({
+                (a):{"version":"1.0.0"},
+                (b):{"version":"1.0.0","optional":true}
+            }),
+        );
+        let arb = Arborist::new(root);
+        let (tree, rejection) = arb.load_actual_with_cache_status().unwrap();
+        assert!(rejection.is_none());
+        let editor = LockfileEditor::reset(root, true).unwrap();
+        let legacy = tree.lockfile_with_version(Some(2)).unwrap();
+        for table in [
+            editor.commit_actual(&tree).unwrap(),
+            tree.hidden_lockfile().unwrap(),
+            tree.lockfile_v3().unwrap(),
+        ] {
+            let rows = &table["packages"];
+            assert_eq!(rows[a], json!({"version":"1.0.0"}));
+            assert_eq!(rows[b].get("devOptional").is_some(), flag == "dev");
+            assert_eq!(rows[b].get("optional").is_some(), flag == "optional");
+            assert_eq!(rows[a], legacy["dependencies"]["a"]);
+            assert_eq!(rows[b], legacy["dependencies"]["b"]);
+        }
+        let fresh = arb.load_actual_force().unwrap().lockfile_v3().unwrap();
+        assert_eq!(fresh["packages"][a][flag], true);
+        assert_eq!(fresh["packages"][b][flag], true);
+    }
+}
+
+// npm/cli 7acc3775 lib/shrinkwrap.js commit skips #buildLegacyLockfile
+// on the hidden branch. A public commit still observes the live project.
+#[test]
+fn accepted_cache_keeps_its_header_on_hidden_only_commit() {
+    use modpkg_arborist::shrinkwrap::LockfileEditor;
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    package(root, "", json!({"name":"renamed","version":"2.0.0"}));
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    hidden(root, json!({}));
+    let (tree, rejection) = Arborist::new(root).load_actual_with_cache_status().unwrap();
+    assert!(rejection.is_none());
+    for cache in [true, false] {
+        let editor = LockfileEditor::reset(root, cache).unwrap();
+        let output = editor.commit_actual(&tree).unwrap();
+        if cache {
+            assert_eq!(output["name"], "root");
+            assert!(output.get("version").is_none());
+        } else {
+            assert_eq!(output["name"], "renamed");
+            assert_eq!(output["version"], "2.0.0");
         }
     }
 }

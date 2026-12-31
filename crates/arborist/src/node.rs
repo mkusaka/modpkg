@@ -398,14 +398,10 @@ impl Node {
         target: Option<String>,
         legacy_peer_deps: bool,
     ) -> Self {
-        let (parent, leaf) = location.rsplit_once('/').unwrap_or(("", location));
-        let scope = parent.rsplit('/').next().unwrap_or_default();
         let name = if location.is_empty() {
             package["name"].as_str().unwrap_or_default().to_owned()
-        } else if scope.starts_with('@') {
-            format!("{scope}/{leaf}")
         } else {
-            leaf.to_owned()
+            location_name(location).to_owned()
         };
         if package["name"].is_null() {
             package["name"] = name.clone().into();
@@ -763,6 +759,26 @@ impl Node {
         id
     }
 
+    // #buildLegacyLockfile interpolates aliases like pkgid, except
+    // that Node.version replaces every falsy version with an empty
+    // string. Ordinary versions retain their original JSON type.
+    pub(crate) fn legacy_registry_version(&self) -> Option<Value> {
+        let version = self.package.get("version").filter(|value| truthy(value));
+        let alias = self
+            .manifest_name_value()
+            .filter(|name| truthy(name) && name.as_str() != Some(self.name.as_str()));
+        let Some(name) = alias else {
+            return version.cloned();
+        };
+        let mut id = String::from("npm:");
+        append_pkgid_field(&mut id, name);
+        id.push('@');
+        if let Some(value) = version {
+            append_pkgid_field(&mut id, value);
+        }
+        Some(Value::String(id))
+    }
+
     pub fn has_install_script(&self) -> bool {
         truthy(&self.package["hasInstallScript"])
             || ["preinstall", "install", "postinstall"]
@@ -799,6 +815,19 @@ fn append_pkgid_field(id: &mut String, value: &Value) {
                 }
             }
         }
+    }
+}
+
+// nameFromFolder for normalized inventory locations, including scopes.
+pub(crate) fn location_name(location: &str) -> &str {
+    let Some((parent, leaf)) = location.rsplit_once('/') else {
+        return location;
+    };
+    let scope = parent.rsplit('/').next().unwrap_or_default();
+    if scope.starts_with('@') {
+        &location[parent.len() - scope.len()..]
+    } else {
+        leaf
     }
 }
 

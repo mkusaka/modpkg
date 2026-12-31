@@ -502,16 +502,15 @@ impl Shrinkwrap {
         // packages[""] reflects the manifest's own package name.
         let virtual_row = tree.is_some_and(|tree| tree.inventory.virtual_inspection);
         let name = &pkg["name"];
-        // For authorized siblings the graph name can already be the
-        // manifest name. npm also compares nameFromFolder(node.realpath).
-        let renamed_sibling = node
-            .location
-            .strip_prefix("../")
-            .is_some_and(|dir| !dir.contains('/') && name.as_str() != Some(dir));
+        // A linked target may carry the request name rather than
+        // the install folder's name. Test both identities before omission.
+        let folder = crate::node::location_name(&node.location);
+        let renamed = !node.unnamed_local && folder != node.name;
         let alias = name.as_str() != Some(node.name.as_str());
-        if (name.is_string() || virtual_row)
+        let inspected = virtual_row || tree.is_some_and(|tree| tree.inventory.scanned_packages);
+        if (name.is_string() || inspected || tree.is_none() && node.location.is_empty())
             && crate::node::truthy(name)
-            && (node.location.is_empty() || alias || renamed_sibling)
+            && (node.location.is_empty() || alias || renamed)
         {
             meta.insert("name".to_owned(), name.clone());
         }
@@ -675,8 +674,23 @@ impl crate::Tree {
         self.package_table()
     }
 
+    fn projects_loaded_flags(&self) -> bool {
+        self.inventory.virtual_inspection
+            || self.inventory.scanned_packages && self.supplied_virtual_root
+    }
+
+    // loadVirtual copies recorded flags unless checkRootEdges marks
+    // them suspect. Install projections still walk the active graph.
+    fn projection_flags(&self) -> Result<indexmap::IndexMap<&str, crate::Flags>, Error> {
+        if self.projects_loaded_flags() {
+            self.virtual_flags()
+        } else {
+            Ok(self.calc_dep_flags(crate::Flags::default()))
+        }
+    }
+
     fn package_table(&self) -> Result<Value, Error> {
-        let flags = self.calc_dep_flags(crate::Flags::default());
+        let flags = self.projection_flags()?;
         self.package_table_with_flags(PackageTable::Public, flags.len(), |loc| Some(flags[loc]))
     }
 
@@ -750,11 +764,12 @@ impl crate::Tree {
                 }
             }
         } else {
+            let inspected = self.inventory.virtual_inspection || self.inventory.scanned_packages;
             for key in ["name", "version"] {
                 // Root identity in inspected locks uses JavaScript truthiness
                 // even when a legacy field is an empty array or object.
                 let value = &root.package[key];
-                let present = if self.inventory.virtual_inspection {
+                let present = if inspected {
                     crate::node::truthy(value)
                 } else {
                     meaningful(value)
@@ -967,6 +982,80 @@ impl crate::Tree {
 #[cfg(test)]
 mod projection {
     use super::*;
+
+    // npm/cli 7acc3775 load-virtual.js #checkRootEdges and
+    // Shrinkwrap.commit. npm 11.21.3 retains recorded flags in both
+    // tables until a root declaration changes.
+    #[test]
+    fn virtual_projection_recalculates_flags_only_for_suspect_requests() {
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let arb = crate::Arborist::new(tmp.path());
+        let root = json!({"name":"root","dependencies":{"a":"1","b":"1","c":"1"}});
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"requires":true,"packages":{
+                "":root,
+                "node_modules/a":{"version":"1.0.0","dev":true},
+                "node_modules/b":{"version":"1.0.0","optional":true,"peer":true},
+                "node_modules/c":{"version":"1.0.0","devOptional":true},
+                "node_modules/extra":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        for changed in [false, true] {
+            let mut live = root.clone();
+            if changed {
+                live["dependencies"] = json!({"a":"1","b":"1"});
+            }
+            let tree = arb.load_inspection_tree(lock.clone(), Some(live)).unwrap();
+            let v1 = tree.lockfile_with_version(Some(1)).unwrap();
+            let v2 = tree.lockfile_with_version(Some(2)).unwrap();
+            let v3 = tree.lockfile_v3().unwrap();
+            let hidden = tree.hidden_lockfile().unwrap();
+            assert_eq!(v1["dependencies"], v2["dependencies"]);
+            for (name, key, expected) in [
+                ("a", "dev", !changed),
+                ("b", "optional", !changed),
+                ("b", "peer", !changed),
+                ("c", "devOptional", !changed),
+                ("c", "extraneous", changed),
+                ("extra", "extraneous", changed),
+            ] {
+                let slot = format!("node_modules/{name}");
+                let row = &v1["dependencies"][name];
+                assert_eq!(row.get(key).is_some(), expected, "{name} / {key}");
+                for table in [&v2, &v3, &hidden] {
+                    assert_eq!(&table["packages"][&slot], row);
+                }
+            }
+            let install = tree.lockfile_for_install(Some(3), false).unwrap();
+            assert!(install["packages"]["node_modules/a"].get("dev").is_none());
+            assert_eq!(install["packages"]["node_modules/extra"]["extraneous"], true);
+        }
+    }
+
+    // npm/cli 7acc3775 test/shrinkwrap.js "link target metadata with
+    // same pkg name as link target", including scoped physical folders.
+    #[test]
+    fn link_target_names_compare_the_physical_folder_too() {
+        use serde_json::json;
+
+        for (path, name, include) in [
+            ("realPkg", "link3", true),
+            ("node_modules/link3", "link3", false),
+            ("packages/@s/lib", "@s/lib", false),
+            ("packages/@s/lib", "lib", true),
+            ("packages/plain", "@s/plain", true),
+        ] {
+            let pkg = json!({"name":name,"version":"1.2.3"});
+            let mut target = crate::Node::new(path, pkg).unwrap();
+            target.name = name.into();
+            let row = Shrinkwrap::meta_from_node(&target, Default::default()).unwrap();
+            let expected = include.then_some(name);
+            assert_eq!(row.get("name").and_then(Value::as_str), expected);
+        }
+    }
 
     // npm/cli 7acc3775 lib/shrinkwrap.js metaFromNode and lib/node.js
     // isTop, exercised via loadVirtual + commit with a partial package table.

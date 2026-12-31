@@ -199,3 +199,37 @@ fn inspected_commits_exclude_only_direct_stale_targets() {
     }
     assert!(tree.inventory.get("lib").is_some());
 }
+
+// npm/cli 7acc3775 Shrinkwrap.metaFromNode and #buildLegacyLockfile.
+// npm 11.21.3 loadActual retains truthy identity fields as JSON. Empty
+// objects survive in the header, but fail the package metadata check.
+#[test]
+fn actual_header_preserves_json_types_and_distinguishes_empty_versions() {
+    for manifest in [
+        json!({"name":true,"version":"2.0.0"}),
+        json!({"name":["foo"],"version":"1.0.0"}),
+        json!({"version":1}),
+        json!({"version":true}),
+        json!({"version":[1]}),
+        json!({"version":{}}),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("project");
+        write_package(&root, "", &manifest);
+        let tree = Arborist::new(&root).load_actual_force().unwrap();
+        let editor = LockfileEditor::reset(&root, false).unwrap();
+        let committed = editor.commit_actual(&tree).unwrap();
+        let fallback = json!("project");
+        for lock in [committed, tree.lockfile_v3().unwrap()] {
+            let name = manifest.get("name").unwrap_or(&fallback);
+            assert_eq!(&lock["name"], name);
+            assert_eq!(lock["version"], manifest["version"]);
+            let row = &lock["packages"][""];
+            if manifest["version"] == json!({}) {
+                assert!(row.is_null());
+            } else {
+                assert_eq!(row, &manifest);
+            }
+        }
+    }
+}

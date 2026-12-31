@@ -17,7 +17,7 @@ impl Tree {
     }
 
     pub fn hidden_lockfile(&self) -> Result<Value, Error> {
-        let flags = self.calc_dep_flags(crate::Flags::default());
+        let flags = self.projection_flags()?;
         self.hidden_lockfile_for(&flags, &indexmap::IndexSet::new())
     }
 

@@ -888,13 +888,24 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
     Ok(packages)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LockProjection {
+    Install,
+    Linked,
+    Inspection,
+}
+
 impl Tree {
     pub fn lockfile(&self) -> Result<Value, Error> {
         self.lockfile_with_version(None)
     }
 
     pub fn lockfile_with_version(&self, requested: Option<u64>) -> Result<Value, Error> {
-        self.lockfile_for_install(requested, false)
+        if self.projects_loaded_flags() || self.inventory.display_ancestors {
+            self.project_lockfile(requested, false, LockProjection::Inspection)
+        } else {
+            self.lockfile_for_install(requested, false)
+        }
     }
 
     pub fn lockfile_for_install(
@@ -911,6 +922,20 @@ impl Tree {
         omit_registry_resolved: bool,
         linked: bool,
     ) -> Result<Value, Error> {
+        let projection = if linked {
+            LockProjection::Linked
+        } else {
+            LockProjection::Install
+        };
+        self.project_lockfile(requested, omit_registry_resolved, projection)
+    }
+
+    pub(super) fn project_lockfile(
+        &self,
+        requested: Option<u64>,
+        omit_registry_resolved: bool,
+        projection: LockProjection,
+    ) -> Result<Value, Error> {
         if requested.is_some_and(|v| !(1..=3).contains(&v)) {
             return Err(Error::new(
                 "ELOCKFILEVERSION",
@@ -919,13 +944,17 @@ impl Tree {
         }
         // Reuse the same graph flags in both tables. A modern link
         // row has no flags and its shared target cannot stand in for it.
-        let flags = self.calc_dep_flags(crate::Flags::default());
+        let flags = if projection == LockProjection::Inspection {
+            self.projection_flags()?
+        } else {
+            self.calc_dep_flags(crate::Flags::default())
+        };
         let table = PackageTable::Public;
         let mut lock = self.package_table_with_flags(table, flags.len(), |loc| Some(flags[loc]))?;
         // Linked installs unpack child packages with the parent. Keep
         // explicit archive members from an existing hoisted lock, but do
         // not introduce new records for freshly inspected bundled children.
-        if linked {
+        if projection == LockProjection::Linked {
             if let Some(packages) = lock["packages"].as_object_mut() {
                 packages.retain(|loc, _| {
                     self.original
@@ -957,8 +986,11 @@ impl Tree {
         if version < 3 {
             // A legacy entry may need the original URL as its version,
             // even if the modern table omits that same resolution.
-            let deps =
-                self.legacy_dependencies(&lock["packages"], omit_registry_resolved, &flags)?;
+            let deps = if projection == LockProjection::Inspection {
+                self.actual_legacy_dependencies(&lock["packages"], Some(&flags))?
+            } else {
+                self.legacy_dependencies(&lock["packages"], omit_registry_resolved, &flags)?
+            };
             if !deps.is_empty() {
                 lock["dependencies"] = Value::Object(deps);
             }
@@ -1001,8 +1033,9 @@ impl Tree {
     pub(super) fn actual_legacy_dependencies(
         &self,
         packages: &Value,
+        flags: Option<&indexmap::IndexMap<&str, crate::Flags>>,
     ) -> Result<Map<String, Value>, Error> {
-        self.walk_legacy_dependencies(packages, false, false, None)
+        self.walk_legacy_dependencies(packages, false, false, flags)
     }
 
     fn walk_legacy_dependencies(
@@ -1157,13 +1190,8 @@ impl Tree {
                 // "from" is descriptive only, never a replacement for the pin.
                 legacy["version"] = pin.into();
                 legacy["from"] = request.as_ref().map_or(pin, |r| r.raw.as_str()).into();
-            } else if node.name != node.package_name() {
-                // Node.version reads the current package, including
-                // edits made after this alias was first indexed.
-                let version = node.version();
-                legacy["version"] = format!("npm:{}@{version}", node.package_name()).into();
-            } else if let Some(v) = meta.get("version") {
-                legacy["version"] = v.clone();
+            } else if let Some(version) = node.legacy_registry_version() {
+                legacy["version"] = version;
             }
             // #buildLegacyLockfile checks the pin separately from
             // the winning request. A valid range can point at a file
@@ -1854,6 +1882,43 @@ mod tests {
         }
     }
 
+    // npm/cli 7acc3775 lib/shrinkwrap.js #buildLegacyLockfile.
+    // npm 11.21.3 loadVirtual + commit uses JS string interpolation for
+    // aliases and preserves even empty containers as non-alias versions.
+    #[test]
+    fn legacy_versions_use_the_live_json_fields() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let arb = Arborist::new(tmp.path());
+        for (name, value, expected) in [
+            (json!("real"), json!(1), json!("npm:real@1")),
+            (json!("real"), json!(true), json!("npm:real@true")),
+            (json!("real"), json!(false), json!("npm:real@")),
+            (json!("real"), json!(null), json!("npm:real@")),
+            (json!("r"), json!({}), json!("npm:r@[object Object]")),
+            (json!("r"), json!([1, null, 2]), json!("npm:r@1,,2")),
+            (json!(["alias"]), json!(1), json!("npm:alias@1")),
+            (json!(true), json!("1.0.0"), json!("npm:true@1.0.0")),
+            (json!(null), json!("1.0.0"), json!("1.0.0")),
+            (json!("alias"), json!([]), json!([])),
+            (json!("alias"), json!({}), json!({})),
+        ] {
+            let data = json!({"lockfileVersion":2,"requires":true,"packages":{
+                "":{"name":"root","dependencies":{"alias":"*"}},
+                "node_modules/alias":{"name":name,"version":value}
+            }});
+            let tree = arb
+                .load_inspection_tree(Shrinkwrap::from_json(data).unwrap(), None)
+                .unwrap();
+            for version in [1, 2] {
+                let output = tree.lockfile_with_version(Some(version)).unwrap();
+                assert_eq!(output["dependencies"]["alias"]["version"], expected);
+            }
+        }
+    }
+
     // npm 11.21.3 loadVirtual on a v1 lock, lib/shrinkwrap.js #metaFromLock.
     // With integrity, a bare alias projects the target and wildcard range.
     // Without integrity, inspection keeps the original registry request.
@@ -2195,7 +2260,7 @@ mod tests {
         for (path, node) in tree.inventory.iter() {
             packages[path] = Shrinkwrap::meta_from_node(node, Flags::default()).unwrap();
         }
-        let deps = tree.actual_legacy_dependencies(&packages).unwrap();
+        let deps = tree.actual_legacy_dependencies(&packages, None).unwrap();
         let shared = json!({
             "version": "file:../shared",
             "requires": {"leaf":"1"},
@@ -2205,6 +2270,35 @@ mod tests {
         let inner = &deps["outer"]["dependencies"]["middle"]["dependencies"];
         assert_eq!(inner["shared"], shared);
         assert_eq!(deps.len(), 2);
+    }
+
+    // npm/cli 7acc3775 #buildLegacyLockfile walks only target.children.
+    // npm 11.21.3 loadVirtual preserves a disconnected physical entry
+    // in packages but never fabricates a missing parent in dependencies.
+    #[test]
+    fn inspected_legacy_tree_skips_disconnected_physical_children() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let orphan = "node_modules/missing/node_modules/extra";
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":{"name":"root","dependencies":{"a":"1"}},
+            "node_modules/a":{"version":"1.0.0"},
+            (orphan):{"version":"1.0.0"}
+        }});
+        let tree = Arborist::new(tmp.path())
+            .load_inspection_tree(Shrinkwrap::from_json(data).unwrap(), None)
+            .unwrap();
+        for version in [1, 2] {
+            let lock = tree.lockfile_with_version(Some(version)).unwrap();
+            assert_eq!(lock["dependencies"], json!({"a":{"version":"1.0.0"}}));
+            if version == 2 {
+                assert_eq!(lock["packages"][orphan], json!({"version":"1.0.0"}));
+            }
+            let error = tree.lockfile_for_install(Some(version), false).unwrap_err();
+            assert_eq!(error.code, "EINVALIDLOCK");
+        }
     }
 
     // npm/cli 7acc3775 lib/shrinkwrap.js #buildLegacyLockfile.
@@ -2384,7 +2478,7 @@ mod tests {
         inventory.add(link);
         let tree = Tree::from_inventory(inventory, false);
         let packages = json!({"node_modules/a":{"link":true,"resolved":"../missing"}});
-        let error = tree.actual_legacy_dependencies(&packages).unwrap_err();
+        let error = tree.actual_legacy_dependencies(&packages, None).unwrap_err();
         assert_eq!(error.code, "EINVALIDLOCK");
         assert_eq!(error.message, "../missing");
     }

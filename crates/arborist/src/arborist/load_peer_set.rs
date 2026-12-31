@@ -1575,46 +1575,30 @@ impl Tree {
                 direct_peer_owner(request) && request.to == edge.to && self.edge_valid(request)
             })
         };
-        // A different direct dependency can anchor a shared optional
-        // peer. Its valid request must survive independently of the
-        // displaced slot, without crossing a private package or bundle.
-        let anchored_peer = |edge: &Edge, dep: &Node| {
-            root_provider(edge)
-                || dep.edges_in.iter().any(|(from, name)| {
-                    if from == &slot || !top(from) {
-                        return false;
-                    }
-                    let Some(source) = self.inventory.get(from) else {
-                        return false;
-                    };
-                    let Some(request) = source.edges_out.get(name) else {
-                        return false;
-                    };
-                    plain(source)
-                        && !root.bundles(&source.name)
-                        && !source.bundles(name)
-                        && matches!(request.kind, Prod | Optional | Peer)
-                        && self.edge_valid(request)
-                        && root.edges_out.get(&source.name).is_some_and(|pin| {
-                            direct_peer_owner(pin)
-                                && pin.to.as_ref() == Some(from)
-                                && self.edge_valid(pin)
-                        })
-                })
-        };
-        // Pruning a sole optional peer can also discard its unshared
-        // leaves. The normal traversal below still checks their identity,
-        // placement, ranges and bundle boundaries.
-        let isolated_children = |parent: &Node| {
-            parent.edges_out.values().all(|edge| {
-                edge.to
-                    .as_deref()
-                    .and_then(|loc| self.inventory.get(loc))
-                    .is_some_and(|child| {
-                        child.edges_in.len() == 1
-                            && child.edges_out.is_empty()
-                            && !child.requested_optional_peer
-                            && !root.bundles(&child.name)
+        // An independent root consumer can also keep a shared provider.
+        // A stale subtree needs a production path all the way to the root.
+        let other_consumer = |dep: &Node, production: bool| {
+            dep.edges_in.iter().any(|(from, name)| {
+                if from == &slot || !top(from) {
+                    return false;
+                }
+                let Some(source) = self.inventory.get(from) else {
+                    return false;
+                };
+                let Some(request) = source.edges_out.get(name) else {
+                    return false;
+                };
+                plain(source)
+                    && !root.bundles(&source.name)
+                    && !source.bundles(name)
+                    && matches!(request.kind, Prod | Optional | Peer)
+                    && (!production || request.kind == Prod)
+                    && self.edge_valid(request)
+                    && root.edges_out.get(&source.name).is_some_and(|pin| {
+                        direct_peer_owner(pin)
+                            && (!production || pin.kind == Prod)
+                            && pin.to.as_ref() == Some(from)
+                            && self.edge_valid(pin)
                     })
             })
         };
@@ -1625,9 +1609,9 @@ impl Tree {
             if node.edges_out.is_empty() {
                 return true;
             }
-            let mut pending = vec![node];
+            let mut pending = vec![(node, false)];
             let mut seen = HashSet::new();
-            while let Some(owner) = pending.pop() {
+            while let Some((owner, pruning)) = pending.pop() {
                 for edge in owner.edges_out.values() {
                     let target = edge.to.as_deref().and_then(|loc| self.inventory.get(loc));
                     // The candidate and its hoisted dependencies can
@@ -1670,10 +1654,25 @@ impl Tree {
                         && node.location != slot
                         && !dep.requested_optional_peer
                         && dep.edges_in.len() == 1
-                        && isolated_children(dep)
                         && !root.bundles(&dep.name);
+                    // Pruning ends at a valid production pin. Its own
+                    // subtree must pass the usual placement checks.
+                    if pruning && root.bundles(&dep.name) {
+                        return false;
+                    }
+                    let pruning = pruning
+                        && !root.edges_out.get(&edge.name).is_some_and(|pin| {
+                            pin.kind == Prod && pin.to == edge.to && self.edge_valid(pin)
+                        })
+                        && !other_consumer(dep, true);
+                    if pruning && (dep.edges_in.len() != 1 || dep.requested_optional_peer) {
+                        return false;
+                    }
                     let stable_peer = root_peer
-                        && (!edge.optional() || stale_peer || anchored_peer(edge, dep));
+                        && (!edge.optional()
+                            || stale_peer
+                            || root_provider(edge)
+                            || other_consumer(dep, false));
                     let private = owner.location != node.location
                         && dep.in_node_modules() == Some(owner.location.as_str());
                     if !(top(&dep.location) || private && !edge.peer())
@@ -1687,7 +1686,7 @@ impl Tree {
                         return false;
                     }
                     if !dep.edges_out.is_empty() && seen.insert(dep.location.as_str()) {
-                        pending.push(dep);
+                        pending.push((dep, pruning || stale_peer));
                     }
                 }
             }

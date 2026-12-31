@@ -2607,7 +2607,8 @@ fn promoted_provider_keeps_independently_requested_optional_peers() {
 
 // npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode (#9249).
 // npm 11.21.3 drops ch and its unshared child after promoting util,
-// whether the child is hoisted or private to ch.
+// whether the child is hoisted or private to ch. A direct root
+// dependency keeps the same child and its descendants in production.
 #[test]
 fn promotion_drops_the_unrequested_optional_peer_subtree() {
     use modpkg_arborist::Shrinkwrap;
@@ -2615,15 +2616,26 @@ fn promotion_drops_the_unrequested_optional_peer_subtree() {
     let slot = "node_modules/util";
     let nested = "node_modules/b/node_modules/util";
     let child = "node_modules/ch";
-    for (field, leaf) in [
-        ("dependencies", "node_modules/y"),
-        ("optionalDependencies", "node_modules/y"),
-        ("peerDependencies", "node_modules/y"),
-        ("dependencies", "node_modules/ch/node_modules/y"),
-        ("optionalDependencies", "node_modules/ch/node_modules/y"),
+    let private = "node_modules/ch/node_modules/y";
+    for (field, leaf, owner) in [
+        ("dependencies", "node_modules/y", ""),
+        ("optionalDependencies", "node_modules/y", ""),
+        ("peerDependencies", "node_modules/y", ""),
+        ("dependencies", private, ""),
+        ("optionalDependencies", private, ""),
+        ("dependencies", "node_modules/y", "y"),
+        ("optionalDependencies", "node_modules/y", "y"),
+        ("peerDependencies", "node_modules/y", "y"),
+        ("dependencies", "node_modules/y", "consumer"),
+        ("optionalDependencies", "node_modules/y", "consumer"),
+        ("peerDependencies", "node_modules/y", "consumer"),
     ] {
-        let root = json!({"name":"root","dependencies":{"b":"1","plugin":"1"}});
-        let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        let mut root = json!({"name":"root","dependencies":{"b":"1","plugin":"1"}});
+        let shared = !owner.is_empty();
+        if shared {
+            root["dependencies"][owner] = json!("1");
+        }
+        let mut data = json!({"lockfileVersion":3,"requires":true,"packages":{
             "":root,
             "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
             "node_modules/plugin":{
@@ -2638,8 +2650,25 @@ fn promotion_drops_the_unrequested_optional_peer_subtree() {
             (child):{"version":"1.0.0",(field):{"y":"1"}},
             (leaf):{"version":"1.0.0"}
         }});
+        if owner == "consumer" {
+            data["packages"]["node_modules/consumer"] =
+                json!({"version":"1.0.0","dependencies":{"y":"1"}});
+        }
+        let grandchild = if leaf == "node_modules/y" {
+            "node_modules/z"
+        } else {
+            "node_modules/ch/node_modules/y/node_modules/z"
+        };
+        if shared || field == "dependencies" {
+            data["packages"][leaf]["dependencies"] = json!({"z":"1"});
+            data["packages"][grandchild] = json!({"version":"1.0.0"});
+        }
         let lock = Shrinkwrap::from_json(data).unwrap();
         let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        assert_eq!(
+            current.inventory.get(grandchild).is_some(),
+            shared || field == "dependencies"
+        );
         let tree = Arborist::build_ideal_tree_with_lock(root, Some(&current), |edge| {
             panic!("unexpected request for {}@{}", edge.name, edge.spec)
         })
@@ -2647,7 +2676,16 @@ fn promotion_drops_the_unrequested_optional_peer_subtree() {
         let winner = tree.inventory.get(slot).unwrap();
         assert_eq!(winner.version(), "2.0.0", "{field} / {leaf}");
         assert!(winner.edges_out["ch"].to.is_none());
-        for location in [nested, child, leaf] {
+        if shared {
+            let flags = tree.calc_dep_flags(Default::default());
+            for location in [leaf, grandchild] {
+                assert_eq!(flags[location], modpkg_arborist::Flags::default());
+            }
+        } else {
+            assert!(tree.inventory.get(leaf).is_none());
+            assert!(tree.inventory.get(grandchild).is_none());
+        }
+        for location in [nested, child] {
             assert!(tree.inventory.get(location).is_none(), "{field} / {location}");
         }
     }

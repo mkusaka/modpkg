@@ -356,20 +356,24 @@ impl LockfileEditor {
     pub fn add(&mut self, node: &Node, flags: Flags) -> Result<(), Error> {
         let meta = Shrinkwrap::meta_from_node(node, flags)?;
         if node.location.is_empty() {
-            let name = if node.package_name().is_empty() {
-                self.filename
-                    .parent()
-                    .and_then(Path::file_name)
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-            } else {
-                node.package_name()
-            };
-            if !name.is_empty() {
-                self.data["name"] = name.into();
+            // #buildLegacyLockfile reads packageName and version
+            // before falling back to the project directory name.
+            if crate::node::truthy(&node.package["name"]) {
+                self.data["name"] = node.package["name"].clone();
+            } else if !node.name.is_empty() {
+                self.data["name"] = node.name.clone().into();
+            } else if let Some(dir) = self.filename.parent() {
+                let root = if self.hidden {
+                    dir.parent().unwrap_or(dir)
+                } else {
+                    dir
+                };
+                if let Some(name) = crate::node::detached::folder_name(root) {
+                    self.data["name"] = name.into();
+                }
             }
-            if !node.version().is_empty() {
-                self.data["version"] = node.version().into();
+            if crate::node::truthy(&node.package["version"]) {
+                self.data["version"] = node.package["version"].clone();
             }
             if meta == json!({}) {
                 // Shrinkwrap.commit replaces the root row. An empty
@@ -545,15 +549,10 @@ impl LockfileEditor {
             }
             // The v2 package table includes physical lookup directories.
             // Its legacy section follows only the logical dependency tree.
-            let mut lock = tree.lockfile_with_version(Some(3))?;
-            if lock["lockfileVersion"] == 3 {
-                let packages = lock["packages"].as_object_mut().unwrap();
-                add_lookup_parents(tree, packages);
-                let deps = tree.actual_legacy_dependencies(&lock["packages"])?;
-                lock["lockfileVersion"] = 2.into();
-                if !deps.is_empty() {
-                    lock["dependencies"] = Value::Object(deps);
-                }
+            let projection = legacy::LockProjection::Inspection;
+            let mut lock = tree.project_lockfile(Some(2), false, projection)?;
+            if lock["lockfileVersion"] == 2 {
+                add_lookup_parents(tree, lock["packages"].as_object_mut().unwrap());
             }
             return Ok(lock);
         }
@@ -562,7 +561,7 @@ impl LockfileEditor {
         if let Some(version) = self.data["version"].as_str() {
             editor.data["version"] = version.into();
         }
-        let flags = tree.calc_dep_flags(Flags::default());
+        let flags = tree.projection_flags()?;
         let bundled = tree.inspected_bundle_members();
         let linked = root.is_symlink();
         let parents = if display && !linked {
@@ -637,6 +636,23 @@ impl LockfileEditor {
         if !linked {
             add_lookup_parents(tree, packages);
             add_display_parents(tree, packages, &parents);
+        }
+        // Hidden-only commits never run #buildLegacyLockfile, which
+        // normally refreshes the header. Keep even an absent version
+        // from the cache that loadActual actually accepted.
+        if self.hidden
+            && tree.inventory.scanned_packages
+            && tree.supplied_virtual_root
+            && let Some(original) = &tree.original
+        {
+            let fields = editor.data.as_object_mut().unwrap();
+            for (key, value) in ["name", "version"].into_iter().zip(&original.header) {
+                if let Some(value) = value {
+                    fields.insert(key.into(), value.clone().into());
+                } else {
+                    fields.shift_remove(key);
+                }
+            }
         }
         editor.commit(None)
     }
