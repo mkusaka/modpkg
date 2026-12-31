@@ -162,6 +162,13 @@ fn frozen_omission_never_extracts_a_missing_root_registry_bundle() {
             other.frozen_tree_with_options(options).unwrap_err().code,
             "EINVALIDBUNDLE"
         );
+        let no_extract = |_: &modpkg_arborist::Node, _: &std::path::Path| {
+            panic!("An unrecognized carrier must fail before requesting an archive")
+        };
+        assert_eq!(
+            other.reify_with_options(full, no_extract).unwrap_err().code,
+            "EINVALIDBUNDLE"
+        );
         let mut partial = lock.clone();
         partial["packages"]["node_modules/outer"]["dependencies"]["x"] = "1".into();
         partial["packages"]["node_modules/outer"]["bundleDependencies"] = json!(["x", "b"]);
@@ -170,6 +177,10 @@ fn frozen_omission_never_extracts_a_missing_root_registry_bundle() {
         fs::write(&lockpath, partial.to_string()).unwrap();
         assert_eq!(
             arb.frozen_tree_with_options(options).unwrap_err().code,
+            "EINVALIDBUNDLE"
+        );
+        assert_eq!(
+            arb.reify_with_options(full, no_extract).unwrap_err().code,
             "EINVALIDBUNDLE"
         );
     }
