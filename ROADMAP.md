@@ -2456,6 +2456,31 @@ typicode/lowdb with lifecycle scripts enabled. The build and all 128 tests
 passed for actions/checkout. All 27 lowdb tests passed. Husky was disabled
 in both checkouts, so these runs do not verify Git hook installation.
 
+### Incremental Linux qualification on published revisions
+
+On [b9fad802](https://github.com/mkusaka/modpkg/commit/b9fad8020bfc5353f2f5bd21de356115315453bdbc9dc70c23d7c8743ee9b9e8),
+the unmodified [composite install and test checker](tools/install-test-parity.py)
+matched the pinned npm 12.2.3 script targets, lifecycle environments and
+locks. The [cache URL checker](tools/cache-url-parity.py) matched all four
+npm/native cache-producer and offline-consumer combinations.
+The [global-prefix checker](tools/global-prefix-parity.py) matched 90/90
+named/all update cases in 45 graph fixtures, including the resulting
+prefix trees. These gates are not substitutes for the entire CLI suite.
+In this Linux environment the full general compatibility runner stopped
+because the pinned npm control could not enumerate network interfaces;
+the native result for that assertion was not measured.
+
+The [18d69c49 tree](https://github.com/mkusaka/modpkg/commit/18d69c4936c50b6f427cdb77c5de63629d7d1b825f7f97c17c13fcb1c78469c9)
+passed the pinned Ohm workspace check and build, and stable Rust formatting,
+workspace build, all-target Clippy with warnings denied, workspace doctests
+and 461 affected Nextest cases (four disjoint test selections, zero skips).
+Against npm 12.2.3, the [pack file oracle](tools/pack-files-parity.py)
+matched all 19 complete archive and process results, the cache report fixture
+matched 12/12 after normalizing elapsed time only, and
+[workspace flag comparisons](tools/workspace-flags.py) matched all 206
+default cases, 64 joint-optional cases and 24 peer-alias cases. These are
+scoped comparisons, not a complete cross-platform release qualification.
+
 ## CLI backlog
 
 The seven auth callback tests cover one interactive retry, unchanged
