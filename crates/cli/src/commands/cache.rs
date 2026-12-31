@@ -2,7 +2,7 @@
 use modpkg_cacache::entry_index::{self, HTTP_KEY};
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, npa};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
 mod npx;
@@ -11,7 +11,7 @@ fn usage(prefix: &str) -> String {
     super::help::usage_error("cache", prefix)
 }
 
-pub fn cache(args: &[String], json: bool) -> Result<(), String> {
+pub fn cache(args: &[String]) -> Result<(), String> {
     let mut force = false;
     let mut parts = args.splitn(2, |arg| arg == "--");
     let rest: Vec<_> = parts
@@ -44,7 +44,7 @@ pub fn cache(args: &[String], json: bool) -> Result<(), String> {
             "add" => return add(&cfg, specs),
             "npx" => return npx::run(&cfg, specs, force),
             "rm" | "clean" | "clear" => return clean(&cfg, specs, force),
-            "verify" | "check" => return verify(&cfg, json),
+            "verify" | "check" => return verify(&cfg),
             _ => {}
         }
     }
@@ -118,7 +118,7 @@ fn clean(cfg: &Config, keys: &[String], force: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn verify(cfg: &Config, json: bool) -> Result<(), String> {
+fn verify(cfg: &Config) -> Result<(), String> {
     let start = std::time::Instant::now();
     let path = cfg.cache();
     if path.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
@@ -126,39 +126,33 @@ fn verify(cfg: &Config, json: bool) -> Result<(), String> {
     }
     // Keep digest-only tarballs live. npm's indexed GC cannot see those objects.
     let stats = modpkg_cacache::verify(&path).map_err(|e| e.to_string())?;
-    if json {
-        println!(
-            "{}",
-            json!({"verifiedContent":stats.verified_content,"keptSize":stats.kept_size,"badContentCount":stats.bad_content_count,"reclaimedCount":stats.bad_content_count,"reclaimedSize":stats.reclaimed_size})
-        );
-    } else {
-        let entries = entry_index::ls(&path).map_err(|e| e.to_string())?;
-        let mut counts = modpkg_cacache::IndexStats {
-            reclaimed_count: stats.bad_content_count,
-            content: stats,
-            ..Default::default()
-        };
-        for entry in entries.values() {
-            if entry["integrity"]
-                .as_str()
-                .is_some_and(|sri| modpkg_cacache::probe(&path, sri).is_ok_and(|res| res.is_some()))
-            {
-                counts.total_entries += 1
-            } else {
-                counts.missing_content += 1
-            }
+    // npm prints this report through output.standard, even with --json.
+    let entries = entry_index::ls(&path).map_err(|e| e.to_string())?;
+    let mut counts = modpkg_cacache::IndexStats {
+        reclaimed_count: stats.bad_content_count,
+        content: stats,
+        ..Default::default()
+    };
+    for entry in entries.values() {
+        if entry["integrity"]
+            .as_str()
+            .is_some_and(|sri| modpkg_cacache::probe(&path, sri).is_ok_and(|res| res.is_some()))
+        {
+            counts.total_entries += 1
+        } else {
+            counts.missing_content += 1
         }
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-        let short = home
-            .as_ref()
-            .and_then(|home| path.strip_prefix(home).ok())
-            .map(|p| Path::new("~").join(p))
-            .unwrap_or(path);
-        println!(
-            "{}",
-            verify_output(&short, &counts, start.elapsed().as_millis())
-        );
     }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    let short = home
+        .as_ref()
+        .and_then(|home| path.strip_prefix(home).ok())
+        .map(|p| Path::new("~").join(p))
+        .unwrap_or(path);
+    println!(
+        "{}",
+        verify_output(&short, &counts, start.elapsed().as_millis())
+    );
     Ok(())
 }
 fn verify_output(path: &Path, counts: &modpkg_cacache::IndexStats, ms: u128) -> String {

@@ -1,5 +1,4 @@
 //! Read and repair only an isolated cache fixture.
-use serde_json::Value;
 use std::{fs, process::Command};
 #[test]
 fn cache_verify() {
@@ -20,19 +19,36 @@ fn cache_verify() {
             .output()
             .unwrap()
     };
-    let out = run();
-    assert!(out.status.success(), "{out:?}");
-    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(data["verifiedContent"], 1);
-    assert_eq!(data["keptSize"], 3);
-    assert_eq!(data["badContentCount"], 0);
+    let shown = std::path::Path::new("~").join("fixture").join("_cacache");
+    let header = format!("Cache verified and compressed ({})", shown.display());
+    let report = |expected: &[&str]| {
+        let out = run();
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let text = std::str::from_utf8(&out.stdout).unwrap();
+        let mut lines = text.lines().collect::<Vec<_>>();
+        let elapsed = lines
+            .pop()
+            .unwrap()
+            .strip_prefix("Finished in ")
+            .unwrap()
+            .strip_suffix('s')
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        assert!(elapsed.is_finite() && elapsed >= 0.0);
+        assert_eq!(lines, expected);
+    };
+    report(&[&header, "Content verified: 1 (3 bytes)", "Index entries: 0"]);
+    assert!(path.is_file());
     fs::write(&path, b"bad").unwrap();
-    let out = run();
-    assert!(out.status.success(), "{out:?}");
-    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(data["verifiedContent"], 0);
-    assert_eq!(data["badContentCount"], 1);
-    assert_eq!(data["reclaimedSize"], 3);
+    report(&[
+        &header,
+        "Content verified: 0 (0 bytes)",
+        "Corrupted content removed: 1",
+        "Content garbage-collected: 1 (3 bytes)",
+        "Index entries: 0",
+    ]);
     assert!(!path.exists());
 }
 

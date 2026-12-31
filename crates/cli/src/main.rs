@@ -340,7 +340,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {
             commands::rebuild::rebuild(rest)?
         }
-        [a, rest @ ..] if matches!(a.as_str(), "cache") => commands::cache::cache(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "cache") => commands::cache::cache(rest)?,
         [a, rest @ ..] if matches!(a.as_str(), "version") => {
             commands::version::version(rest, json, exit.silent)?
         }
