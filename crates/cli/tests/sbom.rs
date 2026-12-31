@@ -234,3 +234,105 @@ fn explicit_lock_only_values_select_the_expected_tree() {
         lock.to_string()
     );
 }
+
+#[test]
+fn frozen_cyclonedx_scope_uses_trusted_lock_flags_not_just_graph_membership() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut pkg = json!({
+        "name":"root", "version":"1.0.0", "dependencies":{"prod":"1.0.0","shared":"1.0.0"},
+        "devDependencies":{"dev-only":"1.0.0"}, "optionalDependencies":{"opt":"1.0.0"}
+    });
+    let mut entries = json!({"": pkg.clone()});
+    for (name, deps, flags) in [
+        ("prod", json!({}), json!({})),
+        ("shared", json!({}), json!({})),
+        (
+            "dev-only",
+            json!({"shared":"1.0.0","mixed":"1.0.0"}),
+            json!({"dev":true}),
+        ),
+        ("opt", json!({"mixed":"1.0.0"}), json!({"optional":true})),
+        ("mixed", json!({}), json!({"devOptional":true})),
+    ] {
+        let dir = format!("node_modules/{name}");
+        let manifest = json!({"name":name, "version":"1.0.0", "dependencies":deps});
+        write(root, &dir, manifest.clone());
+        let mut locked = manifest;
+        locked
+            .as_object_mut()
+            .unwrap()
+            .extend(flags.as_object().unwrap().clone());
+        entries[dir] = locked;
+    }
+    write(root, "", pkg.clone());
+    std::fs::write(
+        root.join("package-lock.json"),
+        json!({
+            "name":"root","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":entries
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for (mode, dev_scope) in [
+        ("frozen", "optional"),
+        ("stale", "required"),
+        ("actual", "required"),
+    ] {
+        if mode == "stale" {
+            pkg["devDependencies"]["dev-only"] = "^1.0.0".into();
+            write(root, "", pkg.clone());
+        }
+        let mut args = vec!["--sbom-format=cyclonedx"];
+        if mode != "actual" {
+            args.push("--package-lock-only");
+        }
+        let bom = report(root, &args);
+        let components = bom["components"].as_array().unwrap();
+        assert_eq!(components.len(), 5);
+        for (name, scope) in [
+            ("dev-only", dev_scope),
+            ("opt", "optional"),
+            ("mixed", "optional"),
+            ("shared", "required"),
+            ("prod", "required"),
+        ] {
+            let pkg = components.iter().find(|x| x["name"] == name).unwrap();
+            assert_eq!(pkg["scope"], scope, "{mode}: {name}");
+        }
+    }
+}
+
+#[test]
+fn offline_boolean_options_do_not_change_local_sbom_graphs_or_lock_errors() {
+    let tmp = fixture();
+    let root = tmp.path();
+    for flags in [
+        vec!["--offline"],
+        vec!["--offline=true"],
+        vec!["--offline", "false"],
+        vec!["--no-offline"],
+        vec!["--no-offline=false"],
+    ] {
+        for format in ["spdx", "cyclonedx"] {
+            let fmt = format!("--sbom-format={format}");
+            let mut args = vec![fmt.as_str()];
+            args.extend(flags.clone());
+            let actual = report(root, &args);
+            let expected = report(root, &[&fmt]);
+            for field in if format == "spdx" {
+                ["packages", "relationships"]
+            } else {
+                ["components", "dependencies"]
+            } {
+                assert_eq!(actual[field], expected[field], "{format}: {flags:?}");
+            }
+            args.push("--package-lock-only");
+            let error = invoke(root, &args, false);
+            assert!(
+                error.contains("A package-lock.json file is required in package-lock-only mode"),
+                "{error}"
+            );
+        }
+    }
+}

@@ -144,6 +144,10 @@ fn collect<'a>(
     frozen: bool,
 ) -> Result<Report<'a>, String> {
     let flags = tree.calc_dep_flags(Flags::default());
+    // loadVirtual keeps the lock's Node flags only when its root declarations
+    // still agree with the manifest. An actual tree or stale lock uses the
+    // calculated flags instead. Never infer stored scope from membership alone.
+    let use_lock_scope = frozen && !tree.flags_suspect(true).map_err(|e| e.to_string())?;
     let mut pending = vec![""];
     if workspaces.is_none() {
         pending.extend(
@@ -216,7 +220,17 @@ fn collect<'a>(
             .iter()
             .find_map(|(&key, &value)| (loc == value).then_some(key))
             .unwrap_or(loc);
-        let item = item(node, flags[loc], location)?;
+        let mut display = flags[loc];
+        if use_lock_scope && !loc.is_empty() {
+            // @npmcli/arborist load-virtual.js:#loadNode sets devOptional for
+            // dev, optional, and mixed lock entries. CycloneDX consumes that
+            // value; it does not mean a dev-only entry should be omitted.
+            let pkg = &node.package;
+            display.optional = pkg["optional"] == true;
+            display.dev_optional =
+                display.optional || pkg["dev"] == true || pkg["devOptional"] == true;
+        }
+        let item = item(node, display, location)?;
         let index = *seen.entry(item.id.clone()).or_insert_with(|| {
             items.push(item);
             items.len() - 1
@@ -353,6 +367,12 @@ fn emit(
         let (key, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(key, value)| (key, Some(value)));
+        if matches!(key, "--offline" | "--no-offline") {
+            // SBOM reads only the local actual or virtual tree; accepting the
+            // registry mode never adds a fetch. Consume an explicit boolean.
+            super::config::boolean_operand(inline, &mut iter)?;
+            continue;
+        }
         if matches!(key, "--package-lock-only" | "--no-package-lock-only") {
             let enabled = super::config::boolean_operand(inline, &mut iter)?;
             frozen = enabled == (key == "--package-lock-only");
