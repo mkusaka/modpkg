@@ -30,9 +30,11 @@ test oracle. User-authored scripts may invoke tools of their choice.
 The [tested tree](https://github.com/mkusaka/modpkg/commit/df0dc84253182a1575421ce91dc3f60e9b8875618f77a6b0989c93d088b115c0)
 passed the pinned Ohm workspace check/build and official Rust formatting,
 workspace build, all-target Clippy with warnings denied, and workspace
-doctests on Linux x86_64. Nextest passed 158 node-semver/npm-package-arg
-tests and 63 CLI script/workspace tests with no skips. These are focused
-results, not a new cross-platform or whole-workspace test count.
+doctests on Linux x86_64. The full stable Nextest run on this exact tree
+passed 6,064 tests with zero skips. Its 71 disjoint batches covered all
+646 test binaries listed by Cargo (28 libraries, two binaries and 616
+integration-test targets). This is Linux evidence for this revision, not
+a whole-workspace result for the later revisions in the table below.
 
 - The [pinned semver matrix](tools/semver-diff.md) matched all 75,136
   results, including 960 minVersion comparisons.
@@ -49,6 +51,17 @@ results, not a new cross-platform or whole-workspace test count.
   specs containing the literal `~` component with `EINVALIDFILE`, while
   npm accepted the corresponding local archive in the checked fixture.
 
+| Later revision | Affected Linux Nextest | Additional local controls |
+| --- | ---: | --- |
+| [620e4313](https://github.com/mkusaka/modpkg/commit/620e431352ed2cba330772ae67b799a974b7f32bc2f18830b438f96d544b8526) | 683 passed, 0 skipped | 206 offline workspace installations plus eight directory-link comparisons; complete installed trees and both lockfiles |
+| [23d1d3ab](https://github.com/mkusaka/modpkg/commit/23d1d3abef0ba10d8586b427e318a1cbd0c52b23996a41c70b288274b52752db) | 529 passed, 0 skipped | The original 206 controls plus 64 separate joint optional-dependency failure replays |
+| [2733a5df](https://github.com/mkusaka/modpkg/commit/2733a5dff5ceffa01d68acc35e74965282c577ab2144a292f51cc13e5a5d67f2) | 247 passed, 0 skipped | 32 order-balanced loopback installs and nine lowdb offline samples across npm, mod and Bun; these install-only samples disabled scripts |
+
+The broad unmodified CLI comparator remains unqualified on this local
+host. The pinned npm control could not enumerate interfaces with Node's
+`os.networkInterfaces()`, so its own `local-address=127.0.0.1` fixture
+failed before the native comparison. Do not report that check as passed;
+the scoped results above are independent of it.
 
 [Linux on 234a7a52](https://github.com/mkusaka/modpkg/actions/runs/52493646626)
 matched all 261 tree and lock rows from 1246887d. Across 2,548,277 files,
