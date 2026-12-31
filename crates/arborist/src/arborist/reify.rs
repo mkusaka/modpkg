@@ -2568,11 +2568,32 @@ impl Arborist {
     // @npmcli/run-script receives only the owner path. Normalize a fresh
     // copy for the child environment without mutating the tree or lock.
     fn owner_manifest(&self) -> Result<Value, Error> {
-        let mut pkg = modpkg_package_json::PackageJson::create(&self.path);
-        pkg.content = read_manifest(&self.path)?;
+        let mut pkg = modpkg_package_json::PackageJson::load_for_normalize(&self.path)
+            .map_err(|message| self.owner_read_error(message))?;
         pkg.normalize()
             .map_err(|message| Error::new("EINVALIDPACKAGEDATA", message))?;
         Ok(pkg.content)
+    }
+
+    // A previous owner hook may have rewritten or removed the file.
+    // Keep read-package diagnostics separate from dependency I/O errors.
+    fn owner_read_error(&self, message: String) -> Error {
+        if let Some(detail) = message.strip_prefix("EJSONPARSE: ") {
+            return Error::new("EJSONPARSE", detail);
+        }
+        if let Some(detail) = message.strip_prefix("EISDIR: ") {
+            return Error::new("EISDIR", detail);
+        }
+        if message.starts_with("ENOENT: ") {
+            let path = self.path.join("package.json");
+            let path = std::path::absolute(&path).unwrap_or(path);
+            let reason = "Could not read package.json: Error: ENOENT: no such file or directory";
+            return Error::new("ENOENT", format!("{reason}, open '{}'", path.display()));
+        }
+        if message == modpkg_package_json::NO_CONTENT {
+            return Error::new("EINVALIDPACKAGEDATA", message);
+        }
+        Error::new("EIO", message)
     }
 
     /// npm's CLI runs project hooks even when it skips extraction. Keep

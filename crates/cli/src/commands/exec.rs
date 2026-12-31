@@ -218,11 +218,13 @@ pub fn exec(
     if args.get(index).is_some_and(|arg| arg != "--") {
         cli_args.insert(index, "--".into())
     }
-    let selection = super::workspaces::select_implicit(&cli_args)?;
+    // A configured include-workspace-root can still supply a target when
+    // the CLI filter matches no members. Load the project config first.
+    let selection = super::workspaces::select_for_scripts(&cli_args)?;
     let prefix = selection
         .workspace_prefix
         .as_deref()
-        .unwrap_or(&selection.targets[0].1);
+        .unwrap_or_else(|| &selection.targets[0].1);
     let mut cli = std::collections::BTreeMap::new();
     let mut typed = super::script_env::TypedOptions::default();
     let args = selection.args.as_slice();
@@ -381,6 +383,13 @@ pub fn exec(
     crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_developer(prefix, &cfg)?;
+    // execWorkspaces resolves configured selectors before callExec checks
+    // the combination of positional arguments and --call.
+    let configured = selection.configured_targets(&cli_args, &cfg)?;
+    configured
+        .as_ref()
+        .unwrap_or(&selection)
+        .require_targets(&cli_args)?;
     if call.is_some() && !rest.is_empty() {
         return Err(super::help::usage_error("exec", ""));
     }
@@ -415,9 +424,7 @@ pub fn exec(
     let mut fetched = None;
     // Keep the project path after the selected targets move into the loop.
     let project_root = prefix.to_path_buf();
-    let targets = selection
-        .configured_targets(&cli_args, &cfg)?
-        .map_or(selection.targets, |configured| configured.targets);
+    let targets = configured.map_or(selection.targets, |selected| selected.targets);
     for (workspace, path) in targets {
         let location = if workspace.is_some() { &path } else { run_path };
         let mut opts = modpkg_run_script::RunOptions::new(location, "npx");

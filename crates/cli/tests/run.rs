@@ -192,6 +192,28 @@ fn workspace_validation_uses_root_dev_engines() {
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("EBADDEVENGINES"));
+
+    // npm/cli 7acc3775 npm.js checks the owner before execWorkspaces
+    // calls setWorkspaces, including selectors supplied through npmrc.
+    for command in ["run", "test"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([command, "--workspace=missing", "--json"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EBADDEVENGINES");
+    }
+    fs::write(root.join(".npmrc"), "workspace=missing\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["run", "test", "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "EBADDEVENGINES");
 }
 
 #[test]
@@ -2484,6 +2506,28 @@ fn numeric_workspace_listing_indents_the_nested_script_map() {
     let expected = serde_json::json!(["echo zero", child["scripts"]]);
     let actual = String::from_utf8(out.stdout).unwrap();
     assert_eq!(actual.replace("\r\n", "\n"), format!("{expected:#}\n"));
+
+    // Object.assign([], root, child) applies root.length before child["1"].
+    let scripts = &child["scripts"];
+    for (length, expected) in [
+        ("0", serde_json::json!([null, scripts])),
+        ("1", serde_json::json!(["zero", scripts])),
+        ("3", serde_json::json!(["zero", scripts, "two"])),
+    ] {
+        let app = serde_json::json!({
+            "workspaces":["leaf"],
+            "scripts":{"0":"zero","1":"old","2":"two","length":length}
+        });
+        fs::write(root.join("package.json"), app.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["run", "--workspaces", "--include-workspace-root", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body, expected, "{length}");
+    }
 }
 
 // npm/cli 7acc3775 lib/commands/run.js uses npm start for implicit
@@ -4165,4 +4209,32 @@ console.log(JSON.stringify([dest, ...process.argv.slice(2)]))"#;
         assert_eq!(invoke(&args), expected, "{args:?}");
     }
     assert!(!root.join("dist").exists());
+}
+
+// npm/cli 7acc3775 base-cmd.js checkDevEngines catches normalization
+// failures. Both run.js and the lifecycle wrapper then load the owner.
+#[test]
+fn malformed_owner_bins_take_precedence_over_dev_engines() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({
+        "name":"app",
+        "bin":[1],
+        "devEngines":{"cpu":{"name":"impossible"}},
+        "scripts":{"test":"echo ran > marker"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for args in [&["run"][..], &["run", "test"], &["test"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ERR_INVALID_ARG_TYPE");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("EBADDEVENGINES"));
+        assert!(!root.join("marker").exists());
+    }
 }

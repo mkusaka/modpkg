@@ -10,13 +10,22 @@ use std::sync::mpsc::Receiver;
 // The caller supplies JavaScript property order. Stream holes in sparse arrays.
 pub fn print_json_object(fields: serde_json::Map<String, Value>) -> Result<(), String> {
     use super::error_message::terminal_json;
-    use modpkg_cli::display::array_index;
-    use std::io::{BufWriter, Write};
     if !fields.contains_key("0") {
         let text = modpkg_cli::display::pretty_json(&fields).map_err(|e| e.to_string())?;
         println!("{}", terminal_json(&text));
         return Ok(());
     }
+    print_indexed_json(fields, 0)
+}
+
+pub fn print_indexed_json(
+    mut fields: serde_json::Map<String, Value>,
+    members: usize,
+) -> Result<(), String> {
+    use super::error_message::terminal_json;
+    use modpkg_cli::display::array_index;
+    use std::io::{BufWriter, Write};
+
     let invalid = || "Invalid array length".to_owned();
     let length = if let Some(value) = fields.get("length") {
         // Object.assign([], fields) assigns length after the index keys.
@@ -34,6 +43,18 @@ pub fn print_json_object(fields: serde_json::Map<String, Value>) -> Result<(), S
             .max()
             .unwrap_or(0)
             + 1
+    };
+    // Object.assign applies the root's length before assigning consecutive
+    // workspace keys 1..=members. These replace every root index in that
+    // range and grow the array again, but cannot restore a truncated zero.
+    let length = if members == 0 {
+        length
+    } else {
+        if length == 0 {
+            fields.insert("0".into(), Value::Null);
+        }
+        let last = u32::try_from(members).map_err(|_| invalid())?;
+        length.max(last.checked_add(1).ok_or_else(invalid)?)
     };
     // Each hole adds at least "null," to the compact intermediate string
     // in npm. Reject impossible lengths before emitting any partial output.
@@ -411,7 +432,11 @@ impl ExitHandler {
         let prefix = r#"The "path" argument must be of type string. Received "#;
         let message = message
             .strip_prefix("EINVALIDPACKAGEDATA: ")
-            .filter(|text| text.starts_with(prefix) || *text == "ref.replace is not a function")
+            .filter(|text| {
+                text.starts_with(prefix)
+                    || *text == "ref.replace is not a function"
+                    || *text == modpkg_package_json::NO_CONTENT
+            })
             .unwrap_or(message);
         let coded_path = message
             .starts_with(prefix)

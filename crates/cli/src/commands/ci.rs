@@ -986,9 +986,15 @@ pub(super) fn reify_selected(
     let root = if let Some(tree) = &ideal {
         tree.root().ok_or("Missing project root")?.package.clone()
     } else {
-        match modpkg_package_json::PackageJson::load(Path::new(".")) {
+        use modpkg_package_json::{NO_CONTENT, PackageJson};
+        let package = if command == "ci" {
+            PackageJson::load_for_normalize(Path::new("."))
+        } else {
+            PackageJson::load(Path::new("."))
+        };
+        match package {
             Ok(package) => package.content,
-            Err(error) if command == "ci" && error.starts_with("ENOENT:") => {
+            Err(error) if command == "ci" => {
                 // npm checks the virtual root against an empty ideal manifest
                 // before workspace cleanup or owner hooks read package.json.
                 let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -996,6 +1002,11 @@ pub(super) fn reify_selected(
                 let locked = client
                     .load_virtual_for_install()
                     .map_err(|e| crate::utils::validate_lockfile::explain(&client, e, cfg))?;
+                // loadVirtual can fall back to the locked root for broken
+                // JSON. buildIdealTree must still report the parse error.
+                if error != NO_CONTENT && !error.starts_with("ENOENT:") {
+                    return Err(error);
+                }
                 if let Some(root) = locked.root().filter(|n| !n.version().is_empty()) {
                     let name = modpkg_arborist::node::detached::folder_name(&cwd)
                         .unwrap_or_else(|| root.name.clone());
@@ -1005,6 +1016,9 @@ pub(super) fn reify_selected(
                     )]));
                 }
                 if cfg.get("dry-run") != Some("true") || !options.ignore_scripts {
+                    if error == NO_CONTENT {
+                        return Err(error);
+                    }
                     return Err(crate::utils::error_message::missing_manifest(
                         &cwd.join("package.json"),
                     ));
@@ -1208,6 +1222,17 @@ pub(super) fn reify_selected(
                 missing_bins.insert(loc.to_owned());
             }
         }
+    }
+    // ci.js normalizes the owner in getWorkspaces before cleaning, or
+    // in runRootScript during a preview with lifecycle scripts enabled.
+    // Only pay for a separate lock check when it could mask this error.
+    if command == "ci"
+        && (!dry || !options.ignore_scripts)
+        && let Err(error) = modpkg_package_json::PackageJson::validate_bin_declarations(&root)
+    {
+        arb.preview_frozen_tree(options)
+            .map_err(|e| crate::utils::validate_lockfile::explain(&arb, e, cfg))?;
+        return Err(error);
     }
     let (mut tree, unchanged) = match (ideal, dry) {
         (Some(t), true) => arb.preview_ideal(&t, options).map(|_| (t, false)),

@@ -457,6 +457,25 @@ fn run_with_exit(
     exit: &mut crate::utils::exit_handler::ExitHandler,
 ) -> Result<i32, String> {
     crate::base_cmd::validate_extension_source(&cfg)?;
+    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
+    let check = |pkg: &Value| check_script_developer(pkg, &cfg, command);
+    // npm.js checks the project before run.js calls setWorkspaces. An
+    // empty selection must not hide a developer requirement on the owner.
+    let selected = selection.workspace_prefix.is_some();
+    let configured = cfg.get("workspaces") == Some("true") || !cfg.get_all("workspace").is_empty();
+    if !global && (selected || configured && super::workspaces::requested(input, &cfg)?) {
+        super::workspaces::configured(input, &cfg, selected)?;
+        let root = selection
+            .workspace_prefix
+            .as_deref()
+            .unwrap_or_else(|| &selection.targets[0].1);
+        if let Ok(mut pkg) = super::pkg::load_for_normalize(root)
+            && pkg.content.get("devEngines").is_some()
+            && pkg.normalize().is_ok()
+        {
+            check(&pkg.content)?;
+        }
+    }
     let selection = selection.script_targets(input, &cfg)?;
     let prefix = selection
         .workspace_prefix
@@ -474,7 +493,6 @@ fn run_with_exit(
             selection.workspace_prefix.is_some(),
         )
     };
-    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let flags = Flags {
         config: &cfg,
         local: selection.workspace_prefix.is_none() && !global,
@@ -490,21 +508,16 @@ fn run_with_exit(
     let mut bare_root = None;
     let mut status = 0;
     let mut failed_listing = false;
-    // npm checks development engines on local invocations only. Workspace
-    // selection has already rejected global mode before any script can run.
-    let check = |pkg: &Value| check_script_developer(pkg, &cfg, command);
-    if selection.workspace_prefix.is_some() {
-        let pkg = super::pkg::load_manifest(prefix, false)?;
-        check(&pkg.content)?;
-    }
     let count = selection.targets.len();
     for (index, (mut workspace, root)) in selection.targets.into_iter().enumerate() {
         let last = index + 1 == count;
         let mut manifest = super::pkg::load_for_normalize(&root)?;
+        // checkDevEngines ignores normalization failures. run.js then
+        // reports the original error before looking up any scripts.
+        manifest.normalize()?;
         if workspace.is_none() && !global {
             check(&manifest.content)?;
         }
-        manifest.normalize()?;
         let mut pkg = manifest.content;
         // get-workspaces.js stores the raw root name as a Map key. run.js
         // tests its truthiness before converting it to a JSON or text key.
@@ -658,10 +671,11 @@ fn print_workspace_scripts(
                 .iter()
                 .enumerate()
                 .all(|(i, (key, _))| array_index(key).map(|n| n as usize) == Some(i + 1));
+            let members = aggregate.len();
             scripts.extend(aggregate);
             super::pkg::order_properties(&mut scripts);
             if indexed && scripts.contains_key("0") {
-                crate::utils::exit_handler::print_json_object(scripts)?;
+                crate::utils::exit_handler::print_indexed_json(scripts, members)?;
                 return Ok(false);
             }
             Value::Object(scripts)
@@ -1340,6 +1354,7 @@ fn run_at(
                 // Each command has its own notice history in npm.
                 let level = nested.env.get("npm_config_loglevel").map(String::as_str);
                 let level = level.or_else(|| flags.config.get("loglevel"));
+                manifest.normalize()?;
                 if flags.local {
                     dev_engines::check_command(
                         &manifest.content,
@@ -1348,7 +1363,6 @@ fn run_at(
                         Some((level, color)),
                     )?;
                 }
-                manifest.normalize()?;
                 let mut child_notice = notices(level, None, color);
                 let outcome = run_at(
                     root,

@@ -41,12 +41,14 @@ pub(crate) fn check_project_developer(cfg: &Config) -> Result<(), String> {
     Ok(())
 }
 
-// npm/cli lib/base-cmd.js ignores manifest read failures in checkDevEngines.
+// npm/cli lib/base-cmd.js ignores read and normalization failures in checkDevEngines.
 // Commands that need a manifest handle those errors during their own load.
 pub(crate) fn check_developer(root: &std::path::Path, cfg: &Config) -> Result<(), String> {
     if cfg.get("global") != Some("true")
         && cfg.get("location") != Some("global")
-        && let Ok(pkg) = modpkg_package_json::PackageJson::load(root)
+        && let Ok(mut pkg) = modpkg_package_json::PackageJson::load_for_normalize(root)
+        && pkg.content.get("devEngines").is_some()
+        && pkg.normalize().is_ok()
     {
         super::dev_engines::check(&pkg.content, cfg)?;
     }

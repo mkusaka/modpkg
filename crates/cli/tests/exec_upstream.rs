@@ -1449,6 +1449,12 @@ console.log(JSON.stringify(row))"#;
             json!({"name":"app","bin":[1]}),
             json!([null, null, null, null]),
         ),
+        // npm/cli 7acc3775 base-cmd.js checkDevEngines and
+        // libnpmexec/lib/run-script.js both catch normalization failures.
+        (
+            json!({"name":"app","bin":[1],"devEngines":{"cpu":{"name":"impossible"}}}),
+            json!([null, null, null, null]),
+        ),
     ] {
         let body = pkg.to_string();
         fs::write(root.join("package.json"), &body).unwrap();
@@ -1762,5 +1768,52 @@ fn exec_keeps_pack_destination_out_of_the_call_arguments() {
         let out = run(root, &args, true);
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "dist");
         assert!(!root.join("dist").exists());
+    }
+}
+
+// npm/cli 7acc3775 exec.js execWorkspaces resolves the workspace list
+// before callExec, including the "call with args" case in test/lib/commands/exec.js.
+#[test]
+fn configured_workspace_errors_precede_exec_call_usage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"host","workspaces":["workspace-a"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::create_dir(root.join("workspace-a")).unwrap();
+    fs::write(root.join("workspace-a/package.json"), "{}").unwrap();
+    fs::write(root.join(".npmrc"), "workspace=missing\n").unwrap();
+    let call = "--call=echo ran > marker";
+    let out = run(root, &["exec", call, "extra"], false);
+    let log = String::from_utf8(out.stderr).unwrap();
+    assert!(log.contains("No workspaces found"), "{log}");
+    assert!(log.contains("--workspace=missing"), "{log}");
+    assert!(!log.contains("EUSAGE"), "{log}");
+    let out = run(root, &["exec", "-w", "workspace-a", call, "extra"], false);
+    let log = String::from_utf8(out.stderr).unwrap();
+    assert!(log.contains("EUSAGE"), "{log}");
+    assert!(!log.contains("No workspaces found"), "{log}");
+    assert!(!root.join("marker").exists());
+    assert!(!root.join("workspace-a/marker").exists());
+}
+
+// npm/cli 7acc3775 base-cmd.js setWorkspaces reads include-workspace-root
+// from the loaded config before get-workspaces.js tests the map size.
+#[test]
+fn exec_applies_configured_include_root_before_rejecting_an_empty_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(root.join(".npmrc"), "include-workspace-root=true\n").unwrap();
+    let marker = root.join("marker");
+    let call = "--call=echo ran > marker";
+    for flag in ["--workspaces", "--workspace=missing"] {
+        let args = ["exec", flag, "--no-include-workspace-root", call];
+        let out = run(root, &args, false);
+        let log = String::from_utf8(out.stderr).unwrap();
+        assert!(log.contains("No workspaces found"), "{log}");
+        assert!(!marker.exists());
+        run(root, &["exec", flag, call], true);
+        assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "ran");
+        fs::remove_file(&marker).unwrap();
     }
 }

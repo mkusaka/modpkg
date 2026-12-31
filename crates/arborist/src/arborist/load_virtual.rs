@@ -264,7 +264,12 @@ impl Arborist {
                 .as_ref()
                 .is_some_and(|dirs| dirs.allows_location(&self.path, location))
         })?;
-        self.read_virtual(lock, super::reify::read_manifest(&self.path).ok())
+        // load-virtual.js falls back to the locked root if normalization
+        // cannot start. A falsy owner must not hide the locked version.
+        let manifest = super::reify::read_manifest(&self.path)
+            .ok()
+            .filter(crate::node::truthy);
+        self.read_virtual(lock, manifest)
     }
 
     /// Use the same bytes for strict validation, virtual loading and the

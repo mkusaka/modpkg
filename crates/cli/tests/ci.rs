@@ -4245,3 +4245,160 @@ fn installation_hooks_receive_pack_destination_without_installing_the_operand() 
         assert_eq!(current, pkg);
     }
 }
+
+// npm/cli 7acc3775 lib/commands/ci.js invokes getWorkspaces before
+// removing node_modules. A dry run only normalizes the owner for hooks.
+#[test]
+fn ci_checks_owner_bins_after_lock_validation_before_cleanup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"app","bin":[1]});
+    let lock = json!({"lockfileVersion":3,"packages":{"":{"name":"app"}}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::create_dir_all(root.join("node_modules/keep")).unwrap();
+    let marker = root.join("node_modules/keep/file");
+    fs::write(&marker, "original").unwrap();
+    let ci = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["ci", "--offline", "--silent", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "original");
+        out
+    };
+    let code = |args: &[&str]| {
+        let out = ci(args);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        body["error"]["code"].clone()
+    };
+    assert_eq!(code(&["--ignore-scripts"]), "EUSAGE");
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    for args in [
+        &["--ignore-scripts"][..],
+        &["--ignore-scripts", "--package-lock-only"],
+        &["--dry-run"],
+    ] {
+        assert_eq!(code(args), "ERR_INVALID_ARG_TYPE");
+    }
+    let out = ci(&["--dry-run", "--ignore-scripts"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!root.join("node_modules/.package-lock.json").exists());
+}
+
+// npm/cli 7acc3775 load-virtual.js falls back to packages[""] when
+// normalization fails. ci.js only asks for workspaces before real cleanup.
+#[test]
+fn ci_checks_the_lock_before_normalizing_an_empty_owner() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    fs::write(&manifest, "null").unwrap();
+    let folder = root.file_name().unwrap().to_str().unwrap();
+    failure(
+        root,
+        &[],
+        &format!("Invalid: lock file's {folder}@1.0.0 does not satisfy {folder}@"),
+    );
+    let lock = root.join("package-lock.json");
+    let empty = r#"{"lockfileVersion":3,"packages":{"":{}}}"#;
+    fs::write(&lock, empty).unwrap();
+    for raw in ["null", "false", "0", r#""""#] {
+        fs::write(&manifest, raw).unwrap();
+        failure(root, &[], "Can not normalize without content");
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["ci", "--offline", "--dry-run", "--ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), raw);
+        assert_eq!(fs::read_to_string(&lock).unwrap(), empty);
+        assert_eq!(
+            fs::read_to_string(root.join("node_modules/test-file")).unwrap(),
+            "should not be removed"
+        );
+    }
+}
+
+// npm/cli 7acc3775 ci.js catches loadVirtual failures before buildIdealTree
+// reads the project again. The latter still reports malformed owner JSON.
+#[test]
+fn ci_probes_the_lock_before_reporting_manifest_errors() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let lock = root.join("package-lock.json");
+    let valid = fs::read(&lock).unwrap();
+    fs::write(root.join("package.json"), "{").unwrap();
+    fs::remove_file(&lock).unwrap();
+    failure(root, &[], "code EUSAGE");
+    fs::write(&lock, "{").unwrap();
+    failure(root, &[], "code EUSAGE");
+    fs::write(&lock, &valid).unwrap();
+    failure(root, &[], "code EJSONPARSE");
+    assert_eq!(fs::read(&lock).unwrap(), valid);
+    let manifest = root.join("package.json");
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), "{");
+    fs::remove_file(&manifest).unwrap();
+    fs::create_dir(&manifest).unwrap();
+    failure(root, &[], "code EISDIR");
+    fs::remove_file(&lock).unwrap();
+    failure(root, &[], "code EUSAGE");
+    assert!(manifest.is_dir());
+}
+
+// npm/cli 7acc3775 ci.js and install.js pass only path to runRootScript.
+// A later event must observe a failed reload after a successful hook.
+#[test]
+fn owner_hooks_report_the_reloaded_manifest_error_before_postinstall() {
+    let script = r#"const fs = require('fs')
+const data = process.env.REPLACEMENT
+if (data === 'remove') fs.unlinkSync('package.json')
+else fs.writeFileSync('package.json', data === 'blank' ? '' : data)
+"#;
+    for command in ["ci", "install"] {
+        for data in ["null", "blank", "remove"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let pkg = json!({"name":"app","scripts":{
+                "install":"node rewrite.cjs","postinstall":"echo ran > marker"
+            }});
+            let lock = json!({"lockfileVersion":3,"packages":{"":{"name":"app"}}});
+            fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+            fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+            fs::write(root.join("rewrite.cjs"), script).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .env("REPLACEMENT", data)
+                .args([command, "--offline", "--silent", "--json"])
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{out:?}");
+            let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let error = &body["error"];
+            match data {
+                "remove" => {
+                    assert_eq!(error["code"], "ENOENT");
+                    assert!(!root.join("package.json").exists());
+                }
+                "blank" => {
+                    assert_eq!(error["code"], "EJSONPARSE");
+                    assert_eq!(
+                        error["summary"],
+                        concat!(
+                            "Invalid package.json: JSONParseError: Unexpected end of JSON input ",
+                            "while parsing empty string"
+                        )
+                    );
+                }
+                _ => {
+                    assert_eq!(error["summary"], "Can not normalize without content");
+                    assert!(error.get("code").is_none());
+                }
+            }
+            assert!(!root.join("marker").exists());
+        }
+    }
+}
