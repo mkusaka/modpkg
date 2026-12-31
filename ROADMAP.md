@@ -100,7 +100,13 @@ For Azure/cli, the unmodified `run build` rebuilt the deleted
 bytes, mode 0644, SHA-256
 `a33346ab84f540093472103e73b1dd350650c734fd2bc8c0584025003a24ff10`;
 all 550 installed entries and both locks matched. Its placeholder test was
-not counted, and the generated Action was not executed.
+not counted, and the generated Action was not executed. On pinned Octokit
+auth-token.js, the two independent installations matched all 1,831 entries
+and both locks; esbuild and TypeScript emitted the same 16 paths, modes
+and bytes. The authored test ran its nested Prettier pretest and all 16
+Vitest tests in both clients. In total, these four named projects supplied
+85 genuine tests per client and two matching authored builds, not four
+successful test scripts or a release-wide matrix.
 
 The broad unmodified CLI comparator remains unqualified on this local
 host. The pinned npm control could not enumerate interfaces with Node's
