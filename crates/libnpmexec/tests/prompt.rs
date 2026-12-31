@@ -476,3 +476,37 @@ fn registry_request_keys_use_pinned_npm_english_order_for_punctuation() {
         assert_eq!(cache_key(&input), expected);
     }
 }
+
+#[test]
+fn saved_registry_dependencies_follow_npm_english_order_without_sorting_the_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = RegistryCache {
+        path: Some(temp.path()),
+        prompt: Prompt {
+            yes: Some(true),
+            ..Default::default()
+        },
+        policy: Policy::default(),
+        reify: Default::default(),
+    };
+    let specs = ["desk.note@1.0.0", "desk-note@1.0.0", "desk_note@1.0.0"].map(str::to_string);
+    let dir = cache
+        .prepare(
+            &specs,
+            manifest,
+            extract,
+            |_, _| unreachable!(),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(dir, temp.path().join("a03e5a334d8044c3"));
+    let saved: Value =
+        serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap();
+    assert_eq!(saved["_npx"]["packages"], json!(specs));
+    let deps = saved["dependencies"].as_object().unwrap();
+    assert_eq!(
+        deps.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["desk_note", "desk-note", "desk.note"]
+    );
+    assert!(deps.values().all(|range| range == "^1.0.0"));
+}

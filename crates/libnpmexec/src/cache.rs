@@ -238,7 +238,7 @@ impl RegistryCache<'_> {
             .map_err(|e| e.to_string())?;
         // npm saves ranges for the selected versions. The original specs
         // remain in _npx.packages and determine the cache directory.
-        let mut saved = json!({"dependencies":{},"_npx":{"packages":packages}});
+        let mut ranges = Vec::with_capacity(names.len());
         let ids = names
             .iter()
             .map(|name| {
@@ -251,10 +251,20 @@ impl RegistryCache<'_> {
                     .as_deref()
                     .and_then(modpkg_node_semver::valid)
                     .ok_or("Invalid registry version")?;
-                saved["dependencies"][name] = format!("{save_prefix}{version}").into();
+                ranges.push((
+                    name.clone(),
+                    Value::String(format!("{save_prefix}{version}")),
+                ));
                 Ok(format!("{name}@{version}"))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        // @npmcli/package-json's update-dependencies sorts the saved keys
+        // independently of the request list and the install/prompt order.
+        ranges.sort_by(|(a, _), (b, _)| modpkg_arborist::printable::compare_english(a, b));
+        let mut saved = json!({
+            "dependencies": Value::Object(ranges.into_iter().collect()),
+            "_npx": {"packages": packages}
+        });
         self.prompt.confirm(&ids, ask, warn)?;
         with_lock(&install.join("concurrency.lock"), |lost| {
             let opts = ReifyOptions {
