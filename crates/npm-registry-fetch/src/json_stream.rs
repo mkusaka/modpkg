@@ -54,6 +54,7 @@ pub enum Selector<'a> {
 type Callback<'a> = dyn FnMut(&[String], Value) + 'a;
 struct Selection<'a, 'b> {
     path: &'a [Selector<'a>],
+    keyed: bool,
     keys: &'a mut Vec<String>,
     emit: &'a mut Callback<'b>,
 }
@@ -76,9 +77,16 @@ impl Selection<'_, '_> {
             Selector::Recursive => unreachable!(),
         };
         if matched {
-            Some((start + 1, matches!(selector, Selector::EmitKey)))
+            // Upstream only changes emitKey for a direct match. A recursive
+            // descent consumes its next selector but retains the prior mode.
+            let keyed = if start == 0 {
+                matches!(selector, Selector::EmitKey)
+            } else {
+                self.keyed
+            };
+            Some((start + 1, keyed))
         } else if start > 0 {
-            Some((0, false))
+            Some((0, self.keyed))
         } else {
             None
         }
@@ -103,7 +111,8 @@ impl<'de> DeserializeSeed<'de> for Item<'_, '_> {
                         .index
                         .map(Value::from)
                         .unwrap_or_else(|| Value::from(s.keys.last().unwrap().clone()));
-                    value = json!({"key":key,"value":value});
+                    // JSONStream constructs { value: data } before adding key.
+                    value = json!({"value":value,"key":key});
                 }
                 (s.emit)(s.keys, value);
             }
@@ -111,6 +120,7 @@ impl<'de> DeserializeSeed<'de> for Item<'_, '_> {
         } else {
             d.deserialize_any(Selection {
                 path: &s.path[skip..],
+                keyed: emit_key,
                 ..s
             })
         }
@@ -128,6 +138,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                 index: None,
                 selection: Selection {
                     path: self.path,
+                    keyed: self.keyed,
                     keys: self.keys,
                     emit: self.emit,
                 },
@@ -143,6 +154,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                 index: Some(index),
                 selection: Selection {
                     path: self.path,
+                    keyed: self.keyed,
                     keys: self.keys,
                     emit: self.emit,
                 },
@@ -319,6 +331,7 @@ pub fn select_reader(
         (&mut de)
             .deserialize_any(Selection {
                 path,
+                keyed: false,
                 keys: &mut Vec::new(),
                 emit: &mut emit,
             })

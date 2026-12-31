@@ -99,3 +99,37 @@ fn selectorless_stream_delivers_each_complete_root_once() {
         assert!(err.get_ref().unwrap().is::<JsonStreamError>());
     }
 }
+
+// In npm's JSONStream a recursive selector consumes its following match
+// without changing the emitKey setting from the preceding ordinary selector.
+#[test]
+fn recursive_matches_retain_the_preceding_keyed_output_mode() {
+    use Selector::{Any, EmitKey, Key, Recursive};
+    let input = br#"{"outer":{"direct":1,"nested":{"direct":2,"other":3}}}"#;
+    let doc = json!({"direct":1,"nested":{"direct":2,"other":3}});
+    let nested = json!({"direct":2,"other":3});
+    let direct = json!([{"value":1,"key":"direct"},{"value":2,"key":"direct"}]);
+    let keyed = json!([{"value":1,"key":"direct"},{"value":nested,"key":"nested"}]);
+    let cases: &[(&[Selector], serde_json::Value)] = &[
+        (&[Key("outer"), Recursive, EmitKey], json!([1, nested])),
+        (&[EmitKey, Recursive, Key("direct")], direct),
+        (&[Any, Recursive, Key("direct")], json!([1, 2])),
+        (&[Recursive, EmitKey], json!([doc])),
+        (
+            &[EmitKey, Any, EmitKey],
+            json!([{"value":2,"key":"direct"},{"value":3,"key":"other"}]),
+        ),
+        (&[EmitKey, Recursive, EmitKey], keyed.clone()),
+        (&[Key("outer"), EmitKey], keyed),
+    ];
+    for (i, (path, want)) in cases.iter().enumerate() {
+        let mut got = Vec::new();
+        select_chunks([Chunk::Buffer(input)], path, |_, item| got.push(item)).unwrap();
+        // Keep property insertion order as well as keyed-vs-raw shape.
+        assert_eq!(
+            serde_json::to_string(&got).unwrap(),
+            serde_json::to_string(want).unwrap(),
+            "selector {i}"
+        );
+    }
+}
