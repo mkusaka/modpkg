@@ -33,7 +33,11 @@ def lines(trace=False, comparisons=()):
                            median_calls=13, median_errors=1,
                            median_metadata_calls=6, median_metadata_errors=1)
             else:
-                row.update(position_in_round=[(position - i) % len(labels) for i in range(3)],
+                row.update(origins=1, tls=False, keep_alive=False, delay_ms=0,
+                           requests_per_origin=[[n] for n in row["requests"]],
+                           connections=[0 if warm else 3] * 3,
+                           connections_per_origin=[[0 if warm else 3] for _ in range(3)],
+                           position_in_round=[(position - i) % len(labels) for i in range(3)],
                            resources=[{"max_rss_bytes": 1024}] * 3, samples_ms=[7, 8, 6],
                            median_ms=7, archive_corpus_sha256="a" * 64, payload_tree_sha256="d" * 64)
             result.append(json.dumps(row))
@@ -82,6 +86,21 @@ class ReleaseEvidence(unittest.TestCase):
                     data[-1] = json.dumps({**json.loads(data[-1]), key: value})
                     validate("\n".join(data), 3, False, ["npm"])
 
+    def test_rejects_unmatched_transports_and_network_activity_without_a_get(self):
+        for patch in ({"origins": True}, {"tls": True}, {"keep_alive": True}, {"delay_ms": 1},
+                      {"connections": [1, 0, 0], "connections_per_origin": [[1], [0], [0]]},
+                      {"connections_per_origin": [[0], [], [0]]}, {"requests_per_origin": [[0], [1], [0]]},
+                      {"connections": [False, 0, 0]}, {"requests_per_origin": [[0], [0]]}):
+            with self.subTest(patch=patch), self.assertRaisesRegex(ValueError, "registry|loopback|per-trial"):
+                data = lines()
+                data[0] = json.dumps({**json.loads(data[0]), **patch})
+                validate("\n".join(data), 3, False)
+        data = lines()
+        data[1] = json.dumps({**json.loads(data[1]), "connections": [0, 3, 3],
+                              "connections_per_origin": [[0], [3], [3]]})
+        with self.assertRaisesRegex(ValueError, "connections"):
+            validate("\n".join(data), 3, False)
+
     def test_untraced_order_requires_real_round_robin_positions(self):
         data = lines(comparisons=["npm", "bun"])
         for replacement in ([0, 0, 0], [1, 0, 3], [True, 3, 2], [4, 3, 2], [0, 3]):
@@ -121,6 +140,7 @@ class ReleaseEvidence(unittest.TestCase):
             data = lines(False, [label])
             cold = json.loads(data[-1])
             cold["requests"] = [12, 5, 3]
+            cold["requests_per_origin"] = [[12], [5], [3]]
             data[-1] = json.dumps(cold)
             validate("\n".join(data), 3, False, [label])
             with self.assertRaises(ValueError):

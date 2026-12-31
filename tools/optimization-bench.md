@@ -867,7 +867,10 @@ records contain the actual zero-based positions for each round; the report
 rejects skipped, repeated or inconsistent positions. Number of rounds depends
 on the number of tools; `--runs 3` remains a shorter smoke test, not necessarily
 a balanced comparison. Cold request counts can differ if the reference downloads
-one archive per alias. Offline requests must remain zero for every tool.
+one archive per alias. The report reconciles per-origin GET and accepted-connection
+counts for every sample; offline requires zero of **both**, including when a
+client opens a socket but sends no GET. Untraced comparisons must use the
+same single undelayed HTTP origin and connection policy.
 
 Group by `measurement.cli`, `measurement.warm` and `tool`. Each row's
 `sha256` identifies its native executable or npm entry script as indicated

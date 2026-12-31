@@ -44,6 +44,24 @@ def validate_trace(row, runs, metadata_count):
                 raise ValueError(f"inconsistent {label}")
 
 
+def validate_loopback(row, runs):
+    """For the fixed untraced fixture, no loopback connection is accepted offline."""
+    if (type(row.get("origins")) is not int or row["origins"] != 1
+            or row.get("tls") is not False or row.get("keep_alive") is not False
+            or type(row.get("delay_ms")) is not int or row["delay_ms"] != 0):
+        raise ValueError("unexpected release registry configuration")
+    for total, per in (("requests", "requests_per_origin"), ("connections", "connections_per_origin")):
+        totals, counters = row.get(total), row.get(per)
+        if (not isinstance(totals, list) or not isinstance(counters, list)
+                or len(totals) != runs or len(counters) != runs):
+            raise ValueError(f"missing per-trial {total}")
+        for count, origin in zip(totals, counters):
+            if (type(count) is not int or count < 0 or not isinstance(origin, list) or len(origin) != 1
+                    or type(origin[0]) is not int or origin[0] != count
+                    or (row["warm"] and count != 0) or (not row["warm"] and count == 0)):
+                raise ValueError(f"invalid loopback {total}")
+
+
 def validate(raw, runs, trace, comparisons=()):
     if trace:
         # Reuse the trace producer's definition of the metadata syscall family.
@@ -72,6 +90,7 @@ def validate(raw, runs, trace, comparisons=()):
         if trace:
             validate_trace(row, runs, metadata_count)
         else:
+            validate_loopback(row, runs)
             # Record the actual position, not just the nominal run count.
             # Every binary moves one slot earlier each round; cold and warm
             # use the same order and no two tools may start in the same slot.
