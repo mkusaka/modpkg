@@ -1,4 +1,4 @@
-use crate::{Error, Options, SemVer, compare};
+use crate::{Error, Options, SemVer, compare_with};
 use std::cmp::Ordering;
 pub fn cmp(a: &str, op: &str, b: &str) -> Result<bool, Error> {
     cmp_with(a, op, b, Options::default())
@@ -40,7 +40,10 @@ pub fn compare_build_with(a: &str, b: &str, options: Options) -> Result<Ordering
     ))
 }
 pub fn rcompare(a: &str, b: &str) -> Result<Ordering, Error> {
-    compare(b, a)
+    rcompare_with(a, b, Options::default())
+}
+pub fn rcompare_with(a: &str, b: &str, options: Options) -> Result<Ordering, Error> {
+    compare_with(b, a, options)
 }
 fn sorted<'a>(list: &[&'a str], reverse: bool, options: Options) -> Result<Vec<&'a str>, Error> {
     // Array.sort never calls the comparator for a singleton.
@@ -73,22 +76,40 @@ pub fn rsort_with<'a>(list: &[&'a str], options: Options) -> Result<Vec<&'a str>
     sorted(list, true, options)
 }
 pub fn eq(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, "=", b)
+    eq_with(a, b, Options::default())
+}
+pub fn eq_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    Ok(compare_with(a, b, options)?.is_eq())
 }
 pub fn neq(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, "!=", b)
+    neq_with(a, b, Options::default())
+}
+pub fn neq_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    Ok(compare_with(a, b, options)?.is_ne())
 }
 pub fn gt(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, ">", b)
+    gt_with(a, b, Options::default())
+}
+pub fn gt_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    Ok(compare_with(a, b, options)?.is_gt())
 }
 pub fn gte(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, ">=", b)
+    gte_with(a, b, Options::default())
+}
+pub fn gte_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    Ok(compare_with(a, b, options)?.is_ge())
 }
 pub fn lt(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, "<", b)
+    lt_with(a, b, Options::default())
+}
+pub fn lt_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    Ok(compare_with(a, b, options)?.is_lt())
 }
 pub fn lte(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, "<=", b)
+    lte_with(a, b, Options::default())
+}
+pub fn lte_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    Ok(compare_with(a, b, options)?.is_le())
 }
 
 // npm/node-semver 10745038 test/functions/{sort,rsort}.js, "sorting".

@@ -204,6 +204,15 @@ fn comparisons_and_predicates() {
                 ] {
                     assert_eq!(cmp_with(x, op, y, options(m)), Ok(ok));
                 }
+                // The upstream fixture calls each named function with its own
+                // loose flag, not just the generic operator dispatcher.
+                assert_eq!(eq_with(x, y, options(m)), Ok(expected.is_eq()));
+                assert_eq!(neq_with(x, y, options(m)), Ok(expected.is_ne()));
+                assert_eq!(lt_with(x, y, options(m)), Ok(expected.is_lt()));
+                assert_eq!(lte_with(x, y, options(m)), Ok(expected.is_le()));
+                assert_eq!(gt_with(x, y, options(m)), Ok(expected.is_gt()));
+                assert_eq!(gte_with(x, y, options(m)), Ok(expected.is_ge()));
+                assert_eq!(rcompare_with(x, y, options(m)), Ok(expected.reverse()));
                 if m == 0 {
                     assert_eq!(eq(x, y), Ok(expected.is_eq()));
                     assert_eq!(neq(x, y), Ok(expected.is_ne()));
@@ -213,6 +222,19 @@ fn comparisons_and_predicates() {
                     assert_eq!(lte(x, y), Ok(expected.is_le()));
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn named_comparisons_reject_invalid_operands_in_each_option_mode() {
+    for mode in 0..4 {
+        let o = options(mode);
+        for (a, b) in [("bad", "1.0.0"), ("1.0.0", "bad")] {
+            for cmp in [eq_with, neq_with, lt_with, lte_with, gt_with, gte_with] {
+                assert_eq!(cmp(a, b, o), Err(Error::InvalidVersion));
+            }
+            assert_eq!(rcompare_with(a, b, o), Err(Error::InvalidVersion));
         }
     }
 }
