@@ -841,19 +841,24 @@ also pass the pinned npm CLI to the wrapper.
 
 Save a release binary from the baseline checkout before building the
 candidate with the same Rust toolchain, target and Cargo options. Supply
-either or both local references to the reporting wrapper:
+any of the local comparison tools to the reporting wrapper:
 
 ```sh
 python3 tools/bench-release.py target/release/mod \
   --baseline /path/to/previous/mod \
   --oracle /path/to/node_modules/npm/bin/npm-cli.js \
+  --bun /path/to/bun \
   --runs 7 > comparison.jsonl
 ```
 
 The wrapper checks the oracle package version (12.2.3). It does not
 download a reference or build either binary. All untraced trials share
 one loopback registry, rotate execution order, use private caches and
-require equal installation snapshots, including the hidden lock. The
+require equal installation snapshots, including the hidden lock for native and npm.
+Bun may omit npm's private lock but must preserve the manifest, public lock and
+all package bytes, permissions and links. Untraced rows include an installed
+payload tree digest (excluding lockfiles at the project root and at the root of
+`node_modules`) alongside the independent input archive corpus digest. The
 unmodified input lock is checked on every trial. Results are emitted
 only after all comparisons pass. Each additional reference adds cold and
 offline rows. Cold request counts can differ if the reference downloads
@@ -862,7 +867,8 @@ one archive per alias. Offline requests must remain zero for every tool.
 Group by `measurement.cli`, `measurement.warm` and `tool`. Each row's
 `sha256` identifies its native executable or npm entry script as indicated
 by `digest_kind`. The npm digest does not cover its entire dependency
-tree. The commit, when present, identifies the reporting workflow.
+tree. When supplied, the Bun executable digest and reported version identify the
+comparison tool. The commit, when present, identifies the reporting workflow.
 `--trace` adds separate native-only passes for the candidate and baseline,
 including their serial modes. Both binaries must support
 `--maxsockets=1` and three cold requests for the trace fixture.

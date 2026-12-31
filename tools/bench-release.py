@@ -51,7 +51,7 @@ def validate(raw, runs, trace, comparisons=()):
     labels = ("mod", "mod-serial", *comparisons)
     remaining = {(cli, warm) for cli in labels for warm in (False, True)}
     rows = []
-    corpus = None
+    digests = {}
     for line in raw.splitlines():
         row = json.loads(line)
         key = row["cli"], row["warm"]
@@ -73,13 +73,13 @@ def validate(raw, runs, trace, comparisons=()):
         else:
             # bench.py rotates all binaries through one generated archive corpus.
             # Compare digests within this invocation, not across zlib versions.
-            digest = row.get("archive_corpus_sha256")
-            if not isinstance(digest, str) or len(digest) != 64 or any(
-                    c not in "0123456789abcdef" for c in digest):
-                raise ValueError("missing or invalid archive digest")
-            if corpus is not None and corpus != digest:
-                raise ValueError("archive corpus changed across release measurements")
-            corpus = digest
+            for field in ("archive_corpus_sha256", "payload_tree_sha256"):
+                digest = row.get(field)
+                if not isinstance(digest, str) or len(digest) != 64 or any(
+                        c not in "0123456789abcdef" for c in digest):
+                    raise ValueError(f"missing or invalid {field}")
+                if digests.setdefault(field, digest) != digest:
+                    raise ValueError(f"{field} changed across release measurements")
             times, resources = row.get("samples_ms"), row.get("resources")
             if not isinstance(times, list) or len(times) != runs or any(
                     type(n) not in (int, float) or not math.isfinite(n) or n <= 0 for n in times):
@@ -117,11 +117,8 @@ def sha256(path):
 
 
 def npm_cli(path):
-    script = path.resolve(strict=True)
-    pkg = json.loads((script.parent.parent / "package.json").read_text(encoding="utf-8"))
-    if script.name != "npm-cli.js" or pkg.get("name") != "npm" or pkg.get("version") != "12.2.3":
-        raise ValueError("expected bin/npm-cli.js from npm 12.2.3")
-    return script
+    tree = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))
+    return tree["pinned_npm"](path)
 
 
 def main():
@@ -131,6 +128,7 @@ def main():
     parser.add_argument("--trace", action="store_true")
     parser.add_argument("--baseline", type=Path, help="Earlier native release binary")
     parser.add_argument("--oracle", type=Path, help="Local npm 12.2.3 bin/npm-cli.js")
+    parser.add_argument("--bun", type=Path, help="Local Bun executable importing the same npm lock")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     comparisons = {}
@@ -138,6 +136,8 @@ def main():
         comparisons["npm"] = npm_cli(args.oracle)
     if args.baseline:
         comparisons["baseline"] = args.baseline.resolve(strict=True)
+    if args.bun:
+        comparisons["bun"] = args.bun.resolve(strict=True)
     digests = {name: sha256(path) for name, path in {"mod": binary, **comparisons}.items()}
     common = ["--count", "12", "--unique", "3", "--extra-files", "4",
               "--file-bytes", "4096", "--runs", str(args.runs)]
@@ -149,6 +149,9 @@ def main():
     if args.oracle:
         info.update(npm="12.2.3", node=subprocess.check_output(["node", "--version"],
                                                              text=True, timeout=10).strip())
+    if args.bun:
+        info["bun"] = subprocess.check_output([str(comparisons["bun"]), "--version"],
+                                              text=True, timeout=10).strip()
     rows = []
     # Keep candidate, baseline and oracle in one untraced bench.py invocation:
     # order rotates and complete installation snapshots must agree across tools.
@@ -157,6 +160,8 @@ def main():
         command.append(str(comparisons["npm"]))
     if args.baseline:
         command.extend(["--baseline", str(comparisons["baseline"])])
+    if args.bun:
+        command.extend(["--bun", str(comparisons["bun"])])
     command.extend(["--compare-serial", "--resources"])
     passes = [("bench.py", "mod", command)]
     if status == "enabled":

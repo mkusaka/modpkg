@@ -33,7 +33,7 @@ def lines(trace=False, comparisons=()):
                            median_metadata_calls=6, median_metadata_errors=1)
             else:
                 row.update(resources=[{"max_rss_bytes": 1024}] * 3, samples_ms=[7, 8, 6],
-                           median_ms=7, archive_corpus_sha256="a" * 64)
+                           median_ms=7, archive_corpus_sha256="a" * 64, payload_tree_sha256="d" * 64)
             result.append(json.dumps(row))
     return result
 
@@ -68,6 +68,7 @@ class ReleaseEvidence(unittest.TestCase):
                 validate("\n".join(data), 3, trace)
         for key, invalid in [
             ("archive_corpus_sha256", ["b" * 64, None, "", "g" * 64]),
+            ("payload_tree_sha256", ["b" * 64, None, "", "g" * 64]),
             ("median_ms", [None, 8, float("nan")]),
             ("samples_ms", [[6, 7, v] for v in (False, 0, -1, "8", float("inf"), float("nan"))]),
             ("resources", [[v] * 3 for v in (None, {}, {"max_rss_bytes": True},
@@ -102,7 +103,7 @@ class ReleaseEvidence(unittest.TestCase):
                 validate("\n".join(data), 3, True)
 
     def test_comparison_alias_requests(self):
-        for label in ("baseline", "npm"):
+        for label in ("baseline", "npm", "bun"):
             data = lines(False, [label])
             cold = json.loads(data[-1])
             cold["requests"] = [12, 5, 3]
@@ -123,28 +124,37 @@ class ReleaseEvidence(unittest.TestCase):
             baseline = root / "previous"
             oracle = root / "bin/npm-cli.js"
             oracle.parent.mkdir()
-            for path in (candidate, baseline, oracle):
+            bun = root / "bun"
+            for path in (candidate, baseline, oracle, bun):
                 path.write_text(path.name)
             manifest = root / "package.json"
             manifest.write_text('{"name":"npm","version":"11.0.0"}')
             with self.assertRaises(ValueError):
                 release["npm_cli"](oracle)
             manifest.write_text('{"name":"npm","version":"12.2.3"}')
+            lookalike = root / "other/npm-cli.js"
+            lookalike.parent.mkdir()
+            lookalike.write_text("not the entry script")
+            with self.assertRaises(ValueError):
+                release["npm_cli"](lookalike)
             argv = ["bench-release.py", str(candidate), "--baseline", str(baseline),
-                    "--oracle", str(oracle), "--trace"]
+                    "--oracle", str(oracle), "--bun", str(bun), "--trace"]
             output = StringIO()
-            replies = ["v24.24.0", "\n".join(lines(False, ["npm", "baseline"])),
+            replies = ["v24.24.0", "1.5.0", "\n".join(lines(False, ["npm", "baseline", "bun"])),
                        "\n".join(lines(True)), "\n".join(lines(True))]
             with patch.object(sys, "argv", argv), patch.dict(os.environ, GITHUB_STEP_SUMMARY=""), \
                     patch.dict(release["main"].__globals__, trace_status=lambda _: "enabled"), \
                     patch("subprocess.check_output", side_effect=replies) as run, redirect_stdout(output):
                 release["main"]()
-            self.assertEqual(run.call_args_list[1].args[0][2:6],
-                             [str(candidate), str(oracle), "--baseline", str(baseline)])
+            self.assertEqual(run.call_args_list[2].args[0][2:8],
+                             [str(candidate), str(oracle), "--baseline", str(baseline), "--bun", str(bun)])
             self.assertEqual(run.call_args_list[-1].args[0][2], str(baseline))
             records = [json.loads(row) for row in output.getvalue().splitlines()]
-            self.assertEqual(len(records), 16)
-            paths = {"mod": candidate, "baseline": baseline, "npm": oracle}
+            self.assertEqual(len(records), 18)
+            self.assertTrue(all(row["bun"] == "1.5.0" for row in records))
+            self.assertFalse(any(row["tool"] == "bench-syscalls.py" and row["measurement"]["cli"] == "bun"
+                                 for row in records))
+            paths = {"mod": candidate, "baseline": baseline, "npm": oracle, "bun": bun}
             for row in records:
                 label = row["measurement"]["cli"].removesuffix("-serial")
                 self.assertEqual(row["sha256"], release["sha256"](paths[label]))

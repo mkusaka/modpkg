@@ -332,6 +332,13 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
         for label, cmd in cases[start:] + cases[:start]:
             for warm in (False, True):
                 samples[label, warm].append(trial(cmd, Path(tmp) / label, warm, args.resources))
+    # Public and hidden locks contain the ephemeral loopback origin; keep
+    # checking both in trial(), but identify the portable installed payload
+    # separately from the generated archive corpus and per-run lock bytes.
+    payload_tree = TREE["tree_digest"]({
+        key: value for key, value in expected["installation"].items()
+        if key.startswith("node_modules/") and key != TREE["HIDDEN"]
+    })
     for (label, warm), observations in samples.items():
         times, requests, connections, resources, peaks, gets, sockets, windows = zip(*observations)
         native = label in ("mod", "mod-serial") or label in targets_by_label
@@ -345,7 +352,8 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             raise RuntimeError(f"{label} unexpected archive requests {requests}")
         print(json.dumps(dict(platform=sys.platform, machine=platform.machine(),
                               logical_cpus=os.cpu_count(), python=platform.python_version(),
-                              archive_corpus_sha256=corpus.hexdigest(), cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
+                              archive_corpus_sha256=corpus.hexdigest(), payload_tree_sha256=payload_tree,
+                              cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
                               tls=args.tls, origins=args.origins, requests_per_origin=gets,
                               connections_per_origin=sockets,
                               archive_bytes=sum(map(len, payload.values())),
