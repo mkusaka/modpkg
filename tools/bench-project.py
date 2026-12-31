@@ -12,6 +12,7 @@ reference in each offline round. With --cold, measured runs use fresh empty cach
 registry requests after an offline parity check. Times include command startup and exclude snapshots and staging.
 """
 import argparse
+import contextlib
 import base64
 import hashlib
 import json
@@ -91,7 +92,27 @@ def install_timeout(project):
     return 300 if sys.platform == "win32" and project == "actions/checkout" else 180
 
 
-def trial(command, files, state, project, *, timeout=180, bun=False, copy_backend=False):
+PHASES = ("npm", "npm:load", "command:ci", "idealTree", "reify", "reify:loadTrees",
+          "reify:diffTrees", "reify:createSparse", "reify:unpack", "reify:build", "reify:save")
+
+
+def phase_times(directory):
+    """Keep aggregate timers only. Timers overlap; missing phases did not report a duration."""
+    paths = list(directory.glob("*-timing.json"))
+    if len(paths) != 1:
+        raise ValueError(f"Expected one command timing report, found {len(paths)}")
+    report = json.loads(paths[0].read_bytes())
+    timers = report.get("timers") if isinstance(report, dict) else None
+    if not isinstance(timers, dict) or "command:ci" not in timers:
+        raise ValueError("Missing command:ci timer in timing report")
+    selected = {key: timers[key] for key in PHASES if key in timers}
+    if any(type(value) is not int or value < 0 for value in selected.values()):
+        raise ValueError("Invalid command phase duration")
+    return selected
+
+
+def trial(command, files, state, project, *, timeout=180, bun=False, copy_backend=False,
+          log_dir=None):
     cache, env = state
     for name, data in files.items():
         (project / name).write_bytes(data)
@@ -100,6 +121,8 @@ def trial(command, files, state, project, *, timeout=180, bun=False, copy_backen
         args = [*command, "install", "--no-save", "--ignore-scripts", "--cache-dir", str(cache)]
         if copy_backend:
             args.append("--backend=copyfile")
+    if log_dir is not None:
+        args.extend(["--timing", "--logs-dir", str(log_dir)])
     if env["npm_config_offline"] == "true":
         args.append("--offline")
     helper = [sys.executable, HERE / "measure-command.py"]
@@ -116,6 +139,8 @@ def trial(command, files, state, project, *, timeout=180, bun=False, copy_backen
     peak = sample.get("max_rss_bytes")
     if type(peak) is not int or peak <= 0:
         raise ValueError("Invalid project peak memory")
+    if log_dir is not None:
+        sample["phase_ms"] = phase_times(log_dir)
     # Compare process counters with logical bytes in the completed output.
     # Reuse the snapshot metadata outside the measured command.
     entries = TREE["snapshot"](project, module_totals=sample, allow_missing_hidden=bun)
@@ -224,7 +249,7 @@ def compare_entries(name, pair, expected, entries):
 
 
 def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None, prime_bun=None,
-           bun_copy_control=False):
+           bun_copy_control=False, phase_timing=False):
     if not 1 <= runs <= 10:
         raise ValueError("Expected 1 to 10 measured pairs")
     TREE["pinned_npm"](npm)
@@ -232,6 +257,8 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
         raise ValueError("Bun comparison needs offline measured rounds without a native baseline")
     if bun_copy_control and (prime_bun is None or sys.platform != "linux"):
         raise ValueError("The cache inode control requires Linux and --prime-bun")
+    if phase_timing and (prime_bun is not None or cold):
+        raise ValueError("Phase timing requires offline npm-compatible commands")
     files = inputs(project, checkout)
     seed = cache / "_cacache"
     if seed.is_symlink() or not seed.is_dir():
@@ -284,8 +311,12 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                     # Establish the same offline reference in both modes. For
                     # measured cold pairs do not reuse any home, cache or install.
                     state = isolated(root / f"{name}-{pair}", None) if cold and pair else states[name]
-                    sample, entries = trial(commands[name], files, state, Path(directory), timeout=timeout,
-                                            bun=name in ("bun", "bun-copy"), copy_backend=name == "bun-copy")
+                    logs = (tempfile.TemporaryDirectory(dir=root) if phase_timing
+                            else contextlib.nullcontext(None))
+                    with logs as name_of_log_dir:
+                        sample, entries = trial(commands[name], files, state, Path(directory), timeout=timeout,
+                                                bun=name in ("bun", "bun-copy"), copy_backend=name == "bun-copy",
+                                                log_dir=Path(name_of_log_dir) if name_of_log_dir else None)
                     if bun_copy_control:
                         sample["cache_links"] = cache_links(state[0], Path(directory), entries)
                 if expected is None:
@@ -310,6 +341,15 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                   seed_archives=seed_archives(seed, files["package-lock.json"], expected),
                   command_timeout_seconds=timeout,
                   median_mod_minus_npm=paired_changes(samples, runs, "npm"))
+    if phase_timing:
+        result["phase_timing"] = "instrumented; overlapping inclusive wall milliseconds"
+        result["median_phase_ms"] = {}
+        for runner in commands:
+            phases = [row["phase_ms"] for row in samples if row["runner"] == runner]
+            result["median_phase_ms"][runner] = {
+                key: statistics.median(row[key] for row in phases)
+                for key in PHASES if all(key in row for row in phases)
+            }
     if baseline is not None:
         with baseline.open("rb") as stream:
             result["baseline_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -353,6 +393,8 @@ def main():
     parser.add_argument("--baseline", type=Path, help="Second native binary for paired offline trials")
     parser.add_argument("--prime-bun", type=Path,
                         help="Seed this Bun executable once online, then compare offline output and resources")
+    parser.add_argument("--phase-timing", action="store_true",
+                        help="Record npm/mod aggregate --timing stages in private per-command logs")
     parser.add_argument("--bun-copy-control", action="store_true",
                         help="Linux: add Bun copyfile on the same cache and count shared payload inodes")
     mode.add_argument("--cold", action="store_true",
@@ -360,6 +402,8 @@ def main():
     mode.add_argument("--both", action="store_true",
                       help="Measure both states and require the same executable, tree and locks")
     args = parser.parse_args()
+    if args.phase_timing and (args.both or args.cold or args.prime_bun):
+        parser.error("--phase-timing requires offline npm-compatible commands")
     if args.bun_copy_control and (not args.prime_bun or sys.platform != "linux"):
         parser.error("--bun-copy-control requires Linux and --prime-bun")
     if args.prime_bun and (args.both or args.cold or args.baseline):
@@ -378,7 +422,7 @@ def main():
                     args.project, args.checkout, args.cache, args.runs, cold=args.cold,
                     baseline=args.baseline.resolve(strict=True) if args.baseline else None,
                     prime_bun=args.prime_bun.resolve(strict=True) if args.prime_bun else None,
-                    bun_copy_control=args.bun_copy_control)
+                    bun_copy_control=args.bun_copy_control, phase_timing=args.phase_timing)
     print(json.dumps(result, sort_keys=True))
 
 

@@ -403,6 +403,49 @@ Path('node_modules/.package-lock.json').write_bytes(b'{}')
                     files=1, bytes=7, shared_files=0, shared_bytes=0) for r in rows))
             self.assertEqual(copy["median_bun_default_minus_copy"]["elapsed_ms"], 0)
 
+    def test_timing_replay_uses_fresh_logs_and_does_not_sum_overlapping_timers(self):
+        seen = []
+        def measure(command, **kwargs):
+            log = Path(command[command.index("--logs-dir") + 1])
+            self.assertIn("--timing", command)
+            self.assertTrue(log.is_dir())
+            self.assertNotIn(log, seen)
+            self.assertFalse(log.is_relative_to(kwargs["cwd"]))
+            self.assertFalse(log.is_relative_to(Path(command[command.index("--cache") + 1])))
+            seen.append(log)
+            name = "npm" if command[2] == "node" else "mod"
+            timers = {"command:ci": 100, "reify": 88, "reifyNode:private/path": 6}
+            if name == "npm" or len(seen) != 5:
+                timers["reify:unpack"] = 70
+            (log / "run-timing.json").write_text(json.dumps({"timers": timers}))
+            return self.measure(command, **kwargs)
+        with patch("subprocess.check_output", side_effect=measure):
+            r = self.replay(2, phase_timing=True)
+        self.assertEqual(len(seen), 6)
+        self.assertTrue(all(not d.exists() for d in seen))
+        self.assertEqual(r["median_phase_ms"]["npm"], {"command:ci":100, "reify":88, "reify:unpack":70})
+        self.assertEqual(r["median_phase_ms"]["mod"], {"command:ci":100, "reify":88})
+        for row in r["samples"]:
+            self.assertNotIn("reifyNode:private/path", row["phase_ms"])
+
+    def test_instrumented_trials_refuse_ambiguous_or_invalid_phase_receipts(self):
+        log = self.root / "logs"
+        log.mkdir()
+        with self.assertRaisesRegex(ValueError, "found 0"):
+            bench["phase_times"](log)
+        report = log / "one-timing.json"
+        for bad in ({}, {"timers":{"reify": 4}}, {"timers":{"command:ci": True}},
+                    {"timers":{"command:ci": -1}}, {"timers":{"command:ci": 10, "reify": "7"}}):
+            report.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                bench["phase_times"](log)
+        (log / "two-timing.json").touch()
+        with self.assertRaisesRegex(ValueError, "found 2"):
+            bench["phase_times"](log)
+        for other in (dict(cold=True), dict(prime_bun=self.mod)):
+            with self.assertRaisesRegex(ValueError, "offline npm-compatible"):
+                self.replay(phase_timing=True, **other)
+
     def test_copy_control_requires_linux_and_an_explicit_bun(self):
         with self.assertRaisesRegex(ValueError, "Linux and --prime-bun"):
             self.replay(bun_copy_control=True)

@@ -2839,3 +2839,20 @@ still matched npm in all four rounds. A dry run took 15.8 ms without writing
 the tree. The phase timer includes verification, decoding, and filesystem
 work; these observations do not give syscall counts or measure a full,
 network-cold install, a lifecycle-enabled install, or another platform.
+
+To reproduce the fresh-install attribution directly, pass `--phase-timing
+--runs 4` to the same offline `tools/bench-project.py` command, without
+`--prime-bun`. Both npm and mod receive `--timing` and an empty, private
+log directory per invocation. The receipt retains named aggregate phases
+from exactly one timing document per command, after the measured process
+has exited. These wall timers overlap: do not sum them, interpret an absent
+phase as zero, or compare instrumented numbers to ordinary timings. The
+median for a phase is reported only if it was present in every measured
+round for that runner. Install outputs are still compared in full.
+
+A follow-up on this release produced eight matching offline installs:
+mod's per-phase medians were 390 ms unpack, 392 ms reify, and 6 ms loadTrees;
+npm's were 1200.5 ms, 1236 ms, and 9.5 ms. Whole measured command medians
+were 434.6 ms and 2019.7 ms respectively. Concurrent work changed the
+absolute times, but unpacking still dominated the native run. These are
+fresh installations from a private warm cache, not unchanged-install times.
