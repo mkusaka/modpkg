@@ -1,5 +1,5 @@
 //! PackWalker.gatherBundles from npm-packlist/lib/index.js.
-use modpkg_arborist::{Arborist, EdgeType};
+use modpkg_arborist::{Arborist, EdgeType, Tree};
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -92,8 +92,10 @@ fn visit(
     let tree = Arborist::new(&root)
         .load_for_pack(&links)
         .map_err(|e| io::Error::other(e.to_string()))?;
+    if pkg["overrides"].as_object().is_some_and(|o| !o.is_empty()) {
+        check_overrides(&tree)?;
+    }
     let mut seen = HashSet::new();
-    let mut offenders = BTreeSet::new();
     let mut pending = vec![""];
     while let Some(loc) = pending.pop() {
         if !seen.insert(loc) {
@@ -114,9 +116,6 @@ fn visit(
             let Some(target) = edge.to.as_deref().and_then(|t| tree.inventory.get(t)) else {
                 continue;
             };
-            if edge.override_key.is_some() && edge.spec != edge.raw_spec {
-                offenders.insert(edge.name.as_str());
-            }
             let real = target.target.as_deref().unwrap_or(&target.location);
             if real.is_empty() || seen.contains(real) {
                 continue;
@@ -153,6 +152,22 @@ fn visit(
             pending.push(real);
         }
     }
+    Ok(links)
+}
+
+// libnpmpack uses Node.inBundle, !Node.inDepBundle and Node.overridden.
+// A hoisted peer can share the root bundler even though gatherBundles
+// only walks production edges. A dependency's own bundle is independent.
+fn check_overrides(tree: &Tree) -> io::Result<()> {
+    let mut offenders = BTreeSet::new();
+    for (loc, node) in tree.inventory.iter() {
+        if !loc.is_empty()
+            && tree.overridden(node)
+            && tree.bundler(loc).is_some_and(|p| p.location.is_empty())
+        {
+            offenders.insert(node.name.as_str());
+        }
+    }
     if !offenders.is_empty() {
         let (verb, subject) = if offenders.len() == 1 {
             ("affects a bundled package", "this package")
@@ -164,5 +179,5 @@ fn visit(
             offenders.into_iter().collect::<Vec<_>>().join(", ")
         )));
     }
-    Ok(links)
+    Ok(())
 }

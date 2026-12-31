@@ -1,5 +1,5 @@
 //! Read-only loadVirtual.#resolveLinks for ls and query.
-use super::VirtualLoad;
+use super::{VirtualLoad, WorkspaceSource};
 use crate::{Arborist, Error, Node, Shrinkwrap, Tree};
 use indexmap::IndexMap;
 use modpkg_package_json::PackageJson;
@@ -88,7 +88,7 @@ impl Arborist {
         // lock location or resolved value to the project path.
         let lock = std::sync::Arc::new(lock);
         let Some(pkg) = manifest.as_ref() else {
-            return self.read_virtual_nodes(lock, None, mode, folder);
+            return self.read_virtual_nodes(lock, None, mode, folder, WorkspaceSource::Lock);
         };
         // A newly added workspace has no link or package in the lock
         // yet. Its missing root request still makes the flags suspect.
@@ -98,16 +98,8 @@ impl Arborist {
         } else {
             Default::default()
         };
-        let no_members = mode == VirtualLoad::Inspection
-            && members.is_empty()
-            && pkg.get("workspaces").is_some();
-        let mut tree = self.read_virtual_nodes(lock, manifest, mode, folder)?;
-        // An empty filesystem match is also a live selection. Drop stale
-        // workspace requests before considering direct file declarations.
-        // A lock-only input without a manifest returned above.
-        if no_members {
-            tree.set_workspaces(Default::default(), &self.path)?;
-        }
+        let source = WorkspaceSource::Live(&members);
+        let mut tree = self.read_virtual_nodes(lock, manifest, mode, folder, source)?;
         let mut updates = IndexMap::new();
         if !members.is_empty() {
             let targets: HashSet<_> = tree
@@ -188,7 +180,7 @@ impl Arborist {
             let node = refreshed_node(&loc, pkg.content, None, self.legacy_peer_deps)?;
             updates.insert(loc, node);
         }
-        if updates.is_empty() && members.is_empty() {
+        if updates.is_empty() {
             return Ok(tree);
         }
         // #resolveLinks constructs each link before refreshing its
@@ -214,14 +206,7 @@ impl Arborist {
         for node in updates.into_values().chain(aliases) {
             tree.inventory.add(node);
         }
-        if members.is_empty() {
-            tree.reload_edges()?;
-        } else {
-            // setWorkspaces uses the live manifest names. Replaying the
-            // locked names here would hide a rename from checkRootEdges
-            // and leave the old workspace link attached to the root.
-            tree.set_workspaces(members, &self.path)?;
-        }
+        tree.reload_edges()?;
         Ok(tree)
     }
 }
@@ -587,12 +572,15 @@ fn inspection_replaces_case_variants_without_losing_later_orphans() {
                 "":{"name":"root","dependencies":{(first):"*"}},
                 (old.clone()):{"version":"1.0.0"}
             });
+            let meta = json!({
+                "version":"1.0.0","dependencies":{"tool":"1"},"devDependencies":{"tool":"2"}
+            });
             if early {
-                packages[child.as_str()] = json!({"version":"1.0.0"});
+                packages[child.as_str()] = meta.clone();
             }
             packages[new.as_str()] = json!({"version":"2.0.0"});
             if !early {
-                packages[child.as_str()] = json!({"version":"1.0.0"});
+                packages[child.as_str()] = meta;
             }
             let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
             let tree = Arborist::new(".")
@@ -600,9 +588,44 @@ fn inspection_replaces_case_variants_without_losing_later_orphans() {
                 .unwrap();
             assert!(tree.inventory.get(&old).is_none());
             assert_eq!(tree.inventory.get(&child).is_none(), early);
+            if !early {
+                let orphan = tree.inventory.get(&child).unwrap();
+                let edge = &orphan.edges_out["tool"];
+                assert!(edge.dev());
+                assert_eq!(edge.spec, "2");
+            }
             let edge = &tree.root().unwrap().edges_out[first];
             assert_eq!(edge.to.as_deref(), Some(new.as_str()));
             assert_eq!(tree.inventory.get(&new).unwrap().edges_in.len(), 1);
+        }
+    }
+}
+
+// npm/cli@7acc3775 lib/node.js root and _loadDeps. A child created
+// before eviction ignores its dev spec. A surviving orphan validates it.
+#[cfg(test)]
+#[test]
+fn only_a_surviving_virtual_orphan_validates_its_dev_request() {
+    use serde_json::json;
+
+    let child = "node_modules/a/node_modules/child";
+    for early in [false, true] {
+        let mut packages = json!({"":{},"node_modules/a":{"version":"1.0.0"}});
+        let meta = json!({"version":"1.0.0","devDependencies":{"tool":42}});
+        if early {
+            packages[child] = meta.clone();
+        }
+        packages["node_modules/A"] = json!({"version":"2.0.0"});
+        if !early {
+            packages[child] = meta;
+        }
+        let data = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let result = Arborist::new(".").load_inspection_tree(lock, None);
+        if early {
+            assert!(result.unwrap().inventory.get(child).is_none());
+        } else {
+            assert_eq!(result.unwrap_err().code, "EINVALIDSPEC");
         }
     }
 }
@@ -837,6 +860,14 @@ fn inspection_discards_the_last_missing_workspace_request() {
     let arb = Arborist::new(tmp.path());
     let tree = arb.load_inspection_tree(lock.clone(), Some(root)).unwrap();
     assert!(tree.root().unwrap().edges_out.is_empty());
+    let owner = tree.root().unwrap();
+    assert!(owner.workspaces(tmp.path()).is_none());
+    let mut warnings = Vec::new();
+    let members = tree.workspace_nodes(owner, &["a", "b"], |_, msg| {
+        warnings.push(msg.to_owned());
+    });
+    assert!(members.is_empty());
+    assert_eq!(warnings, ["filter set, but no workspaces present"]);
     assert!(tree.flags_suspect(true).unwrap());
     let flags = tree.virtual_flags().unwrap();
     assert!(flags[link].extraneous && flags[target].extraneous);
@@ -1087,5 +1118,67 @@ fn inspection_indexes_root_folder_but_displays_the_declared_package() {
         let names = tree.inventory.query("packageName", Some("published"));
         assert_eq!(slots.count(), 1);
         assert_eq!(names.count(), 1);
+    }
+}
+
+// npm/cli@7acc3775 lib/arborist/index.js [setWorkspaces] only assigns a
+// nonempty discovery. An explicit Node.workspaces = new Map() is distinct.
+#[cfg(test)]
+#[test]
+fn virtual_empty_discovery_differs_from_an_assigned_empty_map() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = json!({"name":"root","workspaces":["packages/*"]});
+    let data = json!({"lockfileVersion":3,"packages":{"":root}});
+    fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    let mut tree = Arborist::new(dir).load_virtual().unwrap();
+    assert!(tree.root().unwrap().workspaces(dir).is_none());
+    tree.set_workspaces(Default::default(), dir).unwrap();
+    assert!(tree.root().unwrap().workspaces(dir).unwrap().is_empty());
+}
+
+// npm/cli@7acc3775 lib/arborist/load-virtual.js calls setWorkspaces on
+// the live root before assertRootOverrides. An obsolete workspace name
+// cannot create a direct dependency conflict, even during initial loading.
+#[cfg(test)]
+#[test]
+fn removed_workspace_override_never_applies_to_a_stale_slot() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut root = json!({"name":"root","workspaces":["ws"]});
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        "":root,"ws":{"version":"1.0.0","dependencies":{"arg":"4.1.2"}},
+        "node_modules/ws":{"link":true,"resolved":"ws"},
+        "node_modules/arg":{"version":"4.1.3"}
+    }});
+    root["overrides"] = json!({"ws@^2":{"arg":"4.1.3"}});
+    fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    let arb = Arborist::new(dir);
+    for renamed in [false, true] {
+        if renamed {
+            let live = json!({
+                "name":"other","version":"1.0.0","dependencies":{"arg":"4.1.2"}
+            });
+            fs::create_dir(dir.join("ws")).unwrap();
+            fs::write(dir.join("ws/package.json"), live.to_string()).unwrap();
+        }
+        let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+        let inspection = arb.load_inspection_tree(lock, Some(root.clone())).unwrap();
+        for tree in [inspection, arb.load_virtual().unwrap()] {
+            let edges = &tree.root().unwrap().edges_out;
+            assert!(!edges.contains_key("ws"));
+            assert_eq!(edges.contains_key("other"), renamed);
+            let ws = tree.inventory.get("ws").unwrap();
+            assert_eq!(ws.edges_out["arg"].spec, "4.1.2");
+            assert!(tree.flags_suspect(true).unwrap());
+        }
     }
 }

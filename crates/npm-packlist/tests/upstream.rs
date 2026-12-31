@@ -952,7 +952,7 @@ fn literal_file_entries_with_braces_do_not_select_unbraced_siblings() {
 }
 
 // npm/npm-packlist v11.3.0 processPackage applies globSync to
-// combined classes and extglobs on positive and negative entries.
+// independent classes, braces and extglobs on entries of either sign.
 #[test]
 fn file_classes_and_extglobs_share_a_segment() {
     let tmp = tempfile::tempdir().unwrap();
@@ -961,10 +961,19 @@ fn file_classes_and_extglobs_share_a_segment() {
     for name in ["p1", "p1a", "p1b", "p2", "p2a", "p2b", "pa1", "pb2"] {
         fs::write(root.join(name), "").unwrap();
     }
-    let files = ["p[12]@(a|b)", "!p[12]?(a)", "p@(a|b)[12]"];
-    let pkg = serde_json::json!({"files":files});
-    let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
-    assert_eq!(files, ["p1b", "p2b", "pa1", "pb2", "package.json"]);
+    for files in [
+        ["p[12]@(a|b)", "!p[12]?(a)", "p@(a|b)[12]"],
+        ["p{1..2}@(a|b)", "!p{1,2}?(a)", "p@(a|b){1,2}"],
+    ] {
+        let pkg = serde_json::json!({"files":files});
+        let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(files, ["p1b", "p2b", "pa1", "pb2", "package.json"]);
+    }
+    // npm/cli 7acc3775 ignore-walk passes these same groups to minimatch.
+    let ignore = "p{1..2}@(a|b)\n!p{1,2}?(a)\np@(a|b){1,2}";
+    fs::write(root.join(".npmignore"), ignore).unwrap();
+    let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+    assert_eq!(files, ["p1", "p1a", "p2", "p2a", "package.json"]);
 }
 
 // npm/cli 7acc3775 minimatch braceExpand runs before class matching

@@ -88,7 +88,7 @@ pub fn read_with(
             .ok_or("EUSAGE: expected a named registry package")?;
         let fetched = fetch(name, &spec.raw_spec)?;
         let source = crate::archive::read_from(&fetched.bytes[..], include)
-            .map_err(|e| format!("EDIFFUNTAR: {e}"))?;
+            .map_err(crate::archive::diagnostic)?;
         if source.name.as_deref() != Some(name) || source.version != fetched.version {
             return Err(
                 "EMANIFESTMISMATCH: downloaded tarball does not match registry metadata".into(),
@@ -103,7 +103,7 @@ pub fn read_with(
             if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
                 return Err("Expected regular tarball file".into());
             }
-            return crate::archive::read(path, include).map_err(|e| format!("EDIFFUNTAR: {e}"));
+            return crate::archive::read(path, include).map_err(crate::archive::diagnostic);
         }
         _ => {
             return Err(

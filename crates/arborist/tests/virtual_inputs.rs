@@ -18,7 +18,25 @@ fn workspace_with_overrides() {
     "ws":{"version":"1.0.0","dependencies":{"arg":"4.1.2"}}
     }});
     fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
-    let tree = Arborist::new(root).load_virtual().unwrap();
+    // npm/cli@7acc3775 test/fixtures/workspaces-with-overrides/ws/package.json
+    // exists in the pinned fixture. Without it, _setWorkspaces discovers
+    // no member and the lock cannot give the absent workspace overrides.
+    let arb = Arborist::new(root);
+    let stale = arb.load_virtual().unwrap();
+    let stale_root = stale.root().unwrap();
+    assert!(stale_root.workspaces(root).is_none());
+    assert!(stale_root.edges_out.is_empty());
+    let request = &stale.inventory.get("ws").unwrap().edges_out["arg"];
+    assert_eq!(request.spec, "4.1.2");
+    assert!(!stale.edge_valid(request));
+    let flags = stale.virtual_flags().unwrap();
+    assert!(flags["ws"].extraneous);
+    assert!(flags["node_modules/ws"].extraneous);
+
+    fs::create_dir(root.join("ws")).unwrap();
+    let member = json!({"name":"ws","version":"1.0.0","dependencies":{"arg":"4.1.2"}});
+    fs::write(root.join("ws/package.json"), member.to_string()).unwrap();
+    let tree = arb.load_virtual().unwrap();
     let edge = &tree.inventory.get("ws").unwrap().edges_out["arg"];
     assert_eq!(edge.spec, "4.1.3");
     assert_eq!(edge.raw_spec, "4.1.2");
@@ -605,5 +623,67 @@ fn nested_directory_acceptance_preserves_the_workspace_link_exception() {
                 assert_eq!(valid, expected, "{request} {alternate} {linked} {workspace}");
             }
         }
+    }
+}
+
+// npm/cli@7acc3775 load-virtual.js loadVirtual({root}) skips setWorkspaces
+// for both a supplied metadata object and a root with an on-disk lock.
+#[test]
+fn supplied_root_keeps_its_explicit_workspace_selection() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    let pkg = json!({"name":"root","workspaces":["packages/*"]});
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        "":pkg,
+        "packages/old":{"name":"old","version":"1.0.0"},
+        "node_modules/old":{"link":true,"resolved":"packages/old"},
+        "packages/selected":{"name":"selected","version":"2.0.0"},
+        "node_modules/selected":{"link":true,"resolved":"packages/selected"}
+    }});
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    let arb = Arborist::new(dir);
+    for supplied in [false, true] {
+        let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock.clone(), None).unwrap();
+        let members = [("selected".to_owned(), dir.join("packages/selected"))];
+        tree.set_workspaces(members.into_iter().collect(), dir).unwrap();
+        arb.load_virtual_into(&mut tree, supplied.then_some(lock)).unwrap();
+        let root = tree.root().unwrap();
+        assert_eq!(root.workspaces(dir).unwrap().len(), 1);
+        assert_eq!(root.edges_out.len(), 1);
+        let edge = &root.edges_out["selected"];
+        assert!(edge.workspace());
+        assert_eq!(edge.to.as_deref(), Some("node_modules/selected"));
+    }
+}
+
+// npm/cli@7acc3775 load-virtual.js loadVirtual({ root }) retains the
+// caller's existing Node even when no lock is present.
+#[test]
+fn supplied_virtual_root_preserves_install_name_and_declared_name() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().join("@scope").join("folder");
+    fs::create_dir_all(&dir).unwrap();
+    let arb = Arborist::new(&dir);
+    for mut pkg in [
+        json!({}),
+        json!({"name":null}),
+        json!({"name":""}),
+        json!({"name":"published"}),
+    ] {
+        pkg["version"] = json!("1.0.0");
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        let mut tree = arb.load_actual_force().unwrap();
+        arb.load_virtual_into(&mut tree, None).unwrap();
+        let root = tree.root().unwrap();
+        assert_eq!(root.name, "@scope/folder");
+        assert_eq!(root.declared_name(), pkg["name"].as_str());
+        assert_eq!(root.package.get("name"), pkg.get("name"));
+        let id = if pkg["name"] == "published" {
+            "published@1.0.0"
+        } else {
+            "@scope/folder@1.0.0"
+        };
+        assert_eq!(root.pkgid(), id);
     }
 }

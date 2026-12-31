@@ -60,7 +60,16 @@ impl Tree {
             if selected.contains(location) {
                 continue;
             }
-            let all = flags.get_or_insert_with(|| self.calc_dep_flags(Flags::default()));
+            let all = flags.get_or_insert_with(|| {
+                // loadVirtual trusts recorded flags until checkRootEdges
+                // detects drift. Actual and ideal graphs use reachability.
+                if self.inventory.virtual_inspection {
+                    if let Ok(locked) = self.virtual_flags() {
+                        return locked;
+                    }
+                }
+                self.calc_dep_flags(Flags::default())
+            });
             if all[location].extraneous {
                 extras.push((position, location));
             }

@@ -496,6 +496,13 @@ impl Tree {
             });
         }
         if edge.kind == crate::EdgeType::Workspace {
+            // A version-qualified workspace override can have a registry
+            // spec. Test both requests against the discovered link only.
+            if edge.override_key.is_some() {
+                return target.target.is_some()
+                    && target.target.as_deref() == edge.raw_spec.strip_prefix("file:")
+                    && self.satisfied_by(edge, target);
+            }
             return target.target.as_deref() == edge.spec.strip_prefix("file:");
         }
         self.satisfied_by(edge, target)

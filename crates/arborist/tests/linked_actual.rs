@@ -769,6 +769,12 @@ fn synthesized_link_keeps_the_members_declared_name_state() {
         package(root, "packages/lib", member.clone());
         let mut tree = Arborist::new(root).load_actual().unwrap();
         tree.synthesize_workspace_links().unwrap();
+        // npm/cli@7acc3775 #linkActualWorkspaces creates a Link from
+        // the loaded target. npm 11.21.3 preserves all three falsy names.
+        let link = tree.link("node_modules/lib").unwrap();
+        assert_eq!(link.package().get("name"), member.get("name"));
+        assert_eq!(link.node().package.get("name"), member.get("name"));
+        assert!(link.node().edges_out.is_empty());
         let edge = &tree.root().unwrap().edges_out["lib"];
         assert_eq!(edge.to.as_deref(), Some("node_modules/lib"));
         for location in ["packages/lib", "node_modules/lib"] {
@@ -1312,4 +1318,111 @@ fn manifest_patch_fields_do_not_create_installed_patch_state() {
         let diff = FilteredDiff::calculate(&actual, &ideal, &[], root).unwrap();
         assert_eq!(!diff.changed.is_empty(), change);
     }
+}
+
+// npm/cli@7acc3775 lib/arborist/load-actual.js #loadFSNode with
+// useRootOverrides. Workspace discovery loads even unlinked members.
+#[test]
+fn unlinked_workspace_inherits_root_and_member_override_rules() {
+    let global = json!({"leaf":"2.0.0"});
+    let nested = json!({"member":{"leaf":"2.0.0"}});
+    for overrides in [global, nested] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        package(
+            root,
+            "",
+            json!({"name":"root","workspaces":["packages/*"],"overrides":overrides}),
+        );
+        package(
+            root,
+            "packages/member",
+            json!({"name":"member","version":"1.0.0","dependencies":{"leaf":"1"}}),
+        );
+        package(
+            root,
+            "node_modules/leaf",
+            json!({"name":"leaf","version":"2.0.0"}),
+        );
+        let arb = Arborist::new(root);
+        for tree in [arb.load_actual().unwrap(), arb.load_actual_force().unwrap()] {
+            assert!(tree.inventory.get("node_modules/member").is_none());
+            let member = tree.inventory.get("packages/member").unwrap();
+            let edge = &member.edges_out["leaf"];
+            assert_eq!(edge.raw_spec, "1");
+            assert_eq!(edge.spec, "2.0.0");
+            assert!(tree.edge_valid(edge));
+            let leaf = tree.inventory.get("node_modules/leaf").unwrap();
+            assert!(tree.overridden(leaf));
+        }
+    }
+}
+
+// npm/cli@7acc3775 load-actual.js #loadFSNode and #linkActualWorkspaces.
+// npm 11.21.3 matches the physical member by version first, then propagates
+// the workspace edge rule through a synthesized link in linked mode.
+#[test]
+fn qualified_workspace_overrides_check_declared_edges_before_synthesis() {
+    for (key, initial) in [("member@^1", "2.0.0"), ("member@^2", "1")] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let mut project = json!({
+            "name":"root","workspaces":["packages/*"],"overrides":{(key):{"leaf":"2.0.0"}}
+        });
+        package(root, "", project.clone());
+        package(
+            root,
+            "packages/member",
+            json!({"name":"member","version":"1.0.0","dependencies":{"leaf":"1"}}),
+        );
+        package(
+            root,
+            "node_modules/leaf",
+            json!({"name":"leaf","version":"2.0.0"}),
+        );
+        let arb = Arborist::new(root);
+        let mut tree = arb.load_actual_force().unwrap();
+        let member = tree.inventory.get("packages/member").unwrap();
+        assert_eq!(member.edges_out["leaf"].spec, initial);
+        tree.reload_edges().unwrap();
+        let member = tree.inventory.get("packages/member").unwrap();
+        assert_eq!(member.edges_out["leaf"].spec, initial);
+        tree.synthesize_workspace_links().unwrap();
+        tree.reload_edges().unwrap();
+        let link = tree.link("node_modules/member").unwrap();
+        assert_eq!(link.target().edges_out["leaf"].spec, "2.0.0");
+        let request = &tree.root().unwrap().edges_out["member"];
+        assert_eq!(request.raw_spec, "file:packages/member");
+        assert!(tree.edge_valid(request));
+
+        project["dependencies"] = json!({"member":"1"});
+        package(root, "", project);
+        let result = arb.load_actual_force();
+        if key == "member@^1" {
+            assert_eq!(result.unwrap_err().code, "EOVERRIDE");
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+}
+
+// npm 11.21.3 keeps the workspace link but reports INVALID when an
+// unqualified override replaces its release with an incompatible one.
+#[test]
+fn actual_workspace_override_keeps_an_invalid_link_visible() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    package(
+        root,
+        "",
+        json!({"name":"root","workspaces":["member"],"overrides":{"member":"1.2.3"}}),
+    );
+    let member = json!({"name":"member","version":"1.0.0"});
+    package(root, "member", member);
+    let mut tree = Arborist::new(root).load_actual_force().unwrap();
+    tree.synthesize_workspace_links().unwrap();
+    let edge = &tree.root().unwrap().edges_out["member"];
+    assert_eq!(edge.to.as_deref(), Some("node_modules/member"));
+    assert_eq!(edge.spec, "1.2.3");
+    assert!(!tree.edge_valid(edge));
 }

@@ -203,14 +203,10 @@ impl Tree {
             tree: self,
             warn: &|_| {},
             flags,
-            // loadVirtual runs #assignBundles only before lockfile v2.
-            // Modern .bundled queries derive membership from declarations,
-            // not a stale inBundle bit on an isolated lock entry.
-            bundled: if virtual_tree && self.original.as_ref().is_some_and(|s| s.version >= 2) {
-                self.bundle_members(false)
-            } else {
-                self.bundled_locations()
-            },
+            // Only pre-v2 loadVirtual uses #assignBundles. Neither a
+            // modern lock marker nor a live package's inBundle field
+            // can substitute for the parent's bundle declaration.
+            bundled: self.bundle_members(self.original.as_ref().is_some_and(|s| s.version < 2)),
         })
     }
 }
@@ -1022,6 +1018,46 @@ fn resolve_location(project: Option<&Path>, value: &str) -> String {
         }
     }
     parts.join("/")
+}
+
+// npm/cli@7acc3775 lib/node.js getBundler and lib/query-selector-all.js
+// .bundled. npm 11.21.3 ignores a live inBundle field while following
+// a declared bundle through an edge to a hoisted sibling.
+#[cfg(test)]
+#[test]
+fn live_bundle_query_ignores_a_claimed_membership() {
+    use crate::Arborist;
+    use std::fs;
+
+    for declared in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut root = json!({"name":"root","dependencies":{"a":"1"}});
+        if declared {
+            root["bundleDependencies"] = json!(["a"]);
+        }
+        let a = json!({
+            "name":"a","version":"1.0.0","inBundle":true,"dependencies":{"b":"1"}
+        });
+        let b = json!({"name":"b","version":"1.0.0","inBundle":false});
+        for (path, pkg) in [("", root), ("node_modules/a", a), ("node_modules/b", b)] {
+            let dir = tmp.path().join(path);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        }
+        let tree = Arborist::new(tmp.path()).load_actual_force().unwrap();
+        let results = tree.query_selector_all(".bundled", "").unwrap();
+        let locations: Vec<_> = results.iter().map(|r| r.node.location.as_str()).collect();
+        if declared {
+            assert_eq!(locations, ["node_modules/a", "node_modules/b"]);
+        } else {
+            assert!(locations.is_empty());
+        }
+        let items = tree.query_selector_all("#a, #b", "").unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|item| item.bundled == declared));
+        let child = tree.inventory.get("node_modules/a").unwrap();
+        assert_eq!(child.package["inBundle"], true);
+    }
 }
 
 // npm/cli 7acc3775 lib/arborist/load-virtual.js #assignBundles and

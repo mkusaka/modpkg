@@ -105,16 +105,22 @@ pub fn format(before: &Source, after: &Source, opts: &Options) -> String {
         let a = format!("{}{name}", opts.src_prefix);
         let b = format!("{}{name}", opts.dst_prefix);
         writeln!(out, "diff --git {a} {b}").unwrap();
-        let mut mode = "";
-        match (left, right) {
-            (Some(l), Some(r)) if l.mode == r.mode => mode = &l.mode,
+        let (mode, mode_lines) = match (left, right) {
+            (Some(l), Some(r)) if l.mode == r.mode => (l.mode.as_str(), 0),
             (Some(l), Some(r)) => {
-                writeln!(out, "old mode {}\nnew mode {}", l.mode, r.mode).unwrap()
+                writeln!(out, "old mode {}\nnew mode {}", l.mode, r.mode).unwrap();
+                ("", 2)
             }
-            (Some(l), None) => writeln!(out, "deleted file mode {}", l.mode).unwrap(),
-            (None, Some(r)) => writeln!(out, "new file mode {}", r.mode).unwrap(),
+            (Some(l), None) => {
+                writeln!(out, "deleted file mode {}", l.mode).unwrap();
+                ("", 1)
+            }
+            (None, Some(r)) => {
+                writeln!(out, "new file mode {}", r.mode).unwrap();
+                ("", 1)
+            }
             _ => unreachable!(),
-        }
+        };
         writeln!(
             out,
             "index {tag}{}..{tag}{} {mode}",
@@ -122,37 +128,47 @@ pub fn format(before: &Source, after: &Source, opts: &Options) -> String {
         )
         .unwrap();
         let print = opts.text || !binary(name);
-        let indexed = a == b && print;
-        if indexed {
+        if a == b && print {
             writeln!(out, "Index: {a}").unwrap();
         }
-        // npm counts exactly two patch header lines. For equal names the
-        // extra Index line moves +++ into the green additions section.
         writeln!(out, "--- {a}").unwrap();
-        let destination = out.len();
         writeln!(out, "+++ {b}").unwrap();
-        let header_end = if indexed { destination } else { out.len() };
         let old = left.map_or(&[][..], |f| f.data.as_slice());
         let new = right.map_or(&[][..], |f| f.data.as_slice());
         if print {
             patch(&mut out, old, new, opts);
         }
         if opts.color {
-            let body = out.split_off(header_end);
-            let header = out.split_off(start);
-            color_lines(&mut out, &header, true);
-            color_lines(&mut out, &body, false);
+            // patch.split(/^/m) counts the four normal headers plus mode
+            // lines. An extra Index line or a separator inside a filename
+            // can move --- and +++ into the body.
+            let text = out.split_off(start);
+            let header_end = text
+                .split_inclusive(['\n', '\r', '\u{2028}', '\u{2029}'])
+                .take(4 + mode_lines)
+                .map(str::len)
+                .sum();
+            let (header, body) = text.split_at(header_end);
+            color_lines(&mut out, header, true);
+            color_lines(&mut out, body, false);
         }
     }
     out.trim_matches(js_space).into()
 }
 
 fn color_lines(out: &mut String, text: &str, header: bool) {
-    for part in text.split_inclusive(['\n', '\r']) {
-        let line = part.trim_end_matches(['\n', '\r']);
+    // Header coloring excludes CR and LF. The patch uses JavaScript
+    // multiline regexes, whose anchors and dots also stop at LS and PS.
+    let boundary = |c| matches!(c, '\n' | '\r') || !header && matches!(c, '\u{2028}' | '\u{2029}');
+    for part in text.split_inclusive(boundary) {
+        let mut line = part.trim_end_matches(boundary);
         let code = if header {
             34
-        } else if line.starts_with("@@") {
+        } else if line.starts_with("@@")
+            && let Some(last) = line.rfind("@@").filter(|&i| i > 2)
+        {
+            // /^@@.+@@/gm leaves any text after the final pair uncolored.
+            line = &line[..last + 2];
             36
         } else if line.starts_with('-') {
             31

@@ -209,17 +209,23 @@ fn extglob_segment(mut segment: &str, result: &mut String) -> Option<()> {
     let simple = |s: &str| {
         // Preserve complete classes beside an extglob. An unmatched
         // bracket could put the opening parenthesis inside the class.
+        // A complete brace choice or numeric sequence can be used on
+        // either side. Reject split groups and nested alternatives.
         let mut class = false;
+        let mut brace = false;
         for c in s.chars() {
             match c {
                 '[' if !class => class = true,
                 ']' if class => class = false,
                 '!' | '^' if class => {}
+                '{' if !class && !brace => brace = true,
+                '}' if !class && brace => brace = false,
+                ',' if !class && brace => {}
                 _ if c.is_alphanumeric() || "-_.*?@".contains(c) => {}
                 _ => return false,
             }
         }
-        !class
+        !class && !brace
     };
     while let Some((before, rest)) = segment.split_once('(') {
         let optional = before.ends_with('?');
@@ -1522,7 +1528,7 @@ mod tests {
     }
 
     // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses
-    // minimatch for classes beside one-of and optional groups.
+    // minimatch for classes and braces beside one-of and optional groups.
     #[test]
     fn workspace_classes_and_extglobs_share_a_segment() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1533,6 +1539,9 @@ mod tests {
             ("p[12]@(a|b)", vec!["p1a", "p1b", "p2a", "p2b"]),
             ("p[12]?(a)", vec!["p1", "p1a", "p2", "p2a"]),
             ("p@(a|b)[12]", vec!["pa1", "pb2"]),
+            ("p{1..2}@(a|b)", vec!["p1a", "p1b", "p2a", "p2b"]),
+            ("p{1,2}?(a)", vec!["p1", "p1a", "p2", "p2a"]),
+            ("p@(a|b){1,2}", vec!["pa1", "pb2"]),
         ] {
             lock["packages"][""]["workspaces"] = json!([rule]);
             let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();

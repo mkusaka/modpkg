@@ -1,5 +1,5 @@
 //! Read-only getContents for downloaded package archives (npm/cli/lib/utils/tar.js).
-use modpkg_pacote::{tar_mode, tar_reader};
+use modpkg_pacote::{archive_error_code, tar_mode, tar_reader};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -127,7 +127,6 @@ fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Val
     let mut names = HashSet::new();
     let mut files = vec![];
     let mut unpacked = 0;
-    let mut invalid_header = false;
     for (index, entry) in tar::Archive::new(&mut decoder).entries()?.enumerate() {
         // A global PAX record is omitted from getContents but still
         // consumes the same inspection budget as an ordinary member.
@@ -135,10 +134,7 @@ fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Val
             return Err(Error::other("invalid archive entry"));
         }
         let mut entry = match entry {
-            Err(e) if names.is_empty() && modpkg_pacote::archive_error_code(&e) == "ETAR" => {
-                invalid_header = true;
-                break;
-            }
+            Err(e) if names.is_empty() && archive_error_code(&e) == "ETAR" => break,
             entry => entry?,
         };
         let kind = entry.header().entry_type();
@@ -210,7 +206,8 @@ fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Val
         let mode = tar_mode(entry.header())?;
         files.push(listing_entry(path, size, mode));
     }
-    if invalid_header {
+    // An empty stream or a sequence of zero blocks has no valid member.
+    if names.is_empty() {
         // Like pacote's unpack_stream, check for a nearby zlib failure
         // before reporting an unrecognized first tar header. Never drain
         // an unbounded amount of rejected input to refine a diagnostic.
@@ -750,6 +747,13 @@ fn bad_first_header_does_not_hide_gzip_diagnostics() {
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write;
 
+    for size in [0, 511, 512, 1024] {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(&vec![0; size]).unwrap();
+        let empty = gzip.finish().unwrap();
+        let error = inspect(&empty).unwrap_err();
+        assert_eq!(error.to_string(), "unrecognized archive");
+    }
     let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
     gzip.write_all(&b"not a tarball".repeat(60)).unwrap();
     let mut data = gzip.finish().unwrap();

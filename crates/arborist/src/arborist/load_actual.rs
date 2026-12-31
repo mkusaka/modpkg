@@ -772,6 +772,12 @@ impl Arborist {
                 }
             }
             if target.is_empty() && !node.package["workspaces"].is_null() {
+                // loadActual checks direct declarations before installing
+                // workspace edges, which may shadow those declarations.
+                if node.package.get("overrides").is_some() {
+                    node.load_root_overrides()?;
+                    node.assert_root_overrides()?;
+                }
                 let workspaces = modpkg_map_workspaces::map_workspaces(&node.package, root, &[])
                     .map_err(|e| Error::new(e.code, e.message))?;
                 if !workspaces.is_empty() {
@@ -1003,8 +1009,10 @@ impl Tree {
             if root.declares_isolated_dependency(&edge.name, crate::Flags::default()) {
                 continue;
             }
+            // Workspace discovery records the physical path. A qualified
+            // override may replace the effective spec with a semver range.
             let Some(target) = edge
-                .spec
+                .raw_spec
                 .strip_prefix("file:")
                 .and_then(|loc| self.inventory.get(loc))
             else {
@@ -1020,14 +1028,9 @@ impl Tree {
                 continue;
             }
             let path = format!("node_modules/{}", edge.name);
-            let mut link = Node::with_target_mode(
-                &path,
-                target.package.clone(),
-                Some(target.location.clone()),
-                self.legacy_peer_deps,
-            )?;
-            link.manifest_name = target.manifest_name;
-            links.push(link);
+            // The physical target may have inferred a slot name during
+            // resolution. Link.package preserves its declared manifest.
+            links.push(crate::link::link_node(&path, target)?);
         }
         if !links.is_empty() {
             for link in links {

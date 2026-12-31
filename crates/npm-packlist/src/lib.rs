@@ -178,7 +178,21 @@ fn file_extglobs(mut pattern: &str) -> Option<String> {
     if !pattern.contains("@(") && !pattern.contains("?(") {
         return None;
     }
-    if pattern.contains(['{', '}']) {
+    // Brace expansion precedes extglob parsing. Independent alternations
+    // can stay side by side in globset without enumerating the product.
+    let mut tail = pattern;
+    while let Some((before, rest)) = tail.split_once('{') {
+        let (arms, after) = rest.split_once('}')?;
+        if before.contains('}')
+            || before.rsplit(']').next()?.contains('[')
+            || !arms.contains(',')
+            || arms.contains(['{', '(', ')'])
+        {
+            return None;
+        }
+        tail = after;
+    }
+    if tail.contains('}') {
         return None;
     }
     let mut result = String::with_capacity(pattern.len());

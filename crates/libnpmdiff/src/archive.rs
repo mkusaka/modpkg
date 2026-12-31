@@ -16,19 +16,63 @@ pub(super) fn read_from(
     mut file: impl BufRead,
     include: impl Fn(&str) -> bool,
 ) -> io::Result<Source> {
+    // node-tar waits for four bytes before selecting its decompressor.
+    // Replay a short initial read without buffering the rest of the input.
+    let prefix = file.fill_buf()?;
+    if prefix.is_empty() {
+        return Err(io::Error::other("Cache input stream was empty"));
+    }
+    if prefix.len() < 4 {
+        let mut bytes = [0; 4];
+        if let Err(error) = file.read_exact(&mut bytes) {
+            return Err(if error.kind() == io::ErrorKind::UnexpectedEof {
+                unrecognized()
+            } else {
+                error
+            });
+        }
+        return read_stream(bytes.as_slice().chain(file), include);
+    }
+    read_stream(file, include)
+}
+
+fn unrecognized() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "unrecognized archive")
+}
+
+fn read_stream(mut file: impl BufRead, include: impl Fn(&str) -> bool) -> io::Result<Source> {
     if file.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
-        unpack(modpkg_pacote::gzip_reader(file)?, include)
+        unpack(modpkg_pacote::gzip_reader(file)?, include, true)
     } else {
-        unpack(file, include)
+        unpack(file, include, false)
     }
 }
 
-fn unpack(reader: impl Read, include: impl Fn(&str) -> bool) -> io::Result<Source> {
+pub(super) fn diagnostic(error: io::Error) -> String {
+    let detail = error.to_string();
+    let code = match modpkg_pacote::archive_error_code(&error) {
+        "ETAR" if detail == "Cache input stream was empty" => "ENODATA",
+        "ETAR" if detail != "unrecognized archive" => "EDIFFUNTAR",
+        code => code,
+    };
+    format!("{code}: {detail}")
+}
+
+fn unpack(
+    reader: impl Read,
+    include: impl Fn(&str) -> bool,
+    compressed: bool,
+) -> io::Result<Source> {
     let mut archive = tar::Archive::new(reader.take(LIMIT + 1));
     let mut source = Source::default();
     let mut manifest = false;
+    let mut saw_header = false;
     for item in archive.entries()? {
-        let mut entry = item?;
+        let mut entry = match item {
+            Err(e) if !saw_header && modpkg_pacote::archive_error_code(&e) == "ETAR" => break,
+            entry => entry?,
+        };
+        saw_header = true;
         let kind = entry.header().entry_type();
         if kind.is_dir()
             || kind.is_symlink()
@@ -104,6 +148,14 @@ fn unpack(reader: impl Read, include: impl Fn(&str) -> bool) -> io::Result<Sourc
     }
     // tar ends at a zero block, so explicitly consume and verify the gzip trailer.
     let mut trailer = archive.into_inner();
+    if !saw_header {
+        // As in pacote and libnpmpack, check for a nearby gzip failure
+        // without draining unbounded rejected input for a diagnostic.
+        if compressed {
+            io::copy(&mut trailer.take(16 * 1024), &mut io::sink())?;
+        }
+        return Err(unrecognized());
+    }
     io::copy(&mut trailer, &mut io::sink())?;
     if trailer.limit() == 0 {
         return Err(io::Error::other("unpacked size limit exceeded"));

@@ -560,11 +560,36 @@ impl Node {
         workspaces.retain(|name, path| {
             path.as_path() != base || (include_root && name == self.package_name())
         });
+        if workspaces.is_empty() {
+            return self.clear_workspaces();
+        }
         self.set_resolved_workspaces(workspaces, base)
     }
 
     fn workspace_map(&self) -> Option<&modpkg_map_workspaces::Workspaces> {
         self.sources.as_ref()?.members.as_deref()
+    }
+
+    // loadVirtual({ root }) keeps the caller's already validated map,
+    // including an explicitly empty selection. Values are root-relative.
+    pub(crate) fn inherit_workspaces(&mut self, source: &Node) -> Result<(), Error> {
+        if let Some(members) = source.workspace_map() {
+            self.set_resolved_workspaces(members.clone(), std::path::Path::new(""))?;
+        }
+        Ok(())
+    }
+
+    // Discovery assigns only nonempty results. An explicitly assigned
+    // empty map still exists, which changes workspaceNodes warnings.
+    fn clear_workspaces(&mut self) -> Result<(), Error> {
+        let Some(sources) = self.sources.as_mut() else {
+            return Ok(());
+        };
+        if sources.members.take().is_some() {
+            self.edges_out.clear();
+            self.load_deps()?;
+        }
+        Ok(())
     }
 
     // The Node.workspaces setter receives a complete map. Only discovery
@@ -574,12 +599,7 @@ impl Node {
         mut workspaces: modpkg_map_workspaces::Workspaces,
         base: &std::path::Path,
     ) -> Result<(), Error> {
-        if self.workspace_map().is_some() {
-            // Restore any ordinary dependency previously shadowed by a
-            // workspace and remove links absent from the replacement.
-            self.edges_out.clear();
-            self.load_deps()?;
-        }
+        self.clear_workspaces()?;
         // npm creates workspace edges before replaying the declaration
         // groups. A declaration cannot displace a workspace, even under
         // another spelling in the case-insensitive edge map.

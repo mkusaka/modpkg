@@ -313,3 +313,38 @@ fn workspace_filter_spelling_and_omission_follow_different_maps() {
         }
     }
 }
+
+// npm/cli@7acc3775 lib/arborist/index.js workspaceDependencySet reads
+// child.extraneous from the virtual tree. A changed root invalidates it.
+#[test]
+fn virtual_workspace_extras_follow_flag_trust_and_recalculation() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let member = "packages/member";
+    let child = "packages/member/node_modules/extra";
+    let pkg = json!({"name":"member","version":"1.0.0"});
+    fs::create_dir_all(dir.join(member)).unwrap();
+    fs::write(dir.join(member).join("package.json"), pkg.to_string()).unwrap();
+    let root = json!({"name":"root","workspaces":["packages/*"]});
+    for recorded in [false, true] {
+        let lock = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":root,(member):pkg,
+            "node_modules/member":{"link":true,"resolved":member},
+            (child):{"version":"1.0.0","extraneous":recorded}
+        }});
+        fs::write(dir.join("package-lock.json"), lock.to_string()).unwrap();
+        for changed in [false, true] {
+            let mut live = root.clone();
+            if changed {
+                live["dependencies"] = json!({"missing":"1"});
+            }
+            fs::write(dir.join("package.json"), live.to_string()).unwrap();
+            let tree = Arborist::new(dir).load_virtual().unwrap();
+            let selected = tree.workspace_dependency_set(&["member"], false, |_, _| panic!());
+            assert!(selected.contains(member));
+            assert_eq!(selected.contains(child), recorded || changed);
+        }
+    }
+}

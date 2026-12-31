@@ -68,6 +68,84 @@ fn affected_bundles_fail_before_prepack() {
     }
 }
 
+// npm/cli 7acc3775 workspaces/libnpmpack/test/index.js "refuses to pack
+// when overrides affect a bundled package", extended to Node.overridden.
+#[test]
+fn bundle_overrides_follow_installed_versions_and_not_spec_differences() {
+    for (name, rule, expected) in [
+        ("foo", "1.0.0", true),
+        ("bar", "2.0.0", true),
+        ("bar", "^2.0.0", false),
+        ("bar", "3.0.0", false),
+        ("bar@^2", "2.0.0", true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(
+            root,
+            "node_modules/foo",
+            json!({"name":"foo","version":"1.0.0","dependencies":{"bar":"2.0.0"}}),
+        );
+        write(
+            root,
+            "node_modules/foo/node_modules/bar",
+            json!({"name":"bar","version":"2.0.0"}),
+        );
+        let pkg = json!({
+            "bundleDependencies":["foo"],
+            "dependencies":{"foo":"1.0.0"},
+            "overrides":{(name):rule}
+        });
+        let result = pack(root, pkg);
+        if expected {
+            let package = name.split('@').next().unwrap();
+            let error = result.unwrap_err().to_string();
+            assert!(error.starts_with("EBUNDLEOVERRIDE:"), "{error}");
+            assert!(error.contains(&format!("affects a bundled package ({package})")));
+        } else {
+            assert_eq!(result.unwrap()["bundled"], json!(["foo"]));
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmpack/lib/index.js scans inventory
+// for root-bundled nodes, including peers deduped to the root.
+#[test]
+fn overrides_follow_root_bundle_ownership_before_prepack() {
+    for peer in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = json!({
+            "bundleDependencies":["foo"],
+            "dependencies":{"foo":"1.0.0"},
+            "devDependencies":{"out":"1.0.0"},
+            "overrides":{"bar":"2.0.0"}
+        });
+        let mut foo = json!({"name":"foo","version":"1.0.0"});
+        let bar = json!({"name":"bar","version":"2.0.0"});
+        if peer {
+            foo["peerDependencies"] = json!({"bar":"^1.0.0"});
+            write(root, "node_modules/bar", bar);
+        } else {
+            let out = json!({
+                "name":"out","version":"1.0.0",
+                "bundleDependencies":["bar"],"dependencies":{"bar":"^1.0.0"}
+            });
+            write(root, "node_modules/out", out);
+            write(root, "node_modules/out/node_modules/bar", bar);
+        }
+        write(root, "node_modules/foo", foo);
+        let result = pack(root, pkg);
+        if peer {
+            let err = result.unwrap_err().to_string();
+            assert!(err.starts_with("EBUNDLEOVERRIDE:"), "{err}");
+            assert!(err.contains("affects a bundled package (bar)"));
+        } else {
+            assert_eq!(result.unwrap()["bundled"], json!(["foo"]));
+        }
+    }
+}
+
 #[test]
 fn unrelated_overrides_are_allowed() {
     for (bundled, outside, transitive, dev) in [

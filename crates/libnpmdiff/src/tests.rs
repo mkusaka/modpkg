@@ -132,6 +132,51 @@ fn colored_equal_paths_count_the_jsdiff_index_in_the_header() {
     assert!(binary.ends_with("\x1b[34m+++ file.png\x1b[39m"));
 }
 
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/format-diff.js
+// "colored output" uses multiline JavaScript regexes for the body.
+#[test]
+fn colored_body_honors_unicode_separators_and_complete_hunk_markers() {
+    let render = |left: &str, right: &str| {
+        let a = source("1", &[("a.js", "100644", left)]);
+        let b = source("2", &[("a.js", "100644", right)]);
+        let opts = Options {
+            color: true,
+            ..Default::default()
+        };
+        format(&a, &b, &opts)
+    };
+    let patch = render("old\u{2028}line\n", "new\u{2029}+more\n");
+    assert!(patch.ends_with(concat!(
+        "\x1b[31m-old\x1b[39m\u{2028}line\n",
+        "\x1b[32m+new\x1b[39m\u{2029}\x1b[32m+more\x1b[39m",
+    )));
+    let patch = render("old\r@@ real @@ tail\n", "new\r@@bad\n");
+    assert!(patch.ends_with(concat!(
+        "\x1b[31m-old\x1b[39m\r\x1b[36m@@ real @@\x1b[39m tail\n",
+        "\x1b[32m+new\x1b[39m\r@@bad",
+    )));
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/format-diff.js
+// splits on multiline anchors before selecting the blue header lines.
+#[test]
+fn filename_separators_count_toward_the_colored_header() {
+    let opts = Options {
+        color: true,
+        ..Default::default()
+    };
+    for (sep, ext) in [('\u{2028}', "js"), ('\u{2029}', "jpg")] {
+        let name = format!("a{sep}b.{ext}");
+        let a = source("1", &[(&name, "100644", "old\n")]);
+        let b = source("2", &[(&name, "100644", "new\n")]);
+        let patch = format(&a, &b, &opts);
+        let header = format!("\x1b[34mdiff --git a/{name} b/{name}\x1b[39m\n");
+        assert!(patch.starts_with(&header));
+        assert!(patch.contains(&format!("\x1b[31m--- a/a\x1b[39m{sep}b.{ext}\n")));
+        assert!(patch.contains(&format!("\x1b[32m+++ b/a\x1b[39m{sep}b.{ext}")));
+    }
+}
+
 #[test]
 fn custom_context_and_whitespace() {
     let a = source(
@@ -424,6 +469,14 @@ fn diff_reads_split_headers_and_bodies_and_checks_the_last_trailer() {
     let mut raw = Vec::new();
     let file = std::fs::File::open(&path).unwrap();
     GzDecoder::new(file).read_to_end(&mut raw).unwrap();
+    let gzip = std::fs::read(&path).unwrap();
+    for input in [raw.as_slice(), gzip.as_slice()] {
+        for capacity in 1..=4 {
+            let reader = std::io::BufReader::with_capacity(capacity, input);
+            let source = crate::archive::read_from(reader, |_| true).unwrap();
+            assert_eq!(source.refs["a.js"].data, b"hello");
+        }
+    }
     for split in [13, 1024, 1538, raw.len()] {
         let mut bytes = Vec::new();
         for part in [&raw[..split], &raw[split..]] {
@@ -439,6 +492,46 @@ fn diff_reads_split_headers_and_bodies_and_checks_the_last_trailer() {
         std::fs::write(&path, bytes).unwrap();
         assert!(crate::untar::read("./fixture.tgz", root, &[]).is_err());
     }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/index.js calls pacote.manifest
+// before untar. A nearby gzip failure overrides an invalid initial header.
+#[test]
+fn diff_retains_gzip_errors_after_a_bad_first_header() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+    gzip.write_all(&b"not a tarball".repeat(60)).unwrap();
+    let data = gzip.finish().unwrap();
+    let error = |bytes: &[u8]| {
+        std::fs::write(root.join("bad.tgz"), bytes).unwrap();
+        let Err(error) = crate::untar::read("./bad.tgz", root, &[]) else {
+            panic!("invalid archive passed inspection");
+        };
+        error
+    };
+    assert_eq!(error(&[]), "ENODATA: Cache input stream was empty");
+    for end in 1..4 {
+        assert_eq!(error(&data[..end]), "ETAR: unrecognized archive");
+    }
+    assert!(error(&data[..4]).starts_with("Z_BUF_ERROR: "));
+    assert_eq!(error(&data), "ETAR: unrecognized archive");
+    for size in [0, 511, 512, 1024] {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(&vec![0; size]).unwrap();
+        let empty = gzip.finish().unwrap();
+        assert_eq!(error(&empty), "ETAR: unrecognized archive");
+    }
+    let end = data.len();
+    for (offset, reason) in [(8, "incorrect data check"), (4, "incorrect length check")] {
+        let mut broken = data.clone();
+        broken[end - offset] ^= 1;
+        assert_eq!(error(&broken), format!("Z_DATA_ERROR: {reason}"));
+    }
+    assert!(error(&data[..end - 1]).starts_with("Z_BUF_ERROR: "));
 }
 
 // npm/cli 7acc3775 workspaces/libnpmdiff/lib/index.js reads metadata

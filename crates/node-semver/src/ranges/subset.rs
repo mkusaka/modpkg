@@ -20,6 +20,13 @@ pub fn subset_with<'a>(
     } {
         return Ok(true);
     }
+    let loose_operand = [sub, dom].iter().any(|input| match input {
+        RangeInput::Comparator(c) => c
+            .semver
+            .as_ref()
+            .is_some_and(|v| v.options.loose && !v.prerelease.is_empty()),
+        _ => false,
+    });
     let sub = Range::from_input(sub, o)?;
     let dom = Range::from_input(dom, o)?;
     let min = [Comparator::parse_with(
@@ -37,13 +44,33 @@ pub fn subset_with<'a>(
                 saw_non_null = true;
                 continue 'outer;
             }
-            let result = simple_subset(a, b, o, &min);
+            let result = simple_subset(a, b, o, &min, loose_operand)?;
             saw_non_null |= result.is_some();
             if result == Some(true) {
                 continue 'outer;
             }
         }
         if saw_non_null {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+// Direct Comparator inputs bypass the Range parser. For an exact subset,
+// satisfies(eq, String(c), options) treats an invalid domain as a miss,
+// but a non-wildcard comparison can throw when converting the version.
+fn exact_subset(v: &SemVer, dom: &[Comparator], o: Options) -> Result<bool, Error> {
+    for c in dom {
+        let Ok(range) = Range::parse_with(&c.to_string(), o) else {
+            return Ok(false);
+        };
+        let version = if range.set[0][0].semver.is_some() {
+            SemVer::from_version(v, o)?
+        } else {
+            std::borrow::Cow::Borrowed(v)
+        };
+        if !range.test(&version) {
             return Ok(false);
         }
     }
@@ -68,10 +95,11 @@ fn simple_subset(
     dom: &[Comparator],
     o: Options,
     min: &[Comparator],
-) -> Option<bool> {
+    loose_operand: bool,
+) -> Result<Option<bool>, Error> {
     let any = |x: &[Comparator]| x.len() == 1 && x[0].semver.is_none();
     if any(dom) && (o.include_prerelease || any(sub)) {
-        return Some(true);
+        return Ok(Some(true));
     }
     let sub = if any(sub) { min } else { sub };
     let dom = if any(dom) { min } else { dom };
@@ -80,7 +108,7 @@ fn simple_subset(
         let lower = c.operator.starts_with('>');
         if c.operator.is_empty() {
             if eq.is_some() {
-                return None;
+                return Ok(None);
             }
             eq = c.semver.as_ref();
         } else {
@@ -92,10 +120,12 @@ fn simple_subset(
     }
     let mut same = false;
     if let (Some(g), Some(l)) = (gt, lt) {
-        let order = g.semver.as_ref()?.compare_npm(l.semver.as_ref()?);
+        let low = g.semver.as_ref().ok_or(Error::InvalidVersion)?;
+        let high = l.semver.as_ref().ok_or(Error::InvalidVersion)?;
+        let order = low.compare_npm(high);
         same = order.is_eq();
         if order.is_gt() || (same && (g.operator != ">=" || l.operator != "<=")) {
-            return None;
+            return Ok(None);
         }
     }
     if let Some(v) = eq {
@@ -108,41 +138,66 @@ fn simple_subset(
                         .is_some_and(|x| x.core() == v.core() && !x.prerelease.is_empty()))
         };
         if !gt.into_iter().chain(lt).all(passes) {
-            return None;
+            return Ok(None);
         }
-        return Some(dom.iter().all(passes));
+        if loose_operand {
+            return exact_subset(v, dom, o).map(Some);
+        }
+        return Ok(Some(dom.iter().all(passes)));
     }
-    let prerelease_allowed = |v: &SemVer| {
-        o.include_prerelease
-            || v.prerelease.is_empty()
-            || dom
-                .iter()
-                .filter_map(|c| c.semver.as_ref())
-                .any(|s| !s.prerelease.is_empty() && s.core() == v.core())
-    };
-    // The matching prerelease tuple may occur anywhere in the domain.
-    // Scan for it once per bound instead of once per domain comparator.
-    for bound in [gt, lt].into_iter().flatten() {
-        let v = bound.semver.as_ref()?;
-        if !(prerelease_allowed(v) || (bound.operator == "<" && v.prerelease == ["0"])) {
-            return Some(false);
-        }
-        let lower = bound.operator.starts_with('>');
-        for c in dom {
-            if c.operator.is_empty() && !same {
-                return Some(false);
-            }
+    // As in higherGT and lowerLT, compare matching bounds before
+    // rejecting an unmatched prerelease tuple. An inclusive bound on
+    // the opposite side instead calls the domain comparator's test.
+    let mut missing_direction = false;
+    for c in dom {
+        missing_direction |= (gt.is_none() && c.operator.starts_with('>'))
+            || (lt.is_none() && c.operator.starts_with('<'));
+        for bound in [gt, lt].into_iter().flatten() {
+            let v = bound.semver.as_ref().ok_or(Error::InvalidVersion)?;
+            let lower = bound.operator.starts_with('>');
             if !c.operator.is_empty() && c.operator.starts_with('>') == lower {
-                if tighter(bound, c, lower) {
-                    return Some(false);
+                if loose_operand {
+                    let target = c.semver.as_ref().ok_or(Error::InvalidVersion)?;
+                    let _ = SemVer::from_version(v, o)?;
+                    let _ = SemVer::from_version(target, o)?;
                 }
-            } else if (bound.operator.ends_with('=') && !c.test(v)) || gt.is_none() || lt.is_none()
-            {
-                return Some(false);
+                if tighter(bound, c, lower) {
+                    return Ok(Some(false));
+                }
+            } else if bound.operator.ends_with('=') {
+                if loose_operand && let Some(target) = &c.semver {
+                    let _ = SemVer::from_version(v, target.options)?;
+                }
+                if !c.test(v) {
+                    return Ok(Some(false));
+                }
             }
         }
+        if c.operator.is_empty() && !same {
+            return Ok(Some(false));
+        }
     }
-    Some(true)
+    if missing_direction {
+        return Ok(Some(false));
+    }
+    // The matching prerelease tuple may occur anywhere in the domain.
+    for bound in [gt, lt].into_iter().flatten() {
+        let v = bound.semver.as_ref().ok_or(Error::InvalidVersion)?;
+        if o.include_prerelease
+            || v.prerelease.is_empty()
+            || (bound.operator == "<" && v.prerelease == ["0"])
+        {
+            continue;
+        }
+        let matched = dom
+            .iter()
+            .filter_map(|c| c.semver.as_ref())
+            .any(|s| !s.prerelease.is_empty() && s.core() == v.core());
+        if !matched {
+            return Ok(Some(false));
+        }
+    }
+    Ok(Some(true))
 }
 
 // npm/node-semver 10745038 ranges/subset.js uses compare for both
@@ -184,5 +239,57 @@ fn prerelease_tuples_can_be_supplied_by_late_domain_comparators() {
             ..Options::default()
         };
         assert_eq!(subset_with(&sub, &dom, options), Ok(true));
+    }
+}
+
+// npm/node-semver 10745038 test/ranges/subset.js object cases, extended
+// to direct loose comparators in the simpleSubset equality branch.
+#[test]
+fn exact_subset_distinguishes_version_errors_from_invalid_domains() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let exact = Comparator::parse_with("1.2.3-09007199254740991", loose).unwrap();
+    let normalized = "1.2.3-9007199254740991";
+    assert_eq!(subset(&exact, &exact), Ok(true));
+    assert_eq!(subset(&exact, ">=1.2.3-0"), Err(Error::InvalidVersion));
+    assert_eq!(subset_with(&exact, ">=1.2.3-0", loose), Ok(true));
+    assert_eq!(subset(&exact, "*"), Ok(false));
+    let pre = Options {
+        include_prerelease: true,
+        ..Options::default()
+    };
+    assert_eq!(subset_with(&exact, "*", pre), Ok(true));
+    let lower = Comparator::parse_with(">=1.2.3-09007199254740991", loose).unwrap();
+    for domain in [&exact, &lower] {
+        assert_eq!(subset(normalized, domain), Ok(false));
+        assert_eq!(subset_with(normalized, domain, loose), Ok(true));
+    }
+}
+
+// npm/node-semver 10745038 ranges/subset.js higherGT, lowerLT and the
+// opposite-side Comparator.test calls for inclusive bounds only.
+#[test]
+fn direct_bounds_convert_versions_only_for_evaluated_comparisons() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let bound = |op: &str| {
+        let raw = format!("{op}1.2.3-09007199254740991");
+        Comparator::parse_with(&raw, loose).unwrap()
+    };
+    for (op, same, opposite) in [
+        (">", ">=1.2.3-0", "<=1.2.3-0"),
+        ("<", "<=1.2.3-0", ">=1.2.3-0"),
+    ] {
+        let exclusive = bound(op);
+        let inclusive = bound(&format!("{op}="));
+        assert_eq!(subset(&exclusive, same), Err(Error::InvalidVersion));
+        assert_eq!(subset(same, &inclusive), Err(Error::InvalidVersion));
+        assert_eq!(subset(&exclusive, opposite), Ok(false));
+        assert_eq!(subset(&inclusive, opposite), Err(Error::InvalidVersion));
+        assert_eq!(subset(opposite, &inclusive), Ok(false));
     }
 }

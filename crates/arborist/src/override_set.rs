@@ -585,6 +585,9 @@ impl Tree {
     }
 
     pub(crate) fn propagate_overrides(&mut self, assert_root: bool) -> Result<(), Error> {
+        // Reparenting or synthesizing a link also reloads edges. Keep
+        // actual workspace discovery semantics throughout those updates.
+        let actual = self.inventory.scanned_packages;
         let Some(root) = self.root() else {
             return Ok(());
         };
@@ -593,12 +596,33 @@ impl Tree {
         };
         let rules = context.rules;
         let pkg = root.package.clone();
+        let mut queue = VecDeque::from([(String::new(), OverrideSet::ROOT)]);
+        if actual {
+            // #loadFSNode(useRootOverrides) initializes an unlinked
+            // workspace from its own manifest. No incoming workspace
+            // edge exists yet, so walking the root alone misses it.
+            for edge in root.edges_out.values().filter(|edge| edge.workspace()) {
+                let Some(path) = edge.raw_spec.strip_prefix("file:") else {
+                    continue;
+                };
+                let Some(member) = self.inventory.get(path) else {
+                    continue;
+                };
+                let mut sources = self.inventory.query("realpath", Some(path));
+                let linked = sources.any(|n| n.target.is_some());
+                if path.is_empty() || member.target.is_some() || linked {
+                    continue;
+                }
+                let name = member.declared_name().unwrap_or_default();
+                let rule = rules.get_node_rule(OverrideSet::ROOT, name, member.version());
+                queue.push_back((path.to_owned(), rule));
+            }
+        }
         // Rebuild context assignments from the live graph. Old contexts
         // must not influence propagation after an incoming edge disappears.
         for node in self.inventory.nodes.values_mut() {
             node.override_context = None;
         }
-        let mut queue = VecDeque::from([(String::new(), OverrideSet::ROOT)]);
         let mut seen = HashSet::new();
         let mut assigned = IndexMap::new();
         let mut misses = std::collections::HashMap::new();
@@ -634,7 +658,9 @@ impl Tree {
             for edge in source.edges_out.values_mut() {
                 let child = rules.get_edge_rule(context, &edge.name, &edge.raw_spec);
                 rules.rule(child).apply(edge, &pkg, &source.package)?;
-                if assert_root && location.is_empty() {
+                // Actual workspace requests are synthetic. Their original
+                // direct declarations were checked before setWorkspaces.
+                if assert_root && location.is_empty() && !(actual && edge.workspace()) {
                     assert_direct(edge)?;
                 }
                 if let Some(to) = &edge.to {

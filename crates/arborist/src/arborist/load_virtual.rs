@@ -14,6 +14,13 @@ enum VirtualLoad {
     Inspection,
 }
 
+#[derive(Clone, Copy)]
+enum WorkspaceSource<'a> {
+    Lock,
+    Live(&'a modpkg_map_workspaces::Workspaces),
+    Supplied(&'a Node),
+}
+
 impl VirtualLoad {
     fn reads_disk(self) -> bool {
         matches!(self, Self::Inspection | Self::Disk)
@@ -100,7 +107,13 @@ impl Arborist {
             VirtualLoad::SuppliedMetadata
         };
         let manifest = Some(package.package.clone());
-        let hydrated = self.read_virtual_nodes(std::sync::Arc::new(lock), manifest, mode, None)?;
+        let hydrated = self.read_virtual_nodes(
+            std::sync::Arc::new(lock),
+            manifest,
+            mode,
+            None,
+            WorkspaceSource::Supplied(package),
+        )?;
         *root = hydrated;
         root.supplied_virtual_root = supplied_virtual_root;
         Ok(root)
@@ -171,7 +184,13 @@ impl Arborist {
         lock: std::sync::Arc<Shrinkwrap>,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
-        self.read_virtual_nodes(lock, manifest, VirtualLoad::Strict, None)
+        self.read_virtual_nodes(
+            lock,
+            manifest,
+            VirtualLoad::Strict,
+            None,
+            WorkspaceSource::Lock,
+        )
     }
 
     fn read_virtual_nodes(
@@ -180,6 +199,7 @@ impl Arborist {
         manifest: Option<Value>,
         mode: VirtualLoad,
         folder: Option<String>,
+        workspaces: WorkspaceSource<'_>,
     ) -> Result<Tree, Error> {
         // Keep the parsed lock intact as the original. Only node manifests
         // need mutable copies. Paths, link records and extras stay borrowed.
@@ -205,7 +225,16 @@ impl Arborist {
         if mode.reads_disk() {
             crate::node::inspect_id(&mut root_node.package, live_root)?;
         }
-        if !root_node.package["workspaces"].is_null() {
+        if let WorkspaceSource::Supplied(source) = workspaces {
+            // Loading into an existing project does not re-infer its
+            // installation name from the published package.
+            root_node.name.clone_from(&source.name);
+            root_node.manifest_name = source.manifest_name;
+            root_node.manifest_name.restore(&mut root_node.package);
+            root_node.inherit_workspaces(source)?;
+        } else if matches!(workspaces, WorkspaceSource::Lock)
+            && !root_node.package["workspaces"].is_null()
+        {
             let base = std::path::Path::new("");
             // An explicit manifest replaces a lock root in its original slot.
             // Keep the previous remove-and-append order for a consumed root.
@@ -321,11 +350,21 @@ impl Arborist {
             // wins its case-insensitive slot even if listed first on disk.
             let count = inventory.nodes.len();
             inventory = inventory.inspected_children();
-            if link_count > 0 && inventory.nodes.len() != count {
-                let targets = inventory.nodes.values().filter_map(|n| n.target.as_deref());
-                for target in targets {
-                    if inventory.get(target).is_none() {
-                        return Err(Error::new("EMISSINGTARGET", target));
+            if inventory.nodes.len() != count {
+                for index in 0..inventory.nodes.len() {
+                    let node = &inventory.nodes[index];
+                    if let Some(target) = node.target.as_deref() {
+                        if inventory.get(target).is_none() {
+                            return Err(Error::new("EMISSINGTARGET", target));
+                        }
+                    } else if node.package.get("devDependencies").is_some()
+                        && node
+                            .in_node_modules()
+                            .is_some_and(|parent| inventory.get(parent).is_none())
+                    {
+                        // A later child of a displaced spelling was
+                        // constructed without a parent in Node.root.
+                        inventory.nodes[index].inspect_as_top()?;
                     }
                 }
             }
@@ -333,8 +372,17 @@ impl Arborist {
         inventory.virtual_inspection = mode.reads_disk();
         let mut tree = Tree::from_inventory(inventory, self.legacy_peer_deps);
         tree.original = Some(lock);
-        tree.resolve_edges();
-        tree.propagate_overrides(mode != VirtualLoad::SuppliedMetadata)?;
+        // #setWorkspaces discovers the live names before checking root
+        // overrides. A stale lock name must not trigger EOVERRIDE first.
+        match workspaces {
+            WorkspaceSource::Live(members) if !members.is_empty() => {
+                tree.set_workspaces(members.clone(), &self.path)?;
+            }
+            _ => {
+                tree.resolve_edges();
+                tree.propagate_overrides(mode != VirtualLoad::SuppliedMetadata)?;
+            }
+        }
         Ok(tree)
     }
 }
