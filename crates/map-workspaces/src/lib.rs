@@ -71,14 +71,25 @@ impl Segment {
         }
         let matcher = Box::new(compile(source)?);
         let mut dotted = Vec::new();
-        if let Some(body) = source.strip_prefix('{')
+        let mut remaining = source;
+        while let Some(body) = remaining.strip_prefix('{')
             && let Some((choices, suffix)) = body.split_once('}')
         {
+            let mut nullable = false;
             for choice in choices.split(',') {
-                if explicit_dot(choice) || choice.is_empty() && explicit_dot(suffix) {
+                nullable |= choice.is_empty();
+                if explicit_dot(choice) {
                     dotted.push(compile(&format!("{choice}{suffix}"))?);
                 }
             }
+            if !nullable {
+                break;
+            }
+            if explicit_dot(suffix) {
+                dotted.push(compile(suffix)?);
+                break;
+            }
+            remaining = suffix;
         }
         Ok(Self::Pattern { matcher, dotted })
     }
@@ -186,26 +197,43 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
         if index > 0 {
             result.push('/');
         }
-        let Some((prefix, rest)) = segment.split_once("@(") else {
-            result.push_str(segment);
-            continue;
-        };
+        let checkpoint = result.len();
+        if !append_one_of(segment, &mut result) {
+            result.truncate(checkpoint);
+            if !append_nested_literals(segment, &mut result) {
+                result.truncate(checkpoint);
+                result.push_str(segment);
+            }
+        }
+    }
+    result.into()
+}
+
+// Emit independent groups in sequence instead of multiplying their choices.
+fn append_one_of(segment: &str, result: &mut String) -> bool {
+    if segment.contains("**") || !segment.contains("@(") {
+        return false;
+    }
+    let mut remaining = segment;
+    while let Some((prefix, rest)) = remaining.split_once("@(") {
         let Some((arms, suffix)) = one_of_arms(rest) else {
-            result.push_str(segment);
-            continue;
+            return false;
         };
+        let following = suffix
+            .split_once("@(")
+            .map_or(suffix, |(literal, _)| literal);
         let symbols: &[u8] = if arms.len() > 1 { b"-_.*?" } else { b"-_." };
-        if segment.contains("**")
-            || !prefix
-                .bytes()
-                .chain(suffix.bytes())
-                .all(|b| b.is_ascii_alphanumeric() || symbols.contains(&b))
+        if !prefix
+            .bytes()
+            .chain(following.bytes())
+            .all(|b| b.is_ascii_alphanumeric() || symbols.contains(&b))
         {
-            result.push_str(segment);
-            continue;
+            return false;
         }
         result.push_str(prefix);
-        if arms.len() > 1 {
+        // Isolate a lone wildcard as well: @(*)@(*) is two segment stars,
+        // not a recursive globstar that can cross directory boundaries.
+        if arms.len() > 1 || arms[0].contains(['*', '?']) {
             result.push('{');
             for (index, arm) in arms.iter().enumerate() {
                 if index != 0 {
@@ -213,13 +241,46 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
                 }
                 result.push_str(arm);
             }
+            if arms.len() == 1 {
+                result.push(',');
+                result.push_str(arms[0]);
+            }
             result.push('}');
         } else {
             result.push_str(arms[0]);
         }
-        result.push_str(suffix);
+        remaining = suffix;
     }
-    result.into()
+    result.push_str(remaining);
+    true
+}
+
+// A composed nested literal union can stay nested in globset. Do not
+// enumerate the product of choices. Dot and non-literal branches require
+// separate visibility and wildcard semantics and are not translated here.
+fn append_nested_literals(segment: &str, result: &mut String) -> bool {
+    if !segment.contains("@(") {
+        return false;
+    }
+    let mut depth = 0;
+    let mut chars = segment.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '@' if chars.next_if_eq(&'(').is_some() => {
+                depth += 1;
+                result.push('{');
+            }
+            ')' if depth > 0 => {
+                depth -= 1;
+                result.push('}');
+            }
+            '|' if depth > 0 => result.push(','),
+            '-' | '_' => result.push(ch),
+            ch if ch.is_ascii_alphanumeric() => result.push(ch),
+            _ => return false,
+        }
+    }
+    depth == 0
 }
 
 impl Pattern {
@@ -810,6 +871,19 @@ mod tests {
                 let names = result.into_keys().collect::<Vec<_>>();
                 assert_eq!(names, expected, "{pattern}");
             }
+        }
+    }
+
+    #[test]
+    fn adjacent_one_of_wildcards_stay_within_a_single_visible_segment() {
+        let pattern = Pattern::new("dirs/@(*)@(*)").unwrap();
+        for (key, wanted) in [
+            ("dirs/team", true),
+            ("dirs/.dot", false),
+            ("dirs/nested/member", false),
+        ] {
+            assert_eq!(pattern.directory_match(key), wanted, "{key}");
+            assert_eq!(pattern.lock_match(key), wanted, "{key}");
         }
     }
 

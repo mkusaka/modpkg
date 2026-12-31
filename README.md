@@ -103,9 +103,11 @@ External dependency trees, executable links and external build scripts
 remain unsupported in this layout.
 
 Workspace discovery supports one-of patterns such as `@(apps|packages)/*`,
-whole-arm nested unions such as `@(apps|@(packages|tools))`, and empty
-alternatives such as `pkg@(-core|)`. Other nested operators and
-concatenation inside nested arms are not covered by this support. There
+nested unions such as `@(apps|@(packages|tools))`, empty alternatives
+such as `pkg@(-core|)`, and adjacent groups such as `@(app|lib)-@(core|ui)`.
+Nested combinations of ASCII letters, digits, hyphens and underscores are
+supported. Mixed nested operators and wildcard/dot arms in nested
+concatenations are not covered by this support. There
 are also gaps in binary patches, workspace selection, diagnostics and
 traversal order. Deep `ls` output can expand a shared package
 under a different parent. A locked optional peer conflict can be retained

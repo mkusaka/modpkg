@@ -338,13 +338,20 @@ fn nested_workspace_unions_and_empty_arms_match_disk_and_virtual_paths() {
     for name in [
         ".dot",
         ".skip",
+        "app-core",
+        "app-ui",
         "apps",
+        "lib-core",
+        "lib-ui",
         "other",
         "packages",
         "pkg",
         "pkg-core",
         "pkg-extra",
         "tools",
+        "x",
+        "x.dot",
+        "xx",
     ] {
         let dir = cwd.join(name);
         fs::create_dir(&dir).unwrap();
@@ -362,9 +369,23 @@ fn nested_workspace_unions_and_empty_arms_match_disk_and_virtual_paths() {
             "@(apps|@(@(tools|packages)|.dot))",
             &[".dot", "apps", "packages", "tools"],
         ),
+        ("@(apps|lib-@(core|ui))", &["apps", "lib-core", "lib-ui"]),
+        (
+            "@(@(app|lib)-@(core|ui)|other)",
+            &["app-core", "app-ui", "lib-core", "lib-ui", "other"],
+        ),
+        (
+            "@(app|lib)-@(core|ui)",
+            &["app-core", "app-ui", "lib-core", "lib-ui"],
+        ),
+        (
+            "@(app|lib)-@(@(core|ui)|extra)",
+            &["app-core", "app-ui", "lib-core", "lib-ui"],
+        ),
+        ("@(|x)@(.dot|x)", &[".dot", "x", "x.dot", "xx"]),
         ("pkg@(|-core|-extra)", &["pkg", "pkg-core", "pkg-extra"]),
         ("pkg@(-core|-extra|)", &["pkg", "pkg-core", "pkg-extra"]),
-        ("@(|x).dot", &[".dot"]),
+        ("@(|x).dot", &[".dot", "x.dot"]),
         ("@(apps|@(tools|))", &["apps", "tools"]),
     ] {
         lock["packages"][""]["workspaces"] = json!([pattern]);
