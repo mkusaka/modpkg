@@ -519,6 +519,11 @@ impl Shrinkwrap {
                 }
             }
         }
+        Self::order_metadata(&mut meta);
+        Ok(Value::Object(meta))
+    }
+
+    pub(crate) fn order_metadata(meta: &mut Map<String, Value>) {
         meta.sort_keys();
         // Move npm's priority fields to the front without allocating a
         // second map or rebuilding the owned key strings for each node.
@@ -529,7 +534,6 @@ impl Shrinkwrap {
                 front += 1;
             }
         }
-        Ok(Value::Object(meta))
     }
 }
 

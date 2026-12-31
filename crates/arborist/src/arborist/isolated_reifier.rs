@@ -10,6 +10,9 @@ pub struct IsolatedTree {
     pub packages: IndexMap<String, String>,
     /// Physical link locations mapped to physical package or local targets.
     pub links: IndexMap<String, String>,
+    /// Metadata-only provenance for deduplicated store identities. This must
+    /// never change source authorization, fetches or the installed payload.
+    pub(super) hidden_optional_sources: HashMap<String, String>,
     /// Project-relative workspace and local directory targets.
     pub workspaces: IndexSet<String>,
 }
@@ -201,6 +204,13 @@ impl IsolatedTree {
             .filter_map(|source| graph.get_key_value(source.as_str()))
             .map(|(&location, _)| (location, usize::MAX))
             .collect();
+        self.rank_sources(graph, &mut ranks);
+        let position = |source: &str| ranks.get(source).copied().unwrap_or(usize::MAX);
+        self.packages
+            .sort_by(|_, a, _, b| position(a).cmp(&position(b)));
+    }
+
+    fn rank_sources<'a>(&self, graph: &Graph<'a>, ranks: &mut HashMap<&'a str, usize>) {
         fn children(node: &Node) -> impl Iterator<Item = &str> {
             node.edges_out
                 .values()
@@ -226,9 +236,6 @@ impl IsolatedTree {
                 stack.extend(children(proxy.node));
             }
         }
-        let position = |source: &str| ranks.get(source).copied().unwrap_or(usize::MAX);
-        self.packages
-            .sort_by(|_, a, _, b| position(a).cmp(&position(b)));
     }
 
     /// Return link actions in isolated-reifier.js processEdges order. Each
@@ -624,6 +631,7 @@ impl Tree {
             );
         }
         let mut paths = HashMap::new();
+        let mut duplicates: HashMap<String, Vec<&str>> = HashMap::new();
         for (loc, proxy) in &graph {
             if virtual_only.contains(loc) {
                 continue;
@@ -639,12 +647,32 @@ impl Tree {
             } else {
                 let folder = format!("node_modules/.store/{}/node_modules", get_key(&graph, loc));
                 let path = format!("{folder}/{}", proxy.package_name);
-                plan.packages
-                    .entry(path.clone())
-                    .or_insert_with(|| loc.to_string());
+                if let Some(first) = plan.packages.get(&path) {
+                    // Payload extraction keeps its existing representative. npm
+                    // takes the optional flag from the first proxy in DFS order.
+                    let (first, _) = graph.get_key_value(first.as_str()).unwrap();
+                    duplicates
+                        .entry(path.clone())
+                        .or_insert_with(|| vec![*first])
+                        .push(*loc);
+                } else {
+                    plan.packages.insert(path.clone(), loc.to_string());
+                }
                 (folder, path)
             };
             paths.insert(*loc, (folder, path));
+        }
+        if !duplicates.is_empty() {
+            let mut ranks: HashMap<_, _> =
+                paths.keys().copied().map(|loc| (loc, usize::MAX)).collect();
+            plan.rank_sources(&graph, &mut ranks);
+            for (path, sources) in duplicates {
+                if let Some(&first) = sources.iter().min_by_key(|loc| ranks[**loc]) {
+                    if ranks[first] != usize::MAX && plan.packages[&path] != first {
+                        plan.hidden_optional_sources.insert(path, first.to_string());
+                    }
+                }
+            }
         }
         // Project and workspace bundles stay at their logical locations.
         // Bundles inside registry archives arrive with the parent extraction.

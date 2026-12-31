@@ -159,6 +159,18 @@ impl Layout<'_> {
                 // Synthetic store nodes carry optional, but not the ideal
                 // graph's development, peer or bundle provenance.
                 if physical.starts_with("node_modules/.store/") {
+                    if let Some(proxy) = plan.hidden_optional_sources.get(physical) {
+                        if let Some(representative) = logical["packages"][proxy].as_object() {
+                            if representative.get("optional") == Some(&Value::Bool(true)) {
+                                if !obj.contains_key("optional") {
+                                    obj.insert("optional".to_owned(), Value::Bool(true));
+                                    crate::Shrinkwrap::order_metadata(obj);
+                                }
+                            } else {
+                                obj.shift_remove("optional");
+                            }
+                        }
+                    }
                     // npm's isolated proxy copies package metadata. A virtual
                     // node keeps integrity on the node, outside that metadata.
                     if tree
@@ -625,6 +637,70 @@ pub(super) fn preserve_store(root: &Path, dest: &Path) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+    use crate::{Flags, Shrinkwrap};
+
+    #[test]
+    fn equal_store_keys_take_optional_from_the_first_npm_proxy_only() {
+        for last_optional in [true, false] {
+            let mut packages = json!({
+                "":{"name":"root","version":"1.0.0","workspaces":["a","b"],"dependencies":{"dual":"2.0.0"}},
+                "a":{"name":"a","version":"1.0.0"},
+                "b":{"name":"b","version":"1.0.0"},
+                "node_modules/a":{"link":true,"resolved":"a"},
+                "node_modules/b":{"link":true,"resolved":"b"},
+                "node_modules/dual":{"version":"2.0.0","resolved":"https://example.invalid/dual-2.tgz"}
+            });
+            for (member, owner, optional) in [
+                ("a", "holder", !last_optional),
+                ("b", "other", last_optional),
+            ] {
+                let group = if optional {
+                    "optionalDependencies"
+                } else {
+                    "devDependencies"
+                };
+                packages[member][group] = json!({owner:"1.0.0"});
+                packages[format!("node_modules/{owner}")] = json!({
+                    "version":"1.0.0","resolved":format!("https://example.invalid/{owner}.tgz"),
+                    "dependencies":{"dual":"1.0.0","plugin":"1.0.0"}
+                });
+                for child in ["dual", "plugin"] {
+                    let mut child_package = json!({"version":"1.0.0","resolved":format!("https://example.invalid/{child}.tgz")});
+                    if child == "plugin" {
+                        child_package["peerDependencies"] = json!({"dual":"1.0.0"});
+                    }
+                    packages[format!("node_modules/{owner}/node_modules/{child}")] = child_package;
+                }
+            }
+            let lock = Shrinkwrap::from_json(
+                json!({"lockfileVersion":3,"requires":true,"packages":packages}),
+            )
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let plan = tree
+                .isolated_tree(Flags::default(), &Default::default())
+                .unwrap();
+            let hidden =
+                Layout::hidden_for(&tree, &plan, &tree.hidden_lockfile().unwrap()).unwrap();
+            for slot in ["dual", "plugin"] {
+                let prefix = format!("node_modules/.store/{slot}@1.0.0-");
+                let suffix = format!("/node_modules/{slot}");
+                let entries: Vec<_> = hidden["packages"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .filter(|(k, _)| k.starts_with(&prefix) && k.ends_with(&suffix))
+                    .collect();
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].1.get("optional").is_some(), last_optional);
+            }
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
