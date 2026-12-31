@@ -257,16 +257,20 @@ pub fn select_reader(
 ) -> io::Result<()> {
     // Keep only the leading literal to diagnose invalid true/false/null
     // tokens. BufReader avoids forcing the remainder of a stream into RAM.
-    struct Prefix<R> {
+    struct Prefix<'a, R> {
         inner: R,
+        eof: &'a std::cell::Cell<bool>,
         head: [u8; 5],
         len: usize,
         first: Option<u8>,
         has_more: bool,
     }
-    impl<R: io::Read> io::Read for Prefix<R> {
+    impl<R: io::Read> io::Read for Prefix<'_, R> {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             let n = self.inner.read(buf)?;
+            if n == 0 && !buf.is_empty() {
+                self.eof.set(true);
+            }
             let keep = n.min(self.head.len() - self.len);
             self.head[self.len..self.len + keep].copy_from_slice(&buf[..keep]);
             self.len += keep;
@@ -284,24 +288,42 @@ pub fn select_reader(
             Ok(n)
         }
     }
+    let eof = std::cell::Cell::new(false);
     let mut input = Prefix {
         inner: input,
+        eof: &eof,
         head: [0; 5],
         len: 0,
         first: None,
         has_more: false,
     };
     let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(&mut input));
-    let parse = if path.is_empty() {
-        Value::deserialize(&mut de).map(|v| emit(&[], v))
-    } else {
-        (&mut de).deserialize_any(Selection {
-            path,
-            keys: &mut Vec::new(),
-            emit: &mut emit,
+    let result = if path.is_empty() {
+        // JSONStream resets after each root and emits only truthy roots.
+        // jsonparse finishes a number when it sees the following delimiter,
+        // not at EOF. The ordinary single-document registry API is unrelated.
+        de.into_iter::<Value>().try_for_each(|item| {
+            let value = item?;
+            let emit_root = match &value {
+                Value::Null | Value::Bool(false) => false,
+                Value::Number(n) => n.as_f64() != Some(0.0) && !eof.get(),
+                Value::String(s) => !s.is_empty(),
+                _ => true,
+            };
+            if emit_root {
+                emit(&[], value);
+            }
+            Ok(())
         })
+    } else {
+        (&mut de)
+            .deserialize_any(Selection {
+                path,
+                keys: &mut Vec::new(),
+                emit: &mut emit,
+            })
+            .and_then(|_| de.end())
     };
-    let result = parse.and_then(|_| de.end());
     // A selector stream has no items when it ends at a container opener.
     // Whole documents, partially read members and I/O failures stay strict.
     if !path.is_empty()

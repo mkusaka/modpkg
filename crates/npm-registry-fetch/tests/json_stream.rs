@@ -50,3 +50,52 @@ fn mixed_chunks_preserve_utf8_and_parser_errors() {
         "Unexpected \"o\" at position 1 in state STOP"
     );
 }
+
+// npm-registry-fetch@20.0.1's stream parser resets at each completed root.
+// The registry's single-document JSON helper is a separate API.
+#[test]
+fn selectorless_stream_delivers_each_complete_root_once() {
+    let chunks = [
+        Chunk::Buffer(b"{\"name\":\"a\"}\n{\"na"),
+        Chunk::Buffer(b"me\":\"b\"}\n0\nfalse\nnull\n\"\"\n"),
+        Chunk::Buffer(b"[]\n{}\n\"ok\"\ntrue\n7\n"),
+    ];
+    let mut got = Vec::new();
+    select_chunks(chunks, &[], |keys, v| {
+        assert!(keys.is_empty());
+        got.push(v);
+    })
+    .unwrap();
+    assert_eq!(
+        json!(got),
+        json!([{"name":"a"},{"name":"b"},[],{},"ok",true,7])
+    );
+    for (body, expected) in [
+        (" \n\t ", json!([])),
+        ("{}[]", json!([{}, []])),
+        ("7", json!([])),
+        ("7\n", json!([7])),
+    ] {
+        let mut emitted = Vec::new();
+        select_chunks([Chunk::Buffer(body.as_bytes())], &[], |_, v| {
+            emitted.push(v)
+        })
+        .unwrap();
+        assert_eq!(json!(emitted), expected, "{body:?}");
+    }
+    for (body, expected) in [
+        ("not valid\n", json!([])),
+        (
+            "{\"name\":\"complete\"}\nnot valid\n",
+            json!([{"name":"complete"}]),
+        ),
+    ] {
+        let mut delivered = Vec::new();
+        let err = select_chunks([Chunk::Buffer(body.as_bytes())], &[], |_, v| {
+            delivered.push(v)
+        })
+        .unwrap_err();
+        assert_eq!(json!(delivered), expected);
+        assert!(err.get_ref().unwrap().is::<JsonStreamError>());
+    }
+}
