@@ -263,14 +263,15 @@ impl InspectionOptions {
         if matches!(config.get("loglevel"), Some("silent" | "error")) {
             return Ok(());
         }
-        self.report_invalid();
+        self.report_invalid(config);
         super::script_env::report_legacy(config, args);
         super::config::report_dependency_sources(config);
         crate::base_cmd::warn_force(config);
         Ok(())
     }
 
-    pub(super) fn report_invalid(self) {
+    pub(super) fn report_invalid(self, config: &modpkg_config::Config) {
+        use modpkg_config::Source;
         for (key, value) in self.invalid {
             let requirement = if modpkg_config::typed_field::nullable_number(&key) {
                 "one of: null, numeric value".into()
@@ -285,8 +286,7 @@ impl InspectionOptions {
             } else {
                 super::config::dependency_requirement(&key).to_owned()
             };
-            eprintln!("mod warn invalid config {key}={value} set in command line options");
-            eprintln!("mod warn invalid config Must be {requirement}");
+            super::config::warn_invalid(config, Source::Cli, &key, &value, &requirement);
         }
     }
 }

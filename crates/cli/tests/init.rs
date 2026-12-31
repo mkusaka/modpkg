@@ -2860,3 +2860,33 @@ fn init_template_strings_follow_ecmascript_whitespace() {
     assert_eq!(pkg["type"], "\u{85}module\u{85}");
     assert_eq!(pkg["license"], "MIT");
 }
+
+// npm/cli 7acc3775 test/lib/commands/init.js, "missing top-level package.json
+// when setting workspace". The init warning uses the stderr color setting.
+#[test]
+fn missing_workspace_owner_obeys_warning_color_and_loglevel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = "\x1b[1mmod\x1b[22m \x1b[33mwarn\x1b[39m \x1b[94minit\x1b[39m";
+    let warning = format!("{prefix} Missing package.json. Try with `--include-workspace-root`.");
+    for level in ["warn", "error"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["init", "-y", "-w", "member"])
+            .arg("--omit=private-value")
+            .args(["--color=always", "--loglevel"])
+            .arg(level)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("ENOENT"), "{err}");
+        assert_eq!(err.contains(&warning), level == "warn", "{err}");
+        let invalid = "\x1b[94minvalid config\x1b[39m omit=(protected)";
+        assert_eq!(err.contains(invalid), level == "warn", "{err}");
+        assert!(!root.join("member").exists());
+        assert!(!root.join("package.json").exists());
+    }
+}

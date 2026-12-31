@@ -35,8 +35,14 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
                 continue;
             }
             "production" | "optional" if value == Some("null") => (key, "null"),
-            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" | "user-agent"
-            | "userconfig" | "globalconfig" => (
+            "no-script-shell" if value.is_none() => ("script-shell", "null"),
+            "script-shell" => {
+                let raw = value.or_else(|| iter.next().map(String::as_str));
+                let shell = raw.ok_or("EUSAGE: missing value")?;
+                (key, if shell == "false" { "null" } else { shell })
+            }
+            "prefix" | "allow-scripts" | "node-gyp" | "user-agent" | "userconfig"
+            | "globalconfig" => (
                 key,
                 value
                     .or_else(|| iter.next().map(String::as_str))
@@ -94,7 +100,7 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
     let cfg = Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
     crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
-        super::script_env::report_invalid(invalid);
+        super::script_env::report_invalid(&cfg, invalid);
         super::config::report_dependency_sources(&cfg);
     }
     let prefix = Path::new(cfg.get("prefix").ok_or("Missing global prefix")?);
@@ -251,7 +257,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
             .with_script_policy(policy)
             .with_script_options(
                 env,
-                cfg.get("script-shell").map(Into::into),
+                cfg.script_shell().map(Into::into),
                 cfg.get("foreground-scripts") == Some("true"),
             )
     } else {

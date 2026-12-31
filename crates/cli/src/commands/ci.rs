@@ -367,7 +367,7 @@ fn load_flags(
         })?;
     super::install::validate_save_types(&cfg, save_flag)?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
-        super::script_env::report_invalid(invalid);
+        super::script_env::report_invalid(&cfg, invalid);
     }
     cfg.arborist_defaults(root.join("package.json").is_file(), |msg| {
         eprintln!("mod warn {msg}");

@@ -605,3 +605,42 @@ fn missing_rebuild_prefix_precedes_filter_validation_and_has_no_side_effects() {
         assert_eq!(fs::read_to_string(root.join("regular")).unwrap(), "untouched");
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/rebuild.js "global prefix" and
+// workspaces/config's script-shell flattening for nullable overrides.
+#[test]
+fn global_rebuild_resets_the_user_script_shell_without_disabling_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let base = if cfg!(windows) {
+        prefix.clone()
+    } else {
+        prefix.join("lib")
+    };
+    canvas(&base);
+    let user = root.join("user.npmrc");
+    fs::write(&user, "script-shell=missing-shell-for-rebuild\n").unwrap();
+    let marker = base.join("node_modules/canvas/ran");
+    for flag in [
+        "--no-script-shell",
+        "--script-shell=null",
+        "--script-shell=false",
+        "--script-shell=",
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["rebuild", "-g", "--prefix"])
+            .arg(&prefix)
+            .arg("--userconfig")
+            .arg(&user)
+            .args(["--offline", "--dangerously-allow-all-scripts", flag])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}: {out:?}");
+        assert!(marker.is_file(), "{flag}: {out:?}");
+        fs::remove_file(&marker).unwrap();
+    }
+}

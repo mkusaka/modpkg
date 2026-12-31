@@ -293,7 +293,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         options.script_shell = diagnostics.script_shell().map(Into::into);
     }
     if !matches!(diagnostics.get("loglevel"), Some("silent" | "error")) {
-        super::script_env::report_invalid(invalid);
+        super::script_env::report_invalid(diagnostics, invalid);
     }
     super::script_env::report_legacy(diagnostics, &selection.args);
     crate::base_cmd::warn_force(diagnostics);

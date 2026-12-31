@@ -9,7 +9,7 @@ mod deprecated;
 mod editor;
 mod fix;
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, io::IsTerminal, path::Path};
 
 /// Only display the public part of a simple password-bearing proxy URL.
 /// Query strings, paths and other private settings stay fully protected.
@@ -350,7 +350,6 @@ fn parse(
 
 /// Report workspace discovery once, after configuration precedence is known.
 pub(super) fn log_discovery(config: &Config) {
-    use std::io::IsTerminal;
     let suppress_warnings = matches!(config.get("loglevel"), Some("silent" | "error"));
     let verbose = matches!(config.get("loglevel"), Some("verbose" | "silly"));
     let color = config.color_for_tty(std::io::stderr().is_terminal());
@@ -830,8 +829,7 @@ fn parse_with_loader(
                 eprintln!("mod warn \"{arg}\" is being parsed as a normal command line argument.");
             }
             for (key, display, requirement) in invalid {
-                eprintln!("mod warn invalid config {key}={display} set in command line options");
-                eprintln!("mod warn invalid config Must be {requirement}");
+                warn_invalid(&cfg, Source::Cli, key, &display, &requirement);
             }
         }
         crate::base_cmd::validate_extension_source(&cfg)?;
@@ -1401,11 +1399,7 @@ pub(super) fn report_dependency_sources(cfg: &Config) {
                 } else {
                     invalid_display(key, value)
                 };
-                eprintln!(
-                    "mod warn invalid config {key}={display} set in {}",
-                    source_description(cfg, source)
-                );
-                eprintln!("mod warn invalid config Must be {requirement}");
+                warn_invalid(cfg, source, key, &display, &requirement);
             }
         });
     }
@@ -1470,6 +1464,14 @@ pub(super) fn invalid_requirement(key: &str, value: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+pub(super) fn warn_invalid(cfg: &Config, source: Source, key: &str, value: &str, reason: &str) {
+    let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+    let prefix = modpkg_cli::display::log_prefix("mod", "warn", "invalid config", color);
+    let where_set = source_description(cfg, source);
+    eprintln!("{prefix} {key}={value} set in {where_set}");
+    eprintln!("{prefix} Must be {reason}");
 }
 
 pub(super) fn invalid_display(key: &str, value: &str) -> String {
@@ -1554,12 +1556,10 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
             continue;
         };
         let display = invalid_display(key, value);
-        eprintln!(
-            "mod warn invalid config {key}={display} set in {}",
-            source_description(cfg, source)
-        );
-        eprintln!("mod warn invalid config Must be {requirement}");
-        eprintln!("mod warn config omitting invalid config values");
+        warn_invalid(cfg, source, key, &display, &requirement);
+        let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+        let prefix = modpkg_cli::display::log_prefix("mod", "warn", "config", color);
+        eprintln!("{prefix} omitting invalid config values");
     }
     Ok(())
 }

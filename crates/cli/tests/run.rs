@@ -4059,3 +4059,23 @@ fn restart_scopes_diagnostics_and_access_to_start() {
         r#"["start","true","0","restricted","--timing=false"]"#,
     );
 }
+
+// npm/cli 7acc3775 workspaces/config/test/index.js, invalid config warnings
+// with both the key/value and its requirement passed through the log display.
+#[test]
+fn run_colors_both_invalid_option_warnings_without_disclosing_the_value() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("package.json"), "{}").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args(["run", "--omit=private-value"])
+        .args(["--color=always", "--loglevel=warn"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let prefix = "\x1b[1mmod\x1b[22m \x1b[33mwarn\x1b[39m \x1b[94minvalid config\x1b[39m";
+    assert!(err.contains(&format!("{prefix} omit=(protected)")), "{err}");
+    assert!(err.contains(&format!("{prefix} Must be ")), "{err}");
+    assert!(!err.contains("private-value"));
+}

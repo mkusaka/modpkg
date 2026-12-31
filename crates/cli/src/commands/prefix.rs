@@ -206,7 +206,7 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let (cfg, global_prefix) = global_prefix::load(&cwd, std::env::vars_os(), &cli)?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
-        options.report_invalid();
+        options.report_invalid(&cfg);
         super::script_env::report_legacy(&cfg, args);
     }
     crate::base_cmd::warn_force(&cfg);

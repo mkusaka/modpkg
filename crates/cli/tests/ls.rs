@@ -1276,3 +1276,24 @@ fn long_json_spreads_indexed_optional_dependencies_into_the_summary() {
         assert_eq!(data["optionalDependencies"], optional);
     }
 }
+
+// npm/cli 7acc3775 workspaces/config/test/index.js, "load configs from
+// all files, cli, and env". Exercise the shared inspection flag parser.
+#[test]
+fn inspection_warnings_use_the_configured_stderr_color() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let prefix = "\x1b[1mmod\x1b[22m \x1b[33mwarn\x1b[39m \x1b[94minvalid config\x1b[39m";
+    for command in ["ls", "prefix", "root"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([command, "--depth=bad", "--color=always"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{command}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(&format!("{prefix} depth=")), "{err}");
+        assert!(err.contains(&format!("{prefix} Must be ")), "{err}");
+    }
+}

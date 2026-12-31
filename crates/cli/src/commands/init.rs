@@ -3,7 +3,7 @@ use modpkg_config::{Config, typed_field::js_space};
 use std::{
     collections::BTreeMap,
     env, fs,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::{Component, Path, PathBuf},
 };
 
@@ -571,7 +571,8 @@ pub fn init(
     let include_root = cfg.get("include-workspace-root") == Some("true");
     let quiet = matches!(cfg.get("loglevel"), Some("silent" | "error"));
     if !quiet {
-        super::script_env::report_invalid_with_switches(invalid, &negated_types);
+        let color = cfg.color_for_tty(io::stderr().is_terminal());
+        super::script_env::report_invalid_with_switches(invalid, &negated_types, color);
     }
     let yes = cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
     let update = !workspaces.is_empty()
@@ -583,6 +584,13 @@ pub fn init(
     {
         crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     }
+    let warn = |message: &str| {
+        if !quiet {
+            let color = cfg.color_for_tty(io::stderr().is_terminal());
+            let prefix = modpkg_cli::display::log_prefix("mod", "warn", "init", color);
+            eprintln!("{prefix} {message}");
+        }
+    };
     let mut banner = (!initializer.is_empty()).then(|| super::exec::npx_notices(project, &cfg));
     let initialize = |dir: &Path| {
         if let Some(notice) = banner.as_mut() {
@@ -590,9 +598,7 @@ pub fn init(
         } else {
             match template(dir, &cfg, yes) {
                 Err(e) if e == "Canceled" => {
-                    if !quiet {
-                        eprintln!("mod warn init canceled");
-                    }
+                    warn("canceled");
                     Ok(false)
                 }
                 result => result,
@@ -605,7 +611,7 @@ pub fn init(
         workspaces,
         workspace_mode,
         include_root,
-        quiet,
+        warn,
         initialize,
     )?;
     if initialized && update {
@@ -723,7 +729,7 @@ fn initialize_packages(
     workspaces: Vec<PathBuf>,
     workspace_mode: bool,
     include_root: bool,
-    quiet: bool,
+    warn: impl Fn(&str),
     mut initialize: impl FnMut(&Path) -> Result<bool, String>,
 ) -> Result<bool, String> {
     if (!workspace_mode || include_root) && !initialize(invocation)? {
@@ -739,8 +745,8 @@ fn initialize_packages(
         super::pkg::load_manifest(project, false)
     };
     let mut original = load_root().inspect_err(|e| {
-        if e.starts_with("ENOENT") && !quiet {
-            eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
+        if e.starts_with("ENOENT") {
+            warn("Missing package.json. Try with `--include-workspace-root`.");
         }
     })?;
     // init.js normalizes the original workspace map before mkdir. Keep
@@ -820,7 +826,7 @@ mod tests {
             fs::write(path.join("package.json"), pkg.to_string()).unwrap();
             Ok(true)
         };
-        let result = initialize_packages(root, root, vec![member], true, true, false, initialize);
+        let result = initialize_packages(root, root, vec![member], true, true, |_| {}, initialize);
         assert!(result.unwrap());
         assert_eq!(cfg.get("strict-allow-scripts"), Some("true"));
         // Use the same policy resolution as ci::script_arborist_for_selection at reify time.
@@ -845,7 +851,7 @@ mod tests {
             fs::write(&file, updated).unwrap();
             Ok(true)
         };
-        let result = initialize_packages(root, root, vec![member], true, false, false, initialize);
+        let result = initialize_packages(root, root, vec![member], true, false, |_| {}, initialize);
         assert!(result.unwrap());
         let owner = PackageJson::load(root).unwrap().content;
         assert_eq!(owner["custom"], true);
@@ -865,7 +871,7 @@ mod tests {
             fs::write(&file, "{invalid").unwrap();
             Ok(true)
         };
-        let result = initialize_packages(root, root, vec![member], true, false, false, initialize);
+        let result = initialize_packages(root, root, vec![member], true, false, |_| {}, initialize);
         let error = result.unwrap_err();
         assert!(error.contains("EJSONPARSE"), "{error}");
         assert_eq!(fs::read_to_string(file).unwrap(), "{invalid");
@@ -888,7 +894,7 @@ mod tests {
                 fs::write(&file, "{invalid").unwrap();
                 Ok(true)
             };
-            let result = initialize_packages(root, root, paths, true, false, false, initialize);
+            let result = initialize_packages(root, root, paths, true, false, |_| {}, initialize);
             assert_eq!(result.unwrap(), covered);
             assert_eq!(fs::read_to_string(file).unwrap(), "{invalid");
         }
@@ -913,7 +919,7 @@ mod tests {
                 }
                 Ok(true)
             };
-            let result = initialize_packages(root, root, members, true, false, false, initialize);
+            let result = initialize_packages(root, root, members, true, false, |_| {}, initialize);
             assert_eq!(result.unwrap(), create_last);
             assert!(!root.join("a/package.json").exists());
             if create_last {

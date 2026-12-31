@@ -349,6 +349,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         let key = match key {
             "-f" => "--force",
             "-l" => "--long",
+            "-p" => "--parseable",
             "-E" => "--save-exact",
             "-B" => "--save-bundle",
             "-S" => "--save",
@@ -369,6 +370,13 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 "bin-links"
                     | "dry-run"
                     | "long"
+                    | "parseable"
+                    | "progress"
+                    | "unicode"
+                    | "update-notifier"
+                    | "dev"
+                    | "production"
+                    | "optional"
                     | "fund"
                     | "json"
                     | "offline"
@@ -395,11 +403,20 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         let save_type = super::install::save_type(key).is_some();
         if boolean || save_type {
             let save = save_type || matches!(flag, Some("save" | "save-exact" | "save-bundle"));
+            let nullable = matches!(flag, Some("production" | "optional"));
             let value = arg.split_once('=').map(|(_, v)| v).or_else(|| {
-                it.next_if(|v| matches!(v.as_str(), "true" | "false"))
-                    .map(String::as_str)
+                it.next_if(|v| match v.as_str() {
+                    "true" | "false" => true,
+                    "null" => nullable,
+                    _ => false,
+                })
+                .map(String::as_str)
             });
             let enabled = match value {
+                Some("null") if nullable => {
+                    flags.push(format!("{key}=null"));
+                    continue;
+                }
                 None | Some("true" | "") => true,
                 Some("false") => false,
                 Some(raw) if save && !raw.starts_with('-') => {
@@ -465,6 +482,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         .clone();
     let project = owner.as_path();
     let cfg = super::ci::config_at(&flags, project)?;
+    super::script_env::report_legacy(&cfg, &flags);
     super::ci::lockfile_version(&cfg)?;
     // Link.linkInstall only saves on explicit opt-in. A selected save
     // type also enables saving independently of the generic save flag.
@@ -517,8 +535,16 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let local = project.join("node_modules");
     let path_arg =
         |s: &str| Path::new(s).is_absolute() || s.starts_with('.') || s.starts_with("file:");
+    // Link.exec filters path.resolve(arg) before choosing linkPkg or
+    // linkInstall, even for empty strings or a missing intermediate path.
+    // Keep the existing alias guard for links back into the owner.
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let caller = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
     specs.retain(|s| {
-        !path_arg(s) || Path::new(s).canonicalize().ok() != project.canonicalize().ok()
+        if super::workspaces::resolved_filter(caller, s) == project {
+            return false;
+        }
+        !path_arg(s) || caller.join(s).canonicalize().ok() != project.canonicalize().ok()
     });
     // BaseCommand.setWorkspaces excludes the owner for Arborist commands.
     // Link.linkPkg registers only workspacePaths, even with root inclusion.
@@ -644,8 +670,13 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         let mut requests = HashMap::<String, Option<PackageSpec>>::new();
         for arg in specs {
             let is_path = path_arg(arg);
-            let source = if is_path {
-                PathBuf::from(arg.strip_prefix("file:").unwrap_or(arg))
+            let source = if arg.starts_with("file:") {
+                // Link.linkInstall calls npa(a) from the invocation directory.
+                // Removing the scheme alone turns file://../lib into a root path.
+                let spec = npa(arg, caller).map_err(super::install::argument_error)?;
+                PathBuf::from(spec.fetch_spec.ok_or("EINVALIDFILE")?)
+            } else if is_path {
+                caller.join(arg)
             } else {
                 let spec = npa(arg, project).map_err(super::install::argument_error)?;
                 let name = registry_name(&spec)?.to_owned();

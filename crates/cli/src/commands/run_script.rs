@@ -801,7 +801,7 @@ fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
 // Preserve nopt's repeated dependency filters in the nested child's
 // environment. Including dev cancels a new production default, but never
 // clears NODE_ENV inherited from the outer invocation.
-fn restart_options(flags: &mut Flags<'_>, options: &[(String, Option<String>)]) {
+fn restart_options(flags: &mut Flags<'_>, options: &[(String, Option<String>)], color: bool) {
     if options.is_empty() {
         return;
     }
@@ -813,7 +813,7 @@ fn restart_options(flags: &mut Flags<'_>, options: &[(String, Option<String>)]) 
     let invalid = typed.apply(&mut cli);
     let level = flags.env.get("npm_config_loglevel").map(String::as_str);
     if !flags.silent && level.or_else(|| flags.config.get("loglevel")) != Some("error") {
-        super::script_env::report_invalid(invalid);
+        super::script_env::report_invalid_with_switches(invalid, &[], color);
     }
     let mut layers = None;
     for (key, mut value) in cli {
@@ -1151,7 +1151,13 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
     if save_type.is_some() {
         super::install::validate_save_types(flags.config, save_type)?;
     }
-    restart_options(flags, &options);
+    let warning_color = match color {
+        Some("always") => true,
+        Some("true") => std::io::stderr().is_terminal(),
+        Some(_) => false,
+        None => log_color(flags.config),
+    };
+    restart_options(flags, &options, warning_color);
     for (key, (default, value)) in strings {
         if value != default || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
             flags.env.insert(key.into(), value);

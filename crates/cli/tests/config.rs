@@ -1487,6 +1487,18 @@ fn config_url_options_accept_literal_alternatives_and_inherit_after_malformed_va
     assert!(out.status.success());
     assert_eq!(out.stdout, b"https://registry.example.invalid/\n");
     assert_eq!(out.stderr, b"mod warn invalid config registry=\"bad\" set in command line options\nmod warn invalid config Must be full url with \"http://\"\n");
+    // npm/cli 7acc3775 workspaces/config/test/index.js, "load configs
+    // from all files, cli, and env": invalid registry falls through.
+    let args = ["get", "registry", "--registry=hello", "--color=always"];
+    let out = invoke(root, &args);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"https://registry.example.invalid/\n");
+    let prefix = "\x1b[1mmod\x1b[22m \x1b[33mwarn\x1b[39m \x1b[94minvalid config\x1b[39m";
+    let warning = format!(
+        "{prefix} registry=\"hello\" set in command line options\n\
+         {prefix} Must be full url with \"http://\"\n"
+    );
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), warning);
     for (key, flag, expected) in [
         ("proxy", "--no-proxy", "false\n"),
         ("https-proxy", "--no-https-proxy", "null\n"),

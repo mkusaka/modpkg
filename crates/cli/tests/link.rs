@@ -1398,21 +1398,26 @@ fn omitted_links_still_register_globally_and_save_the_public_edge() {
     let home = tmp.path();
     let source = home.join("lib");
     fs::create_dir(&source).unwrap();
-    let cases = [
-        ("dev", true),
-        ("optional", true),
-        ("peer", true),
-        ("dev", false),
+    // workspaces/config/lib/definitions/definitions.js buildOmitList
+    // applies legacy selectors before the explicit include list.
+    type Case<'a> = (&'a str, bool, &'a [&'a str]);
+    let cases: &[Case<'_>] = &[
+        ("dev", true, &["--omit", "dev"]),
+        ("optional", true, &["--omit", "optional"]),
+        ("peer", true, &["--omit", "peer"]),
+        ("dev", false, &["--omit", "dev"]),
+        ("dev", true, &["--production", "--no-progress", "-p"]),
+        ("optional", true, &["--no-optional", "--no-unicode"]),
     ];
-    for (class, versioned) in cases {
+    for (index, &(class, versioned, flags)) in cases.iter().enumerate() {
         let manifest = if versioned {
             r#"{"name":"lib","version":"1.0.0"}"#
         } else {
             r#"{"name":"lib"}"#
         };
         fs::write(source.join("package.json"), manifest).unwrap();
-        let app = home.join(format!("{class}-{versioned}"));
-        let prefix = home.join(format!("global-{class}-{versioned}"));
+        let app = home.join(format!("app-{index}"));
+        let prefix = home.join(format!("global-{index}"));
         fs::create_dir(&app).unwrap();
         let mut owner = serde_json::json!({"name":"app"});
         owner[format!("{class}Dependencies")] = serde_json::json!({"lib":"^1"});
@@ -1425,7 +1430,8 @@ fn omitted_links_still_register_globally_and_save_the_public_edge() {
             .env_remove("NPM_CONFIG_PREFIX")
             .env("npm_config_prefix", &prefix)
             .args(["link", "--offline", "--ignore-scripts", "--json"])
-            .args(["--omit", class, "../lib"]);
+            .args(flags)
+            .arg("../lib");
         let unsaved = link.output().unwrap();
         assert!(unsaved.status.success(), "{class} {unsaved:?}");
         assert!(!app.join("node_modules").exists());
@@ -2318,4 +2324,73 @@ fn link_workspace_config_is_checked_before_registration_and_used_by_hooks() {
     assert!(out.status.success(), "{out:?}");
     let agent = fs::read_to_string(project.join("agent")).unwrap();
     assert_eq!(agent, "scope/true");
+}
+
+// npm/cli test/lib/commands/link.js, "hash character in working directory
+// path", extended to the directory spec normalized by Link.linkInstall.
+#[test]
+fn link_resolves_relative_file_urls_from_the_invocation_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app#1");
+    let lib = root.join("lib space");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&lib).unwrap();
+    fs::write(app.join("package.json"), "{}").unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"space","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for spec in ["file://../lib space", "file:///../lib space"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("npm_config_cache", root.join("cache"))
+            .args(["link", "--prefix"])
+            .arg(root.join("global"))
+            .args(["--offline", "--ignore-scripts", spec])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let dest = app.join("node_modules/space");
+        assert_eq!(dest.canonicalize().unwrap(), lib.canonicalize().unwrap());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/link.js "link to globalDir when in
+// current working dir of pkg and no args", after Link.exec filters self.
+#[test]
+fn link_filters_lexical_self_arguments_before_planning_registration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("package.json"),
+        r#"{"name":"owner","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let prefix = root.join("store");
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&app)
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", &prefix)
+        .env("npm_config_cache", root.join("cache"))
+        .args(["link", "--json", "--offline", "--ignore-scripts"])
+        .args(["", "./absent/.."])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["added"], 1);
+    assert_eq!(report["add"][0]["name"], "owner");
+    let base = if cfg!(windows) {
+        prefix
+    } else {
+        prefix.join("lib")
+    };
+    let link = base.join("node_modules/owner");
+    assert_eq!(link.canonicalize().unwrap(), app.canonicalize().unwrap());
+    assert!(!app.join("node_modules").exists());
+    assert!(!app.join("absent").exists());
 }

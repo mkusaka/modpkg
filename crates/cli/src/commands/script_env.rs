@@ -171,29 +171,35 @@ impl<'a> TypedOptions<'a> {
         super::install::validate_save_types(&cfg, save_flag)?;
         selection.warn_ignored_config(&cfg);
         if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
-            report_invalid(invalid);
+            report_invalid(&cfg, invalid);
             super::config::report_dependency_sources(&cfg);
         }
         Ok(cfg)
     }
 }
 
-pub(super) fn report_invalid(invalid_types: Vec<(&str, Option<&str>, String)>) {
-    report_invalid_with_switches(invalid_types, &[]);
+pub(super) fn report_invalid(cfg: &Config, invalid_types: Vec<(&str, Option<&str>, String)>) {
+    let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+    report_invalid_with_switches(invalid_types, &[], color);
 }
 
 pub(super) fn report_invalid_with_switches(
     invalid_types: Vec<(&str, Option<&str>, String)>,
     switches: &[&str],
+    color: bool,
 ) {
+    if invalid_types.is_empty() {
+        return;
+    }
+    let prefix = modpkg_cli::display::log_prefix("mod", "warn", "invalid config", color);
     for (key, value, reason) in invalid_types {
         let display = match value {
             None => "true".into(),
             Some(v @ ("true" | "false")) if switches.contains(&key) => v.into(),
             Some(v) => super::config::invalid_display(key, v),
         };
-        eprintln!("mod warn invalid config {key}={display} set in command line options");
-        eprintln!("mod warn invalid config Must be {reason}");
+        eprintln!("{prefix} {key}={display} set in command line options");
+        eprintln!("{prefix} Must be {reason}");
     }
 }
 
