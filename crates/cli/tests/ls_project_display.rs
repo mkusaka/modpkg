@@ -211,3 +211,65 @@ fn depth_accepts_bare_numeric_and_nullable_values_and_validates_the_last_one() {
         assert_eq!(compare(settings, &args).lines().count(), lines, "{args:?}");
     }
 }
+
+#[test]
+fn direct_installed_git_shorthand_uses_agreeing_public_lock_for_display_only() {
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let pkg = root.join("node_modules/ghshort");
+    fs::create_dir_all(&pkg).unwrap();
+    let pin = "a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb";
+    let request = "github:isaacs/abbrev-js";
+    let src = format!("{request}#{pin}");
+    let expected = format!("git+ssh://git@github.com/isaacs/abbrev-js.git#{pin}");
+    let root_json = json!({"name":"root","version":"1.0.0","dependencies":{"ghshort":request}});
+    let leaf = json!({"name":"abbrev","version":"1.1.1","_from":request,"_resolved":src});
+    fs::write(root.join("package.json"), root_json.to_string()).unwrap();
+    fs::write(pkg.join("package.json"), leaf.to_string()).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", home.path())
+            .env("npm_config_userconfig", home.path().join("user"))
+            .env("npm_config_globalconfig", home.path().join("global"))
+            .env("npm_config_registry", "http://127.0.0.1:9")
+            .env("npm_config_update_notifier", "false")
+            .args(args)
+            .args(["--offline", "--json", "--loglevel=silent"])
+            .output()
+            .unwrap();
+        (
+            output.status.code().unwrap(),
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        )
+    };
+    assert_eq!(run(&["ls", "--all"]).0, 1);
+    let lock = json!({"name":"root","version":"1.0.0","lockfileVersion":1,"requires":true,
+        "dependencies":{"ghshort":{"version":src,"from":request}}})
+    .to_string();
+    fs::write(root.join("package-lock.json"), &lock).unwrap();
+    let (code, ls) = run(&["ls", "--all"]);
+    assert_eq!(code, 0, "{ls}");
+    assert!(ls.get("problems").is_none());
+    assert_eq!(ls["dependencies"]["ghshort"]["resolved"], expected);
+    let (code, query) = run(&["query", ".prod"]);
+    assert_eq!(code, 0);
+    let actual = query
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["location"] == "node_modules/ghshort")
+        .unwrap();
+    assert_eq!(actual["resolved"], expected);
+    assert_eq!(run(&["query", "[resolved]"]), (0, json!([])));
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        lock
+    );
+    assert_eq!(
+        fs::read_to_string(pkg.join("package.json")).unwrap(),
+        leaf.to_string()
+    );
+}

@@ -580,9 +580,7 @@ pub fn ls(
         let actual = super::prefix::inspection_tree(&arb).map_err(|e| e.to_string())?;
         (actual, false)
     } else {
-        let (actual, rejection) = arb
-            .load_actual_with_cache_status()
-            .map_err(|e| e.to_string())?;
+        let (actual, rejection) = arb.inspect_actual(false).map_err(|e| e.to_string())?;
         headerless = rejection.is_some_and(|e| e.code == "EINVALIDLOCK");
         (actual, false)
     };

@@ -160,7 +160,7 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     } else if global_tree {
         super::prefix::inspection_tree(&arborist).map_err(|e| e.to_string())?
     } else {
-        arborist.load_actual_force().map_err(|e| e.to_string())?
+        arborist.inspect_actual(true).map_err(|e| e.to_string())?.0
     };
     // Children of a linked global root belong to the physical target.
     // Resolve only after loadActual so missing prefixes keep their lstat error.

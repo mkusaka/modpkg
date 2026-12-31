@@ -1,5 +1,6 @@
 //! Filesystem traversal for lib/arborist/load-actual.js.
 mod external;
+mod inspection_git;
 use crate::consistent_resolve::consistent_resolve;
 use crate::package_extensions::PackageExtensions;
 use crate::{shrinkwrap::InstallReference, Arborist, Error, Inventory, Node, Tree};
@@ -159,6 +160,7 @@ fn decorate_actual(
     tree: &mut Tree,
     force_actual: bool,
     reference: Option<&InstallReference<'_>>,
+    display: bool,
 ) {
     // A fresh install has no installed dependencies to decorate.
     if tree.inventory.iter().len() <= 1 {
@@ -187,8 +189,11 @@ fn decorate_actual(
         };
         bytes
     };
-    if let Ok((lock, _)) = crate::Shrinkwrap::parse_at(root, &bytes) {
+    if let Ok((lock, fields)) = crate::Shrinkwrap::parse_at(root, &bytes) {
         decorate_packages(root, tree, force_actual, &lock);
+        if display {
+            inspection_git::project(tree, &lock, &fields);
+        }
     }
 }
 
@@ -407,11 +412,27 @@ impl Arborist {
         self.read_actual(false, true, None).map(|(tree, _)| tree)
     }
 
+    /// Ordinary local ls/query only. Keep display provenance out of install,
+    /// prune, rebuild and other callers, even when they force a disk scan.
+    pub fn inspect_actual(&self, force: bool) -> Result<(Tree, Option<Error>), Error> {
+        self.read_actual_with_display(false, force, None, true)
+    }
+
     fn read_actual(
         &self,
         files: bool,
         force_actual: bool,
         reference: Option<&InstallReference<'_>>,
+    ) -> Result<(Tree, Option<Error>), Error> {
+        self.read_actual_with_display(files, force_actual, reference, false)
+    }
+
+    fn read_actual_with_display(
+        &self,
+        files: bool,
+        force_actual: bool,
+        reference: Option<&InstallReference<'_>>,
+        display: bool,
     ) -> Result<(Tree, Option<Error>), Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut tree = self.scan_actual(&root, files, None)?;
@@ -444,7 +465,7 @@ impl Arborist {
             }
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
-            decorate_actual(&root, &mut tree, force_actual, reference);
+            decorate_actual(&root, &mut tree, force_actual, reference, display);
             if !force_actual && self.yarn_hints && crate::Shrinkwrap::no_npm_lock(&root) {
                 if let Some(yarn) = crate::Shrinkwrap::load_yarn(&root) {
                     yarn.decorate(&root, &mut tree);
