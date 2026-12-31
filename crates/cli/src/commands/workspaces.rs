@@ -389,16 +389,11 @@ fn select_at_inner(
         let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(cwd);
         let relative_from = if cwd.starts_with(&root) { cwd } else { &root };
         for filter in &filters {
-            // Explicit read-only selectors are literal operands, even when
-            // empty or dash-prefixed. Keep script/mutation guards separate.
-            if !inspection && (filter.is_empty() || filter.starts_with('-')) {
-                if scripts
-                    && filter
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                {
-                    return Err(no_matches(&filters));
-                }
+            // A run-script workspace option has already consumed its operand.
+            // Match every literal filter before deciding there are no targets:
+            // a name may start with a dash, and another filter may still match.
+            // Mutation paths keep their stricter operand validation.
+            if !inspection && !scripts && (filter.is_empty() || filter.starts_with('-')) {
                 return Err("EUSAGE: missing workspace".into());
             }
             let target = resolved_filter(relative_from, filter);
@@ -498,7 +493,9 @@ impl Selection {
         args: &[String],
         cfg: &modpkg_config::Config,
     ) -> Result<Self, String> {
-        let selected = self.configured_targets(args, cfg)?.unwrap_or(self);
+        let selected = self
+            .configured_targets_with(args, cfg, Lookup::Scripts)?
+            .unwrap_or(self);
         selected.require_targets(args)?;
         Ok(selected)
     }
@@ -523,6 +520,15 @@ impl Selection {
         &self,
         args: &[String],
         cfg: &modpkg_config::Config,
+    ) -> Result<Option<Self>, String> {
+        self.configured_targets_with(args, cfg, Lookup::Parents)
+    }
+
+    fn configured_targets_with(
+        &self,
+        args: &[String],
+        cfg: &modpkg_config::Config,
+        lookup: Lookup,
     ) -> Result<Option<Self>, String> {
         let enabled = configured(args, cfg, self.workspace_prefix.is_some())?;
         let filters = cfg.get_all("workspace");
@@ -570,7 +576,8 @@ impl Selection {
         }
         let current = std::env::current_dir().map_err(|e| e.to_string())?;
         let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(&current);
-        let mut selected = select_at(&effective, false, prefix.clone(), cwd)?;
+        let mut selected = select_at_inner(&effective, false, prefix.clone(), cwd, lookup)?;
+        selected.require_targets(&effective)?;
         selected.args.clone_from(&self.args);
         Ok(Some(selected))
     }

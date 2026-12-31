@@ -75,6 +75,93 @@ fn install_root_does_not_satisfy_a_missing_workspace_filter() {
     }
 }
 
+// npm/cli 7acc3775 get-workspaces.js matches the union of literal filters.
+// An option-shaped workspace name is still a name when bound to -w.
+#[test]
+fn run_matches_dash_prefixed_workspace_names_before_reporting_no_matches() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let member = root.join("packages/team");
+    fs::create_dir(&member).unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"-team","version":"1.0.0","scripts":{"test":"echo ran-team"}}"#,
+    )
+    .unwrap();
+
+    let check = |args: &[&str], env: &[(&str, &str)], success: bool, expected: &str| {
+        let invoke = |mut command: Command| {
+            command
+                .current_dir(root)
+                .args(args)
+                .envs(env.iter().copied())
+                .output()
+                .unwrap()
+        };
+        let out = invoke(Command::new(env!("CARGO_BIN_EXE_mod")));
+        assert_eq!(out.status.success(), success, "{args:?}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+            expected,
+            "{args:?}"
+        );
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut node = Command::new("node");
+            node.arg(std::path::absolute(oracle).unwrap());
+            let npm = invoke(node);
+            assert_eq!(out.status.code(), npm.status.code(), "{args:?}");
+            assert_eq!(out.stdout, npm.stdout, "{args:?}");
+            assert_eq!(out.stderr, npm.stderr, "{args:?}");
+        }
+    };
+    for (args, success, expected) in [
+        (
+            &["run", "test", "--silent", "--workspace=-team"][..],
+            true,
+            "ran-team\n",
+        ),
+        (
+            &["run", "test", "--silent", "-w", "-team"][..],
+            true,
+            "ran-team\n",
+        ),
+        (
+            &["run", "test", "--silent", "--workspace=-missing", "-w", "b"][..],
+            true,
+            "b\n",
+        ),
+        (
+            &["run", "test", "--silent", "-w", "b", "--workspace=-missing"][..],
+            true,
+            "b\n",
+        ),
+        (
+            &["run", "test", "--silent", "--workspace=", "-w", "b"][..],
+            true,
+            "b\n",
+        ),
+        (
+            &["run", "test", "--silent", "--workspace=-missing"][..],
+            false,
+            "",
+        ),
+    ] {
+        check(args, &[], success, expected);
+    }
+
+    let args = ["run", "test", "--silent"];
+    check(
+        &args,
+        &[("npm_config_workspace", "-team")],
+        true,
+        "ran-team\n",
+    );
+    fs::write(root.join(".npmrc"), "workspace[]=-missing\nworkspace[]=b\n").unwrap();
+    check(&args, &[], true, "b\n");
+    fs::write(root.join(".npmrc"), "workspace=-team\n").unwrap();
+    check(&args, &[], true, "ran-team\n");
+}
+
 #[test]
 fn run_in_declared_workspace_order_and_forward_arguments() {
     let tmp = fixture();
