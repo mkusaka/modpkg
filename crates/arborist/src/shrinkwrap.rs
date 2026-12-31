@@ -486,6 +486,17 @@ impl Shrinkwrap {
                 meta.insert(key.trim_start_matches('_').into(), value.clone());
             }
         }
+        // npm's optionalDedupe projects a dependency declared in both maps
+        // only as optional. Remove it from the serialized copy, not the
+        // manifest or its trusted edges (whose optional spec already wins).
+        if let Some(optional) = pkg["optionalDependencies"].as_object() {
+            if let Some(required) = meta.get_mut("dependencies").and_then(Value::as_object_mut) {
+                required.retain(|name, _| !optional.contains_key(name));
+                if required.is_empty() {
+                    meta.shift_remove("dependencies");
+                }
+            }
+        }
         // Match Node::read_deps for linked filesystem tops below an
         // installed package, excluding isolated store payloads.
         if node.in_node_modules().is_none()
