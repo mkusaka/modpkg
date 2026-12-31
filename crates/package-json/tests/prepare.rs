@@ -124,6 +124,21 @@ fn errors_and_internal_fields() {
     assert!(value.get("_lodash").is_none());
     assert_eq!(value["_id"], "underscore@1.2.3");
 }
+// npm/package-json v8.0.0 test/prepare.js "directories.bin no prefix".
+// asyncSteps uses path.basename for the key, but secureAndUnixifyPath
+// on each discovered target, including literal Unix filename characters.
+#[cfg(unix)]
+#[test]
+fn bin_directory_preserves_normalized_trailing_separators() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "bin/tool:", "");
+    write(root, "bin/group/helper\\", "");
+    let data = prepare(root, json!({"name":"demo","directories":{"bin":"bin"}}));
+    assert_eq!(data["bin"]["tool:"], "bin/tool/");
+    assert_eq!(data["bin"]["helper\\"], "bin/group/helper/");
+}
+
 // npm/package-json v8.0.0 test/prepare.js "directories.bin no prefix",
 // extended to repeated basenames across multiple levels of glob("**").
 #[test]

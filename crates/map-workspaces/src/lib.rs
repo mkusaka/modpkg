@@ -836,13 +836,13 @@ pub struct PathPattern {
     compiled: Pattern,
     extended: bool,
     basename: bool,
-    globstar_arms: Vec<Pattern>,
+    brace_arms: Vec<Pattern>,
 }
 
-// Minimatch expands braces before recognizing ** as a complete path
-// component. Only expand one simple group, bounding the total copied
+// Minimatch expands braces before recognizing globstars and folding
+// parents. Only expand one simple group, bounding the total copied
 // prefixes and suffixes as in dotted_paths.
-fn globstar_arms(pattern: &str) -> Option<Vec<Pattern>> {
+fn brace_arms(pattern: &str) -> Option<Vec<Pattern>> {
     let (prefix, rest) = pattern.split_once('{')?;
     let (choices, suffix) = rest.split_once('}')?;
     if prefix.contains('}')
@@ -850,7 +850,7 @@ fn globstar_arms(pattern: &str) -> Option<Vec<Pattern>> {
         || choices.contains('{')
         || pattern.contains(['[', ']', '(', ')'])
         || !choices.contains(',')
-        || !choices.contains('/')
+        || !choices.contains('/') && !pattern.contains("/..")
     {
         return None;
     }
@@ -979,8 +979,8 @@ impl PathPattern {
         // basename. Globstars need the complete path for dot guards.
         let basename = !pattern.contains('/')
             || pattern.contains('{') && pattern.contains(',') && !pattern.contains("**");
-        let globstar_arms = if !basename && pattern.contains("**") {
-            globstar_arms(pattern).unwrap_or_default()
+        let brace_arms = if pattern.contains("/..") || !basename && pattern.contains("**") {
+            brace_arms(pattern).unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -988,28 +988,28 @@ impl PathPattern {
             compiled,
             extended,
             basename,
-            globstar_arms,
+            brace_arms,
         })
     }
 
     /// Minimatch applies matchBase after coalescing separators and
     /// reducing parent segments. A directory marker still counts.
     pub fn matches_basename(&self, path: &str) -> bool {
-        if !self.basename && self.globstar_arms.is_empty() {
+        if !self.basename && self.brace_arms.is_empty() {
             return false;
         }
         let name = path.rsplit('/').next().unwrap_or_default();
         if self.basename {
             return self.is_match(name);
         }
-        self.globstar_arms
+        self.brace_arms
             .iter()
             .any(|arm| !arm.full.glob().glob().contains('/') && arm.lock_match(name))
     }
 
     pub fn is_match(&self, key: &str) -> bool {
-        if !self.globstar_arms.is_empty() {
-            return self.globstar_arms.iter().any(|arm| arm.lock_match(key));
+        if !self.brace_arms.is_empty() {
+            return self.brace_arms.iter().any(|arm| arm.lock_match(key));
         }
         if !self.extended {
             return glob_match(&self.compiled.full, key) && self.compiled.visible(key, true);
@@ -3009,6 +3009,19 @@ mod tests {
         assert!(pattern.is_match("../packages/a"));
         assert!(!pattern.is_match("packages/a"));
         assert!(!pattern.is_match("../../packages/a"));
+    }
+
+    // npm/cli 7acc3775 minimatch make() expands braces before
+    // levelOneOptimize. Each arm can lose a different component.
+    #[test]
+    fn brace_alternatives_reduce_parents_independently() {
+        let pattern = super::PathPattern::new("{tmp/../src,lib}/*.js").unwrap();
+        assert!(pattern.is_match("src/main.js"));
+        assert!(pattern.is_match("lib/main.js"));
+        assert!(!pattern.is_match("src/.hidden.js"));
+        let pattern = super::PathPattern::new("src/{tmp,other}/../a").unwrap();
+        assert!(pattern.is_match("src/a"));
+        assert!(!pattern.is_match("a"));
     }
 
     #[test]

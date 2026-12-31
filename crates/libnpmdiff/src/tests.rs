@@ -455,6 +455,8 @@ fn archive_filters_see_the_prefix_and_respect_minimatch_dot_rules() {
     check_files(root, &["*/../../*.js"], &scripts);
     check_files(root, &["../../package/lib/*.js"], &[]);
     check_files(root, &["../package/lib"], &[]);
+    check_files(root, &["{tmp/../lib,other}/*.js"], &["lib/config.js"]);
+    check_files(root, &["*{.none,/../*.js}"], &scripts);
     // minimatch checks matchBase after expanding the brace alternatives.
     check_files(root, &["*{.js,/x.js}"], &scripts);
     // npm/cli 7acc3775 libnpmdiff/lib/untar.js matchBase applies
@@ -751,6 +753,11 @@ fn diff_reads_zstd_tarballs_even_with_a_split_signature() {
     let source = crate::archive::read_from(reader, |_| true).unwrap();
     assert_eq!(source.version, "1.2.3");
     assert_eq!(source.refs["package.json"].data, body);
+    // Node v24.24.0 src/node_zlib.cc finishes each adjacent frame.
+    frame.extend(modpkg_pacote::zstd::MAGIC);
+    let result = crate::archive::read_from(frame.as_slice(), |_| true);
+    let error = result.err().unwrap();
+    assert_eq!(modpkg_pacote::archive_error_code(&error), "Z_BUF_ERROR");
 }
 
 // npm/cli 7acc3775 node-tar header.js maps regular names ending in

@@ -67,6 +67,21 @@ const TIME_CLIP: u64 = 8_640_000_000_000_000;
 fn publication_time(date: &str) -> Option<i64> {
     // Date-only Z forms use the legacy parser, which accepts padding.
     // Preserve the original input for strict ISO timestamps with a T.
+    // V8's legacy date tokenizer accepts Unicode space separators and
+    // BOM, but not NEXT LINE, LINE SEPARATOR or PARAGRAPH SEPARATOR.
+    let space = |c: char| {
+        c == '\u{feff}' || c.is_whitespace() && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
+    };
+    // Legacy day, clock and zone parsers split on ASCII separators.
+    // Keep ordinary packument timestamps borrowed. Converting an inner
+    // separator to a space still leaves a strict ISO clock invalid.
+    let normalized;
+    let date = if !date.is_ascii() || date.contains(['\u{b}', '\u{c}']) {
+        normalized = date.replace(space, " ");
+        normalized.as_str()
+    } else {
+        date
+    };
     let named = date.trim_ascii();
     let date = if named.len() != date.len()
         && named.ends_with(['Z', 'z'])
@@ -109,7 +124,7 @@ fn publication_time(date: &str) -> Option<i64> {
     {
         return Some(ms);
     }
-    let legacy = legacy_day(date.trim_ascii());
+    let legacy = legacy_day(named);
     let date = legacy.as_deref().unwrap_or(date);
     if date.starts_with(['+', '-']) {
         let (year, tail) = date.split_at_checked(7)?;
@@ -337,6 +352,21 @@ fn js_date_string(date: &str) -> Option<i64> {
 // npm/npm-pick-manifest 32e5062c test/index.js "accepts opts.before
 // option to do date-based cutoffs" with Date.toString release times.
 #[test]
+fn unicode_padding_is_limited_to_legacy_publication_dates() {
+    let midnight = timestamp("2024-01-01T00:00:00Z");
+    for space in ['\u{b}', '\u{feff}', '\u{a0}', '\u{2007}', '\u{3000}'] {
+        let padded = format!("{space}2024-01-01Z{space}");
+        assert_eq!(publication_time(&padded), midnight);
+        let iso = format!("{space}2024-01-01T00:00:00Z{space}");
+        assert_eq!(publication_time(&iso), None);
+    }
+    for space in ['\u{85}', '\u{2028}', '\u{2029}'] {
+        assert_eq!(publication_time(&format!("{space}2024-01-01Z")), None);
+    }
+}
+
+// The named-date cases also exercise selection on either side of the cutoff.
+#[test]
 fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
     use serde_json::json;
 
@@ -360,6 +390,11 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "2024-01-01 10:02:03 UTC +09:00",
         " 2024-01-01 10:02:03 GMT+0900 ",
         "\t2024-01-01 10:02:03 GMT+0900\r\n",
+        "\u{feff}2024-01-01 10:02:03 GMT+0900\u{3000}",
+        "\u{a0}Tue, 01 Jan 2024 01:02:03 GMT\u{2007}",
+        "Jan\u{3000}1\u{a0}2024\u{feff}01:02:03 GMT",
+        "2024-01-01\u{b}01:02:03\u{c}GMT",
+        "2024-01-01\u{a0}01:02:03\u{2007}GMT",
         "2024-01-01,10:02:03 GMT+0900",
         "Jan,1,2024,10:02:03 GMT+0900",
         "2024-01-01 10:02:03 GMT  +09:00",
@@ -463,6 +498,12 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
 
 // A space-separated date can have an offset directly on the clock.
 // Leave T-separated ISO strings to the stricter two-digit field parser.
+fn zero_zone(name: &str) -> bool {
+    ["GMT", "UTC", "UT", "Z"]
+        .iter()
+        .any(|zone| name.eq_ignore_ascii_case(zone))
+}
+
 fn legacy_clock_zone(rest: &str) -> Option<(&str, std::borrow::Cow<'_, str>)> {
     // A comma can separate the clock from its date. Normalize only
     // this boundary, leaving punctuation inside the clock untouched.
@@ -470,12 +511,12 @@ fn legacy_clock_zone(rest: &str) -> Option<(&str, std::borrow::Cow<'_, str>)> {
     let (clock, token) = rest
         .rsplit_once(|c: char| c.is_ascii_whitespace())
         .unwrap_or(("", rest));
-    // A separated GMT/UTC prefix authorizes a numeric offset even
+    // A separated zero-offset zone accepts a numeric adjustment even
     // without a clock. Keep rejecting a bare offset after a date.
     let prefix = clock.trim_ascii_end();
     if token.starts_with(['+', '-'])
         && let Some((time, name)) = prefix.rsplit_once(|c: char| c.is_ascii_whitespace())
-        && (name.eq_ignore_ascii_case("GMT") || name.eq_ignore_ascii_case("UTC"))
+        && zero_zone(name)
     {
         return Some((time, legacy_zone(token, true)?));
     }
@@ -552,8 +593,6 @@ fn legacy_zone(zone: &str, has_clock: bool) -> Option<std::borrow::Cow<'_, str>>
     // V8's legacy date parser treats these abbreviations as fixed
     // offsets, regardless of the host time zone and daylight saving.
     for (name, offset) in [
-        ("UT", "Z"),
-        ("Z", "Z"),
         ("EDT", "-04:00"),
         ("EST", "-05:00"),
         ("CDT", "-05:00"),
@@ -567,9 +606,8 @@ fn legacy_zone(zone: &str, has_clock: bool) -> Option<std::borrow::Cow<'_, str>>
             return Some(offset.into());
         }
     }
-    let offset = if let Some((name, rest)) = zone.split_at_checked(3)
-        && (name.eq_ignore_ascii_case("UTC") || name.eq_ignore_ascii_case("GMT"))
-    {
+    let (name, rest) = zone.split_at(zone.find(['+', '-']).unwrap_or(zone.len()));
+    let offset = if zero_zone(name) {
         if rest.is_empty() {
             return Some("Z".into());
         }
@@ -608,6 +646,11 @@ fn legacy_clocks_accept_attached_zones_and_truncate_before_midnight_rollover() {
         ("1:02+3", "2023-12-31T22:02:00Z"),
         ("1:02+0330", "2023-12-31T21:32:00Z"),
         ("1:02+03:30", "2023-12-31T21:32:00Z"),
+        ("01:02:03 UT+1", "2024-01-01T00:02:03Z"),
+        ("01:02:03 z +0100", "2024-01-01T00:02:03Z"),
+        ("01:02:03Z-0800", "2024-01-01T09:02:03Z"),
+        ("UT +0100", "2023-12-31T23:00:00Z"),
+        ("Z+0100", "2023-12-31T23:00:00Z"),
         ("1:02:03.004-5", "2024-01-01T06:02:03.004Z"),
         ("24:00:00.0009 GMT", "2024-01-02T00:00:00Z"),
         ("24:00:00.0001Z", "2024-01-02T00:00:00Z"),
@@ -617,6 +660,8 @@ fn legacy_clocks_accept_attached_zones_and_truncate_before_midnight_rollover() {
     }
     for invalid in [
         "2024-01-01T1:2Z",
+        "2024-01-01T01:02:03Z+0100",
+        "2024-01-01 PST+0100",
         "2024-01-01T24:00:00.0009Z",
         "2024-01-01 24:00:00.001 UTC",
         "2024-01-01 24:00:00.000x GMT",

@@ -209,11 +209,7 @@ pub fn run(
 
 fn save(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = target.parent().ok_or("missing output directory")?;
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    temp.write_all(bytes).map_err(|e| e.to_string())?;
-    temp.persist_noclobber(target).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::file::save_tarball(dir, target, bytes).map_err(|e| e.to_string())
 }
 
 fn verbose_file_event(source: &str, event: FileEvent) {
@@ -289,8 +285,6 @@ pub fn fetch(
         ("allowFile", "allow-file"),
         ("allowRegistry", "allow-registry"),
         ("registry", "registry"),
-        ("offline", "offline"),
-        ("preferOffline", "prefer-offline"),
         ("defaultTag", "tag"),
     ] {
         if let Some(value) = conf.get(key) {
@@ -301,6 +295,14 @@ pub fn fetch(
                     .map(str::to_owned)
                     .unwrap_or_else(|| value.to_string()),
             );
+        }
+    }
+    // pacote/bin/index.js leaves explicit values as strings. The
+    // fetcher applies !! before npm's configuration layer can parse
+    // "false" or "0" as boolean false. --no-offline is already false.
+    for (key, name) in [("offline", "offline"), ("preferOffline", "prefer-offline")] {
+        if let Some(value) = conf.get(key) {
+            cli.insert(name.to_owned(), truthy(value).to_string());
         }
     }
     let config = Config::load_from(root, env, &cli, None).map_err(|e| e.to_string())?;
@@ -396,6 +398,12 @@ fn execute(
         }
         Command::Extract(dir) => {
             let path = root.join(dir);
+            // pacote/lib/fetcher.js creates missing ancestors recursively.
+            // Keep exclusive creation of the leaf so extraction never
+            // empties or merges with an existing destination.
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
             fs::create_dir(&path).map_err(|e| e.to_string())?;
             source.extract(&path)?
         }

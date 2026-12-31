@@ -254,10 +254,10 @@ fn inspect_archive(data: &[u8], max_entries: usize, local: bool) -> io::Result<(
     }
     // An empty stream or a sequence of zero blocks has no valid member.
     if names.is_empty() {
-        // Like pacote's unpack_stream, check for a nearby zlib failure
+        // Like pacote's unpack_stream, check for a nearby codec failure
         // before reporting an unrecognized first tar header. Never drain
         // an unbounded amount of rejected input to refine a diagnostic.
-        if data.starts_with(&[0x1f, 0x8b]) {
+        if data.starts_with(&[0x1f, 0x8b]) || data.starts_with(&modpkg_pacote::zstd::MAGIC) {
             io::copy(&mut decoder.take(16 * 1024), &mut io::sink())?;
         }
         return Err(Error::new(
@@ -665,6 +665,11 @@ fn inspection_keeps_zstd_wire_sizes_and_reads_packed_documentation() {
     assert_eq!(contents["size"], data.len());
     assert_eq!(manifest["name"], "demo");
     assert!(inspect(&data[..data.len() - 1]).is_err());
+    // A malformed tar header followed by a truncated Zstandard frame.
+    let frame = b"\x28\xb5\x2f\xfd\x60\0\x01\x03\x10\0z";
+    let bad = [frame.as_slice(), &modpkg_pacote::zstd::MAGIC].concat();
+    let error = inspect(&bad).unwrap_err();
+    assert_eq!(archive_error_code(&error), "Z_BUF_ERROR");
     let packed = crate::Archive {
         contents,
         manifest,

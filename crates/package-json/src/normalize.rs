@@ -92,10 +92,7 @@ pub(super) fn normalize_bin(
     if let Some(root) = root
         && let Some(dir) = bin_directory(data)?
     {
-        let mut prefix = crate::prepare::relative(dir);
-        if !prefix.is_empty() && dir.ends_with(['/', '\\', ':']) {
-            prefix.push('/');
-        }
+        let prefix = crate::prepare::relative_target(dir);
         let mut path = root.to_owned();
         for component in Path::new(&prefix).components() {
             match component {
@@ -125,7 +122,7 @@ pub(super) fn normalize_bin(
                     continue;
                 }
                 let file = item.path().strip_prefix(&path).map_err(|e| e.to_string())?;
-                let target = crate::prepare::relative(&file.to_string_lossy());
+                let target = crate::prepare::relative_target(&file.to_string_lossy());
                 entries.push((item.depth(), name.into_owned(), target));
             }
             // glob emits immediate matches before nested ones. A later
@@ -226,14 +223,11 @@ fn normalize_bin_field(
         let clean = relative(&key);
         let base = clean.rsplit('/').next().unwrap_or("");
         let raw = bins[key.as_str()].as_str().unwrap_or("");
-        let mut target = relative(raw);
+        let target = crate::prepare::relative_target(raw);
         if matches!(base, "" | "__proto__") || target.is_empty() {
             bins.shift_remove(&key);
             change!(changes, r#"removed invalid "bin[{key}]""#);
             continue;
-        }
-        if raw.ends_with(['/', '\\', ':']) {
-            target.push('/');
         }
         let changed = target != raw;
         if base != key {

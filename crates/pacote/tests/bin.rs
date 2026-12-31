@@ -263,10 +263,29 @@ fn file_commands() {
     assert_eq!(fields, ["integrity", "resolved", "from"]);
     assert!(call(&save).0.is_err());
     assert_eq!(fs::read(root.join("copy.tgz")).unwrap(), ARCHIVE);
+    #[cfg(unix)]
+    {
+        // npm/cli 7acc3775 fs-minipass/lib/index.js WriteStream uses
+        // the same creation mode as the fs::write fixture above.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode(&root.join("copy.tgz")), mode(&file));
+    }
     let extract = ["extract", "abbrev.tgz", "dir"];
     assert_eq!(call(&extract).0.unwrap().unwrap(), info);
     assert!(call(&extract).0.is_err());
     assert!(root.join("dir/package.json").is_file());
+    // npm/pacote v22.0.1 test/fetcher.js "extract" uses separate
+    // uncached and cached targets under a new parent directory.
+    for dest in ["new/extract/uncached", "new/extract/cached"] {
+        let nested = ["extract", "abbrev.tgz", dest];
+        assert_eq!(call(&nested).0.unwrap().unwrap(), info);
+        let manifest = root.join(dest).join("package.json");
+        assert!(manifest.is_file());
+        fs::write(&manifest, "keep").unwrap();
+        assert!(call(&nested).0.is_err());
+        assert_eq!(fs::read_to_string(manifest).unwrap(), "keep");
+    }
     let (bad, buf) = call(&["tarball", "abbrev.tgz", "--integrity=bad"]);
     assert!(bad.is_err());
     assert!(buf.is_empty());
@@ -364,6 +383,29 @@ fn verbose_file_events_follow_verified_cache_reads() {
 // Values after '=' are strings, including "false" and "0".
 #[test]
 fn valued_options_follow_pacote_truthiness() {
+    // npm/pacote v22.0.1 bin/index.js parseArg + lib/fetcher.js:
+    // nonempty string values enable offline mode, even "false".
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().display().to_string();
+    let env = BTreeMap::from([
+        ("HOME".to_owned(), home.clone()),
+        ("PREFIX".to_owned(), home),
+    ]);
+    for flag in ["--offline=false", "--offline=0", "--offline"] {
+        let mut conf = options(&["manifest", "uncached", flag]);
+        conf["cache"] = json!(temp.path().join("cache"));
+        conf["registry"] = "http://127.0.0.1:1/".into();
+        let error = fetch(
+            temp.path(),
+            &conf,
+            &env,
+            Command::Manifest,
+            "uncached",
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("ENOTCACHED"), "{flag}: {error}");
+    }
     for flag in ["--help=false", "--h=0"] {
         let result = modpkg_pacote::bin::main(&[flag.into()], "/home", true, response);
         assert_eq!(result.stdout, Some(json!(USAGE)));

@@ -5,11 +5,43 @@ use std::io::{self, BufRead, Error, ErrorKind, Read};
 
 pub const MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 
+// Node v24.24.0 src/node_zlib.cc returns Z_BUF_ERROR when a frame
+// has started but its final input ends before the frame is complete.
+fn truncated() -> Error {
+    let kind = ErrorKind::UnexpectedEof;
+    let error = Error::new(kind, "unexpected end of file");
+    Error::new(kind, super::CodecError(error, kind))
+}
+
+fn input_error(error: Error) -> Error {
+    if error.kind() == ErrorKind::UnexpectedEof {
+        truncated()
+    } else {
+        error
+    }
+}
+
+fn decoder_error(error: impl std::error::Error + Send + Sync + 'static) -> Error {
+    // ruzstd nests read errors inside header, block and checksum errors.
+    // Only propagate EOF from the decoder, never a short tar member.
+    let mut source = error.source();
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<Error>()
+            && io.kind() == ErrorKind::UnexpectedEof
+        {
+            return truncated();
+        }
+        source = cause.source();
+    }
+    Error::new(ErrorKind::InvalidData, error)
+}
+
 struct Decoder<R> {
     input: R,
     frame: FrameDecoder,
     expected: Option<u64>,
     produced: u64,
+    failed: bool,
 }
 
 pub fn reader(input: impl BufRead) -> io::Result<impl Read> {
@@ -19,8 +51,9 @@ pub fn reader(input: impl BufRead) -> io::Result<impl Read> {
         frame: FrameDecoder::new(),
         expected: None,
         produced: 0,
+        failed: false,
     };
-    decoder.start()?;
+    decoder.start().map_err(input_error)?;
     Ok(decoder)
 }
 
@@ -35,7 +68,7 @@ impl<R: BufRead> Decoder<R> {
         }
         self.frame
             .reset(header.as_slice().chain(&mut self.input))
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+            .map_err(decoder_error)?;
         self.expected = (header[4] & 0xe0 != 0).then(|| self.frame.content_size());
         self.produced = 0;
         Ok(())
@@ -83,6 +116,19 @@ impl<R: BufRead> Decoder<R> {
 
 impl<R: BufRead> Read for Decoder<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // A tar reader may probe for a nearby codec error after an
+        // invalid first header. Never resume a failed frame decoder.
+        if self.failed {
+            return Err(Error::new(ErrorKind::InvalidData, "invalid zstd frame"));
+        }
+        let result = self.read_frame(buf);
+        self.failed = result.is_err();
+        result
+    }
+}
+
+impl<R: BufRead> Decoder<R> {
+    fn read_frame(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
         }
@@ -94,13 +140,13 @@ impl<R: BufRead> Read for Decoder<R> {
             }
             if self.frame.is_finished() {
                 self.finish()?;
-                if !self.next_frame()? {
+                if !self.next_frame().map_err(input_error)? {
                     return Ok(0);
                 }
             } else {
                 self.frame
                     .decode_blocks(&mut self.input, BlockDecodingStrategy::UptoBlocks(1))
-                    .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+                    .map_err(decoder_error)?;
             }
         }
     }
@@ -139,6 +185,35 @@ mod tests {
             assert!(decode(&[ABC, &note[..len]].concat()).is_err());
         }
         assert!(decode(&[ABC, b"Some junk"].concat()).is_err());
+    }
+
+    #[test]
+    fn incomplete_zstd_frames_are_not_reported_as_invalid_tar_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        for len in MAGIC.len()..ABC.len() {
+            let bytes = &ABC[..len];
+            let read = decode(bytes).unwrap_err();
+            let extract = crate::extract(bytes, dir.path()).unwrap_err();
+            for error in [read, extract] {
+                assert_eq!(crate::archive_error_code(&error), "Z_BUF_ERROR", "{len}");
+                assert_eq!(error.to_string(), "unexpected end of file");
+            }
+        }
+        let error = crate::extract(ABC, dir.path()).unwrap_err();
+        assert_eq!(crate::archive_error_code(&error), "ETAR");
+    }
+
+    #[test]
+    fn truncated_next_frame_precedes_an_unrecognized_tar_header() {
+        // Node v24.24.0 ZstdDecompressContext consumes adjacent frames.
+        // This RLE block expands to one non-tar header.
+        let frame = b"\x28\xb5\x2f\xfd\x60\0\x01\x03\x10\0z";
+        assert_eq!(decode(frame).unwrap(), vec![b'z'; 512]);
+        let dir = tempfile::tempdir().unwrap();
+        let bad = [frame.as_slice(), &MAGIC].concat();
+        let error = crate::extract(&bad, dir.path()).unwrap_err();
+        assert_eq!(crate::archive_error_code(&error), "Z_BUF_ERROR");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }
 
     #[test]

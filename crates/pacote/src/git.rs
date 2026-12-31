@@ -218,6 +218,15 @@ fn no_install_work(repo: &str, root: &Path, pkg: &Value) -> io::Result<bool> {
     Ok(true)
 }
 
+// pacote/lib/git.js reads both manifests through package-json, whose
+// parser removes one initial BOM. Keep the raw fields for the existing
+// preparation and identity checks, and never rewrite the archived bytes.
+fn checkout_manifest(root: &Path) -> io::Result<Value> {
+    let bytes = fs::read(root.join("package.json"))?;
+    let source = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    Ok(serde_json::from_slice(source)?)
+}
+
 fn fetch(
     c: &Config,
     resolved: &str,
@@ -276,7 +285,7 @@ fn fetch(
             (dir, data)
         }
     };
-    let mut pkg: Value = serde_json::from_slice(&fs::read(dir.path().join("package.json"))?)?;
+    let mut pkg = checkout_manifest(dir.path())?;
     let invalid = || Error::other("EINVALIDPACKAGEDATA: git dependency requires name and version");
     let name = pkg["name"].as_str().ok_or_else(invalid)?;
     let version = pkg["version"].as_str().ok_or_else(invalid)?;
@@ -334,8 +343,7 @@ fn fetch(
             .pack_bytes()?;
             let checked = tempfile::tempdir()?;
             super::extract(&bytes, checked.path())?;
-            let manifest = fs::read(checked.path().join("package.json"))?;
-            let prepared: Value = serde_json::from_slice(&manifest)?;
+            let prepared = checkout_manifest(checked.path())?;
             if prepared["name"] != name || prepared["version"] != version {
                 return Err(invalid());
             }
@@ -845,6 +853,26 @@ impl<'a> GitFetcher<'a> {
 mod tests {
     use super::no_install_work;
     use serde_json::json;
+
+    // npm/pacote v22.0.1 lib/git.js manifest() delegates to package-json
+    // and npm/cli 7acc3775 json-parse-even-better-errors strips /^\uFEFF/.
+    #[test]
+    fn checkout_manifest_strips_only_an_initial_bom() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("package.json");
+        let pkg = json!({"name":"demo","version":"1.0.0","scripts":{"prepare":"build"}});
+        for prefix in ["", "\u{feff}", "\u{feff}\u{feff}", " \u{feff}"] {
+            let text = format!("{prefix}{pkg}");
+            std::fs::write(&file, &text).unwrap();
+            let result = super::checkout_manifest(tmp.path());
+            if prefix.is_empty() || prefix == "\u{feff}" {
+                assert_eq!(result.unwrap(), pkg);
+            } else {
+                assert!(result.is_err());
+            }
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+    }
 
     #[test]
     fn local_pack_shortcut_does_not_approve_install_work() {

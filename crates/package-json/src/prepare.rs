@@ -137,6 +137,16 @@ pub(super) fn relative(value: &str) -> String {
     path
 }
 
+// secureAndUnixifyPath preserves a final separator on nonempty targets.
+// Keys use relative() directly because path.basename strips that slash.
+pub(super) fn relative_target(raw: &str) -> String {
+    let mut target = relative(raw);
+    if !target.is_empty() && raw.ends_with(['/', '\\', ':']) {
+        target.push('/');
+    }
+    target
+}
+
 // npm/package-json v8.0.0 lib/normalize.js secureAndUnixifyPath.
 // The calling normalization step restores a trailing slash when needed.
 #[test]
@@ -260,11 +270,7 @@ fn manual_pages(
             };
             // normalizePackageMan keeps each string, even a reference
             // normalized to the empty string by secureAndUnixifyPath.
-            let mut path = relative(name);
-            if !path.is_empty() && name.ends_with(['/', '\\', ':']) {
-                path.push('/');
-            }
-            pages.push(path);
+            pages.push(relative_target(name));
         }
     } else if crate::normalize::present(&data["directories"]["man"]) {
         let raw = data["directories"]["man"]

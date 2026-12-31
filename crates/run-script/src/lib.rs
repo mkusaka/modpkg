@@ -18,6 +18,7 @@ pub use run_script_pkg::{
     script_command,
 };
 
+use modpkg_package_json::PackageJson;
 use std::{
     collections::BTreeMap,
     io,
@@ -105,7 +106,7 @@ pub fn run_script(opts: &RunOptions) -> io::Result<ScriptResult> {
     opts.validate()?;
     // @npmcli/run-script lib/run-script.js normalizes only the local
     // package. run_script_pkg receives its caller's manifest as supplied.
-    let mut pkg = modpkg_package_json::PackageJson::load(&opts.path).map_err(|error| {
+    let mut pkg = PackageJson::load_for_normalize(&opts.path).map_err(|error| {
         let kind = if error.starts_with("ENOENT:") {
             io::ErrorKind::NotFound
         } else if error.starts_with("EJSONPARSE:") {
@@ -117,4 +118,24 @@ pub fn run_script(opts: &RunOptions) -> io::Result<ScriptResult> {
     })?;
     pkg.normalize().map_err(io::Error::other)?;
     run_script_pkg(opts, &pkg.content)
+}
+
+// npm/run-script v11.0.0 test/run-script.js "no package provided,
+// local package read" and "package provided, skip look up".
+#[test]
+fn local_manifest_normalization_does_not_affect_supplied_packages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let opts = RunOptions::new(tmp.path(), "test");
+    let file = tmp.path().join("package.json");
+    for input in ["null", "false", "0", r#""""#] {
+        std::fs::write(&file, input).unwrap();
+        let err = run_script(&opts).unwrap_err();
+        assert_eq!(err.to_string(), modpkg_package_json::NO_CONTENT);
+        let supplied = run_script_pkg(&opts, &serde_json::json!({})).unwrap();
+        assert_eq!(supplied.code, 0);
+    }
+    std::fs::write(file, "{").unwrap();
+    let error = run_script(&opts).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(error.to_string().starts_with("EJSONPARSE:"));
 }

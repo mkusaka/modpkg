@@ -2,6 +2,7 @@
 mod checksum;
 pub use checksum::{ChecksumError, FileFetchError};
 use modpkg_npm_package_arg::{Kind, resolve};
+use modpkg_package_json::PackageJson;
 use modpkg_ssri::{Integrity, from_data};
 use serde_json::Value;
 use std::{
@@ -10,7 +11,29 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-/// The native extractor handles uncompressed POSIX tar and gzip archives.
+pub(super) fn save_tarball(dir: &Path, target: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    let builder = {
+        // fs-minipass WriteStream defaults to 0666 subject to the
+        // caller's umask. Apply it at creation, never by chmod.
+        use std::os::unix::fs::PermissionsExt;
+        let mut builder = tempfile::Builder::new();
+        builder.permissions(fs::Permissions::from_mode(0o666));
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = tempfile::Builder::new();
+    let mut temp = builder.tempfile_in(dir)?;
+    temp.write_all(bytes)?;
+    temp.flush()?;
+    temp.persist_noclobber(target)?;
+    Ok(())
+}
+
+/// The native extractor handles plain, gzip and Zstandard tar archives.
 /// Callers still validate the file path, source and integrity separately.
 pub fn archive_suffix(input: &str) -> bool {
     [".tgz", ".tar.gz", ".tar"].iter().any(|suffix| {
@@ -98,20 +121,22 @@ enum Request<'a> {
     Global,
 }
 
-fn read_manifest(root: &Path, raw: &str, request: Request<'_>) -> Result<Value, String> {
-    // npm reports the requested archive, never a scratch extraction path.
-    // Keep invalid inputs and errors inside the archive on their own paths.
-    let file_error = |error: io::Error| {
-        let message = match error.kind() {
-            ErrorKind::NotFound => "ENOENT: no such file or directory",
-            ErrorKind::NotADirectory => "ENOTDIR: not a directory",
-            _ => return error.to_string(),
-        };
-        match std::path::absolute(root.join(local_input(raw))) {
-            Ok(file) => format!("{message}, open '{}'", file.display()),
-            Err(_) => error.to_string(),
-        }
+// npm reports the requested archive, never a scratch extraction path.
+// Keep invalid inputs and errors inside the archive on their own paths.
+fn file_diagnostic(root: &Path, raw: &str, error: io::Error) -> String {
+    let message = match error.kind() {
+        ErrorKind::NotFound => "ENOENT: no such file or directory",
+        ErrorKind::NotADirectory => "ENOTDIR: not a directory",
+        _ => return error.to_string(),
     };
+    match std::path::absolute(root.join(local_input(raw))) {
+        Ok(file) => format!("{message}, open '{}'", file.display()),
+        Err(_) => error.to_string(),
+    }
+}
+
+fn read_manifest(root: &Path, raw: &str, request: Request<'_>) -> Result<Value, String> {
+    let file_error = |error| file_diagnostic(root, raw, error);
     let (path, resolved) = local_path(root, raw).map_err(file_error)?;
     let bytes = fs::read(path).map_err(file_error)?;
     local_manifest(root, &bytes, &resolved, request)
@@ -152,7 +177,7 @@ fn local_manifest(
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     super::extract(bytes, temp.path())
         .map_err(|e| format!("{}: {e}", super::archive_error_code(&e)))?;
-    let mut manifest = modpkg_package_json::PackageJson::load_for_normalize(temp.path())?;
+    let mut manifest = PackageJson::load_for_normalize(temp.path())?;
     manifest.normalize()?;
     let mut pkg = manifest.content;
     let dependency = match request {
@@ -217,7 +242,7 @@ pub fn extract_with_conflicts(data: &[u8], dest: &Path) -> io::Result<Vec<super:
     if !files.contains(Path::new("package.json")) {
         return Err(Error::new(ErrorKind::InvalidData, "missing package.json"));
     }
-    let mut pkg = modpkg_package_json::PackageJson::load(dest).map_err(Error::other)?;
+    let mut pkg = PackageJson::load_for_normalize(dest).map_err(Error::other)?;
     pkg.normalize().map_err(Error::other)?;
     #[cfg(unix)]
     {
@@ -349,17 +374,17 @@ impl FileFetcher {
         observe: &mut dyn FnMut(&str, FileEvent),
         read: impl FnOnce(&Path) -> io::Result<Vec<u8>>,
     ) -> Result<Self, String> {
-        let (path, from) = local_path(root, raw).map_err(|e| {
-            if e.kind() == ErrorKind::NotFound {
-                let file = root.join(local_input(raw));
-                format!(
-                    "ENOENT: no such file or directory, open '{}' ({e})",
-                    file.display()
-                )
-            } else {
-                e.to_string()
-            }
-        })?;
+        let (path, from) = local_path(root, raw).map_err(|e| file_diagnostic(root, raw, e))?;
+        // An archive can disappear between validation and a cache miss.
+        // Format only errors from the source, not a failed cache operation.
+        let read_source = || {
+            read(&path).map_err(|error| match error.kind() {
+                ErrorKind::NotFound | ErrorKind::NotADirectory => {
+                    Error::new(error.kind(), file_diagnostic(root, raw, error))
+                }
+                _ => error,
+            })
+        };
         let (data, integrity) = if let Some(sri) = options.integrity {
             // Keep the original path validation even on a verified cache hit.
             let pin = match Integrity::parse(sri) {
@@ -367,7 +392,7 @@ impl FileFetcher {
                 Err(error) => {
                     observe(&from, FileEvent::InvalidPin);
                     if let Some(output) = report
-                        && let Ok(data) = read(&path)
+                        && let Ok(data) = read_source()
                     {
                         *output = ChecksumError::describe(sri, &data).map(Box::new);
                     }
@@ -383,7 +408,7 @@ impl FileFetcher {
                 true,
                 |kind| {
                     reason = Some(kind);
-                    read(&path)
+                    read_source()
                 },
                 |bytes| {
                     mismatch = true;
@@ -406,7 +431,7 @@ impl FileFetcher {
             data.map_err(|e| e.to_string())?
         } else {
             observe(&from, FileEvent::ReadSource);
-            let data = read(&path).map_err(|e| e.to_string())?;
+            let data = read_source().map_err(|e| e.to_string())?;
             let algorithm = options
                 .default_integrity_algorithm
                 .filter(|name| !name.is_empty())
@@ -418,12 +443,20 @@ impl FileFetcher {
             )
         };
         let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        extract(&data, temp.path())
+        // This private extraction only loads the manifest. Keep parsing
+        // outside the tar error mapping, and defer executable modes to
+        // the actual destination where the normalized bins are known.
+        let mode = super::ArchiveMode::Extract;
+        let contents = super::extract_with_mode(&data, temp.path(), mode)
             .map_err(|e| format!("{}: {e}", super::archive_error_code(&e)))?;
+        if !contents.files.contains(Path::new("package.json")) {
+            return Err("ETAR: missing package.json".into());
+        }
+        drop(contents);
         let mut package = if options.full_read_json {
-            modpkg_package_json::PackageJson::prepare(temp.path())?.content
+            PackageJson::prepare(temp.path())?.content
         } else {
-            let mut json = modpkg_package_json::PackageJson::load(temp.path())?;
+            let mut json = PackageJson::load_for_normalize(temp.path())?;
             json.normalize()?;
             json.content
         };
@@ -495,11 +528,7 @@ impl FileFetcher {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        fs::create_dir_all(dir)?;
-        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-        self.write_tarball(temp.as_file_mut())?;
-        temp.persist_noclobber(target)?;
-        Ok(())
+        save_tarball(dir, target, &self.data)
     }
 
     /// Return pacote's source metadata only after the copy has been published.
@@ -680,6 +709,36 @@ mod tests {
         assert_eq!(fs::read(dest.join("package.json")).unwrap(), &data[..]);
         for name in ["sample.tar.bak", "sample.tar/", "x", "é"] {
             assert!(!archive_suffix(name));
+        }
+    }
+
+    // npm/pacote v22.0.1 test/fetcher.js "extract" file-not-found
+    // can also occur after the initial local path validation.
+    #[test]
+    fn missing_source_after_cache_lookup_reports_the_requested_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("gone.tgz");
+        fs::write(&file, "data").unwrap();
+        let pin = from_data(b"data", "sha512").unwrap().to_string();
+        for integrity in [None, Some(pin.as_str())] {
+            let options = FileOptions {
+                integrity,
+                ..Default::default()
+            };
+            let result = FileFetcher::open_with_reader(
+                root,
+                "file:gone.tgz",
+                &root.join("cache"),
+                &options,
+                None,
+                &mut |_, _| {},
+                |_| Err(ErrorKind::NotFound.into()),
+            );
+            let path = std::path::absolute(&file).unwrap();
+            let path = path.display();
+            let message = format!("ENOENT: no such file or directory, open '{path}'");
+            assert_eq!(result.err().unwrap(), message);
         }
     }
 

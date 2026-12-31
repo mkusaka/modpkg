@@ -54,6 +54,28 @@ fn tarball_manifest_decodes_utf8_before_json_parsing() {
     fs::write(root.join("a.tgz"), archive_bytes(b"{\xff}")).unwrap();
     let err = manifest(root, "a.tgz").unwrap_err();
     assert!(err.starts_with("EJSONPARSE:"));
+    let opened = modpkg_pacote::open_file(root, "a.tgz", &root.join("cache"));
+    assert_eq!(opened.err().unwrap(), err);
+}
+
+// npm/pacote v22.0.1 lib/file.js manifest() and extract() both
+// dispatch to PackageJson.normalize when fullReadJson is disabled.
+#[test]
+fn falsy_manifests_keep_normalization_errors_separate_from_tar_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache");
+    for value in [Value::Null, json!(false), json!(0), json!("")] {
+        let data = archive(value);
+        fs::write(root.join("sample.tgz"), &data).unwrap();
+        let expected = modpkg_package_json::NO_CONTENT;
+        assert_eq!(manifest(root, "sample.tgz").unwrap_err(), expected);
+        let opened = modpkg_pacote::open_file(root, "sample.tgz", &cache);
+        assert_eq!(opened.err().unwrap(), expected);
+        let dest = tempfile::tempdir().unwrap();
+        let error = modpkg_pacote::file::extract(&data, dest.path()).unwrap_err();
+        assert_eq!(error.to_string(), expected);
+    }
 }
 
 // npm/pacote v22.0.1 test/fetcher.js "tarballFile" and "extract".
@@ -334,6 +356,22 @@ fn relative_url_spellings_keep_the_project_boundary() {
 
 #[test]
 fn missing_tarball() {
+    // npm/pacote v22.0.1 test/fetcher.js "extract" file-not-found
+    // reports open and the requested filename without an OS suffix.
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache");
+    fs::write(root.path().join("file"), "data").unwrap();
+    let check = |path: &str, reason: &str| {
+        let file = std::path::absolute(root.path().join(path)).unwrap();
+        let expected = format!("{reason}, open '{}'", file.display());
+        let spec = format!("file:{path}");
+        let result = modpkg_pacote::open_file(root.path(), &spec, &cache);
+        assert_eq!(result.err().unwrap(), expected);
+        assert_eq!(manifest(root.path(), &spec).unwrap_err(), expected);
+    };
+    check("missing.tgz", "ENOENT: no such file or directory");
+    #[cfg(unix)]
+    check("file/test.tgz", "ENOTDIR: not a directory");
     let tmp = tempfile::tempdir().unwrap();
     let sri = modpkg_ssri::from_data(b"abc", "sha512")
         .unwrap()

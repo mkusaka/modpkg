@@ -245,22 +245,22 @@ fn extract_with_mode(data: &[u8], dest: &Path, mode: ArchiveMode) -> io::Result<
 /// Decoding and tar parsing share an I/O stack. Preserve the original
 /// decoder failure kind even when the tar reader wraps it.
 #[derive(Debug)]
-struct GzipError(io::Error, ErrorKind);
+struct CodecError(io::Error, ErrorKind);
 
-impl std::fmt::Display for GzipError {
+impl std::fmt::Display for CodecError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(&self.0, f)
     }
 }
 
-impl std::error::Error for GzipError {
+impl std::error::Error for CodecError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.0)
     }
 }
 
 pub fn archive_error_code(error: &io::Error) -> &'static str {
-    let decoder = error.get_ref().and_then(|e| e.downcast_ref::<GzipError>());
+    let decoder = error.get_ref().and_then(|e| e.downcast_ref::<CodecError>());
     match decoder.map(|e| e.1) {
         Some(ErrorKind::UnexpectedEof) => "Z_BUF_ERROR",
         Some(ErrorKind::InvalidData | ErrorKind::InvalidInput) => "Z_DATA_ERROR",
@@ -298,7 +298,7 @@ impl<R: io::BufRead> io::Read for InspectionDecoder<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.0.read(buf).map_err(|error| {
             let kind = self.0.failure.unwrap_or_else(|| error.kind());
-            Error::new(kind, GzipError(error, kind))
+            Error::new(kind, CodecError(error, kind))
         })
     }
 }
@@ -312,7 +312,7 @@ impl<R: io::BufRead> ArchiveDecoder<R> {
     fn new(reader: R) -> io::Result<Self> {
         let first = gzip_header::member(reader).map_err(|e| {
             let kind = e.kind();
-            Error::new(kind, GzipError(e, kind))
+            Error::new(kind, CodecError(e, kind))
         })?;
         Ok(Self {
             gzip: Some(first),
@@ -417,7 +417,7 @@ fn unpack_stream(
         let result = visit_entries(&mut decoder, dest, mode, &mut saw_entry);
         // Preserve decoder diagnostics even before the first tar header.
         if let Some(kind) = decoder.failure {
-            return result.map_err(|e| Error::new(e.kind(), GzipError(e, kind)));
+            return result.map_err(|e| Error::new(e.kind(), CodecError(e, kind)));
         }
         // node-tar reports an invalid gzip trailer before declaring a small
         // payload unrecognizable. tar-rs can stop at the first bad header.
@@ -427,12 +427,24 @@ fn unpack_stream(
             if let Err(error) = io::copy(&mut tail, &mut io::sink())
                 && let Some(kind) = decoder.failure
             {
-                return Err(Error::new(kind, GzipError(error, kind)));
+                return Err(Error::new(kind, CodecError(error, kind)));
             }
         }
         result
     } else if prefix.starts_with(&zstd::MAGIC) {
-        visit_entries(zstd::reader(reader)?, dest, mode, &mut saw_entry)
+        let mut decoder = zstd::reader(reader)?;
+        let result = visit_entries(&mut decoder, dest, mode, &mut saw_entry);
+        // As for gzip, a nearby truncated frame can precede the
+        // unrecognized-tar diagnostic. Keep the same 16 KiB limit.
+        if !checkout
+            && !saw_entry
+            && let Err(error) = &result
+            && archive_error_code(error) == "ETAR"
+        {
+            let mut tail = io::Read::take(&mut decoder, 16 * 1024);
+            io::copy(&mut tail, &mut io::sink())?;
+        }
+        result
     } else if plain_tar(prefix, checkout) {
         visit_entries(reader, dest, mode, &mut saw_entry)
     } else {
@@ -442,10 +454,11 @@ fn unpack_stream(
     // was seen. Preserve later errors and checkout diagnostics.
     if !checkout && !saw_entry {
         if let Err(e) = &result
-            && !matches!(
-                e.kind(),
-                ErrorKind::Other | ErrorKind::InvalidData | ErrorKind::UnexpectedEof
-            )
+            && (archive_error_code(e) != "ETAR"
+                || !matches!(
+                    e.kind(),
+                    ErrorKind::Other | ErrorKind::InvalidData | ErrorKind::UnexpectedEof
+                ))
         {
             return result;
         }
