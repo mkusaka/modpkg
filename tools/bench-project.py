@@ -325,8 +325,7 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                         compare_entries("bun", "online-prime", expected, seeded_bun)
                 compare_entries(name, pair, expected, entries)
                 if pair:
-                    if prime_bun is not None:
-                        sample["npm_hidden_lock"] = TREE["HIDDEN"] in entries
+                    sample["npm_hidden_lock"] = TREE["HIDDEN"] in entries
                     samples.append(dict(runner=name, pair=pair, **sample))
     medians = {name: statistics.median(row["elapsed_ms"] for row in samples
                                        if row["runner"] == name) for name in commands}

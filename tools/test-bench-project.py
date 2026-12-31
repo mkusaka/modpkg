@@ -422,6 +422,7 @@ Path('node_modules/.package-lock.json').write_bytes(b'{}')
         with patch("subprocess.check_output", side_effect=measure):
             r = self.replay(2, phase_timing=True)
         self.assertEqual(len(seen), 6)
+        self.assertTrue(all(row["npm_hidden_lock"] is True for row in r["samples"]))
         self.assertTrue(all(not d.exists() for d in seen))
         self.assertEqual(r["median_phase_ms"]["npm"], {"command:ci":100, "reify":88, "reify:unpack":70})
         self.assertEqual(r["median_phase_ms"]["mod"], {"command:ci":100, "reify":88})

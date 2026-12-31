@@ -2936,3 +2936,42 @@ counting allocator around the second `entry.path()` lookup recorded zero
 allocations and zero bytes on this input, just like converting the already
 validated Unix path bytes. Removing a lookup is not evidence of savings
 for this project or proof about longer, prefixed names in other archives.
+
+### The checked-out project is not necessarily Bun-comparable
+
+On x86_64 Linux tmpfs, `actions/checkout` at
+`f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a` produced 16,734 npm
+snapshot entries: 14,847 files, 1,845 directories, and 42 symlinks.
+The npm 12.2.3 reference included 585 installed package locations using
+556 distinct verified cache objects (24,875,413 compressed bytes, all found).
+The complete npm tree digest was
+`92e6c2cf4bc5e338c3ff616be4a127ad8b821e05f57da7b1148840d777cdfcd2`;
+public and hidden lock digests were
+`4f8c64aa3807a20365c0b9c1ef4c4639549146a1ebd9ebe379e8fde1dff7938e`
+and `328518b96cc461d43a5e5723a21bb5b0ebeb4cc54f0e1c9f2cb5027421d6a421`.
+
+The optional Bun 1.5.0 online prime had **3,791 differing snapshot paths**
+even after allowing the absent private lock. Differences included
+`node_modules/@actions/tool-cache/node_modules/semver` and its related
+bin links. The harness emitted **zero timing rows**. This is neither a
+Bun-to-native speed comparison nor a claim that the application fails under
+Bun. Do not quote timings for that comparison or normalize away the layout.
+
+A separate ordinary offline comparison with npm and the optimized native
+binary `1471d3246e4469c9724e219135270f9ef03a91b4b5446ce6247bf53896c680cc`
+passed all eight measured installs (plus one warmup per runner). Each ran
+in a fresh directory with scripts disabled and a private seeded cache;
+the manifest, both locks, and the complete npm snapshot were validated.
+Figures exclude cache hydration, snapshot verification, and application tests.
+
+| Round | First | npm ms | mod ms | npm peak MiB | mod peak MiB |
+|---:|---|---:|---:|---:|---:|
+| 1 | npm | 9484 | 549 | 433.4 | 29.0 |
+| 2 | mod | 7289 | 579 | 426.1 | 29.0 |
+| 3 | npm | 7998 | 668 | 431.6 | 29.1 |
+| 4 | mod | 10793 | 1659 | 425.7 | 29.1 |
+
+Median elapsed was 8741 ms for npm and 623 ms for mod. The within-round
+native-minus-npm median was -8132.5 ms and -399.8 MiB peak RSS. The shared
+host had concurrent work: the variance matters, and this fixture does not
+establish a general speed factor.
