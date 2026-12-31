@@ -1527,6 +1527,7 @@ impl Arborist {
             return Ok((tree, true));
         }
         let mut staged = Vec::new();
+        let mut scaffolds = linked::Scaffolds::default();
         let mut payload_peers = Vec::new();
         let old_version = tree.original.as_ref().map(|lock| lock.version);
 
@@ -1594,6 +1595,15 @@ impl Arborist {
                     // Scoped and nested packages still need their parents.
                     let parent = dest.parent().unwrap();
                     if parent != modules {
+                        if self.linked {
+                            if let Some((owner, _)) = location.rsplit_once("/node_modules/") {
+                                if tree.inventory.get(owner).is_some_and(|node| !node.is_top()) {
+                                    scaffolds
+                                        .record(parent, &stage.0.join(owner))
+                                        .map_err(io_error)?;
+                                }
+                            }
+                        }
                         fs::create_dir_all(parent).map_err(io_error)?;
                     }
                     fs::create_dir(&dest).map_err(io_error)?;
@@ -2026,6 +2036,7 @@ impl Arborist {
         };
         if let Some(plan) = linked_plan {
             let layout = linked::Layout {
+                scaffolds,
                 plan,
                 tree: &tree,
                 arb: self,

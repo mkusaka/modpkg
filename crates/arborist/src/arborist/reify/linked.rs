@@ -1,10 +1,12 @@
 //! Materialize the linked plan without mutating the logical ideal tree.
 pub(super) mod current;
+mod scaffolds;
 use super::{io_error, workspace, Arborist, Error, Path, PathBuf, ReifyOptions, Tree, Value};
 use crate::arborist::{
     isolated_reifier::{IsolatedTree, OmittedLink},
     rebuild::Task,
 };
+pub(super) use scaffolds::Scaffolds;
 use serde_json::json;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -12,6 +14,7 @@ use std::{
 };
 
 pub(super) struct Layout<'a> {
+    pub scaffolds: Scaffolds,
     pub plan: IsolatedTree,
     pub tree: &'a Tree,
     pub arb: &'a Arborist,
@@ -472,6 +475,7 @@ impl Layout<'_> {
                         continue;
                     }
                     fs::remove_dir_all(&task.path).map_err(io_error)?;
+                    self.scaffolds.detached(&task.path).map_err(io_error)?;
                     continue;
                 };
                 // A bundled package can also be required by a store entry.
@@ -481,6 +485,7 @@ impl Layout<'_> {
                     fs::create_dir_all(target.parent().unwrap()).map_err(io_error)?;
                     if index + 1 == paths.len() {
                         fs::rename(&task.path, &target).map_err(io_error)?;
+                        self.scaffolds.detached(&task.path).map_err(io_error)?;
                         task.path = root.join(physical);
                     } else {
                         let base = task.path.canonicalize().map_err(io_error)?;

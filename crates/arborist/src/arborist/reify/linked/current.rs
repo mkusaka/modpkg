@@ -41,6 +41,7 @@ pub(in crate::arborist::reify) fn reuse(
     let plan =
         tree.isolated_tree_with_options(&root.canonicalize().map_err(io_error)?, options, inert)?;
     let layout = Layout {
+        scaffolds: Default::default(),
         plan,
         tree,
         arb,
