@@ -1,6 +1,7 @@
 //! Queue of pending dependency requests from lib/arborist/build-ideal-tree.js.
 //! The caller supplies registry manifests. Ordinary dependency and simple peer placement
 //! is supported; reject unimplemented policies before returning a tree.
+mod bundle_flags;
 mod legacy_peers;
 mod preview;
 use crate::{Arborist, Edge, Error, Flags, Inventory, Node, Tree};
@@ -304,6 +305,7 @@ impl Arborist {
             unreviewed_scripts: Vec::new(),
             patch_recovery: None,
             peer_replacements: Vec::new(),
+            pre_bundle_providers: Default::default(),
             trust_optional_peers: !self.save && update_names.is_empty() && self.removals.is_empty(),
             legacy_peer_deps: self.legacy_peer_deps,
             overlays: self.overlays.clone(),
@@ -838,6 +840,15 @@ impl Arborist {
         // build-ideal-tree.js #fixDepFlags resets flags and prunes extraneous
         // nodes after mutating a tree loaded from disk. A fresh tree or an
         // unchanged lock may still contain a nested optional peer provider.
+        if loads.is_some()
+            && lock.is_none()
+            && self.install_strategy == crate::InstallStrategy::Hoisted
+            && !self.global_install
+            && self.overlays.is_empty()
+            && update_names.is_empty()
+        {
+            tree.remember_required_bundle_providers();
+        }
         tree.prune_for_install(tree.original.is_none() || !mutated);
         if let Some(prior) = lock.filter(|_| !updated.is_empty()) {
             tree.dedupe_updated_peers(prior)?;

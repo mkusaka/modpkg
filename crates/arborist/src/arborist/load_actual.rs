@@ -810,6 +810,7 @@ impl Arborist {
             unreviewed_scripts: Vec::new(),
             patch_recovery: None,
             peer_replacements: Vec::new(),
+            pre_bundle_providers: Default::default(),
             trust_optional_peers: false,
             legacy_peer_deps: self.legacy_peer_deps,
             overlays: Default::default(),

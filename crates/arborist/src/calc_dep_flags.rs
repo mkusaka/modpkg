@@ -122,6 +122,17 @@ impl Tree {
                 }
                 continue;
             }
+            if let Some(providers) = self.pre_bundle_providers.get(location) {
+                for to in providers {
+                    if let Some((i, _, child)) = flags.get_full_mut(to.as_str()) {
+                        // These were production edges, so all classification
+                        // bits propagate exactly as they would from the owner.
+                        if child.unset(current) {
+                            queue.push(i);
+                        }
+                    }
+                }
+            }
             for edge in node.edges_out.values() {
                 let Some(to) = edge.to.as_deref() else {
                     continue;

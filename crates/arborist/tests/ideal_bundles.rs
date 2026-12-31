@@ -343,3 +343,6 @@ fn preview_empty_bundle() {
 fn preview_installed_bundle() {
     preview_bundle(true);
 }
+
+#[path = "support/pre_bundle_flags.rs"]
+mod pre_bundle_flags;

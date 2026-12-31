@@ -393,6 +393,9 @@ pub struct Tree {
     pub unreviewed_scripts: Vec<serde_json::Value>,
     pub patch_recovery: Option<Box<crate::patched_dependencies::PatchRecovery>>,
     peer_replacements: Vec<crate::Edge>,
+    // Flag-only requirements from fresh hoisted placement, before archive
+    // members shadow registry providers. Never reconstructed from a lock.
+    pub(crate) pre_bundle_providers: std::collections::HashMap<String, Vec<String>>,
     trust_optional_peers: bool,
     pub(crate) legacy_peer_deps: bool,
     overlays: Overlays,
@@ -444,6 +447,7 @@ impl Tree {
             unreviewed_scripts: Vec::new(),
             patch_recovery: None,
             peer_replacements: Vec::new(),
+            pre_bundle_providers: Default::default(),
             trust_optional_peers: false,
             legacy_peer_deps,
             overlays: Default::default(),
