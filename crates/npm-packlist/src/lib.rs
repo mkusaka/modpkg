@@ -111,7 +111,7 @@ fn negative_basename(pattern: &str) -> Option<(String, String)> {
     // stem could backtrack, so it cannot use this two-glob translation.
     if !literal(stem)
         || !directories.split('/').all(|dir| dir == "**" || literal(dir))
-        || suffix.starts_with('*')
+        || suffix.starts_with('*') && !arms.split('|').all(literal)
         || !simple(suffix)
         || !arms.split('|').all(|arm| !arm.is_empty() && simple(arm))
     {
@@ -122,7 +122,11 @@ fn negative_basename(pattern: &str) -> Option<(String, String)> {
     } else {
         format!("{prefix}{arms}{suffix}")
     };
-    Some((format!("{prefix}*{suffix}"), exclude))
+    // A leading suffix star participates in every denied arm. Collapse
+    // it only in the positive glob so an adjacent star never becomes
+    // a recursive ** component.
+    let tail = suffix.strip_prefix('*').unwrap_or(suffix);
+    Some((format!("{prefix}*{tail}"), exclude))
 }
 
 fn files_matcher(entry: &str) -> Option<FilesMatcher> {
@@ -667,7 +671,16 @@ fn add_ignore_variants(
 // collapse a path component, or join two stars into a recursive wildcard.
 fn can_omit_group(prefix: &str, suffix: &str) -> bool {
     if matches!(prefix, "" | "!") || prefix.ends_with('/') {
-        return suffix.starts_with(|c: char| c.is_ascii_alphanumeric())
+        // With dot:true an omitted stem can leave a dotfile such as
+        // ".js". A lone dot or a parent component is never a filename.
+        let literal = suffix.strip_prefix('.').unwrap_or(suffix);
+        let class = suffix
+            .strip_prefix('[')
+            .and_then(|s| s.split_once(']'))
+            .is_some_and(|(body, _)| !body.is_empty() && !body.contains(['[', '/']));
+        return literal.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || class
+            || (suffix.starts_with('?') && !suffix.starts_with("?("))
             || (suffix.starts_with('*') && !suffix.starts_with("**"));
     }
     !prefix.ends_with('*') || !suffix.starts_with('*')

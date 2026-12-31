@@ -72,6 +72,7 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
     };
     let mut first = None;
     let mut result = String::new();
+    let mut keep_original = false;
     let strict_strings = o.loose && !r.test_options().loose;
     for (i, (v, raw)) in sorted.iter().enumerate() {
         let included = if strict_strings && let VersionInput::Text(text) = (*raw).into() {
@@ -82,6 +83,11 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
         } else {
             r.try_test(v)?
         };
+        // Even when the original range is already shorter, a later
+        // candidate can reach a comparator that fails revalidation.
+        if keep_original {
+            continue;
+        }
         if included {
             first.get_or_insert(i);
         } else if let Some(j) = first.take() {
@@ -109,10 +115,19 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
             // The result can only grow. Each UTF-16 unit uses at most
             // three UTF-8 bytes, so this bound also covers Unicode spaces
             // in raw inputs without repeatedly scanning the output.
-            if result.len() >= range.len().saturating_mul(3) {
+            keep_original = result.len() >= range.len().saturating_mul(3);
+            // ordered() has already constructed all versions with o.
+            // Only direct comparators and rechecked bounds can fail now.
+            if keep_original
+                && !matches!(input, RangeInput::Comparator(_))
+                && !Range::recheck_bounds(&r.raw, o)
+            {
                 return Ok(range.to_owned());
             }
         }
+    }
+    if keep_original {
+        return Ok(range.to_owned());
     }
     if let Some(j) = first {
         if j == 0 {
@@ -130,6 +145,29 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
     } else {
         Ok(range.to_string())
     }
+}
+
+// npm/node-semver 10745038 ranges/simplify.js tests every candidate
+// before choosing between the original and the simplified expression.
+#[test]
+fn keeping_the_shorter_range_does_not_hide_late_comparator_errors() {
+    let options = Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    // Adding the missing prerelease separator exceeds MAX_LENGTH.
+    // Only the final version reaches this bound after the >4.1.0 guard.
+    let bound = format!("1.2.3{}bbb", "a.".repeat(124));
+    let range = format!("1.0.0 || 2.0.0 || 3.0.0 || 4.0.0 || >4.1.0 >={bound}");
+    let build = "a".repeat(240);
+    let raw: Vec<_> = (1..=4)
+        .flat_map(|n| [format!("{n}.0.0+{build}"), format!("{n}.0.1")])
+        .collect();
+    let mut versions: Vec<_> = raw.iter().map(String::as_str).collect();
+    assert_eq!(simplify_with(&versions, &range, options).unwrap(), range);
+    versions.push("5.0.0");
+    let error = simplify_with(&versions, &range, options).unwrap_err();
+    assert_eq!(error, Error::InvalidVersion);
 }
 
 // npm/node-semver 10745038 ranges/simplify.js calls satisfies even

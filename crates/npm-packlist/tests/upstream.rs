@@ -23,6 +23,30 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
+// onReadIgnoreFile enables dot and matchBase, including after negation.
+#[test]
+fn optional_stems_match_a_bare_extension_in_ignore_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", ".js":"", "index.js":"", "keep.js":"",
+            "lib":{".js":"", "index.js":""}
+        }),
+    );
+    let files = |rule: &str| {
+        fs::write(root.join(".npmignore"), rule).unwrap();
+        modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap()
+    };
+    for pattern in ["?(index).js", "{,index}.js"] {
+        assert_eq!(files(pattern), ["keep.js", "package.json"]);
+        let selected = files(&format!("*.js\n!lib/{pattern}"));
+        assert_eq!(selected, ["lib/.js", "lib/index.js", "package.json"]);
+    }
+}
+
 // npm/cli 7acc3775 ignore-walk uses minimatch with matchBase and
 // extglob enabled. A leading optional prefix preserves the bare filename.
 #[test]
@@ -40,7 +64,14 @@ fn ignore_rules_match_optional_prefixes_at_component_boundaries() {
         fs::write(root.join(".npmignore"), rule).unwrap();
         modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap()
     };
-    for pattern in ["?(test-)index.js", "{,test-}index.js"] {
+    for pattern in [
+        "?(test-)index.js",
+        "{,test-}index.js",
+        "?(test-)[ix]ndex.js",
+        "{,test-}[ix]ndex.js",
+        "?(test-)?ndex.js",
+        "{,test-}?ndex.js",
+    ] {
         let root_files = files(pattern);
         assert_eq!(root_files, ["lib/other.js", "other.js", "package.json"]);
         let selected = files(&format!("*.js\n!lib/{pattern}"));
@@ -904,6 +935,29 @@ fn negative_basename_groups_are_independent_of_the_files_rule_sign() {
         "package.json",
     ];
     assert_eq!(list(&["lib/!(test|spec).js"]), expected);
+    // Minimatch appends the wildcard suffix to each negative arm.
+    let production = ["lib/.hidden.js", "lib/.js", "lib/base.js", "package.json"];
+    assert_eq!(list(&["lib/!(test|spec)*.js"]), production);
+    assert_eq!(
+        list(&["lib/*.js", "!lib/!(test|spec)*.js"]),
+        [
+            "lib/spec.js",
+            "lib/test-helper.js",
+            "lib/test.js",
+            "lib/test.js.js",
+            "package.json",
+        ]
+    );
+    assert_eq!(
+        list(&["lib/!(test|spec)*"]),
+        [
+            "lib/.hidden.js",
+            "lib/.js",
+            "lib/base.js",
+            "lib/sub/sub.js",
+            "package.json",
+        ]
+    );
     assert_eq!(
         list(&["lib/*.js", "!lib/!(test|spec).js"]),
         ["lib/spec.js", "lib/test.js", "package.json"]

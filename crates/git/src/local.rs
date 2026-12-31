@@ -27,8 +27,13 @@ fn find_with(
         if check(&path) {
             return Ok(Some(path));
         }
-        if Some(path.as_path()) == root || !path.pop() {
+        if Some(path.as_path()) == root || path == Path::new(".") || !path.pop() {
             return Ok(None);
+        }
+        // path.dirname("sub") is ".". PathBuf::pop instead leaves an
+        // empty path, which would also miss an explicit "." boundary.
+        if path.as_os_str().is_empty() {
+            path.push(".");
         }
     }
 }
@@ -65,6 +70,29 @@ pub fn is_clean(cwd: Option<&Path>) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/git v8.0.0 test/find.js "stop at root dir" and
+    // "find the git dir many folders up" with a relative cwd.
+    #[test]
+    fn relative_search_ends_at_the_current_directory() {
+        let dot = Path::new(".");
+        let sub = Path::new("sub");
+        let cwd = sub.join("child");
+        for boundary in [None, Some(dot)] {
+            let found = find_with(Some(&cwd), boundary, |path| path == dot).unwrap();
+            assert_eq!(found.as_deref(), Some(dot));
+            let mut seen = Vec::new();
+            let missing = find_with(Some(&cwd), boundary, |path| {
+                seen.push(path.to_owned());
+                false
+            })
+            .unwrap();
+            assert!(missing.is_none());
+            assert_eq!(seen, [cwd.clone(), sub.to_owned(), dot.to_owned()]);
+        }
+        let stopped = find_with(Some(&cwd), Some(sub), |path| path == dot).unwrap();
+        assert!(stopped.is_none());
+    }
 
     #[test]
     fn each_directory_is_checked_once() {

@@ -16,10 +16,11 @@ pub(super) fn read(path: &Path, include: impl Fn(&str) -> bool) -> Result<Source
     let (source, pkg) = read_parts(BufReader::new(file), include).map_err(diagnostic)?;
     // FileFetcher reads the extracted manifest even for --diff-name-only.
     // This check must not rewrite the archived bytes or probe local bin paths.
-    if pkg.get("bin").is_some() {
-        let mut manifest = modpkg_package_json::PackageJson::from_content(pkg)?;
-        crate::untar::normalize_bin(&mut manifest)?;
+    if !modpkg_package_json::has_content(&pkg) {
+        return Err(modpkg_package_json::NO_CONTENT.into());
     }
+    modpkg_package_json::PackageJson::validate_bin_declarations(&pkg)
+        .map_err(crate::untar::bin_error)?;
     Ok(source)
 }
 
@@ -61,13 +62,24 @@ fn read_stream(mut file: impl BufRead, include: impl Fn(&str) -> bool) -> io::Re
     }
 }
 
+#[derive(Debug)]
+struct ManifestError(String);
+
+impl std::fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ManifestError {}
+
 pub(super) fn diagnostic(error: io::Error) -> String {
     // libnpmdiff resolves the package manifest before untar.js runs.
     if let Some(json) = error
         .get_ref()
-        .and_then(|cause| cause.downcast_ref::<serde_json::Error>())
+        .and_then(|cause| cause.downcast_ref::<ManifestError>())
     {
-        return format!("EJSONPARSE: Invalid package.json: {json}");
+        return format!("EJSONPARSE: {json}");
     }
     let detail = error.to_string();
     let code = match modpkg_pacote::archive_error_code(&error) {
@@ -263,7 +275,10 @@ fn unpack(
     // Decode like pacote without rewriting the original file for diffing.
     let text = String::from_utf8_lossy(data);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let pkg: serde_json::Value = serde_json::from_str(text).map_err(io::Error::other)?;
+    let pkg: serde_json::Value = serde_json::from_str(text).map_err(|error| {
+        let message = modpkg_package_json::syntax_error(text.as_bytes(), &error);
+        io::Error::other(ManifestError(message))
+    })?;
     source.set_manifest(&pkg).map_err(io::Error::other)?;
     Ok((source, pkg))
 }

@@ -390,6 +390,38 @@ fn requires_tree() {
     );
 }
 
+// npm/cli 7acc3775 pacote/lib/dir.js manifest uses the normalizing
+// reader from fetcher.js before any packlist or prepare callback.
+#[test]
+fn directory_manifest_rejects_falsy_json_before_normalization() {
+    for raw in ["null", "false", "0", "-0", r#""""#] {
+        let tmp = package(raw);
+        let err = DirFetcher::open(tmp.path(), "file:demo", opts())
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), "Can not normalize without content", "{raw}");
+    }
+}
+
+// npm/cli 7acc3775 pacote/lib/dir.js delegates to read-package.js.
+// The regular-file guard must preserve Node's readFile diagnostic.
+#[test]
+fn directory_in_place_of_manifest_preserves_the_read_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("package.json")).unwrap();
+    let err = DirFetcher::open(tmp.path(), "file:demo", opts())
+        .err()
+        .unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::IsADirectory);
+    assert_eq!(
+        err.to_string(),
+        concat!(
+            "EISDIR: Could not read package.json: Error: ",
+            "EISDIR: illegal operation on a directory, read"
+        )
+    );
+}
+
 #[test]
 fn missing_directory() {
     let tmp = tempfile::tempdir().unwrap();

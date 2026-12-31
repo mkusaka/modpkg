@@ -23,9 +23,17 @@ impl Default for RetryPolicy {
 
 impl RetryPolicy {
     pub(crate) fn delay(self, attempt: usize) -> Duration {
-        let mut delay = self.min_timeout;
-        for _ in 1..attempt {
-            delay = delay.saturating_mul(self.factor);
+        // createTimeout floors the base before exponentiation. A zero
+        // factor puts the only nonzero delay last after the numeric sort.
+        let mut delay = self.min_timeout.max(Duration::from_millis(1));
+        if self.factor == 0 {
+            if attempt < self.retries {
+                return Duration::ZERO;
+            }
+        } else {
+            for _ in 1..attempt {
+                delay = delay.saturating_mul(self.factor);
+            }
         }
         delay.min(self.max_timeout)
     }
@@ -83,6 +91,25 @@ impl RetryEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cli 7acc3775 @gar/promise-retry/lib/index.js createTimeout.
+    #[test]
+    fn explicit_zero_settings_follow_the_sorted_timeout_schedule() {
+        for (min, max, factor, expected) in [
+            (0, 25, 8, [1, 8, 25]),
+            (7, 15, 0, [0, 0, 7]),
+            (0, 0, 2, [0, 0, 0]),
+        ] {
+            let policy = RetryPolicy {
+                retries: 3,
+                factor,
+                min_timeout: Duration::from_millis(min),
+                max_timeout: Duration::from_millis(max),
+            };
+            let actual = [1, 2, 3].map(|attempt| policy.delay(attempt));
+            assert_eq!(actual, expected.map(Duration::from_millis));
+        }
+    }
 
     #[test]
     fn explicit_policy_wins_and_caps_delay() {

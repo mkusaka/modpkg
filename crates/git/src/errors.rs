@@ -24,14 +24,17 @@ impl GitError {
             "SSL_ERROR_SYSCALL",
             "The requested URL returned error: 503",
         ];
+        // Both .* captures stop at JavaScript line terminators. A bare
+        // CR between Git progress updates is a boundary too.
+        let lines = || stderr.split(['\r', '\n', '\u{2028}', '\u{2029}']);
         if TRANSIENT.iter().any(|s| stderr.contains(s))
-            || stderr.lines().any(|line| {
+            || lines().any(|line| {
                 line.split_once("Failed to connect to ")
                     .is_some_and(|(_, tail)| tail.contains(" Timed out"))
             })
         {
             Self::Connection
-        } else if stderr.lines().any(|line| {
+        } else if lines().any(|line| {
             line.split_once("pathspec ")
                 .is_some_and(|(_, tail)| tail.contains(" did not match any file(s) known to git"))
         }) {
@@ -86,3 +89,22 @@ impl std::fmt::Debug for GitFailure {
     }
 }
 impl std::error::Error for GitFailure {}
+
+// npm/git v8.0.0 test/make-error.js "only transient connection errors
+// are retried" and "throw matching error for missing pathspec".
+#[test]
+fn progress_updates_do_not_complete_an_unrelated_git_error() {
+    for sep in ['\r', '\n', '\u{2028}', '\u{2029}', '\u{85}'] {
+        let failed = format!("Failed to connect to repo{sep}progress Timed out");
+        let missing = format!("pathspec foo{sep}bar did not match any file(s) known to git");
+        if sep == '\u{85}' {
+            assert_eq!(GitError::classify(&failed), GitError::Connection);
+            assert_eq!(GitError::classify(&missing), GitError::Pathspec);
+        } else {
+            assert_eq!(GitError::classify(&failed), GitError::Unknown);
+            assert_eq!(GitError::classify(&missing), GitError::Unknown);
+        }
+        let retry = format!("{missing}{sep}Connection timed out");
+        assert!(GitError::classify(&retry).should_retry(1));
+    }
+}

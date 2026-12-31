@@ -62,14 +62,12 @@ fn normalize_filter(raw: &str) -> String {
     strip_dot(&path).to_owned()
 }
 
-pub(super) fn normalize_bin(manifest: &mut PackageJson) -> Result<(), String> {
-    manifest.normalize_steps(&["bin"], None).map_err(|error| {
-        if error.starts_with(r#"The "path" argument must be of type string."#) {
-            format!("ERR_INVALID_ARG_TYPE: {error}")
-        } else {
-            error
-        }
-    })
+pub(super) fn bin_error(error: String) -> String {
+    if error.starts_with(r#"The "path" argument must be of type string."#) {
+        format!("ERR_INVALID_ARG_TYPE: {error}")
+    } else {
+        error
+    }
 }
 
 // FileFetcher opens the requested tarball. DirFetcher opens its
@@ -185,7 +183,7 @@ pub fn read_with(
     if !meta.is_file() {
         return Err("Expected regular package.json in diff source".into());
     }
-    let mut manifest = PackageJson::load(&root)?;
+    let mut manifest = PackageJson::load_for_normalize(&root)?;
     // tarball.js tests relative(where, resolved), so a shared
     // node_modules ancestor does not mark a sibling as installed.
     let in_modules = match modules_parent(path) {
@@ -207,7 +205,9 @@ pub fn read_with(
         packed_manifest = Some(manifest.render_for_pack()?.into_bytes());
         manifest.content["patchedDependencies"] = patches;
     }
-    normalize_bin(&mut manifest)?;
+    manifest
+        .normalize_steps(&["binDir"], None)
+        .map_err(bin_error)?;
     let mut pkg = manifest.content;
     let mut source = Source::default();
     source.set_manifest(&pkg)?;

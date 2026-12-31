@@ -96,7 +96,10 @@ fn publication_time(date: &str) -> Option<i64> {
     }
     let bytes = named.as_bytes();
     let separator = |i: usize| {
-        matches!(bytes.get(i), Some(b' ' | b'-' | b',' | b'\t' | b'\r' | b'\n'))
+        matches!(
+            bytes.get(i),
+            Some(b' ' | b'-' | b',' | b'.' | b'/' | b'\t' | b'\r' | b'\n')
+        )
     };
     if (bytes.first().is_some_and(u8::is_ascii_alphabetic)
         || separator(1)
@@ -178,7 +181,7 @@ fn legacy_day(date: &str) -> Option<String> {
         .bytes()
         .take(11)
         .position(|b| b.is_ascii_whitespace() || matches!(b, b',' | b'Z' | b'z'))?;
-    if !(8..=10).contains(&end) {
+    if end < 5 {
         return None;
     }
     let (day, tail) = date.split_at_checked(end)?;
@@ -186,6 +189,17 @@ fn legacy_day(date: &str) -> Option<String> {
     // clock. Leave the explicit zone check to the caller.
     let (first, rest) = day.split_once(['/', '-', '.'])?;
     let (second, last) = rest.split_once(['/', '-', '.'])?;
+    // With three short fields Date.parse puts the year last unless
+    // the first number is zero or greater than 31. The pivot is 50.
+    if clock_field(first) && clock_field(second) && clock_field(last) {
+        let (year, month, day) = match first.parse::<u16>().ok()? {
+            0 | 32.. => (first, second, last),
+            _ => (last, first, second),
+        };
+        let short = year.parse::<u16>().ok()?;
+        let year = short + if short < 50 { 2000 } else { 1900 };
+        return Some(format!("{year}-{month:0>2}-{day:0>2}{tail}"));
+    }
     // V8 reads a short first field as a month when the year comes last.
     // Keep already-normalized YYYY-MM-DD on the ISO path.
     let (year, month, day) = if last.len() == 4 {
@@ -262,11 +276,9 @@ fn js_date_string(date: &str) -> Option<i64> {
     } else {
         date
     };
-    // V8 also accepts a four-digit year before a named month. Keep the
-    // explicit zone requirement for deterministic cutoffs.
-    // Legacy dates accept commas between fields without requiring a
-    // following space. Leave punctuation in the clock untouched.
-    let separator = [' ', '-', ','];
+    // Keep punctuation in the clock untouched. Legacy calendars accept
+    // commas, periods and slashes between fields without spaces.
+    let separator = [' ', '-', ',', '.', '/'];
     let padding = |c: char| c == ',' || c.is_ascii_whitespace();
     let (first, rest) = date.trim_start_matches(padding).split_once(separator)?;
     let (second, rest) = rest.trim_start_matches(padding).split_once(separator)?;
@@ -277,31 +289,38 @@ fn js_date_string(date: &str) -> Option<i64> {
     if !rest.starts_with([' ', ',']) && !rest.as_bytes()[0].is_ascii_alphabetic() {
         return None;
     }
-    let (month, day, year) = if clock_field(first) {
-        (second, first, third)
-    } else if first.len() == 4 && first.bytes().all(|c| c.is_ascii_digit()) {
-        (second, third, first)
+    let (month, first_number) = if first.bytes().all(|c| c.is_ascii_digit()) {
+        (second, first)
     } else {
-        (first, second, third)
+        (first, second)
     };
-    if !clock_field(day)
-        || year.len() != 4
-        || !year.bytes().all(|c| c.is_ascii_digit())
-        || year.starts_with("00")
-    {
-        return None;
-    }
-    // V8 checks the day against 1..=31 before applying the offset
-    // from the first of the month, even in a shorter month.
-    let day = day.parse::<u64>().ok()?;
-    if !(1..=31).contains(&day) {
-        return None;
-    }
-    let date = format!("{month} 01 {year}");
+    // A named month leaves two numeric fields. As with a numeric
+    // calendar, zero or a number above 31 identifies a year.
+    let number = |field: &str| {
+        if field.len() > 4 || !field.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        field.parse::<u16>().ok()
+    };
+    let (day, year) = match (number(first_number)?, number(third)?) {
+        (day @ 1..=31, year) | (year, day @ 1..=31) => (day, year),
+        _ => return None,
+    };
+    let year = match year {
+        y @ 0..=49 => 2000 + y,
+        y @ 50..=99 => 1900 + y,
+        y => y,
+    };
+    let month = if month.eq_ignore_ascii_case("Sept") {
+        "Sep"
+    } else {
+        month
+    };
+    let date = format!("{month} 01 {year:04}");
     let date = NaiveDate::parse_from_str(&date, "%b %d %Y")
         .or_else(|_| NaiveDate::parse_from_str(&date, "%B %d %Y"))
         .ok()?
-        .checked_add_days(chrono::Days::new(day - 1))?;
+        .checked_add_days(chrono::Days::new(u64::from(day - 1)))?;
     let (clock, zone) = if rest.starts_with([' ', ',']) {
         legacy_clock_zone(rest)?
     } else {
@@ -620,6 +639,22 @@ fn legacy_slash_dates_keep_the_explicit_zone() {
         ("02/31/2024Z", "2024-03-02"),
         ("2024/02-03Z", "2024-02-03"),
         ("2024.02.03Z", "2024-02-03"),
+        ("1/1/00Z", "2000-01-01"),
+        ("12/31/49Z", "2049-12-31"),
+        ("12-31-50Z", "1950-12-31"),
+        ("12/31/99 23:59 GMT", "1999-12-31T23:59:00Z"),
+        ("32/12/31Z", "2032-12-31"),
+        ("00/12/31Z", "2000-12-31"),
+        ("01-Jan-49 GMT", "2049-01-01"),
+        ("Jan 1 50 UTC", "1950-01-01"),
+        ("32 Jan 1 GMT", "2032-01-01"),
+        ("Jan 99 1 GMT", "1999-01-01"),
+        ("Jan 1 0050 GMT", "1950-01-01"),
+        ("0001 Jan 2 GMT", "2002-01-01"),
+        ("01/Jan/2024 UTC", "2024-01-01"),
+        ("Jan. 1, 2024 GMT", "2024-01-01"),
+        ("01.Sept.2024 UTC", "2024-09-01"),
+        ("01 Sept. 2024 UTC", "2024-09-01"),
         ("2.3.2024 01:02:03 UTC", "2024-02-03T01:02:03Z"),
         ("2/3/2024, 1:02 PM UTC", "2024-02-03T13:02:00Z"),
         ("2024/02/03,10:02:03 +0900", "2024-02-03T01:02:03Z"),
@@ -642,6 +677,8 @@ fn legacy_slash_dates_keep_the_explicit_zone() {
     }
     assert_eq!(publication_time("2026/02/28T13:04Z"), None);
     assert_eq!(publication_time("31/12/2024 UTC"), None);
+    assert_eq!(publication_time("31/12/99Z"), None);
+    assert_eq!(publication_time("99-12-31T00:00Z"), None);
     assert_eq!(publication_time("1/2/2024T01:02Z"), None);
     for date in ["2026/2/08T13:04Z", "2026-2-08T13:04Z"] {
         assert_eq!(publication_time(date), None, "{date}");

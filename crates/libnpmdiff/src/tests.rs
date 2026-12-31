@@ -423,6 +423,8 @@ fn archive_filters_see_the_prefix_and_respect_minimatch_dot_rules() {
         check_files(root, &[filter], &[]);
     }
     check_files(root, &["package/lib/*.js"], &["lib/config.js"]);
+    check_files(root, &["lib/**/!(config|test).*"], &["lib/utils/x.js"]);
+    check_files(root, &["lib/**/!(x|test).js*"], &["lib/config.js"]);
     // npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js constructs
     // {package/,} before minimatch coalesces slashes. folderMatch does not.
     for filter in ["/lib/*.js", "//lib/config.js", r"\lib\*.js"] {
@@ -991,6 +993,14 @@ fn diff_bin_modes_use_the_unprefixed_tar_job_path() {
         assert_eq!(source.refs["bin/tool"].mode, "100644");
         assert_eq!(source.refs["lib/bin/tool"].mode, "100755");
 
+        // PackageJson.normalize runs binDir before pacote selects modes.
+        let dirs = r#"{"name":"demo","directories":{"bin":"bin"}}"#;
+        std::fs::write(&file, dirs).unwrap();
+        let source = crate::untar::read(&spec, root, &[]).unwrap();
+        assert_eq!(source.refs["bin/tool"].mode, "100644");
+        assert_eq!(source.refs["lib/bin/tool"].mode, "100755");
+        assert_eq!(source.refs["package.json"].data, dirs.as_bytes());
+
         std::fs::write(&file, r#"{"name":"demo","bin":[1]}"#).unwrap();
         let Err(error) = crate::untar::read(&spec, root, &[]) else {
             panic!("expected invalid bin array to fail manifest loading");
@@ -1041,6 +1051,44 @@ fn local_diff_reports_the_requested_tarball_or_directory_manifest() {
     }
 }
 
+// npm/cli 7acc3775 pacote/lib/fetcher.js calls PackageJson.normalize.
+// Its initial content check precedes the individual normalization steps.
+#[test]
+fn falsy_manifest_contents_fail_before_local_diff_filters() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for body in ["null", "false", "0", "-0", r#""""#] {
+        std::fs::write(root.join("package.json"), body).unwrap();
+        archive(root, &[("package/package.json", body)]);
+        for spec in ["./", "./fixture.tgz"] {
+            let Err(error) = crate::untar::read(spec, root, &["index.js".into()]) else {
+                panic!("accepted {body} in {spec}");
+            };
+            assert_eq!(error, "Can not normalize without content");
+        }
+    }
+}
+
+// npm/cli 7acc3775 @npmcli/package-json/lib/read-package.js wraps
+// json-parse-even-better-errors after stripping one leading BOM.
+#[test]
+fn blank_local_manifests_share_the_package_json_error_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (body, expected) in [("", "empty string"), ("\u{feff} \n", r#"" \n""#)] {
+        std::fs::write(root.join("package.json"), body).unwrap();
+        archive(root, &[("package/package.json", body)]);
+        for spec in ["./", "./fixture.tgz"] {
+            let Err(error) = crate::untar::read(spec, root, &["index.js".into()]) else {
+                panic!("accepted a blank manifest in {spec}");
+            };
+            let detail = "JSONParseError: Unexpected end of JSON input while parsing";
+            let message = format!("EJSONPARSE: Invalid package.json: {detail} {expected}");
+            assert_eq!(error, message);
+        }
+    }
+}
+
 // npm/cli 7acc3775 workspaces/libnpmdiff/lib/index.js resolves both
 // manifests via pacote before applying the untar.js filters.
 #[test]
@@ -1058,7 +1106,20 @@ fn file_and_directory_manifests_validate_bin_arrays_before_filtering() {
         assert!(error.contains("Received type number (1)"));
     }
 
-    let valid = r#"{"name":"demo","bin":["./bin/demo"]}"#;
+    // npm/cli 7acc3775 @npmcli/package-json/lib/normalize.js binDir
+    // calls secureAndUnixifyPath only when no truthy bin overrides it.
+    let invalid = r#"{"name":"demo","directories":{"bin":true}}"#;
+    std::fs::write(root.join("package.json"), invalid).unwrap();
+    archive(root, &[("package/package.json", invalid)]);
+    for spec in ["./", "./fixture.tgz"] {
+        let Err(error) = crate::untar::read(spec, root, &["index.js".into()]) else {
+            panic!("accepted invalid directories.bin in {spec}");
+        };
+        assert_eq!(error, "ref.replace is not a function");
+    }
+    let valid = r#"{"name":"demo","bin":["./bin/demo"],"directories":{"bin":true}}"#;
+    std::fs::write(root.join("package.json"), valid).unwrap();
+    crate::untar::read("./", root, &["index.js".into()]).unwrap();
     archive(root, &[("package/package.json", valid)]);
     let source = check_files(root, &[], &["package.json"]);
     assert_eq!(source.refs["package.json"].data, valid.as_bytes());

@@ -253,6 +253,11 @@ enum Segment {
     Literal(Box<str>),
     Repeated(RepeatedGroup, Box<str>, Box<str>),
     Excluded(Box<[Segment]>, Box<str>, Box<str>),
+    ExcludedGlob {
+        stem: Box<str>,
+        required: Box<GlobMatcher>,
+        denied: Box<[GlobMatcher]>,
+    },
     Star,
     Globstar,
     Pattern {
@@ -315,6 +320,19 @@ impl Segment {
                 };
                 // Dot guards apply only at the start of the component.
                 !choices.iter().any(|choice| choice.match_at(body, false))
+            }
+            Self::ExcludedGlob {
+                stem,
+                required,
+                denied,
+            } => {
+                if stem.is_empty() && hidden {
+                    return false;
+                }
+                name.strip_prefix(stem.as_ref()).is_some_and(|tail| {
+                    let excluded = |arm: &GlobMatcher| glob_match(arm, tail);
+                    glob_match(required, tail) && !denied.iter().any(excluded)
+                })
             }
             Self::Repeated(group, stem, suffix) => name
                 .strip_prefix(stem.as_ref())
@@ -419,8 +437,8 @@ fn extglob_segment(mut segment: &str, result: &mut String) -> Option<()> {
         if body.trim_matches('|').is_empty() {
             // Inline empty groups contribute no characters. Do not
             // collapse a full path segment or create a new globstar.
-            if result.is_empty()
-                || result.ends_with('/')
+            let at_start = result.is_empty() || result.ends_with('/');
+            if at_start && !suffix.starts_with(|c: char| c.is_alphanumeric())
                 || result.ends_with('*') && suffix.starts_with('*')
             {
                 return None;
@@ -887,15 +905,39 @@ impl PathPattern {
                 s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
             };
-            if !literal(stem)
-                || !literal(suffix)
-                || prefix.ends_with('?') && (!stem.is_empty() || !suffix.is_empty())
-            {
+            let inline = !stem.is_empty() || !suffix.is_empty();
+            if !literal(stem) || prefix.ends_with('?') && inline {
                 continue;
             }
             if body.contains(['(', ')', '[', ']', '{', '}', ',', '\\'])
                 || body.split('|').any(str::is_empty)
             {
+                continue;
+            }
+            if !literal(suffix) {
+                // Minimatch includes the suffix in every negative arm.
+                // !(test).* excludes test.min.js as well as test.js.
+                // Bound the expansion when a long suffix follows many arms.
+                let simple = suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.*?".contains(&b));
+                if simple
+                    && prefix.ends_with('!')
+                    && !suffix.contains("**")
+                    && suffix.len().saturating_mul(body.split('|').count()) <= 65_536
+                {
+                    let required = Box::new(compile(&format!("*{suffix}"))?);
+                    let denied = body
+                        .split('|')
+                        .map(|arm| compile(&format!("{arm}{suffix}")))
+                        .collect::<Result<_, _>>()?;
+                    *part = Segment::ExcludedGlob {
+                        stem: stem.into(),
+                        required,
+                        denied,
+                    };
+                    extended = true;
+                }
                 continue;
             }
             if prefix.ends_with('!') {
@@ -1887,6 +1929,10 @@ mod tests {
             // npm/cli 7acc3775 passes empty extglob branches to both
             // glob (disk) and minimatch (virtual lockfiles).
             (json!(["pkg@()"]), vec!["pkg"]),
+            (json!(["@()pkg"]), vec!["pkg"]),
+            (json!(["?()pkg"]), vec!["pkg"]),
+            (json!(["@(|)pkg-dev"]), vec!["pkg-dev"]),
+            (json!(["pkg*", "!@()pkg-dev"]), vec!["pkg", "pkg-extra"]),
             (json!(["pkg@(-dev|)"]), vec!["pkg", "pkg-dev"]),
             (json!(["pkg@(|-dev)"]), vec!["pkg", "pkg-dev"]),
             (json!(["pkg?(-dev|)"]), vec!["pkg", "pkg-dev"]),
@@ -3021,6 +3067,22 @@ mod tests {
         assert!(pattern.is_match("x/lib/prod-pkg"));
         assert!(!pattern.is_match("x/lib/dev-a-pkg"));
         assert!(!pattern.is_match("x/.hidden/prod-pkg"));
+    }
+
+    // npm/cli 7acc3775 minimatch 10.2.5 includes trailing wildcards
+    // when checking each negative arm, including under a globstar.
+    #[test]
+    fn negative_groups_check_the_complete_wildcard_suffix() {
+        let pattern = super::PathPattern::new("x/**/!(dev|test).*").unwrap();
+        assert!(pattern.is_match("x/foo.js"));
+        assert!(pattern.is_match("x/lib/demo.min.js"));
+        assert!(!pattern.is_match("x/.js"));
+        assert!(!pattern.is_match("x/test.min.js"));
+        assert!(!pattern.is_match("x/lib/dev.js"));
+        assert!(!pattern.is_match("x/lib/foo"));
+        let prefix = super::PathPattern::new("x/pkg-!(dev|test).*").unwrap();
+        assert!(prefix.is_match("x/pkg-.js"));
+        assert!(!prefix.is_match("x/pkg-dev.min.js"));
     }
 
     // npm/cli 7acc3775 workspaces/arborist/lib/query-selector-all.js

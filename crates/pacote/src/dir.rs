@@ -86,18 +86,31 @@ pub struct DirFetcher<'a> {
     integrity: RefCell<Value>,
 }
 
-fn read_manifest(root: &Path) -> io::Result<PackageJson> {
+fn read_manifest(root: &Path, normalize: bool) -> io::Result<PackageJson> {
     let file = root.join("package.json");
     let meta = file
         .symlink_metadata()
         .map_err(|e| Error::new(e.kind(), format!("open '{}': {e}", file.display())))?;
+    if meta.is_dir() {
+        return Err(Error::new(
+            ErrorKind::IsADirectory,
+            modpkg_package_json::MANIFEST_IS_DIRECTORY,
+        ));
+    }
     if !meta.is_file() {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             "expected regular package.json",
         ));
     }
-    PackageJson::load(root).map_err(Error::other)
+    // The final tar entry uses PackageJson.load, but the fetcher's
+    // manifest and the package passed to packlist require content.
+    if !normalize {
+        return PackageJson::load(root).map_err(Error::other);
+    }
+    let mut manifest = PackageJson::load_for_normalize(root).map_err(Error::other)?;
+    manifest.normalize().map_err(Error::other)?;
+    Ok(manifest)
 }
 
 // Match node-tar write-entry.js: stream regular files and reject a
@@ -136,8 +149,7 @@ impl<'a> DirFetcher<'a> {
         // npm-package-arg resolves dot segments before the first read.
         // Canonicalize separately below for validating packlist sources.
         let root = modpkg_npm_package_arg::node_resolve(dir)?;
-        let mut pkg = read_manifest(&root)?;
-        pkg.normalize().map_err(Error::other)?;
+        let pkg = read_manifest(&root, true)?;
         let mut package = pkg.content;
         // Fetcher parses the option before DirFetcher stringifies it for
         // metadata. Keep the original input for strict byte verification.
@@ -204,13 +216,12 @@ impl<'a> DirFetcher<'a> {
         }
         // Arborist.loadActual supplies npm-packlist with the normalized
         // package as it exists after prepare. Keep the tar manifest raw.
-        let mut tree = read_manifest(&self.root)?;
-        tree.normalize().map_err(Error::other)?;
+        let tree = read_manifest(&self.root, true)?;
         let files = list(&self.root, &tree.content, opts.global_ignore_file)?;
         // pacote/lib/dir.js builds tar options after packlist resolves.
         // Strip the on-disk manifest selected for packing, even if the
         // caller updated it while enumerating files.
-        let mut current = read_manifest(&self.root)?;
+        let mut current = read_manifest(&self.root, false)?;
         let strip = current
             .content
             .as_object_mut()

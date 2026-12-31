@@ -212,6 +212,13 @@ fn retry<T>(
     policy: RetryPolicy,
     mut observe: impl FnMut(RetryEvent),
 ) -> Result<T> {
+    // @gar/promise-retry validates the interval even with no retries.
+    if policy.min_timeout > policy.max_timeout {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "minTimeout is greater than maxTimeout",
+        ));
+    }
     let mut attempt = 1;
     loop {
         match run()? {
@@ -257,6 +264,34 @@ impl RevCache {
 mod tests {
     use super::*;
     use crate::GitError;
+    // npm/cli 7acc3775 @npmcli/git/lib/spawn.js forwards both forms
+    // to @gar/promise-retry v1.0.3 before invoking the command.
+    #[test]
+    fn invalid_retry_intervals_do_not_start_git() {
+        let direct = RetryPolicy {
+            retries: 0,
+            min_timeout: Duration::from_millis(11),
+            max_timeout: Duration::from_millis(10),
+            ..Default::default()
+        };
+        let namespaced = RetryOptions {
+            fetch_retry_mintimeout: Some(11),
+            fetch_retry_maxtimeout: Some(10),
+            ..Default::default()
+        };
+        for policy in [direct, namespaced.policy()] {
+            let error = retry::<()>(
+                || panic!("unexpected git invocation"),
+                |_| panic!("unexpected delay"),
+                policy,
+                |_| panic!("unexpected retry"),
+            )
+            .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidInput);
+            assert_eq!(error.to_string(), "minTimeout is greater than maxTimeout");
+        }
+    }
+
     #[test]
     fn retry_transient_failures_only() {
         for failure in [GitError::Unknown, GitError::Pathspec, GitError::Connection] {

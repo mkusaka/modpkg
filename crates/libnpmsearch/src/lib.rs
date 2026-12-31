@@ -183,11 +183,12 @@ fn results(mut response: Value, detailed: bool) -> impl Iterator<Item = Result<V
         if pkg.is_null() {
             return Err("Cannot read properties of null (reading 'date')".into());
         }
-        if !pkg.is_object() {
-            return Err("missing search package".into());
-        }
-        if let Some(parsed) = search_date(&pkg["date"]) {
-            pkg["date"] = parsed;
+        // mapJSON reads .date on every non-null package. Scalars and
+        // arrays have no date property and pass through unchanged.
+        if let Some(date) = pkg.get_mut("date")
+            && let Some(parsed) = search_date(date)
+        {
+            *date = parsed;
         }
         Ok(if detailed { obj } else { pkg.take() })
     })
@@ -282,6 +283,20 @@ mod tests {
                     format!("Cannot read properties of {ty} (reading 'date')")
                 );
             }
+        }
+    }
+
+    // npm/cli 7acc3775 workspaces/libnpmsearch/lib/index.js mapJSON,
+    // npm-registry-fetch/lib/json-stream.js skips only nullish results.
+    #[test]
+    fn search_preserves_non_null_packages_in_both_projections() {
+        for value in [json!(false), json!(0), json!(""), json!("demo"), json!([1])] {
+            let record = json!({"package":value,"score":1});
+            let data = json!({"objects":[record]});
+            let plain = results(data.clone(), false).next().unwrap().unwrap();
+            let detailed = results(data, true).next().unwrap().unwrap();
+            assert_eq!(plain, value);
+            assert_eq!(detailed, record);
         }
     }
 

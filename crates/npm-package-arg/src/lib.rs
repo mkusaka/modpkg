@@ -715,7 +715,7 @@ fn from_file_with(
 const REGISTRY: &str = "https://registry.npmjs.org";
 
 pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Error> {
-    let Some(name) = spec.name.as_deref().filter(|_| spec.kind == Kind::Version) else {
+    if spec.kind != Kind::Version {
         return Err(error(
             "EINVALIDPURLTYPE",
             format!(
@@ -724,7 +724,16 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
                 spec.raw
             ),
         ));
-    };
+    }
+    // A bare selector can be a valid version without a package name.
+    // Keep the native error code for the unnumbered TypeError from
+    // res.name.replace(), rather than saying "version" is an invalid type.
+    let name = spec.name.as_deref().ok_or_else(|| {
+        error(
+            "EINVALIDPURLTYPE",
+            "Cannot read properties of undefined (reading 'replace')",
+        )
+    })?;
     let (prefix, name) = match name.strip_prefix('@') {
         Some(scoped) => ("pkg:npm/%40", scoped),
         None => ("pkg:npm/", name),
@@ -794,6 +803,26 @@ mod tests {
             let alias = npa(&format!("other@npm:{name}"), base).unwrap();
             assert_eq!(alias.sub_spec.as_deref(), Some(&bare));
         }
+    }
+
+    // npm/npm-package-arg e63b9418 test/purl.js "toPurl - invalid",
+    // extended to version selectors without a name in lib/npa.js.
+    #[test]
+    fn unnamed_versions_fail_at_purl_name_conversion() {
+        let base = Path::new(".");
+        for raw in ["=1.2.3", " 1.2.3 ", "1.2.3+build.3"] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.kind, Kind::Version);
+            let failure = to_purl(&spec, None).unwrap_err();
+            assert_eq!(
+                failure.message,
+                "Cannot read properties of undefined (reading 'replace')"
+            );
+        }
+        let tag = npa("foo@a.b.c", base).unwrap();
+        let failure = to_purl(&tag, None).unwrap_err();
+        assert_eq!(failure.code, "EINVALIDPURLTYPE");
+        assert!(failure.message.starts_with(r#"Invalid type "tag""#));
     }
 
     // npm/npm-package-arg e63b9418 test/purl.js "toPurl - valid".
