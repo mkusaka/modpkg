@@ -220,6 +220,7 @@ pub(crate) fn exec_config_value(flag: &str) -> bool {
     matches!(
         flag,
         "--tag"
+            | "--before"
             | "--scope"
             | "--user-agent"
             | "--node-gyp"
@@ -2416,6 +2417,27 @@ mod tests {
         let exec = ["--logs-dir", "exec-logs", "tool", "--timing"].map(String::from);
         assert_eq!(exec_options_end(&exec), 2);
     }
+    #[test]
+    fn exec_publication_cutoff_has_an_operand_but_not_after_the_delimiter() {
+        let mut args = [
+            "exec",
+            "tool",
+            "--before",
+            "2025-11-01",
+            "--",
+            "--before",
+            "child",
+        ]
+        .map(String::from)
+        .to_vec();
+        normalize(&mut args).unwrap();
+        let end = 1 + exec_options_end(&args[1..]);
+        assert_eq!(&args[..end], ["exec", "--before", "2025-11-01"]);
+        assert_eq!(&args[end..], ["tool", "--before", "child"]);
+        let args = ["--before=2025-11-01", "--yes", "--call", "node --version"].map(String::from);
+        assert_eq!(exec_options_end(&args), args.len());
+    }
+
     #[test]
     fn exec_switches_stop_before_the_command() {
         for flag in [

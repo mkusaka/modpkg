@@ -31,6 +31,10 @@ fn cache(root: &Path, url: &str, data: &[u8]) -> String {
 }
 
 fn fixture(name: &str) -> tempfile::TempDir {
+    fixture_at(name, None)
+}
+
+fn fixture_at(name: &str, published: Option<&str>) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fs::write(
@@ -79,14 +83,45 @@ fs.writeFileSync('npm-exec-test-success',JSON.stringify([ran,...process.argv.sli
     let url = format!("https://registry.invalid/{name}/-/{name}-1.0.0.tgz");
     let sri = cache(root, &url, &tgz.data);
     pkg["dist"] = json!({"tarball":url,"integrity":sri});
-    let packument =
+    let mut packument =
         json!({"name":name,"dist-tags":{"latest":"1.0.0","next":"1.0.0"},"versions":{"1.0.0":pkg}});
+    if let Some(date) = published {
+        packument["time"] = json!({"1.0.0":date});
+    }
     cache(
         root,
         &format!("https://registry.invalid/{}", name.replace('/', "%2f")),
         packument.to_string().as_bytes(),
     );
     tmp
+}
+
+#[test]
+fn exact_exec_respects_cli_before_in_both_forms_and_rejects_invalid_cutoffs() {
+    let published = "2025-11-01T00:00:00Z";
+    for (options, expected) in [
+        (vec!["--before=2025-11-01T00:00:00Z"], "ok"),
+        (vec!["--before", "2025-11-02T00:00:00Z"], "ok"),
+        (vec!["--before=2025-10-31T23:59:59Z"], "ETARGET"),
+        (vec!["--before", "2025-10-31T23:59:59Z"], "ETARGET"),
+        // Keep a malformed CLI cutoff distinct from "no cutoff".
+        (vec!["--before=not-a-timestamp"], "EUSAGE"),
+    ] {
+        let tmp = fixture_at("demo", Some(published));
+        let root = tmp.path();
+        let mut args = vec!["exec", "--yes", "--ignore-scripts"];
+        args.extend(options);
+        args.extend(["--package=demo@1.0.0", "--call", "npx-test"]);
+        let out = run(root, &args, expected == "ok");
+        let marker = root.join("npm-exec-test-success");
+        if expected == "ok" {
+            assert_eq!(fs::read_to_string(marker).unwrap(), "[false]");
+        } else {
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(stderr.contains(expected), "{stderr}");
+            assert!(!marker.exists());
+        }
+    }
 }
 
 #[test]

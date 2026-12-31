@@ -221,6 +221,11 @@ pub fn exec(
                     rest = tail;
                     (&s[2..], value.as_str())
                 };
+                // Do not turn a malformed publication cutoff into an unrestricted
+                // registry request. Only the existing supported date parser decides.
+                if key == "before" && modpkg_config::typed_field::timestamp(value).is_none() {
+                    return Err("EUSAGE: invalid --before timestamp".into());
+                }
                 if modpkg_config::Config::script_number(key)
                     || matches!(key, "audit-level" | "install-strategy")
                 {
