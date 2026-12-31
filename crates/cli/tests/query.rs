@@ -272,3 +272,34 @@ fn explain_keeps_boolean_versions_in_json_and_interpolates_them_in_text() {
     let text = String::from_utf8(run("--no-json")).unwrap();
     assert!(text.starts_with("empty@false extraneous\n"), "{text:?}");
 }
+
+// npm/cli 7acc3775 lib/commands/explain.js and Arborist Node.getBundler.
+// A nested dependency cannot declare its own bundle membership.
+#[test]
+fn explain_checks_the_owners_bundle_list_for_installed_packages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = root.join("node_modules/a");
+    let child = owner.join("node_modules/b");
+    fs::create_dir_all(&child).unwrap();
+    let pkg = r#"{"name":"root","dependencies":{"a":"*"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    let dep = r#"{"name":"b","version":"1.0.0","inBundle":true}"#;
+    fs::write(child.join("package.json"), dep).unwrap();
+    for (list, expected) in [(json!([]), false), (json!(["b"]), true)] {
+        let parent = json!({
+            "name":"a","version":"1.0.0",
+            "dependencies":{"b":"*"},"bundleDependencies":list
+        });
+        fs::write(owner.join("package.json"), parent.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["explain", "b", "--offline", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let rows: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rows[0]["location"], "node_modules/a/node_modules/b");
+        assert_eq!(rows[0]["bundled"], expected);
+    }
+}

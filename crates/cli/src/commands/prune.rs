@@ -58,21 +58,11 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let show = json || dry_run || long;
     let options = super::ci::options(&cfg, false);
     let lock_only = cfg.get("package-lock-only") == Some("true");
-    let (removed, tree) = if lock_only {
-        let indent = (cfg.get("format-package-lock") == Some("false")).then_some("");
-        let version = super::ci::lockfile_version(&cfg)?;
+    let indent = (cfg.get("format-package-lock") == Some("false")).then_some("");
+    let version = super::ci::lockfile_version(&cfg)?;
+    let (removed, tree, original) = if lock_only {
         arb.prune_lock_only_with_version(dry_run, indent, version)
-            .map(|(tree, original)| {
-                if let (Some(from), Some(to)) = (original, version)
-                    && from != to
-                    && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
-                {
-                    let file = "package-lock.json";
-                    let message = format!("Converting lock file ({file}) from v{from} -> v{to}");
-                    super::ci::warn_legacy_lock("shrinkwrap", &message, None);
-                }
-                (Vec::new(), tree)
-            })
+            .map(|(tree, original)| (Vec::new(), tree, original))
     } else if selection.workspace_prefix.is_some() {
         // npm passes the selected member names to Arborist. Including the
         // root seeds its dependencies separately, never the root as a member.
@@ -89,10 +79,19 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
             return Err("No workspaces found!".into());
         }
         arb.prune_selected(options, dry_run, &names, include_root)
+            .map(|(removed, tree)| (removed, tree, None))
     } else {
-        arb.prune_with_snapshot(options, dry_run, enabled)
+        let use_lock = cfg.get("package-lock") != Some("false");
+        arb.prune_with_lock_options(options, dry_run, enabled, use_lock, indent, version)
     }
     .map_err(|e| e.to_string())?;
+    if let (Some(from), Some(to)) = (original, version)
+        && from != to
+        && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+    {
+        let message = format!("Converting lock file (package-lock.json) from v{from} -> v{to}");
+        super::ci::warn_legacy_lock("shrinkwrap", &message, None);
+    }
     if silent {
         return Ok(());
     }

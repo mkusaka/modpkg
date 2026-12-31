@@ -2293,3 +2293,31 @@ console.log(JSON.stringify([e.npm_config_preid, e.npm_config_tag_version_prefix,
     assert_eq!(saved, before);
     assert!(!root.join("package-lock.json").exists());
 }
+
+// npm/cli 7acc3775 lib/commands/exec.js and workspaces/config/lib/set-envs.js.
+// Both diagnostics are also config for the child process.
+#[test]
+fn exec_keeps_diagnostics_in_the_child_environment() {
+    let tmp = fixture();
+    let script = r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_logs_max, e.npm_config_timing]))"#;
+    fs::write(tmp.path().join("probe.cjs"), script).unwrap();
+    let out = run(
+        tmp.path(),
+        &[
+            "--cache",
+            "./cache",
+            "--silent",
+            "--offline",
+            "--logs-max",
+            "0",
+            "--timing",
+            "true",
+            "-c",
+            "node probe.cjs",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let actual: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(actual, serde_json::json!(["0", "true"]));
+}

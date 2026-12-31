@@ -57,6 +57,10 @@ impl Diagnostics {
         let mut dirs = Vec::new();
         // The library can finish a timed load without dispatching a command.
         let has_command = args.first().is_some_and(|arg| !arg.starts_with('-'));
+        let command = args.first().map(String::as_str).unwrap_or_default();
+        let hooks = matches!(command, "run" | "test" | "start" | "stop" | "restart" | "exec");
+        let installs = matches!(command, "ci" | "install" | "update");
+        let lifecycle = hooks || installs || matches!(command, "install-test" | "install-ci-test");
         let config_read = match args.first().map(String::as_str) {
             Some("get") => true,
             Some("config") => matches!(
@@ -96,6 +100,13 @@ impl Diagnostics {
                         _ => return Err("EUSAGE: invalid timing value".into()),
                     };
                     self.timing = enabled == (flag == "--timing");
+                    if lifecycle {
+                        // Keep a single flag so a detached boolean cannot
+                        // become an install request or script argument.
+                        args[from] = format!("--timing={}", self.timing);
+                        dirs.push(from + 1..i);
+                        continue;
+                    }
                     if config_read {
                         continue;
                     }
@@ -120,10 +131,7 @@ impl Diagnostics {
                         continue;
                     }
                     self.retention = Some(limit.ok_or("EUSAGE: invalid logs-max")?);
-                    if matches!(
-                        args.first().map(String::as_str),
-                        Some("run" | "test" | "start" | "stop" | "restart")
-                    ) {
+                    if lifecycle {
                         continue;
                     }
                 }

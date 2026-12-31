@@ -788,29 +788,33 @@ fn typed_lifecycle_booleans_preserve_child_options() {
         dir.path().join("probe.cjs"),
         r#"const e = process.env
 console.log(JSON.stringify([e.npm_config_all, e.npm_config_format_package_lock,
-  e.npm_config_omit_lockfile_registry_resolved, ...process.argv.slice(2)]))"#,
+  e.npm_config_omit_lockfile_registry_resolved, e.npm_config_timing, ...process.argv.slice(2)]))"#,
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(dir.path())
+        .env("npm_config_cache", dir.path().join("cache"))
         .args([
             "--no-format-package-lock",
             "true",
             "t",
             "--silent",
             "-a",
+            "--timing",
+            "true",
             "--omit-lockfile-registry-resolved",
             "true",
             "--",
             "--no-all",
             "--progress",
+            "--no-timing",
         ])
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
-        serde_json::json!(["true", "", "true", "--no-all", "--progress"])
+        serde_json::json!(["true", "", "true", "true", "--no-all", "--progress", "--no-timing"])
     );
 }
 
@@ -3929,6 +3933,14 @@ fn implicit_restart_normalizes_numeric_start_options_without_changing_tail() {
         "npm_config_fetch_retries",
         "npm_config_fetch_timeout",
     ]);
+    check(
+        &[
+            "--depth=1e400",
+            "--fetch-retries=0o10",
+            "--fetch-timeout=-1e400",
+        ],
+        r#"["start","Infinity","8","-Infinity"]"#,
+    );
     check(
         &[
             "--depth=2.5",

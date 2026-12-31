@@ -111,7 +111,8 @@ fn dedupe_and_preview() {
 
 #[test]
 fn partial_prune_preserves_only_matching_locked_sources() {
-    for drift in ["none", "version", "dependencies"] {
+    // npm/cli 7acc3775 reify.js saves the hidden graph even on --no-save.
+    for drift in ["none", "version", "dependencies", "no-save"] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let modules = root.join("node_modules");
@@ -144,21 +145,35 @@ fn partial_prune_preserves_only_matching_locked_sources() {
         fs::write(root.join("package.json"), host.to_string()).unwrap();
         let lock = root.join("package-lock.json");
         fs::write(&lock, public.to_string()).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-            .current_dir(root)
-            .args(["prune", "--omit=dev"])
-            .output()
-            .unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root).args(["prune", "--omit=dev"]);
+        if drift == "no-save" {
+            cmd.arg("--no-save");
+        }
+        let out = cmd.output().unwrap();
         assert!(out.status.success(), "{drift}: {out:?}");
         assert!(!modules.join("tool").exists());
         assert!(modules.join("keep/package.json").is_file());
         assert_eq!(fs::read_to_string(&lock).unwrap(), public.to_string());
-        if drift == "none" {
+        if matches!(drift, "none" | "no-save") {
             let data: serde_json::Value =
-                serde_json::from_slice(&fs::read(hidden).unwrap()).unwrap();
+                serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
             assert_eq!(data["lockfileVersion"], 3);
             assert_eq!(data["packages"].as_object().unwrap().len(), 1);
             assert_eq!(data["packages"]["node_modules/keep"]["resolved"], resolved);
+            if drift == "no-save" {
+                // Even with nothing more to retire, refresh the cache from
+                // the trusted lock and honor URL omission without editing it.
+                fs::remove_file(&hidden).unwrap();
+                let out = cmd.arg("--omit-lockfile-registry-resolved").output().unwrap();
+                assert!(out.status.success(), "{out:?}");
+                let bytes = fs::read(&hidden).unwrap();
+                let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                let kept = &data["packages"]["node_modules/keep"];
+                assert_eq!(kept["version"], "1.0.0");
+                assert!(kept.get("resolved").is_none());
+                assert_eq!(fs::read_to_string(&lock).unwrap(), public.to_string());
+            }
         } else {
             assert!(!hidden.exists(), "{drift}");
         }
@@ -401,5 +416,160 @@ fn global_prune_never_retires_local_packages() {
         assert!(global.join("package.json").is_file());
         assert!(!local.join("package-lock.json").exists());
         assert!(!local.join("node_modules/.package-lock.json").exists());
+    }
+}
+
+// npm/cli 7acc3775 prune.js and Arborist reify.js, saveIdealTree.
+// Formatting and conversion apply to the public lock, even on a no-op.
+#[test]
+fn ordinary_prune_converts_only_the_public_lock_after_retirement() {
+    use serde_json::{Value, json};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let unused = root.join("node_modules/unused");
+    fs::create_dir_all(&unused).unwrap();
+    let owner = json!({"name":"fixture","version":"1.0.0"});
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    let pkg = r#"{"name":"unused","version":"1.0.0"}"#;
+    fs::write(unused.join("package.json"), pkg).unwrap();
+    let lock = json!({
+        "name":"fixture","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{"":owner,"node_modules/unused":{"version":"1.0.0","extraneous":true}}
+    });
+    let public = root.join("package-lock.json");
+    let hidden = root.join("node_modules/.package-lock.json");
+    let original = format!("{lock:#}\n");
+    fs::write(&public, &original).unwrap();
+    let run = |version: u64, dry: bool| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["prune", "--offline", "--no-audit", "--ignore-scripts"])
+            .arg("--no-format-package-lock")
+            .arg(format!("--lockfile-version={version}"))
+            .arg(format!("--dry-run={dry}"))
+            .output()
+            .unwrap()
+    };
+    let dry = run(2, true);
+    assert!(dry.status.success(), "{dry:?}");
+    assert_eq!(fs::read_to_string(&public).unwrap(), original);
+    assert!(!hidden.exists());
+    assert!(unused.join("package.json").is_file());
+    for (from, to) in [(3, 2), (2, 3)] {
+        let out = run(to, false);
+        assert!(out.status.success(), "{out:?}");
+        let warning = format!("Converting lock file (package-lock.json) from v{from} -> v{to}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(&warning));
+        assert!(!unused.exists());
+        let raw = fs::read_to_string(&public).unwrap();
+        let after: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(raw, after.to_string());
+        assert_eq!(after["lockfileVersion"], to);
+        assert_eq!(after["packages"], json!({"":owner}));
+        let cache = fs::read_to_string(&hidden).unwrap();
+        let data: Value = serde_json::from_str(&cache).unwrap();
+        assert_eq!(cache, format!("{data:#}\n"));
+        assert_eq!(data["lockfileVersion"], 3);
+        assert_eq!(data["packages"], json!({}));
+    }
+}
+
+// npm/cli 7acc3775 prune.js and Arborist reify.js saveIdealTree.
+// A dependency-free project still gets a public lock. The hidden lock
+// is written only if node_modules already exists.
+#[test]
+fn empty_prune_publishes_the_root_without_creating_node_modules() {
+    use serde_json::{Value, json};
+
+    for existing in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let modules = root.join("node_modules");
+        if existing {
+            fs::create_dir(&modules).unwrap();
+        }
+        let owner = json!({"name":"fixture","version":"1.0.0"});
+        fs::write(root.join("package.json"), owner.to_string()).unwrap();
+        let public = root.join("package-lock.json");
+        let hidden = modules.join(".package-lock.json");
+        for dry in [true, false] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .args(["prune", "--offline", "--no-audit", "--ignore-scripts"])
+                .arg(format!("--dry-run={dry}"))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(modules.exists(), existing);
+            assert_eq!(public.exists(), !dry);
+            assert_eq!(hidden.exists(), existing && !dry);
+        }
+        let lock: Value = serde_json::from_slice(&fs::read(public).unwrap()).unwrap();
+        assert_eq!(lock["packages"], json!({"":owner}));
+        assert_eq!(lock["lockfileVersion"], 3);
+        if existing {
+            let cache: Value = serde_json::from_slice(&fs::read(hidden).unwrap()).unwrap();
+            assert_eq!(cache["packages"], json!({}));
+            assert_eq!(cache["name"], "fixture");
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/shrinkwrap.js and reify.js.
+// Hidden-only commits inherit the loaded header, never a synthetic one.
+#[test]
+fn prune_without_saving_retains_only_the_loaded_lock_header() {
+    use serde_json::{Value, json};
+
+    for (existing, remove, flag) in [
+        (false, false, "--no-save"),
+        (true, true, "--no-save"),
+        (true, true, "--no-package-lock"),
+        (false, false, "--package-lock-only"),
+        (true, false, "--package-lock-only"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let modules = root.join("node_modules");
+        fs::create_dir(&modules).unwrap();
+        let owner = json!({"name":"fixture","version":"1.0.0"});
+        fs::write(root.join("package.json"), owner.to_string()).unwrap();
+        let public = root.join("package-lock.json");
+        let original = json!({
+            "name":"prior","version":"0.1.0","lockfileVersion":3,"requires":true,
+            "packages":{"":owner}
+        });
+        if existing {
+            fs::write(&public, original.to_string()).unwrap();
+        }
+        let unused = modules.join("unused");
+        if remove {
+            fs::create_dir(&unused).unwrap();
+            let pkg = r#"{"name":"unused","version":"1.0.0"}"#;
+            fs::write(unused.join("package.json"), pkg).unwrap();
+        }
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root).args(["prune", flag, "--offline"]);
+        if flag == "--package-lock-only" {
+            cmd.arg("--no-save");
+        }
+        let out = cmd.args(["--no-audit", "--ignore-scripts"]).output().unwrap();
+        assert!(out.status.success(), "{flag}: {out:?}");
+        assert!(!unused.exists());
+        assert_eq!(public.exists(), existing);
+        if existing {
+            assert_eq!(fs::read_to_string(public).unwrap(), original.to_string());
+        }
+        let hidden = fs::read(modules.join(".package-lock.json")).unwrap();
+        let data: Value = serde_json::from_slice(&hidden).unwrap();
+        assert_eq!(data["packages"], json!({}));
+        if existing && flag != "--no-package-lock" {
+            assert_eq!(data["name"], "prior");
+            assert_eq!(data["version"], "0.1.0");
+        } else {
+            assert!(data.get("name").is_none());
+            assert!(data.get("version").is_none());
+        }
     }
 }

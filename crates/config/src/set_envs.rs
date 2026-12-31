@@ -123,6 +123,7 @@ fn exportable(key: &str) -> bool {
             | "strict-peer-deps"
             | "tag"
             | "tag-version-prefix"
+            | "timing"
             | "unicode"
             | "update-notifier"
             | "userconfig"

@@ -4150,7 +4150,7 @@ fn invalid_owner_bins_fail_before_install_can_publish_a_lock() {
 // npm/cli 7acc3775 ci.js and install.js runRootScript, config set-envs.js.
 // Worker counts are bounded independently of the value exported to scripts.
 #[test]
-fn numeric_socket_settings_survive_real_reify_and_reach_owner_hooks() {
+fn numeric_socket_and_log_settings_survive_real_reify_and_reach_owner_hooks() {
     for (command, raw, expected) in [
         ("ci", "0x4", "4"),
         ("install", "1e1", "10"),
@@ -4164,17 +4164,26 @@ fn numeric_socket_settings_survive_real_reify_and_reach_owner_hooks() {
         let lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
         fs::write(root.join("package.json"), pkg.to_string()).unwrap();
         fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
-        let script = "require('fs').writeFileSync('limit', process.env.npm_config_maxsockets)";
+        let script = r#"
+            const fs = require('fs')
+            fs.writeFileSync('limit', process.env.npm_config_maxsockets)
+            fs.writeFileSync('retention', process.env.npm_config_logs_max)
+            fs.writeFileSync('timed', process.env.npm_config_timing)
+        "#;
         fs::write(root.join("sockets.cjs"), script).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
+            .env("npm_config_cache", root.join("cache"))
             .env("HOME", root)
             .env("USERPROFILE", root)
             .args([command, "--offline", "--no-audit", "--no-fund", "--silent"])
             .arg(format!("--maxsockets={raw}"))
+            .args(["--logs-max", "0", "--timing", "true"])
             .output()
             .unwrap();
         assert!(out.status.success(), "{command} {raw}: {out:?}");
         assert_eq!(fs::read_to_string(root.join("limit")).unwrap(), expected);
+        assert_eq!(fs::read_to_string(root.join("retention")).unwrap(), "0");
+        assert_eq!(fs::read_to_string(root.join("timed")).unwrap(), "true");
     }
 }

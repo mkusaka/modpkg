@@ -153,7 +153,6 @@ pub fn explain(
     }
     let allowed = scope.explain_dependencies(&tree);
     let flags = tree.calc_dep_flags(Flags::default());
-    let bundled = tree.bundled_locations();
     let mut entries = Vec::new();
     let mut selected = HashSet::new();
     // Dependents report the physical global root, even when the requested
@@ -207,7 +206,9 @@ pub fn explain(
                 result["optional"] = json!(f.optional);
                 result["devOptional"] = json!(f.dev_optional);
                 result["peer"] = json!(f.peer);
-                result["bundled"] = json!(bundled.contains(location));
+                // explain.js reads Node.inBundle from the actual graph.
+                // A manifest's inBundle field alone does not supply an owner.
+                result["bundled"] = json!(tree.bundler(location).is_some());
                 result["overridden"] = json!(tree.overridden(node));
             }
             entries.push((location, result));

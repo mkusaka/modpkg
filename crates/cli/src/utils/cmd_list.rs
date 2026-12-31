@@ -230,6 +230,7 @@ pub(crate) fn exec_config_value(flag: &str) -> bool {
                 | "--allow-file"
                 | "--allow-remote"
                 | "--depth"
+                | "--logs-max"
                 | "--scope"
                 | "--user-agent"
                 | "--node-gyp"
@@ -251,7 +252,6 @@ fn exec_takes_value(arg: &str) -> bool {
             | "--globalconfig"
             | "--cache"
             | "--logs-dir"
-            | "--logs-max"
             | "--loglevel"
             | "--allow-git"
             | "--allow-scripts"
@@ -327,6 +327,7 @@ fn exec_config_switch(key: &str) -> bool {
     matches!(
         key,
         "progress"
+            | "timing"
             | "allow-same-version"
             | "commit-hooks"
             | "git-tag-version"

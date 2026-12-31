@@ -34,8 +34,21 @@ fn installed_metadata(node: &crate::Node) -> crate::Node {
     clean
 }
 
-enum CachePolicy {
-    Full,
+// shrinkwrap.js retains a loaded public header for hidden-only saves.
+// An editor synthesized from installed metadata is not a loaded lock.
+fn retain_header(tree: &mut Tree, editor: Option<&LockfileEditor>) {
+    let loaded = editor.filter(|e| e.loaded_from_disk);
+    let data = loaded.map(LockfileEditor::data);
+    let read = |key: &str| data.and_then(|d| d[key].as_str()).map(str::to_owned);
+    tree.unsaved_header = Some([read("name"), read("version")]);
+}
+
+enum CachePolicy<'a> {
+    Full {
+        use_lock: bool,
+        version: Option<u64>,
+        indent: Option<&'a str>,
+    },
     Selected(Option<serde_json::Value>),
 }
 
@@ -134,7 +147,7 @@ impl Arborist {
         indent: Option<&str>,
         version: Option<u64>,
     ) -> Result<(Tree, Option<u64>), Error> {
-        let actual = self.load_actual()?;
+        let mut actual = self.load_actual()?;
         if dry_run {
             return Ok((actual, None));
         }
@@ -142,10 +155,15 @@ impl Arborist {
         let mut baseline = None;
         // --no-save disables the public write, but packageLockOnly still
         // reads the existing lock to construct the hidden ideal graph.
-        let editor = self
-            .prune_lock(&root, &actual, &mut baseline, true)?
-            .filter(|_| self.save);
-        let ideal = baseline.as_ref().unwrap_or(&actual);
+        let editor = self.prune_lock(&root, &actual, &mut baseline, true)?;
+        let (ideal, validated) = match &mut baseline {
+            Some(tree) => (tree, true),
+            None => (&mut actual, false),
+        };
+        if !self.save {
+            retain_header(ideal, editor.as_ref());
+        }
+        let editor = editor.filter(|_| self.save);
         let flags = ideal.calc_dep_flags(Flags::default());
         let inert: indexmap::IndexSet<_> = ideal
             .inventory
@@ -155,7 +173,7 @@ impl Arborist {
             .collect();
         // Without a validated public baseline only an empty package table
         // is safe. Do not take source provenance from installed manifests.
-        let data = if baseline.is_some() || ideal.inventory.iter().len() == inert.len() + 1 {
+        let data = if validated || ideal.inventory.iter().len() == inert.len() + 1 {
             let mut hidden = ideal.hidden_lockfile_for(&flags, &inert)?;
             if self.omit_registry_resolved {
                 ideal.omit_registry_urls(&mut hidden);
@@ -240,6 +258,21 @@ impl Arborist {
         dry_run: bool,
         enabled: bool,
     ) -> Result<(Vec<String>, Tree), Error> {
+        self.prune_with_lock_options(options, dry_run, enabled, true, None, None)
+            .map(|(removed, tree, _)| (removed, tree))
+    }
+
+    /// Format and convert only the public lock. Return its previous version
+    /// after a successful publication so the CLI can report conversions.
+    pub fn prune_with_lock_options(
+        &self,
+        options: ReifyOptions,
+        dry_run: bool,
+        enabled: bool,
+        use_lock: bool,
+        indent: Option<&str>,
+        version: Option<u64>,
+    ) -> Result<(Vec<String>, Tree, Option<u64>), Error> {
         let mut tree = self.load_actual()?;
         let root = self.path.canonicalize().map_err(io_error)?;
         if let Some(workspaces) = tree
@@ -280,7 +313,12 @@ impl Arborist {
             }
             removals.push(loc.to_owned());
         }
-        self.finish_prune(tree, root, removals, dry_run, CachePolicy::Full)
+        let policy = CachePolicy::Full {
+            use_lock,
+            version,
+            indent,
+        };
+        self.finish_prune(tree, root, removals, dry_run, policy)
     }
 
     /// Restrict the removal transaction to named workspace members. Return
@@ -304,34 +342,77 @@ impl Arborist {
             dry_run,
         )?;
         self.finish_prune(tree, root, removals, dry_run, CachePolicy::Selected(cache))
+            .map(|(removed, tree, _)| (removed, tree))
     }
 
     fn finish_prune(
         &self,
-        tree: Tree,
+        mut tree: Tree,
         root: PathBuf,
         mut removals: Vec<String>,
         dry_run: bool,
-        policy: CachePolicy,
-    ) -> Result<(Vec<String>, Tree), Error> {
+        policy: CachePolicy<'_>,
+    ) -> Result<(Vec<String>, Tree, Option<u64>), Error> {
         removals.sort();
         if dry_run {
-            return Ok((removals, tree));
+            return Ok((removals, tree, None));
         }
-        let mut baseline = None;
-        let lock = if !self.save
-            || matches!(policy, CachePolicy::Selected(_))
-            || removals.is_empty() && !root.join("package-lock.json").is_file()
-        {
-            None
-        } else {
-            self.prune_lock(&root, &tree, &mut baseline, false)?
+        let (use_lock, version, indent) = match &policy {
+            CachePolicy::Full {
+                use_lock,
+                version,
+                indent,
+            } => (*use_lock, *version, *indent),
+            CachePolicy::Selected(_) => (false, None, None),
         };
-        if removals.is_empty() && !matches!(policy, CachePolicy::Selected(Some(_))) {
-            if let Some(editor) = lock {
-                editor.save(None, None)?;
+        // With no declared or installed packages npm still publishes the
+        // root record. Do not infer that a missing dependency is resolved.
+        let empty_project = matches!(policy, CachePolicy::Full { .. })
+            && tree.inventory.iter().len() == 1
+            && tree.root().is_some_and(|root| root.edges_out.is_empty())
+            && root.join("package.json").is_file();
+        let mut baseline = None;
+        // --no-save still reads the public graph. Reuse source metadata
+        // only after comparing the retained packages with that graph.
+        let create = self.save && (empty_project || !removals.is_empty());
+        let mut lock = if use_lock && (create || root.join("package-lock.json").is_file()) {
+            let refresh = !self.save || empty_project || version.is_some() || indent.is_some();
+            self.prune_lock(&root, &tree, &mut baseline, refresh)?
+        } else {
+            None
+        };
+        if !self.save && matches!(policy, CachePolicy::Full { .. }) {
+            retain_header(&mut tree, lock.as_ref());
+            if let Some(ideal) = &mut baseline {
+                retain_header(ideal, lock.as_ref());
             }
-            return Ok((removals, tree));
+            lock = None;
+        }
+        let retained_cache = || {
+            let ideal = baseline.as_ref()?;
+            let mut data = ideal.pruned_hidden(&tree, &removals)?;
+            if self.omit_registry_resolved {
+                ideal.omit_registry_urls(&mut data);
+            }
+            Some(data)
+        };
+        let original = lock.as_ref().and_then(|editor| editor.original_version);
+        if let Some(editor) = &mut lock {
+            editor.set_pruned_version(version)?;
+        }
+        if removals.is_empty() && !matches!(policy, CachePolicy::Selected(Some(_))) {
+            let cache = if empty_project && (lock.is_some() || !self.save) {
+                Some(tree.hidden_lockfile()?)
+            } else {
+                retained_cache()
+            };
+            publish_locks(&root, cache, || {
+                if let Some(editor) = lock {
+                    editor.save(version, indent)?;
+                }
+                Ok(())
+            })?;
+            return Ok((removals, tree, original));
         }
         let mut targets = HashSet::new();
         let mut bin_dirs = HashSet::new();
@@ -397,14 +478,9 @@ impl Arborist {
             let inert = removals.iter().cloned().collect();
             Some(tree.hidden_lockfile_for(&flags, &inert)?)
         } else {
-            baseline
-                .as_ref()
-                .and_then(|ideal| ideal.pruned_hidden(&tree, &removals))
+            retained_cache()
         };
-        let cache = if let Some(mut data) = data {
-            if let Some(ideal) = baseline.as_ref().filter(|_| self.omit_registry_resolved) {
-                ideal.omit_registry_urls(&mut data);
-            }
+        let cache = if let Some(data) = data {
             let reference = fs::read(root.join("package.json")).map_err(io_error)?;
             Some((data, reference))
         } else {
@@ -413,11 +489,11 @@ impl Arborist {
         paths.extend(targets);
         retire(&root, &paths, cache, || {
             if let Some(editor) = lock {
-                editor.save(None, None)?;
+                editor.save(version, indent)?;
             }
             Ok(())
         })?;
-        Ok((removals, tree))
+        Ok((removals, tree, original))
     }
 }
 

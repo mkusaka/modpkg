@@ -816,8 +816,8 @@ fn restart_options(flags: &mut Flags<'_>, options: &[(String, Option<String>)]) 
                     value = modpkg_package_json::field_label(&number)
                         .unwrap_or_default()
                         .into_owned();
-                } else if value == "+Infinity" {
-                    value = "Infinity".into();
+                } else if let Some(inf) = modpkg_config::typed_field::infinite_number(&value) {
+                    value = inf.into();
                 }
                 value != default.as_deref().unwrap_or_default()
             }
