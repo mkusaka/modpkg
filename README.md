@@ -338,8 +338,8 @@ during clean installation. Both runners passed the following checks.
 ### Additional offline project checks (opt-in)
 
 [The bounded project checker](tools/locked-project-checks.py) compares native
-and npm installs, both locks, and unchanged sources on four more pinned projects:
-25 Navigation tests, 44 RSS tests plus four outputs from its locked local
+and npm installs, both locks, and unchanged sources on five more pinned projects:
+25 Navigation tests, 53 syntax highlighting tests, 44 RSS tests plus four outputs from its locked local
 Eleventy renderer, Azure/cli's authored TypeScript build, and Octokit's
 16-file package build and 16 Vitest cases after its Prettier pretest. The renderer is
 not the RSS sample's unversioned npx command. Azure/cli has no real test script.
@@ -350,7 +350,7 @@ python3 tools/locked-project-checks.py target/debug/mod "$oracle" --allow-downlo
 
 Downloads are restricted to setup; each measured run uses a separate offline
 cache. To reuse prepared inputs without any download, pass `--archives DIR`
-and `--seed-cache DIR` instead. Repeat `--project` with `navigation`, `rss`,
+and `--seed-cache DIR` instead. Repeat `--project` with `navigation`, `highlight`, `rss`,
 `azure` or `octokit` to select a subset. The Octokit check uses a POSIX host. This checker is not part of the default CI run.
 
 ## Full installation comparison

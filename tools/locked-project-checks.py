@@ -29,6 +29,7 @@ PROJECT_FILES = runpy.run_path(str(Path(__file__).with_name('project-parity.py')
 PINS = {
     'navigation': ('11ty/eleventy-navigation', 'c0f067b69d7b3c869aa68533a668780ebddeaf88', 25),
     'rss': ('11ty/eleventy-plugin-rss', '0501c47ca805fd6646892142159e474e78d00889', 44),
+    'highlight': ('11ty/eleventy-plugin-syntaxhighlight', 'c085f7c387158a8aa138d26d198ec59a2c5c5d1f', 53),
     'azure': ('Azure/cli', '9426457e542f7a383d50b7a964b4a29a283b7259', 0),
     'octokit': ('octokit/auth-token.js', '7265e62635a91994d35e5be6897dd94bf935a81b', 16),
 }
@@ -36,6 +37,7 @@ PINS = {
 ARCHIVE_SHA256 = {
     'navigation': 'bb639e959bd1b3f4aa5dd89b9745570c20259f8d05280c79b5a9c8e74c7b11f6',
     'rss': 'b5bb81319c4709fe6ada44fbe00a17b729c3b0beb1755781e29c85e1f74fdeaa',
+    'highlight': '64af0a940a0732e1b28ce1d15c2263440fe270a6073fcb0d7517c1a6542bd67e',
     'azure': 'ab948992951046134768260e552fa0dadff60d60bc3f1b35e114ca0ba6cefba0',
     'octokit': 'c32947e37dbafc62c803ddc8a1d7e15e70019bb4eb3e5971dcbb46f97860e619',
 }
@@ -182,8 +184,9 @@ def check(name, paths, archive_dir, seed_cache, online, scratch):
         run(command + [*CI, '--offline'], root, env)
         installed = TREE['snapshot'](root)
         titles, outputs, per_file = [], {}, {}
-        if name in ('navigation', 'rss'):
-            if manifest['scripts']['test'] != 'node --test':
+        if name in ('navigation', 'rss', 'highlight'):
+            expected = 'node --test test/*Test.js' if name == 'highlight' else 'node --test'
+            if manifest['scripts']['test'] != expected:
                 raise ValueError('Unexpected test script')
             titles = test_titles(run(command + ['test'], root, env), count)
         if name == 'rss':
@@ -228,6 +231,7 @@ def check(name, paths, archive_dir, seed_cache, online, scratch):
         shutil.rmtree(cache)
     return {'project': repo, 'revision': pin, 'archive_sha256': archive_digest, 'rows': rows,
             'execution': {'navigation': 'authored test; no build script',
+                          'highlight': 'authored test; no build script',
                           'rss': 'authored test; locked local sample renderer, not the unversioned npx script',
                           'azure': 'authored build; placeholder test not counted',
                           'octokit': 'authored build, same-client Prettier pretest and Vitest coverage tests'}[name]}
@@ -240,7 +244,7 @@ def main():
     p.add_argument('--archives', type=Path, help='pinned project archive directory')
     p.add_argument('--seed-cache', type=Path, help='read-only public npm cache (parent of _cacache)')
     p.add_argument('--allow-downloads', action='store_true', help='allow source and dependency downloads during seeding only')
-    p.add_argument('--project', action='append', choices=tuple(PINS), help='repeat to select projects; default: all four')
+    p.add_argument('--project', action='append', choices=tuple(PINS), help='repeat to select projects; default: all projects')
     args = p.parse_args()
     npm = ['node', str(TREE['pinned_npm'](args.npm_cli))]
     native = args.mod.resolve(strict=True)
