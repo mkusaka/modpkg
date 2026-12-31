@@ -274,3 +274,8 @@ fn terminal_json_preserves_escaped_newlines_and_quotes_the_c1_terminator() {
     let decoded: String = serde_json::from_str(&terminal_json(&encoded)).unwrap();
     assert_eq!(decoded, "a\n^\\b");
 }
+
+#[test]
+fn terminal_lines_normalizes_crlf_without_removing_lone_cr() {
+    assert_eq!(terminal_lines("a\r\nb\rc\n"), "a\nb\rc\n");
+}

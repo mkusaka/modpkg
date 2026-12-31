@@ -407,6 +407,8 @@ pub fn exec(
     let run_path = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
     let mut notice = super::run_script::run_notices(&cfg);
     let mut fetched = None;
+    // Keep the project path after the selected targets move into the loop.
+    let project_root = prefix.to_path_buf();
     let targets = selection
         .configured_targets(&cli_args, &cfg)?
         .map_or(selection.targets, |configured| configured.targets);
@@ -446,7 +448,7 @@ pub fn exec(
         let missing = preflight_install(&cfg, &path, local_packages, local_args, yes)?;
         // libnpmexec reads the project for each call. A preceding workspace
         // can change its metadata, while display deduplication spans the command.
-        let project = project_manifest(prefix);
+        let project = project_manifest(&project_root);
         let mut banner = project_notices(&project, &mut notice);
         if let Some(script) = call {
             banner(script);
