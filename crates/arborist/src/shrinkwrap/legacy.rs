@@ -81,7 +81,7 @@ impl super::Shrinkwrap {
                 document["lockfileVersion"] = json!(3);
             }
         }
-        let (mut lock, raw) = Self::from_document(root, document)?;
+        let (mut lock, raw) = Self::from_document_with_links(root, document, LinkView::Inspection)?;
         if legacy {
             let mut pending = vec![(String::new(), &raw)];
             while let Some((parent, entry)) = pending.pop() {
@@ -243,10 +243,27 @@ fn legacy_spec(spec: &str) -> String {
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinkView {
+    Locked,
+    Inspection,
+}
+
+// Only ordinary registry-valued declarations are eligible for display
+// substitution. A live file/git/URL edge must not introduce new source reads.
+fn registry_map(fields: &Map<String, Value>, root: &Path) -> bool {
+    fields.iter().all(|(name, value)| {
+        value.as_str().is_some_and(|spec| {
+            resolve(Some(name), spec, root).is_ok_and(|request| request.registry == Some(true))
+        })
+    })
+}
+
 pub(super) fn hydrate_links(
     root: &Path,
     node: &mut crate::Node,
     packages: &mut Map<String, Value>,
+    view: LinkView,
 ) -> Result<(), Error> {
     if !packages.values().any(|p| p["link"] == true) {
         return Ok(());
@@ -289,6 +306,26 @@ pub(super) fn hydrate_links(
             &crate::Node::new(&target, pkg.clone())?,
             Default::default(),
         )?;
+        // npm loadVirtual reads this declared link's live manifest. In
+        // particular, v1 can omit the whole requires table. Preserve exactly
+        // the existing install-time pin behavior below; this projection is
+        // for inspection only and performs no additional filesystem reads.
+        if view == LinkView::Inspection
+            && matches!(
+                edge.kind,
+                crate::EdgeType::Prod | crate::EdgeType::Dev | crate::EdgeType::Optional
+            )
+            && registry_map(&requires, root)
+            && ["dependencies", "devDependencies", "optionalDependencies"]
+                .iter()
+                .all(|&key| {
+                    pkg[key].is_null()
+                        || pkg[key].as_object().is_some_and(|m| registry_map(m, root))
+                })
+        {
+            *record = meta;
+            continue;
+        }
         for key in ["dependencies", "devDependencies", "optionalDependencies"] {
             meta.as_object_mut().unwrap().shift_remove(key);
         }

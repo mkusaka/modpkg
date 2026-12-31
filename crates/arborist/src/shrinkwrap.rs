@@ -298,7 +298,15 @@ impl Shrinkwrap {
         Self::from_document(root, Self::decode_document(bytes)?)
     }
 
-    fn from_document(root: &Path, mut fields: Value) -> Result<(Self, Value), Error> {
+    fn from_document(root: &Path, fields: Value) -> Result<(Self, Value), Error> {
+        Self::from_document_with_links(root, fields, legacy::LinkView::Locked)
+    }
+
+    fn from_document_with_links(
+        root: &Path,
+        mut fields: Value,
+        links: legacy::LinkView,
+    ) -> Result<(Self, Value), Error> {
         let mut parsed = Self::take_packages(&mut fields)?;
         if parsed.version == 1 {
             if let Some(pkg) = fs::read(root.join("package.json"))
@@ -310,7 +318,7 @@ impl Shrinkwrap {
                     String::new(),
                     Self::meta_from_node(&node, Default::default())?,
                 );
-                legacy::hydrate_links(root, &mut node, &mut parsed.packages)?;
+                legacy::hydrate_links(root, &mut node, &mut parsed.packages, links)?;
             }
         }
         Ok((parsed, fields))

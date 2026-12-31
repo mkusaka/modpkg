@@ -190,3 +190,39 @@ fn workspace_backlink_stops_at_the_first_repeated_target() {
         assert_eq!(lock["dependencies"], deps);
     }
 }
+
+#[test]
+fn inspection_uses_live_registry_declarations_without_replacing_install_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("library")).unwrap();
+    let manifest = json!({"name":"root","dependencies":{"alias":"file:./library"}});
+    std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    let live = json!({"name":"actual","version":"1.0.0","devDependencies":{"helper":"^1"}});
+    std::fs::write(root.join("library/package.json"), live.to_string()).unwrap();
+    for known in [json!({}), json!({"helper":"^2"}), json!({"old":"1"})] {
+        let bytes = json!({"name":"root","lockfileVersion":1,"requires":true,
+            "dependencies":{"alias":{"version":"file:./library","requires":known}}})
+        .to_string();
+        std::fs::write(root.join("package-lock.json"), &bytes).unwrap();
+        let read_only = Shrinkwrap::load_for_inspection(root).unwrap();
+        assert_eq!(
+            read_only.packages["library"]["devDependencies"],
+            live["devDependencies"]
+        );
+        assert!(read_only.packages["library"].get("dependencies").is_none());
+        let installed = Shrinkwrap::load(root).unwrap();
+        assert_eq!(
+            installed.packages["library"]["devDependencies"].get("helper"),
+            known.get("helper")
+        );
+        assert_eq!(
+            installed.packages["library"]["dependencies"].get("old"),
+            known.get("old")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("package-lock.json")).unwrap(),
+            bytes
+        );
+    }
+}
