@@ -15,10 +15,91 @@ enum VirtualLoad {
 }
 
 #[derive(Clone, Copy)]
-enum WorkspaceSource<'a> {
+enum RootSource<'a> {
     Lock,
     Live(&'a modpkg_map_workspaces::Workspaces),
-    Supplied(&'a Node),
+    Supplied(&'a Node, &'a Inventory),
+}
+
+// Node.root detaches the entire previous branch when an occupied slot
+// is replaced. A shallower collision also discards the original slots
+// beneath it, so only the first such ancestor can still displace a row.
+fn replaced_ancestor<'a>(path: &'a str, old: &Inventory, lock: &Shrinkwrap) -> Option<&'a str> {
+    path.match_indices('/')
+        .map(|(end, _)| &path[..end])
+        .find(|&parent| lock.packages.contains_key(parent) && old.get(parent).is_some())
+}
+
+// #loadFromShrinkwrap adds records to the caller's existing root. A
+// replaced child takes its old subtree with it. Other branches remain
+// available to resolve edges, even if the supplied root has no lock.
+fn retain_supplied_children(next: &mut Inventory, old: &Inventory, lock: &Shrinkwrap) {
+    let displaced = |path: &str| replaced_ancestor(path, old, lock).is_some();
+    for (path, node) in old.iter() {
+        if path.is_empty() || lock.packages.contains_key(path) || displaced(path) {
+            continue;
+        }
+        // A link outside the displaced branch survives even when the
+        // destination detaches. Tree::link then has no live target.
+        let mut child = node.clone();
+        // Rebuild graph relationships without transferring a prior
+        // operation's filesystem grants to the new loader.
+        child.set_directories(None);
+        child.set_workspace_source(None);
+        child.override_context = None;
+        child.edges_in.clear();
+        for edge in child.edges_out.values_mut() {
+            edge.to = None;
+            if edge.override_key.is_some() {
+                edge.reset_override(&child.package);
+            }
+        }
+        next.add(child);
+    }
+}
+
+// Replacing a physical Node sends its incoming links to the replacement.
+// Unlike a package setter, this updates each link's package snapshot and
+// secondary indexes. Preserve the caller's original link traversal order.
+fn rebind_supplied_links(
+    inventory: &mut Inventory,
+    lock: &Shrinkwrap,
+    detached: &std::collections::HashMap<&str, Node>,
+) -> Result<(), Error> {
+    let mut replacements = std::collections::HashMap::new();
+    for (index, link) in inventory.nodes.values().enumerate() {
+        let Some(path) = link.target.as_deref() else {
+            continue;
+        };
+        if path.is_empty() {
+            continue;
+        }
+        let Some(meta) = lock.packages.get(path) else {
+            continue;
+        };
+        if crate::node::truthy(&meta["link"]) {
+            return Err(Error::new("EMISSINGTARGET", path));
+        }
+        let target = inventory
+            .get(path)
+            .or_else(|| detached.get(path))
+            .ok_or_else(|| Error::new("EMISSINGTARGET", path))?;
+        let mut next = crate::link::link_node(&link.location, target)?;
+        next.errors.clone_from(&link.errors);
+        next.legacy_peer_deps = link.legacy_peer_deps;
+        replacements.insert(index, next);
+    }
+    // Rebuild ordered indexes once instead of shifting all later rows
+    // for each replaced alias.
+    if !replacements.is_empty() {
+        let previous = std::mem::take(inventory);
+        let count = previous.nodes.len();
+        *inventory = Inventory::with_virtual_capacity(count, count);
+        for (index, node) in previous.nodes.into_values().enumerate() {
+            inventory.add(replacements.remove(&index).unwrap_or(node));
+        }
+    }
+    Ok(())
 }
 
 impl VirtualLoad {
@@ -107,13 +188,14 @@ impl Arborist {
             VirtualLoad::SuppliedMetadata
         };
         let manifest = Some(package.package.clone());
-        let hydrated = self.read_virtual_nodes(
+        let mut hydrated = self.read_virtual_nodes(
             std::sync::Arc::new(lock),
             manifest,
             mode,
             None,
-            WorkspaceSource::Supplied(package),
+            RootSource::Supplied(package, &root.inventory),
         )?;
+        hydrated.retain_supplied_flags(root);
         *root = hydrated;
         root.supplied_virtual_root = supplied_virtual_root;
         Ok(root)
@@ -189,7 +271,7 @@ impl Arborist {
             manifest,
             VirtualLoad::Strict,
             None,
-            WorkspaceSource::Lock,
+            RootSource::Lock,
         )
     }
 
@@ -199,11 +281,15 @@ impl Arborist {
         manifest: Option<Value>,
         mode: VirtualLoad,
         folder: Option<String>,
-        workspaces: WorkspaceSource<'_>,
+        origin: RootSource<'_>,
     ) -> Result<Tree, Error> {
         // Keep the parsed lock intact as the original. Only node manifests
         // need mutable copies. Paths, link records and extras stay borrowed.
-        let inspect = mode == VirtualLoad::Inspection;
+        let supplied = matches!(origin, RootSource::Supplied(..));
+        let inspect = mode == VirtualLoad::Inspection || supplied;
+        // loadVirtual({ root }) reuses the original project but still
+        // runs #loadNode and #loadLink for each new lock record.
+        let records = if supplied { VirtualLoad::Disk } else { mode };
         let has_root = lock.packages.contains_key("");
         let live_root = manifest.is_some();
         let replace_root = live_root && has_root;
@@ -215,7 +301,11 @@ impl Arborist {
         // Keep absent, null and empty names distinct from folder inference.
         let refresh_name = mode.reads_disk() && live_root && !crate::node::truthy(&root["name"]);
         let live_name = refresh_name.then(|| root.get("name").cloned());
-        let mut root_node = Node::for_install("", root, self.legacy_peer_deps)?;
+        let root_legacy = match origin {
+            RootSource::Supplied(source, _) => source.legacy_peer_deps,
+            _ => self.legacy_peer_deps,
+        };
+        let mut root_node = Node::for_install("", root, root_legacy)?;
         if let Some(name) = folder {
             root_node.name = name;
             if !crate::node::truthy(&root_node.package["name"]) {
@@ -225,14 +315,15 @@ impl Arborist {
         if mode.reads_disk() {
             crate::node::inspect_id(&mut root_node.package, live_root)?;
         }
-        if let WorkspaceSource::Supplied(source) = workspaces {
+        if let RootSource::Supplied(source, _) = origin {
             // Loading into an existing project does not re-infer its
             // installation name from the published package.
             root_node.name.clone_from(&source.name);
+            root_node.errors.clone_from(&source.errors);
             root_node.manifest_name = source.manifest_name;
             root_node.manifest_name.restore(&mut root_node.package);
             root_node.inherit_workspaces(source)?;
-        } else if matches!(workspaces, WorkspaceSource::Lock)
+        } else if matches!(origin, RootSource::Lock)
             && !root_node.package["workspaces"].is_null()
         {
             let base = std::path::Path::new("");
@@ -258,7 +349,7 @@ impl Arborist {
         let link_count = lock
             .packages
             .iter()
-            .filter(|(location, pkg)| !location.is_empty() && mode.link(pkg))
+            .filter(|(location, pkg)| !location.is_empty() && records.link(pkg))
             .count();
         let mut inventory = Inventory::with_virtual_capacity(count, count - link_count);
         let mut first_self_link = None;
@@ -266,29 +357,49 @@ impl Arborist {
             first_self_link = inspection::refresh_self_link(&mut root_node, &lock, name)?;
         }
         inventory.add(root_node);
+        if let RootSource::Supplied(_, existing) = origin {
+            retain_supplied_children(&mut inventory, existing, &lock);
+        }
         let mut links = Vec::with_capacity(link_count);
+        let mut detached = std::collections::HashMap::new();
         for (location, meta) in &lock.packages {
             if location.is_empty() {
                 continue;
             }
-            if mode.link(meta) {
+            if records.link(meta) {
                 links.push((location, meta));
             } else {
-                let package = mode.package(meta.clone(), false)?;
+                let package = records.package(meta.clone(), false)?;
                 let mut node = Node::for_install(location, package, self.legacy_peer_deps)?;
                 // #loadNode fills a falsy name from the package folder
                 // before inventory indexing or the creation of aliases.
                 // Keep the original lock and strict install inputs intact.
-                if mode.reads_disk() && !crate::node::truthy(&node.package["name"]) {
+                if records.reads_disk() && !crate::node::truthy(&node.package["name"]) {
                     node.package["name"] = node.name.clone().into();
                 }
-                if mode.reads_disk() {
+                if records.reads_disk() {
                     crate::node::inspect_id(&mut node.package, false)?;
+                }
+                if let RootSource::Supplied(_, old) = origin {
+                    // A child loaded before its old parent is replaced
+                    // disappears with that parent. If the replacement
+                    // was already inserted, the child belongs to it.
+                    if replaced_ancestor(location, old, &lock)
+                        .is_some_and(|parent| inventory.get(parent).is_none())
+                    {
+                        // An existing alias saw the replacement manifest
+                        // before that target left the graph. Preserve its
+                        // snapshot without admitting a new link to it.
+                        if inventory.query("realpath", Some(location)).next().is_some() {
+                            detached.insert(location.as_str(), node);
+                        }
+                        continue;
+                    }
                 }
                 // npm constructs non-links in lock order. A later parent
                 // changes isTop but does not undo the initial dev edges.
                 // Install paths never trust dev specs from nested records.
-                if mode.reads_disk()
+                if records.reads_disk()
                     && matches!(meta["devDependencies"], Value::Object(_) | Value::Array(_))
                     && node
                         .in_node_modules()
@@ -303,7 +414,7 @@ impl Arborist {
                     && link_count > 0
                     && location.match_indices('/').any(|(i, _)| {
                         let parent = lock.packages.get(&location[..i]);
-                        parent.is_some_and(|meta| mode.link(meta))
+                        parent.is_some_and(|meta| records.link(meta))
                     })
                 {
                     continue;
@@ -314,14 +425,27 @@ impl Arborist {
                 inventory.add(node);
             }
         }
+        if supplied {
+            rebind_supplied_links(&mut inventory, &lock, &detached)?;
+        }
         for (location, meta) in links {
             let target = meta["resolved"]
                 .as_str()
                 .ok_or_else(|| Error::new("EMISSINGTARGET", location))?;
             let normalized = Shrinkwrap::link_target_key(target);
             let target = normalized.as_ref();
-            let target_node = inventory.get(target).ok_or_else(|| Error::new("EMISSINGTARGET",
-                format!("Missing target in lock file: \"{target}\" is referenced by \"{location}\" but does not exist.\nTo fix:\n1. rm package-lock.json\n2. npm install")))?;
+            // #resolveLinks looks up targets in this lock's nodes map.
+            // A caller's extra child cannot complete a missing pin.
+            let locked = !supplied
+                || target.is_empty()
+                || lock.packages.get(target).is_some_and(|row| !records.link(row));
+            let target_node = inventory.get(target).filter(|_| locked).ok_or_else(|| {
+                let message = format!(
+                    "Missing target in lock file: \"{target}\" is referenced by \"{location}\" \
+                     but does not exist.\nTo fix:\n1. rm package-lock.json\n2. npm install"
+                );
+                Error::new("EMISSINGTARGET", message)
+            })?;
             // Link destinations must be physical nodes, as for
             // Tree::link_destination. An earlier link is not a target.
             if target_node.target.is_some() {
@@ -333,7 +457,7 @@ impl Arborist {
             let snapshot = first_self_link.take_if(|link| link.location == *location);
             let link = if let Some(link) = snapshot {
                 link
-            } else if mode.reads_disk() {
+            } else if records.reads_disk() {
                 crate::link::link_node(location, target_node)?
             } else {
                 Node::with_target_mode(
@@ -354,7 +478,9 @@ impl Arborist {
                 for index in 0..inventory.nodes.len() {
                     let node = &inventory.nodes[index];
                     if let Some(target) = node.target.as_deref() {
-                        if inventory.get(target).is_none() {
+                        if inventory.get(target).is_none()
+                            && (!supplied || lock.packages.contains_key(&node.location))
+                        {
                             return Err(Error::new("EMISSINGTARGET", target));
                         }
                     } else if node.package.get("devDependencies").is_some()
@@ -370,12 +496,13 @@ impl Arborist {
             }
         }
         inventory.virtual_inspection = mode.reads_disk();
+        inventory.hydrated_root = supplied;
         let mut tree = Tree::from_inventory(inventory, self.legacy_peer_deps);
         tree.original = Some(lock);
         // #setWorkspaces discovers the live names before checking root
         // overrides. A stale lock name must not trigger EOVERRIDE first.
-        match workspaces {
-            WorkspaceSource::Live(members) if !members.is_empty() => {
+        match origin {
+            RootSource::Live(members) if !members.is_empty() => {
                 tree.set_workspaces(members.clone(), &self.path)?;
             }
             _ => {
@@ -488,17 +615,51 @@ impl Tree {
         Ok(changed || root.edges_out.len() != count)
     }
 
+    // #loadFromShrinkwrap resets only records it loaded. Keep the flags
+    // of retained children even when checkRootEdges triggers calcDepFlags:
+    // that walk can only unset flags. Never write these into the lock.
+    fn retain_supplied_flags(&mut self, previous: &Tree) {
+        let Some(lock) = &self.original else {
+            return;
+        };
+        let mut flags = None;
+        for location in self.inventory.nodes.keys() {
+            if location.is_empty() || lock.packages.contains_key(location) {
+                continue;
+            }
+            let old = flags.get_or_insert_with(|| {
+                if !previous.inventory.scanned_packages || previous.supplied_virtual_root {
+                    if let Ok(loaded) = previous.virtual_flags() {
+                        return loaded;
+                    }
+                }
+                previous.calc_dep_flags(crate::Flags::default())
+            });
+            if let Some(&value) = old.get(location.as_str()) {
+                self.inventory.supplied_flags.insert(location.clone(), value);
+            }
+        }
+    }
+
     /// Preserve the lock's flags if its declarations still match. An edited
     /// manifest invalidates even transitive flags, including optional peers.
     pub fn virtual_flags(&self) -> Result<indexmap::IndexMap<&str, crate::Flags>, Error> {
         let Some(lock) = &self.original else {
             return Ok(self.calc_dep_flags(crate::Flags::default()));
         };
-        if self.flags_suspect(true)? {
-            return Ok(self.calc_dep_flags(crate::Flags::default()));
+        // loadActual hydrates an accepted hidden cache via root.meta.
+        // It resets only extraneous before walking dependencies, so an
+        // unreachable child keeps its other four recorded flags.
+        let hidden = self.inventory.scanned_packages && self.supplied_virtual_root;
+        if !hidden && self.flags_suspect(true)? {
+            return Ok(self.hydrated_dep_flags());
         }
         let mut flags = indexmap::IndexMap::new();
         for (loc, node) in self.inventory.iter() {
+            if let Some(&value) = self.inventory.supplied_flags.get(loc) {
+                flags.insert(loc, value);
+                continue;
+            }
             // loadVirtual resets the project root and copies all five
             // flags from the target when constructing each link.
             let target = node.target.as_deref().unwrap_or(loc);
@@ -514,10 +675,13 @@ impl Tree {
                 dev,
                 optional,
                 peer: flag("peer"),
-                extraneous: flag("extraneous"),
+                extraneous: hidden || flag("extraneous"),
                 dev_optional: dev || optional || flag("devOptional"),
             };
             flags.insert(loc, data);
+        }
+        if hidden {
+            flags = self.propagate_dep_flags(crate::Flags::default(), false, flags);
         }
         Ok(flags)
     }
@@ -551,8 +715,9 @@ impl Tree {
     pub(crate) fn resolve_edges(&mut self) {
         let count = self.inventory.nodes.len();
         let mut filled = Vec::new();
+        let ignore_peers = self.legacy_peer_deps && !self.inventory.hydrated_root;
         for node in self.inventory.nodes.values_mut() {
-            if self.legacy_peer_deps {
+            if ignore_peers {
                 node.ignore_peers();
             }
             // Fresh inventories have no incoming lists to reuse.

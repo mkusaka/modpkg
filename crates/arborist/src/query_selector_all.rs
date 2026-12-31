@@ -154,14 +154,17 @@ impl Tree {
         if selector.trim().is_empty() {
             return Ok(vec![]);
         }
-        self.query_view(false)?
+        let virtual_tree = self.inventory.virtual_inspection || self.inventory.hydrated_root;
+        self.query_view(virtual_tree)?
             .query_with_providers_at(selector, scope, project, manifest, outdated, fetch)
     }
 
     /// Share immutable flags and bundle membership across workspace queries.
-    /// Only virtual inspection can rely on flags recorded in the lockfile.
+    /// An actual scan that accepted a hidden cache inherits its hydrated
+    /// flags. Force scans and install trees always use fresh reachability.
     pub fn query_view(&self, virtual_tree: bool) -> Result<QueryView<'_>, Error> {
-        let flags = if virtual_tree {
+        let hidden = self.inventory.scanned_packages && self.supplied_virtual_root;
+        let flags = if virtual_tree || hidden {
             self.virtual_flags()?
         } else {
             self.calc_dep_flags(Flags::default())
@@ -385,7 +388,11 @@ impl<'a> QueryView<'a> {
                 }
             }
             if let Some(target) = &node.target {
-                let target = index[target.as_str()];
+                // A retained alias can outlive a replaced parent of its
+                // target. It remains selectable but has no live children.
+                let Some(&target) = index.get(target.as_str()) else {
+                    continue;
+                };
                 // hasParent only treats a top-level target as a direct
                 // child when its resolving parent owns a physical link.
                 // Other consumers of a hoisted link see just the link.
@@ -860,11 +867,14 @@ impl Query<'_> {
                                 n.target.is_some() || item.logical_top && i != self.root
                             }
                             Predicate::Deduped => {
-                                let target = n
-                                    .target
-                                    .as_deref()
-                                    .and_then(|loc| self.tree.inventory.get(loc))
-                                    .unwrap_or(n.as_ref());
+                                let target = match n.target.as_deref() {
+                                    None => n.as_ref(),
+                                    Some(loc) => self
+                                        .tree
+                                        .inventory
+                                        .get(loc)
+                                        .ok_or_else(|| null_property("edgesIn"))?,
+                                };
                                 target.edges_in.len() > 1
                             }
                             Predicate::Overridden => item.overridden,

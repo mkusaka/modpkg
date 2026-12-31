@@ -692,6 +692,17 @@ fn version_keys(versions: &Value) -> Vec<String> {
     }
 }
 
+// npm-pick-manifest uses the same date suffix for ETARGET and E403.
+// Keep the caller's millisecond value for valid dates: the Rust API
+// has no Node locale or time-zone information for toLocaleString().
+fn cutoff_suffix(before: Option<i64>) -> String {
+    match before {
+        None => String::new(),
+        Some(t) if t.unsigned_abs() > TIME_CLIP => " with a date before Invalid Date".into(),
+        Some(t) => format!(" with a date before {t}"),
+    }
+}
+
 fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Error> {
     let name = pack["name"].as_str();
     let label = name.unwrap_or("undefined");
@@ -765,16 +776,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
     };
     let tags = &pack["dist-tags"];
     let target_error = || {
-        let suffix = o
-            .before
-            .map(|t| {
-                if invalid_cutoff {
-                    " with a date before Invalid Date".to_owned()
-                } else {
-                    format!(" with a date before {t}")
-                }
-            })
-            .unwrap_or_default();
+        let suffix = cutoff_suffix(o.before);
         error(
             "ETARGET",
             format!("No matching version found for {label}@{wanted}{suffix}."),
@@ -1009,9 +1011,12 @@ pub fn pick_manifest_with_key(
             .get("message")
             .map(js_text)
             .unwrap_or_else(|| "undefined".into());
+        let suffix = cutoff_suffix(options.before);
         return Err(error(
             "E403",
-            format!("Could not download {name}@{wanted} due to policy violations:\n{message}"),
+            format!(
+                "Could not download {name}@{wanted}{suffix} due to policy violations:\n{message}"
+            ),
         ));
     }
     Ok((key, picked))

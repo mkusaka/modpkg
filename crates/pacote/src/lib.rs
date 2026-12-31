@@ -511,10 +511,63 @@ fn visit_archive(reader: impl io::Read, dest: &Path, mode: ArchiveMode) -> io::R
 // npm/cli 7acc3775 node-tar pax.js: OldExtendedHeader uses byte lengths,
 // permits '=' inside values and merges successive records in order.
 // tar-rs handles ordinary PAX headers but leaves the old 'X' flag to us.
+/// Old GNU and PAX metadata not folded into the next entry by tar-rs.
+/// Consumers must still validate the resulting name before using it.
 #[derive(Default)]
-struct OldPax {
+pub struct LegacyTarMetadata {
     path: Option<String>,
     size: Option<u64>,
+}
+
+impl LegacyTarMetadata {
+    /// Consume one bounded N or X body. An empty marker leaves prior
+    /// metadata in effect until the next file system entry.
+    pub fn read_header<R: io::Read>(&mut self, entry: &mut tar::Entry<'_, R>) -> io::Result<()> {
+        let flag = entry.header().entry_type().as_byte();
+        if !matches!(flag, b'N' | b'X') {
+            return Err(Error::new(ErrorKind::InvalidData, "unexpected tar metadata"));
+        }
+        let size = entry.size();
+        if size == 0 {
+            return Ok(());
+        }
+        if size > 1024 * 1024 {
+            return Err(Error::new(ErrorKind::InvalidData, "oversized tar metadata"));
+        }
+        let mut bytes = Vec::with_capacity(size as usize + 1);
+        let read = io::Read::read_to_end(entry, &mut bytes)?;
+        if read as u64 != size {
+            return Err(truncated_member(size, read as u64));
+        }
+        if flag == b'X' {
+            return old_pax_records(&bytes, self);
+        }
+        if let Some(end) = bytes.iter().position(|b| *b == 0) {
+            bytes.truncate(end);
+        }
+        // Transfer the metadata buffer directly for valid UTF-8.
+        let path = String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        self.path = Some(path);
+        Ok(())
+    }
+
+    fn check_size(&self, size: u64) -> io::Result<()> {
+        if self.size.is_some_and(|expected| expected != size) {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "conflicting old PAX size",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A metadata size cannot change the physical member boundary.
+    pub fn take_path(&mut self, size: u64) -> io::Result<Option<String>> {
+        self.check_size(size)?;
+        self.size = None;
+        Ok(self.path.take())
+    }
 }
 
 // node-tar pax.js converts a size with unary +. Accept integral forms
@@ -547,7 +600,7 @@ fn old_pax_size(value: &str) -> Option<u64> {
     }
 }
 
-fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
+fn old_pax_records(bytes: &[u8], pending: &mut LegacyTarMetadata) -> io::Result<()> {
     for line in String::from_utf8_lossy(bytes).split('\n') {
         // parseKVLine slices past the canonical decimal byte count and
         // one separator, not the first space in the line. A leading zero
@@ -710,7 +763,7 @@ fn visit_entries(
     let mut conflicts = Vec::new();
     let mut ignores = HashSet::new();
     let mut buffer = PathBuf::new();
-    let mut pending = OldPax::default();
+    let mut pending = LegacyTarMetadata::default();
     let mut skipped_special = false;
     for entry in archive.entries()? {
         let mut entry = match entry {
@@ -780,24 +833,7 @@ fn visit_entries(
                 drain_filtered(entry, size)?;
                 continue;
             }
-            // Leave room for the EOF probe without growing a full buffer.
-            let mut bytes = Vec::with_capacity(size as usize + 1);
-            let read = io::Read::read_to_end(&mut entry, &mut bytes)?;
-            if read as u64 != size {
-                return Err(truncated_member(size, read as u64));
-            }
-            if kind.as_byte() == b'X' {
-                old_pax_records(&bytes, &mut pending)?;
-            } else {
-                if let Some(end) = bytes.iter().position(|b| *b == 0) {
-                    bytes.truncate(end);
-                }
-                // Transfer the metadata buffer directly for valid UTF-8.
-                // Only malformed names need a replacement string.
-                let path = String::from_utf8(bytes)
-                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-                pending.path = Some(path);
-            }
+            pending.read_header(&mut entry)?;
             continue;
         }
         if kind.is_pax_global_extensions() {
@@ -811,11 +847,8 @@ fn visit_entries(
         }
         // tar-rs has already delimited the physical body. Accept a repeated
         // size only when it agrees, before any bytes reach the destination.
-        if normal_fs && pending.size.is_some_and(|size| size != entry.size()) {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "conflicting old PAX size",
-            ));
+        if normal_fs {
+            pending.check_size(entry.size())?;
         }
         // node-tar rejects an explicitly empty extended path before
         // clearing EX. Drain each physical body until metadata replaces it.
@@ -1553,7 +1586,7 @@ mod tests {
 
     #[test]
     fn old_pax_records_require_byte_lengths_and_preserve_the_last_path() {
-        let mut pending = OldPax::default();
+        let mut pending = LegacyTarMetadata::default();
         old_pax_records(b"15 path=before\n1 path=bad\n", &mut pending).unwrap();
         assert_eq!(pending.path.as_deref(), Some("before"));
         old_pax_records("17 path=a=é.txt\n".as_bytes(), &mut pending).unwrap();
@@ -1569,7 +1602,7 @@ mod tests {
     #[test]
     fn old_pax_size_accepts_equivalent_integer_spellings_only() {
         for text in ["3.0", "3e0", " 3 ", "0x3", "0b11", "0o3", "+3"] {
-            let mut pending = OldPax::default();
+            let mut pending = LegacyTarMetadata::default();
             let length = 9 + text.len();
             let line = format!("{length} size={text}\n");
             old_pax_records(line.as_bytes(), &mut pending).unwrap();
@@ -1584,7 +1617,7 @@ mod tests {
     // length of the parsed count, even when the separator is not a space.
     #[test]
     fn old_pax_length_spelling_cannot_shift_the_field_name() {
-        let mut pending = OldPax::default();
+        let mut pending = LegacyTarMetadata::default();
         old_pax_records(b"22 path=package/first\n", &mut pending).unwrap();
         for record in [
             "023 path=package/alias\n",

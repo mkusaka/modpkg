@@ -829,7 +829,7 @@ fn restart_options(flags: &mut Flags<'_>, options: &[(String, Option<String>)]) 
                 value != "1.0.0"
             }
             "install-strategy" => value != "hoisted",
-            "lockfile-version" | "audit-level" => {
+            "access" | "lockfile-version" | "audit-level" => {
                 if value == "null" {
                     value.clear();
                 }
@@ -912,17 +912,15 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             Some("scope") => Some(("npm_config_scope", "")),
             Some("save-prefix") => Some(("npm_config_save_prefix", "^")),
             Some("preid") => Some(("npm_config_preid", "")),
+            Some("message") => Some(("npm_config_message", "%s")),
+            _ if flag == "-m" => Some(("npm_config_message", "%s")),
             Some("tag-version-prefix") => Some(("npm_config_tag_version_prefix", "v")),
             _ => None,
         };
-        // A version commit message is consumed, but not exported.
-        let message = key == Some("message") || flag == "-m";
-        if (string.is_some() || message)
+        if let Some((name, default)) = string
             && let Some((value, width)) = crate::utils::cmd_list::string_value(flag, inline, next)
         {
-            if let Some((key, default)) = string {
-                strings.insert(key, (default, value.trim_matches(js_space).to_owned()));
-            }
+            strings.insert(name, (default, value.trim_matches(js_space).to_owned()));
             if width == 2 {
                 let _ = it.next();
             }
@@ -937,7 +935,12 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
         if let Some(key) = key
             && (matches!(
                 key,
-                "depth" | "logs-max" | "install-strategy" | "lockfile-version" | "audit-level"
+                "depth"
+                    | "logs-max"
+                    | "install-strategy"
+                    | "lockfile-version"
+                    | "audit-level"
+                    | "access"
             ) || crate::utils::cmd_list::registry_fetch_key(key))
         {
             // Positive options consume even a flag-shaped operand. A
@@ -1070,6 +1073,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             Some("bin-links") => Some("npm_config_bin_links"),
             Some("rebuild-bundle") => Some("npm_config_rebuild_bundle"),
             Some("audit") => Some("npm_config_audit"),
+            Some("timing") => Some("npm_config_timing"),
             Some("fund") => Some("npm_config_fund"),
             Some("update-notifier") => Some("npm_config_update_notifier"),
             Some("omit-lockfile-registry-resolved") => {

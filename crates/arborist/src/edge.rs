@@ -199,8 +199,18 @@ impl Edge {
     /// map-workspaces gives npm a native absolute path. Keep the graph's
     /// portable relative spec and expand only the user-facing request.
     pub fn display_spec(&self, project: &std::path::Path) -> std::borrow::Cow<'_, str> {
-        let (true, Some(path)) = (self.workspace(), self.spec.strip_prefix("file:")) else {
+        // Only map-workspaces supplied an absolute request. A user
+        // override can itself be a relative file: spec, even one that
+        // spells the same path as our portable raw spec.
+        if self.override_key.is_some() || self.spec != self.raw_spec {
             return self.spec.as_str().into();
+        }
+        self.display_raw_spec(project)
+    }
+
+    pub(crate) fn display_raw_spec(&self, project: &std::path::Path) -> std::borrow::Cow<'_, str> {
+        let (true, Some(path)) = (self.workspace(), self.raw_spec.strip_prefix("file:")) else {
+            return self.raw_spec.as_str().into();
         };
         #[cfg(windows)]
         let path = path.replace('/', "\\");

@@ -1,7 +1,7 @@
 //! Directory package selection from npm-packlist/lib/index.js.
 mod bundles;
 pub use bundles::check_bundle_overrides;
-use globset::{GlobBuilder, GlobMatcher};
+use globset::GlobMatcher;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde_json::Value;
 use std::{
@@ -161,14 +161,7 @@ fn files_matcher(entry: &str) -> Option<FilesMatcher> {
 }
 
 fn compile_files_glob(pattern: &str, magic: bool) -> Option<GlobMatcher> {
-    GlobBuilder::new(pattern)
-        .case_insensitive(NOCASE && magic)
-        .backslash_escape(true)
-        .literal_separator(true)
-        .empty_alternates(true)
-        .build()
-        .ok()
-        .map(|glob| glob.compile_matcher())
+    modpkg_map_workspaces::compile_glob(pattern, true, NOCASE && magic).ok()
 }
 
 // A pipe inside a class is literal. Do not split a class into multiple
@@ -564,11 +557,7 @@ fn glob_match(path: &Path, matcher: &GlobMatcher) -> bool {
     let Some(key) = path.to_str() else {
         return false;
     };
-    let units: String = key
-        .encode_utf16()
-        .map(|unit| if unit < 128 { unit as u8 as char } else { '\0' })
-        .collect();
-    matcher.is_match(units)
+    modpkg_map_workspaces::glob_match(matcher, key)
 }
 
 impl FilesMatcher {

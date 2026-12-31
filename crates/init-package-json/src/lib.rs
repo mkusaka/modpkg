@@ -218,7 +218,8 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     if missing_default(&pkg["keywords"]) {
         pkg["keywords"] = json!([])
     }
-    stringify_author(pkg)?;
+    // Choose the source before formatting. A person object with an empty
+    // name suppresses the configured fallback even when it renders as "".
     if missing_default(&pkg["author"])
         && let Some(author) = setting(cfg, "author.name")
     {
@@ -231,6 +232,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         }
         pkg["author"] = value.into();
     }
+    stringify_author(pkg)?;
     if missing_default(&pkg["license"])
         && let Some(license) = setting(cfg, "license").filter(|s| !s.is_empty())
     {

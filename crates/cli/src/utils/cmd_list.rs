@@ -234,6 +234,7 @@ pub(crate) fn exec_config_value(flag: &str) -> bool {
                 | "--scope"
                 | "--user-agent"
                 | "--node-gyp"
+                | "--access"
                 | "--audit-level"
                 | "--lockfile-version"
                 | "--install-strategy"
@@ -384,7 +385,7 @@ pub(crate) fn dependency_choice(arg: &str) -> bool {
 }
 
 pub(crate) fn install_choice(arg: &str) -> bool {
-    arg == "--lockfile-version" || dependency_choice(arg)
+    matches!(arg, "--access" | "--lockfile-version") || dependency_choice(arg)
 }
 
 pub(crate) fn reset_install_choice(arg: &str) -> bool {
@@ -392,6 +393,7 @@ pub(crate) fn reset_install_choice(arg: &str) -> bool {
         arg,
         "--no-only"
             | "--no-also"
+            | "--no-access"
             | "--no-audit-level"
             | "--no-lockfile-version"
             | "--no-before"
@@ -904,7 +906,7 @@ pub fn stage_action(args: &[String]) -> Option<&str> {
         }
         if help_flag(arg) && !arg.contains('=') {
             it.next_if_eq(&"true");
-        } else if takes_value(arg) || matches!(arg, "--access" | "--prefix") {
+        } else if takes_value(arg) || arg == "--prefix" {
             it.next();
         }
     }
@@ -1579,6 +1581,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut leading_read = None;
     let mut leading_script_config = None;
     let mut leading_audit_level = None;
+    let mut leading_access = None;
     let mut fetch_numbers_only = true;
     let mut tree_fetch_only = true;
     let mut leading_fetch = None;
@@ -1787,6 +1790,15 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 });
                 i += 2;
             }
+            "--access" => {
+                leading_access.get_or_insert(i);
+                let choices = modpkg_config::typed_field::npm_choices("access").unwrap();
+                let value = args.get(i + 1).map(String::as_str);
+                if value.is_none_or(|s| !choices.contains(&s)) {
+                    usage_only.get_or_insert(i);
+                }
+                i += 2;
+            }
             "--audit-level" => {
                 leading_audit_level.get_or_insert(i);
                 i += 2;
@@ -1967,6 +1979,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
     );
     let inspect_tree = matches!(family, Some("ls" | "ll" | "query" | "explain"));
+    if let Some(index) = leading_access
+        && !run
+        && !install
+        && !read
+        && family != Some("exec")
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_audit_level
         && !inspect_tree
         && !read

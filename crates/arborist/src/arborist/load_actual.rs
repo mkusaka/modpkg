@@ -998,24 +998,26 @@ impl Tree {
         let Some(root) = self.root() else {
             return Ok(());
         };
+        let Some(members) = root.workspace_map() else {
+            return Ok(());
+        };
+        // npm iterates all workspace names in discovery order. The edge
+        // map keeps the last case variant, but the first synthesized
+        // link occupies the case-insensitive child slot immediately.
         let mut links = vec![];
-        for edge in root
-            .edges_out
-            .values()
-            .filter(|edge| edge.kind == crate::EdgeType::Workspace && edge.to.is_none())
-        {
+        let mut occupied = HashSet::new();
+        for (name, member) in members {
             // Only undeclared workspaces may be intentionally absent. An
             // explicitly declared dependency still needs its installed link.
-            if root.declares_isolated_dependency(&edge.name, crate::Flags::default()) {
+            if root.declares_isolated_dependency(name, crate::Flags::default())
+                || self.resolve("", name).is_some()
+            {
                 continue;
             }
             // Workspace discovery records the physical path. A qualified
             // override may replace the effective spec with a semver range.
-            let Some(target) = edge
-                .raw_spec
-                .strip_prefix("file:")
-                .and_then(|loc| self.inventory.get(loc))
-            else {
+            let location = member.to_string_lossy().replace('\\', "/");
+            let Some(target) = self.inventory.get(&location) else {
                 continue;
             };
             // #linkActualWorkspaces indexes root.fsChildren, not every
@@ -1027,7 +1029,10 @@ impl Tree {
             {
                 continue;
             }
-            let path = format!("node_modules/{}", edge.name);
+            if !occupied.insert(crate::case_insensitive_map::normalize(name)) {
+                continue;
+            }
+            let path = format!("node_modules/{name}");
             // The physical target may have inferred a slot name during
             // resolution. Link.package preserves its declared manifest.
             links.push(crate::link::link_node(&path, target)?);

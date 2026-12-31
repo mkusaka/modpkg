@@ -58,6 +58,31 @@ pub(super) fn diagnostic(error: io::Error) -> String {
     format!("{code}: {detail}")
 }
 
+fn checked_name(path: &str, empty_file: bool) -> io::Result<(&str, bool)> {
+    let (prefix, name) = path
+        .split_once('/')
+        .ok_or_else(|| io::Error::other("missing package prefix"))?;
+    // node-tar treats empty regular headers ending in a slash as
+    // directories. Keep validating the directory components.
+    let directory = empty_file && path.ends_with('/');
+    let member = if directory {
+        name.strip_suffix('/').unwrap_or(name)
+    } else {
+        name
+    };
+    let root = directory && name.is_empty();
+    let invalid = member.split('/').any(|p| matches!(p, "" | "." | ".."));
+    if prefix.is_empty()
+        || prefix == ".."
+        || path.contains(['\\', ':'])
+        || path.chars().any(char::is_control)
+        || !root && invalid
+    {
+        return Err(io::Error::other("invalid tarball path"));
+    }
+    Ok((name, directory))
+}
+
 fn unpack(
     reader: impl Read,
     include: impl Fn(&str) -> bool,
@@ -66,6 +91,7 @@ fn unpack(
     let mut archive = tar::Archive::new(reader.take(LIMIT + 1));
     let mut source = Source::default();
     let mut manifest = false;
+    let mut pending = modpkg_pacote::LegacyTarMetadata::default();
     let mut saw_header = false;
     for item in archive.entries()? {
         let mut entry = match item {
@@ -74,39 +100,43 @@ fn unpack(
         };
         saw_header = true;
         let kind = entry.header().entry_type();
-        if kind.is_dir()
-            || kind.is_symlink()
-            || kind.is_hard_link()
-            || kind.is_pax_global_extensions()
-        {
+        if matches!(kind.as_byte(), b'N' | b'X') {
+            if entry.header().as_bytes()[157] != 0 {
+                return Err(io::Error::other("invalid metadata link"));
+            }
+            pending.read_header(&mut entry)?;
+            continue;
+        }
+        if kind.is_pax_global_extensions() {
+            continue;
+        }
+        let override_path = pending.take_path(entry.size())?;
+        if kind.is_dir() || kind.is_symlink() || kind.is_hard_link() {
+            continue;
+        }
+        // untar.js selects only File entries. Devices, FIFOs and the
+        // vendor records skipped by node-tar carry no file contents for
+        // the comparison. Consume their bounded bodies without creating
+        // paths. Keep sparse and path-changing metadata separate.
+        if b"346ADIMV".contains(&kind.as_byte()) {
+            if io::copy(&mut entry, &mut io::sink())? != entry.size() {
+                return Err(io::Error::other("truncated archive entry"));
+            }
             continue;
         }
         if !kind.is_file() && !kind.is_contiguous() {
             return Err(io::Error::other("unsupported archive entry"));
         }
         let raw = entry.path_bytes();
-        let path = std::str::from_utf8(&raw).map_err(io::Error::other)?;
-        let (prefix, name) = path
-            .split_once('/')
-            .ok_or_else(|| io::Error::other("missing package prefix"))?;
-        // node-tar treats empty regular headers ending in a slash as
-        // directories. Keep validating the directory components.
-        let directory = kind.is_file() && entry.size() == 0 && path.ends_with('/');
-        let member = if directory {
-            name.strip_suffix('/').unwrap_or(name)
+        let physical = std::str::from_utf8(&raw).map_err(io::Error::other)?;
+        let empty_file = kind.is_file() && entry.size() == 0;
+        let (name, directory) = checked_name(physical, empty_file)?;
+        let (path, name, directory) = if let Some(path) = override_path.as_deref() {
+            let (name, directory) = checked_name(path, empty_file)?;
+            (path, name, directory)
         } else {
-            name
+            (physical, name, directory)
         };
-        let root = directory && name.is_empty();
-        let invalid = member.split('/').any(|p| matches!(p, "" | "." | ".."));
-        if prefix.is_empty()
-            || prefix == ".."
-            || path.contains(['\\', ':'])
-            || path.chars().any(char::is_control)
-            || !root && invalid
-        {
-            return Err(io::Error::other("invalid tarball path"));
-        }
         // pacote accepts ContiguousFile for the manifest, but untar.js
         // adds only ordinary File entries to the diff.
         let selected = !directory && kind.is_file() && include(path);

@@ -304,7 +304,8 @@ pub fn exec(
                 } else if modpkg_config::Config::script_number(key)
                     || matches!(
                         key,
-                        "audit-level"
+                        "access"
+                            | "audit-level"
                             | "install-strategy"
                             | "lockfile-version"
                             | "init-version"

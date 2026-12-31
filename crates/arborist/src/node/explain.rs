@@ -299,6 +299,19 @@ impl<'a> Explainer<'a> {
         value
     }
 
+    fn dependent(&self, parent: &Node, edge: &Edge, from: Value, error: Option<&str>) -> Value {
+        if !edge.workspace() {
+            return parent.explain_edge(edge, Some(from), error);
+        }
+        // Edge.explain compares the displayed spec and rawSpec. Expand
+        // the original workspace path using the edge owner's project,
+        // including for an explicit edge passed to Node.explain.
+        let mut displayed = edge.clone();
+        displayed.raw_spec = edge.display_raw_spec(self.base).into_owned();
+        displayed.spec = edge.display_spec(self.base).into_owned();
+        parent.explain_edge(&displayed, Some(from), error)
+    }
+
     fn visit(
         &self,
         node: &Node,
@@ -326,16 +339,18 @@ impl<'a> Explainer<'a> {
         }
         // Node.isTop uses the attached parent. A physical package inside
         // another package or an orphaned child slot may have no parent.
-        let name = if tree.is_top_for_peers(node) {
-            node.identity_name()
+        // Node.packageName returns the raw truthy value, even when it
+        // cannot be used as a registry identity or a selector name.
+        let name = node.manifest_name_value().filter(|v| super::truthy(v));
+        let mut result = if tree.is_top_for_peers(node) {
+            json!({"name":name})
         } else {
-            Some(node.name.as_str())
+            json!({"name":node.name})
         };
-        let mut result = json!({"name":name});
         if let Some(version) = node.package.get("version") {
             result["version"] = version.clone();
         }
-        let invalid = node.identity_name().is_none() || !super::truthy(&node.package["version"]);
+        let invalid = name.is_none() || !super::truthy(&node.package["version"]);
         if !details && invalid && node.errors.is_empty() {
             // Node._explain creates an ordinary Error for an incomplete
             // manifest. Its message is not enumerable in JSON.stringify.
@@ -418,7 +433,7 @@ impl<'a> Explainer<'a> {
             let parent = origin.node(&edge.from)?;
             let from = origin.visit(parent, seen, None, details, Some(node))?;
             let error = origin.tree.edge_error(edge);
-            dependents.push(parent.explain_edge(edge, Some(from), error));
+            dependents.push(origin.dependent(parent, edge, from, error));
         } else {
             // Virtual graph construction can connect incoming edges in
             // traversal order. Explain parents in package insertion order,
@@ -449,11 +464,7 @@ impl<'a> Explainer<'a> {
                     continue;
                 }
                 let from = self.visit(parent, seen, None, details, Some(node))?;
-                let mut why = parent.explain_edge(edge, Some(from), error);
-                if edge.workspace() {
-                    why["spec"] = json!(edge.display_spec(self.base));
-                }
-                dependents.push(why);
+                dependents.push(self.dependent(parent, edge, from, error));
             }
         }
         result["dependents"] = Value::Array(dependents);

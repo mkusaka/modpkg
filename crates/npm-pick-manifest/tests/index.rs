@@ -208,6 +208,35 @@ fn policy_lookup_coerces_the_selected_version_like_a_property_key() {
     }
 }
 
+// npm/npm-pick-manifest 32e5062c lib/index.js builds the same pckg
+// label for policy errors and missing versions, even on undated entries.
+#[test]
+fn policy_errors_include_the_same_cutoff_as_missing_targets() {
+    let mut p = versions(&["1.0.0"]);
+    p["name"] = json!("demo");
+    p["policyRestrictions"] = json!({"versions":{"1.0.0":{}},"message":"blocked"});
+    for before in [timestamp("2024-01-01"), Some(i64::MAX)] {
+        let opts = Options {
+            before,
+            ..Default::default()
+        };
+        let missing = pick_manifest(&p, "3.0.0", &opts).unwrap_err();
+        let blocked = pick_manifest(&p, "1.0.0", &opts).unwrap_err();
+        assert_eq!(blocked.code, "E403");
+        let suffix = missing
+            .message
+            .strip_prefix("No matching version found for demo@3.0.0")
+            .unwrap()
+            .strip_suffix('.')
+            .unwrap();
+        assert!(suffix.starts_with(" with a date before "));
+        assert_eq!(
+            blocked.message,
+            format!("Could not download demo@1.0.0{suffix} due to policy violations:\nblocked")
+        );
+    }
+}
+
 #[test]
 fn policy_restrictions() {
     let d = Options::default();

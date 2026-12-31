@@ -33,28 +33,106 @@ fn error(code: &'static str, message: impl Into<String>) -> Error {
 }
 
 fn compile(pattern: &str) -> Result<GlobMatcher, Error> {
-    GlobBuilder::new(pattern)
-        .literal_separator(true)
-        .empty_alternates(true)
-        .backslash_escape(false)
-        .build()
-        .map(|g| g.compile_matcher())
-        .map_err(|e| error("EWORKSPACESCONFIG", e.to_string()))
+    compile_glob(pattern, false, false).map_err(|e| error("EWORKSPACESCONFIG", e.to_string()))
 }
 
-// globset consumes one byte per ? or class. For ASCII patterns all
-// non-ASCII units are equivalent, so represent each UTF-16 code unit by
-// one byte as in minimatch's ordinary JavaScript regular expressions.
-fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
+/// Compile the shared subset of minimatch used for workspace paths and
+/// package files. Only retry invalid ranges, leaving other errors intact.
+pub fn compile_glob(
+    pattern: &str,
+    escape: bool,
+    nocase: bool,
+) -> Result<GlobMatcher, globset::Error> {
+    let build = |source: &str| {
+        GlobBuilder::new(source)
+            .literal_separator(true)
+            .empty_alternates(true)
+            .backslash_escape(escape)
+            .case_insensitive(nocase)
+            .allow_unclosed_class(true)
+            .build()
+    };
+    let glob = build(pattern).or_else(|err| {
+        if matches!(err.kind(), globset::ErrorKind::InvalidRange(_, _))
+            && let Some(fixed) = ordered_ranges(pattern)
+        {
+            build(&fixed)
+        } else {
+            Err(err)
+        }
+    })?;
+    Ok(glob.compile_matcher())
+}
+
+// minimatch parseClass discards descending pairs, not the entire class.
+// A class with no members never matches, even when negated. Use NUL,
+// which cannot occur in a file name. Leave escapes and nested classes alone.
+fn ordered_ranges(mut pattern: &str) -> Option<String> {
+    if pattern.contains('\\') {
+        return None;
+    }
+    let mut fixed = String::with_capacity(pattern.len());
+    while let Some((head, rest)) = pattern.split_once('[') {
+        let (class, tail) = rest.split_once(']')?;
+        let body = class.strip_prefix(['!', '^']).unwrap_or(class);
+        if body.is_empty()
+            || body.contains("--")
+            || !body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return None;
+        }
+        fixed.push_str(head);
+        fixed.push('[');
+        let mut members = String::new();
+        let mut rest = body;
+        while !rest.is_empty() {
+            let bytes = rest.as_bytes();
+            if bytes.len() >= 3 && bytes[1] == b'-' {
+                if bytes[0] <= bytes[2] {
+                    members.push_str(&rest[..3]);
+                }
+                rest = &rest[3..];
+            } else {
+                members.push(char::from(bytes[0]));
+                rest = &rest[1..];
+            }
+        }
+        if members.is_empty() {
+            fixed.push('\0');
+        } else {
+            fixed.push_str(&class[..class.len() - body.len()]);
+            fixed.push_str(&members);
+        }
+        fixed.push(']');
+        pattern = tail;
+    }
+    fixed.push_str(pattern);
+    Some(fixed)
+}
+
+/// Match the code units used by minimatch against globset's byte patterns.
+/// Ordinary wildcards consume UTF-16 units. A basename using `[:cntrl:]`
+/// instead enables Unicode mode and tests one scalar for category Cc.
+/// Reserve a byte outside ASCII so ordinary letters never look like NUL.
+pub fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
     let pat = matcher.glob().glob();
     if key.is_ascii() || !pat.contains(['?', '[']) || !pat.is_ascii() || pat.contains('\0') {
         return matcher.is_match(key);
     }
-    let units: String = key
-        .encode_utf16()
-        .map(|unit| if unit < 128 { unit as u8 as char } else { '\0' })
-        .collect();
-    matcher.is_match(units)
+    let units: Vec<u8> = if !pat.contains('/') && pat.contains("[:cntrl:]") {
+        key.chars()
+            .map(|c| match c {
+                '\0'..='\x7f' => c as u8,
+                _ if c.is_control() => 0x7f,
+                _ => u8::MAX,
+            })
+            .collect()
+    } else {
+        key.encode_utf16()
+            .map(|unit| if unit < 128 { unit as u8 } else { u8::MAX })
+            .collect()
+    };
+    matcher.is_match_candidate(&globset::Candidate::from_bytes(&units))
 }
 
 /// The literal alternatives in a +(...) or *(...) path component.
@@ -449,7 +527,37 @@ fn sequence(range: &str) -> Option<String> {
     Some(format!("{common}[{choices}]"))
 }
 
+// npm/cli 7acc3775 minimatch levelOneOptimize reduces ordinary
+// segments before ".." lexically, even if the directory is absent.
+// Never traverse a parent. Preserve leading ".." and globstar cases.
+fn fold_parents(source: &str) -> Option<String> {
+    if !source.contains("/..") {
+        return None;
+    }
+    if source.contains(['{', '}', '[', ']']) || source.starts_with('#') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in source.split('/') {
+        if part == ".." {
+            let previous = parts.last().copied().unwrap_or("");
+            if matches!(previous, "" | "." | ".." | "**") {
+                return None;
+            }
+            parts.pop();
+        } else {
+            parts.push(part);
+        }
+    }
+    Some(parts.join("/"))
+}
+
 impl Pattern {
+    // Keep the original strings for appendNegatedPatterns comparisons.
+    fn workspace(source: &str) -> Result<Self, Error> {
+        Self::new(fold_parents(source).as_deref().unwrap_or(source))
+    }
+
     fn new(source: &str) -> Result<Self, Error> {
         let source = one_of_segments(source);
         // Without a comma or sequence, braces are literal in minimatch.
@@ -581,6 +689,8 @@ impl PathPattern {
         } else {
             pattern
         };
+        let folded = fold_parents(pattern);
+        let pattern = folded.as_deref().unwrap_or(pattern);
         let mut compiled = Pattern::new(pattern).or_else(|err| {
             // minimatch leaves unmatched braces literal. A selector parser
             // may have consumed the comma and everything following it.
@@ -751,7 +861,7 @@ fn append_negated_patterns(items: &[Value]) -> Result<Patterns, Error> {
             .trim_start_matches('/');
         let pattern = workspace_pattern(pattern);
         if negate {
-            negated.push(Pattern::new(&pattern)?);
+            negated.push(Pattern::workspace(&pattern)?);
         } else {
             // appendNegatedPatterns advances its index after splicing a
             // matching exclusion. Keep the next entry unconditionally,
@@ -768,7 +878,7 @@ fn append_negated_patterns(items: &[Value]) -> Result<Patterns, Error> {
     Ok(Patterns {
         patterns: positive
             .iter()
-            .map(|p| Pattern::new(p))
+            .map(|p| Pattern::workspace(p))
             .collect::<Result<_, _>>()?,
         negated,
     })
@@ -1602,6 +1712,52 @@ mod tests {
         }
     }
 
+    // npm/cli 7acc3775 minimatch parseClass drops reversed ranges.
+    #[test]
+    fn descending_workspace_ranges_keep_other_class_members() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["pkg-a", "pkg-b", "pkg-z"]);
+        for (patterns, expected) in [
+            (json!(["pkg-[z-a]"]), vec![]),
+            (json!(["pkg-[!z-a]"]), vec![]),
+            (json!(["pkg-[z-ab]"]), vec!["pkg-b"]),
+            (json!(["pkg-*", "!pkg-[bz-a]"]), vec!["pkg-a", "pkg-z"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                let mut keys = result.into_keys().collect::<Vec<_>>();
+                keys.sort_unstable();
+                assert_eq!(keys, expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 minimatch parseClass returns no class for an
+    // unmatched opening bracket. The following wildcard stays active.
+    #[test]
+    fn unclosed_workspace_classes_match_a_literal_bracket() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["tmp[0", "tmp[0a", "tmp0"]);
+        for (patterns, expected) in [
+            (json!(["tmp[0"]), vec!["tmp[0"]),
+            (json!(["tmp[0*"]), vec!["tmp[0", "tmp[0a"]),
+            (json!(["tmp*", "!tmp[0*"]), vec!["tmp0"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                let mut keys = result.into_keys().collect::<Vec<_>>();
+                keys.sort_unstable();
+                assert_eq!(keys, expected);
+            }
+        }
+    }
+
     // npm/cli 7acc3775 brace-expansion's isNumericSequence and
     // isAlphaSequence checks apply to both disk and lockfile matches.
     #[test]
@@ -1841,6 +1997,13 @@ mod tests {
             (json!(["pkg-[!z]?"]), vec!["pkg-𐐨"]),
             (json!(["pkg-*", "!pkg-??"]), vec!["pkg-α", "pkg-漢"]),
             (json!(["pkg-???"]), vec![]),
+            // npm/cli 7acc3775 minimatch brace-expressions.js uses Unicode Cc.
+            (json!(["pkg?[[:cntrl:]]"]), vec![]),
+            (json!(["pkg?[![:cntrl:]]?"]), vec![]),
+            (
+                json!(["pkg?[![:cntrl:]]"]),
+                vec!["pkg-α", "pkg-漢", "pkg-𐐨"],
+            ),
         ] {
             lock["packages"][""]["workspaces"] = patterns;
             let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
@@ -1925,6 +2088,7 @@ mod tests {
         for (patterns, expected) in [
             (json!([""]), vec!["root"]),
             (json!(["./"]), vec!["root"]),
+            (json!(["missing/.."]), vec!["root"]),
             (json!(["/", "*"]), vec!["root", "a"]),
             (json!(["**", "!./"]), vec!["a"]),
             (json!(["*"]), vec!["a"]),
@@ -1932,6 +2096,28 @@ mod tests {
             lock["packages"][""]["workspaces"] = patterns;
             let result = map_virtual(&lock, Path::new("repo")).unwrap();
             assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+        }
+    }
+
+    // npm/map-workspaces 5efc5e30 uses minimatch with the default
+    // optimization level for both disk ordering and virtual matching.
+    #[test]
+    fn parent_segments_cancel_before_workspace_discovery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["pkga", "pkgb", "lib"]);
+        for (patterns, expected) in [
+            (json!(["missing/../pkga"]), "pkga"),
+            (json!(["other/a/../../lib"]), "lib"),
+            (json!(["*/../pkgb"]), "pkgb"),
+            (json!(["pkg*", "!missing/../pkgb"]), "pkga"),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), [expected]);
+            }
         }
     }
 

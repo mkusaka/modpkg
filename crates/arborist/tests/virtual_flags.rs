@@ -534,3 +534,147 @@ fn inspected_optional_arrays_shadow_production_before_reading_edges() {
         assert_eq!(child.edges_out.contains_key("1"), !remaining.is_null());
     }
 }
+
+// npm/cli@7acc3775 load-virtual.js #loadFromShrinkwrap. A missing
+// dependency becomes reachable during hydration. Only a root supplied
+// without metadata forces recalculation of its previously extra children.
+#[test]
+fn supplied_metadata_keeps_flags_on_existing_unreplaced_children() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = json!({"name":"root","dependencies":{"a":"1"}});
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        "":root,"node_modules/a":{"version":"1.0.0","dependencies":{"b":"1"}}
+    }});
+    fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    for name in ["b", "c"] {
+        let slot = dir.join("node_modules").join(name);
+        fs::create_dir_all(&slot).unwrap();
+        let pkg = json!({"name":name,"version":"1.0.0"});
+        fs::write(slot.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let arb = Arborist::new(dir);
+    for supplied in [false, true] {
+        let mut tree = arb.load_actual_force().unwrap();
+        let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+        let metadata = supplied.then_some(lock);
+        let tree = arb.load_virtual_into(&mut tree, metadata).unwrap();
+        let flags = tree.virtual_flags().unwrap();
+        assert_eq!(flags["node_modules/b"].extraneous, supplied);
+        assert_eq!(flags["node_modules/b"].dev, supplied);
+        assert_eq!(flags["node_modules/b"].optional, supplied);
+        for selector in [".dev", ":extraneous"] {
+            let hits = tree.query_selector_all(selector, "").unwrap();
+            let has_b = hits.iter().any(|n| n.node.location == "node_modules/b");
+            assert_eq!(has_b, supplied, "{selector}");
+        }
+        assert!(flags["node_modules/c"].extraneous);
+        assert!(!flags["node_modules/a"].extraneous);
+        let original = tree.loaded_lock_snapshot().unwrap();
+        assert!(!original.packages.contains_key("node_modules/b"));
+    }
+}
+
+// npm/cli@7acc3775 load-virtual.js #loadFromShrinkwrap and calc-dep-flags.js.
+// Replacing a removes its only path to b. The retained b is never reset,
+// even if the supplied root has no metadata and triggers a flag walk.
+#[test]
+fn supplied_root_resets_only_nodes_present_in_the_lock() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = json!({"name":"root","dependencies":{"a":"1"}});
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        "":root,"node_modules/a":{"version":"1.0.0"}
+    }});
+    fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    for pkg in [
+        json!({"name":"a","version":"1.0.0","dependencies":{"b":"1"}}),
+        json!({"name":"b","version":"1.0.0"}),
+    ] {
+        let slot = dir.join("node_modules").join(pkg["name"].as_str().unwrap());
+        fs::create_dir_all(&slot).unwrap();
+        fs::write(slot.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let arb = Arborist::new(dir);
+    for supplied in [false, true] {
+        let mut tree = arb.load_actual_force().unwrap();
+        let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+        let metadata = supplied.then_some(lock);
+        let tree = arb.load_virtual_into(&mut tree, metadata).unwrap();
+        let flags = tree.virtual_flags().unwrap();
+        assert_eq!(flags["node_modules/b"], modpkg_arborist::Flags::default());
+        let fresh = tree.calc_dep_flags(modpkg_arborist::Flags::default());
+        assert!(fresh["node_modules/b"].extraneous);
+    }
+}
+
+// npm/cli@7acc3775 lib/arborist/index.js workspaceDependencySet reads the
+// child's active extraneous flag, including after loadVirtual({ root }).
+#[test]
+fn supplied_root_scope_respects_virtual_extraneous_flags() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = json!({"name":"root","dependencies":{"a":"1"}});
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        "":root,"node_modules/a":{"version":"1.0.0"},
+        "node_modules/a/node_modules/x":{"version":"1.0.0"},
+        "node_modules/a/node_modules/y":{"version":"1.0.0","extraneous":true}
+    }});
+    fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    let arb = Arborist::new(dir);
+    for supplied in [false, true] {
+        let mut tree = arb.load_actual_force().unwrap();
+        let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+        let metadata = supplied.then_some(lock);
+        let tree = arb.load_virtual_into(&mut tree, metadata).unwrap();
+        let scope = tree.workspace_dependency_set(&[], true, |_, _| {});
+        assert!(scope.contains("node_modules/a"));
+        assert_eq!(scope.contains("node_modules/a/node_modules/x"), !supplied);
+        assert!(scope.contains("node_modules/a/node_modules/y"));
+    }
+}
+
+// npm/cli@7acc3775 lib/query-selector-all.js reads node[type] and
+// edgeIsType. Direct queries on a disk virtual tree use recorded classes
+// as well as incoming requests, without an extra dependency flag reset.
+#[test]
+fn direct_virtual_queries_combine_recorded_classes_and_incoming_edges() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = json!({"name":"root","devDependencies":{"a":"1","b":"1"}});
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        "":root,"node_modules/a":{"version":"1.0.0"},
+        "node_modules/b":{"version":"1.0.0","optional":true},
+        "node_modules/c":{"version":"1.0.0","peer":true},
+        "node_modules/d":{"version":"1.0.0","dev":true}
+    }});
+    fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    let tree = Arborist::new(dir).load_virtual().unwrap();
+    for (selector, expected) in [
+        (".prod", "abc"),
+        (".dev", "abd"),
+        (".optional", "b"),
+        (".peer", "c"),
+        (":extraneous", ""),
+    ] {
+        let hits = tree.query_selector_all(selector, "").unwrap();
+        let names: String = hits
+            .iter()
+            .filter(|hit| !hit.node.location.is_empty())
+            .map(|hit| hit.node.name.as_str())
+            .collect();
+        assert_eq!(names, expected, "{selector}");
+    }
+}

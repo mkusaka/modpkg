@@ -15,6 +15,7 @@ pub(super) fn takes_value(flag: &str) -> bool {
     matches!(
         flag,
         "--save-prefix"
+            | "--access"
             | "--audit-level"
             | "--lockfile-version"
             | "--extension-file"

@@ -431,13 +431,20 @@ impl Node {
         self.package["name"].as_str().unwrap_or(&self.name)
     }
 
+    /// Read the original package.name, preserving null separately from
+    /// a missing property even when resolution inferred an install name.
+    pub fn manifest_name_value(&self) -> Option<&Value> {
+        match self.manifest_name {
+            ManifestName::Declared => self.package.get("name"),
+            ManifestName::Absent => None,
+            ManifestName::Null => Some(&Value::Null),
+        }
+    }
+
     /// Bare npm explain selectors match the declared name, whereas path
     /// and query id selectors can also refer to the install directory.
     pub fn declared_name(&self) -> Option<&str> {
-        match self.manifest_name {
-            ManifestName::Declared => self.package["name"].as_str(),
-            ManifestName::Absent | ManifestName::Null => None,
-        }
+        self.manifest_name_value().and_then(Value::as_str)
     }
 
     fn load_deps(&mut self) -> Result<(), Error> {
@@ -566,7 +573,7 @@ impl Node {
         self.set_resolved_workspaces(workspaces, base)
     }
 
-    fn workspace_map(&self) -> Option<&modpkg_map_workspaces::Workspaces> {
+    pub(crate) fn workspace_map(&self) -> Option<&modpkg_map_workspaces::Workspaces> {
         self.sources.as_ref()?.members.as_deref()
     }
 
@@ -645,23 +652,25 @@ impl Node {
     pub fn pkgid(&self) -> String {
         // Link.version follows its live target, but Node.pkgid reads
         // the package snapshot captured when this link was constructed.
-        let mut rendered = String::new();
-        let version = match self.package.get("version") {
-            None => "",
-            Some(Value::String(s)) => s.as_str(),
-            Some(other) => {
-                append_pkgid_version(&mut rendered, other);
-                &rendered
+        let version = self.package.get("version");
+        let width = version.and_then(Value::as_str).map_or(0, str::len);
+        let mut id = String::with_capacity(self.name.len() + 1 + width);
+        // Compare before stringifying: e.g. ["dep"] is truthy and not
+        // strictly equal to the install name "dep".
+        match self.manifest_name_value().filter(|name| truthy(name)) {
+            Some(name) if self.location.is_empty() => append_pkgid_field(&mut id, name),
+            Some(name) if name.as_str() != Some(self.name.as_str()) => {
+                id.push_str(&self.name);
+                id.push_str("@npm:");
+                append_pkgid_field(&mut id, name);
             }
-        };
-        let package = self.identity_name().unwrap_or_default();
-        if self.location.is_empty() && !package.is_empty() {
-            format!("{package}@{version}")
-        } else if !package.is_empty() && self.name != package {
-            format!("{}@npm:{package}@{version}", self.name)
-        } else {
-            format!("{}@{version}", self.name)
+            _ => id.push_str(&self.name),
         }
+        id.push('@');
+        if let Some(value) = version {
+            append_pkgid_field(&mut id, value);
+        }
+        id
     }
 
     pub fn has_install_script(&self) -> bool {
@@ -678,8 +687,8 @@ impl Node {
 }
 
 // Node.pkgid uses template interpolation. Only a missing version defaults
-// to the empty string. Keep malformed values out of semver resolution.
-fn append_pkgid_version(id: &mut String, value: &Value) {
+// to the empty string. Keep malformed values out of package resolution.
+fn append_pkgid_field(id: &mut String, value: &Value) {
     match value {
         Value::String(s) => id.push_str(s),
         Value::Null => id.push_str("null"),
@@ -696,7 +705,7 @@ fn append_pkgid_version(id: &mut String, value: &Value) {
                     id.push(',');
                 }
                 if !part.is_null() {
-                    append_pkgid_version(id, part);
+                    append_pkgid_field(id, part);
                 }
             }
         }

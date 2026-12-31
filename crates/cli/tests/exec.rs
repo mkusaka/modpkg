@@ -2249,7 +2249,7 @@ fn exec_forwards_release_configuration_without_executing_a_version_change() {
     fs::write(root.join("package.json"), before).unwrap();
     let probe = r#"const e = process.env
 console.log(JSON.stringify([e.npm_config_preid, e.npm_config_tag_version_prefix,
-  e.npm_config_allow_same_version, e.npm_config_git_tag_version]))"#;
+  e.npm_config_allow_same_version, e.npm_config_git_tag_version, e.npm_config_message]))"#;
     fs::write(root.join("probe.cjs"), probe).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(root)
@@ -2272,7 +2272,7 @@ console.log(JSON.stringify([e.npm_config_preid, e.npm_config_tag_version_prefix,
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(stdout.trim(), r#"["rc","rel","true",""]"#);
+    assert_eq!(stdout.trim(), r#"["rc","rel","true","","release %s"]"#);
     let out = run(
         root,
         &[

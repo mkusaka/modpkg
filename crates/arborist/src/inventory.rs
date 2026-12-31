@@ -128,6 +128,11 @@ pub struct Inventory {
     pub(crate) global_root: Option<Arc<PathBuf>>,
     /// A virtual inspection has no filesystem scan to synthesize missing store parents.
     pub(crate) virtual_inspection: bool,
+    /// A supplied virtual tree mixes existing nodes with newly loaded
+    /// records. Each node has applied its own peer mode at construction.
+    pub(crate) hydrated_root: bool,
+    /// Untouched children retain their earlier flags in loadVirtual({ root }).
+    pub(crate) supplied_flags: HashMap<String, crate::Flags>,
     /// Manifest fields in a scanned tree do not describe installed patch state.
     pub(crate) scanned_packages: bool,
     /// Physical context for read-only selectors. Does not identify an install slot.
@@ -344,6 +349,11 @@ impl Inventory {
 
     pub fn delete(&mut self, location: &str) -> Option<Node> {
         let node = self.nodes.shift_remove(location)?;
+        if location.is_empty() {
+            self.supplied_flags.clear();
+        } else {
+            self.supplied_flags.remove(location);
+        }
         // #fixDepFlags preserves an advisory fallback only for the
         // original edge. A replacement at either endpoint may occupy
         // the same path, but its dependencies must be walked again.
@@ -479,6 +489,7 @@ impl Inventory {
             owner: self.owner.clone(),
             global_root: self.global_root.clone(),
             virtual_inspection: self.virtual_inspection,
+            hydrated_root: self.hydrated_root,
             scanned_packages: self.scanned_packages,
             actual_root_in_store: self.actual_root_in_store,
             display_ancestors: self.display_ancestors,

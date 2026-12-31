@@ -154,7 +154,14 @@ fn partial_prune_preserves_only_matching_locked_sources() {
         assert!(out.status.success(), "{drift}: {out:?}");
         assert!(!modules.join("tool").exists());
         assert!(modules.join("keep/package.json").is_file());
-        assert_eq!(fs::read_to_string(&lock).unwrap(), public.to_string());
+        // npm/cli 7acc3775 shrinkwrap.js defaults to two spaces when a
+        // loaded compact lock has no indentation. Never rewrite drift.
+        let expected = if drift == "none" {
+            format!("{public:#}\n")
+        } else {
+            public.to_string()
+        };
+        assert_eq!(fs::read_to_string(&lock).unwrap(), expected);
         if matches!(drift, "none" | "no-save") {
             let data: serde_json::Value =
                 serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
@@ -570,6 +577,50 @@ fn prune_without_saving_retains_only_the_loaded_lock_header() {
         } else {
             assert!(data.get("name").is_none());
             assert!(data.get("version").is_none());
+        }
+    }
+}
+
+// npm/cli 7acc3775 arborist/lib/shrinkwrap.js updates both headers on
+// save, but a missing owner version only disappears from packages[""].
+#[test]
+fn prune_refreshes_saved_headers_without_replacing_unrelated_metadata() {
+    use serde_json::{Value, json};
+
+    for (flag, version) in [("--save", "1.2.3"), ("--package-lock-only", "0.1.0")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let modules = root.join("node_modules");
+        fs::create_dir(&modules).unwrap();
+        let mut owner = json!({"name":"current"});
+        if flag == "--save" {
+            owner["version"] = version.into();
+        }
+        fs::write(root.join("package.json"), owner.to_string()).unwrap();
+        let original = json!({
+            "name":"prior","version":"0.1.0","lockfileVersion":3,"requires":true,
+            "packages":{"":{"name":"prior","version":"0.1.0","x-extra":"keep"}}
+        });
+        let public = root.join("package-lock.json");
+        fs::write(&public, original.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["prune", flag, "--offline", "--no-audit"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}: {out:?}");
+        let hidden = modules.join(".package-lock.json");
+        for (path, saved) in [(&public, true), (&hidden, false)] {
+            let data: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(data["name"], "current");
+            assert_eq!(data["version"], version);
+            if saved {
+                assert_eq!(data["packages"][""]["name"], "current");
+                assert_eq!(data["packages"][""].get("version"), owner.get("version"));
+                assert_eq!(data["packages"][""]["x-extra"], "keep");
+            } else {
+                assert_eq!(data["packages"], json!({}));
+            }
         }
     }
 }

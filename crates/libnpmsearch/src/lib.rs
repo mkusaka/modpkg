@@ -114,10 +114,26 @@ fn search_date(value: &Value) -> Option<Value> {
             Some(ms.trunc() as i64)
         }
         Value::Bool(true) => Some(1),
-        Value::Array(items) if items.len() == 1 => {
-            modpkg_config::typed_field::timestamp(items[0].as_str().unwrap_or_default())
+        Value::Array(_) => {
+            // Date converts arrays to strings first. A nested singleton
+            // containing 2024 supplies a year, not epoch milliseconds.
+            let mut item = value;
+            while let Value::Array(items) = item {
+                let [single] = items.as_slice() else {
+                    return Some(Value::Null);
+                };
+                item = single;
+            }
+            match item {
+                Value::String(s) => modpkg_config::typed_field::timestamp(s),
+                Value::Number(n) => {
+                    let mut buffer = ryu_js::Buffer::new();
+                    modpkg_config::typed_field::timestamp(buffer.format(n.as_f64()?))
+                }
+                _ => None,
+            }
         }
-        Value::Array(_) | Value::Object(_) => None,
+        Value::Object(_) => None,
         _ => return None,
     };
     Some(millis.and_then(date_iso).map_or(Value::Null, Value::String))
@@ -248,7 +264,11 @@ mod tests {
             {"package":{"date":8640000000000001_i64}},
             {"package":{"date":-8640000000000000_i64}},
             {"package":{"date":"+010000-01-01"}},
-            {"package":{"date":"-000001-12-31"}}
+            {"package":{"date":"-000001-12-31"}},
+            {"package":{"date":[2024.0]}},
+            {"package":{"date":[["2024-02-29"]]}},
+            {"package":{"date":[true]}},
+            {"package":{"date":[]}}
         ]});
         for detailed in [false, true] {
             let packages = results(records.clone(), detailed)
@@ -280,6 +300,10 @@ mod tests {
             assert_eq!(packages[15]["date"], "-271821-04-20T00:00:00.000Z");
             assert_eq!(packages[16]["date"], "+010000-01-01T00:00:00.000Z");
             assert_eq!(packages[17]["date"], "-000001-12-31T00:00:00.000Z");
+            assert_eq!(packages[18]["date"], "2024-01-01T00:00:00.000Z");
+            assert_eq!(packages[19]["date"], "2024-02-29T00:00:00.000Z");
+            assert_eq!(packages[20], json!({"date":null}));
+            assert_eq!(packages[21], json!({"date":null}));
         }
     }
 }

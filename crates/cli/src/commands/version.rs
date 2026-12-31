@@ -1,6 +1,6 @@
 //! npm/cli lib/commands/version.js, local package.
 mod update_workspaces;
-use crate::utils::cmd_list::version_value;
+use crate::utils::{cmd_list::version_value, error_message::terminal_lines};
 use modpkg_arborist::{Arborist, Error, Shrinkwrap};
 use modpkg_libnpmversion::Options;
 use modpkg_package_json::PackageJson;
@@ -60,7 +60,9 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         ignore_scripts: cfg.get("ignore-scripts") == Some("true"),
         commit_hooks: cfg.get("commit-hooks") != Some("false"),
         tag_version_prefix: cfg.get("tag-version-prefix").unwrap_or("v").to_owned(),
-        message: cfg.get("message").unwrap_or("v%s").to_owned(),
+        // The CLI supplies definitions.js defaults through flatOptions.
+        // Only direct libnpmversion callers default to a prefixed message.
+        message: cfg.get("message").unwrap_or("%s").to_owned(),
         ..Default::default()
     };
     let mut update = cfg.get("workspaces-update") != Some("false");
@@ -109,10 +111,16 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             continue;
         }
         // Keep explicit message operands opaque (including option-like text).
+        if matches!(flag, "-m" | "--message") {
+            let value = inline
+                .or_else(|| iter.next().map(String::as_str))
+                .ok_or_else(|| format!("EUSAGE: expected value for {arg}"))?;
+            cli_flags.insert("message".into(), value.to_owned());
+            value.clone_into(&mut options.message);
+            continue;
+        }
         let next = iter.peek().copied().map(String::as_str);
-        if !matches!(flag, "-m" | "--message")
-            && let Some((key, value, width)) = version_value(flag, inline, next)
-        {
+        if let Some((key, value, width)) = version_value(flag, inline, next) {
             if width == 2 {
                 iter.next();
             }
@@ -229,22 +237,15 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             s if s.starts_with("--allow-scripts=") => {
                 transient_policy = s.len() > "--allow-scripts=".len()
             }
-            "--script-shell" | "-m" | "--message" => {
+            "--script-shell" => {
                 let value = iter
                     .next()
-                    .ok_or_else(|| format!("EUSAGE: expected value for {arg}"))?
-                    .clone();
-                if arg == "--script-shell" {
-                    options.script_shell = Some(value.into());
-                } else {
-                    options.message = value;
-                }
+                    .ok_or_else(|| format!("EUSAGE: expected value for {arg}"))?;
+                options.script_shell = Some(value.clone().into());
             }
             s if s.starts_with("--script-shell=") => {
                 options.script_shell = Some(s["--script-shell=".len()..].into())
             }
-            s if s.starts_with("--message=") => options.message = s["--message=".len()..].into(),
-            s if s.starts_with("-m=") => options.message = s["-m=".len()..].into(),
             s if s.starts_with('-') => {
                 return Err(format!("EUSAGE: unsupported version option {s}"));
             }
@@ -304,10 +305,10 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         let mut ranges = std::collections::BTreeMap::new();
         for (name, path) in &selection.targets {
             if let Some(name) = name {
-                println!("{name}")
+                println!("{}", terminal_lines(name));
             }
             let new = modpkg_libnpmversion::version_with_env(path, requested, &options, &env)?;
-            println!("{}{new}", options.tag_version_prefix);
+            println!("{}{new}", terminal_lines(&options.tag_version_prefix));
             // reify.js saves a requested update even when save=false.
             // A workspace release supplies update: workspaces.
             if let Some(name) = name
@@ -386,29 +387,26 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         }
     } else {
         let mut result = json!({});
-        for path in selection
+        for (path, member) in selection
             .targets
             .iter()
             .filter(|(name, _)| name.is_some())
-            .map(|(_, path)| path.as_path())
-            .chain(std::iter::once(root))
+            .map(|(_, path)| (path.as_path(), true))
+            .chain(std::iter::once((root, false)))
         {
-            // Version.list uses JSON.parse on the raw UTF-8 text. In
-            // particular a leading BOM causes the root read to be ignored.
-            let pkg = if path == root {
-                std::fs::read(path.join("package.json"))
-                    .ok()
-                    .and_then(|data| serde_json::from_str(&String::from_utf8_lossy(&data)).ok())
-            } else {
-                PackageJson::load(path).ok().map(|pkg| pkg.content)
+            // listWorkspaces propagates read and JSON.parse errors, even
+            // for an included root. Only list's final root read is optional.
+            let pkg = match listed_manifest(path) {
+                Ok(pkg) => pkg,
+                Err(error) if member => return Err(error),
+                Err(_) => continue,
             };
-            if let Some(pkg) = pkg
-                && let Some(name) = pkg["name"].as_str()
-                && !name.is_empty()
-                && name != "__proto__"
-                && listed_version(&pkg["version"])
-            {
-                result[name] = pkg["version"].clone();
+            if listed_field(&pkg["name"]) && listed_field(&pkg["version"]) {
+                // Version.list tests truthiness before ToPropertyKey.
+                let name = modpkg_package_json::field_label(&pkg["name"])?;
+                if name != "__proto__" {
+                    result[name.as_ref()] = pkg["version"].clone();
+                }
             }
         }
         // Match npm's version report. The npm field is the compatibility
@@ -423,8 +421,10 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             }
             result.as_object_mut().unwrap().extend(versions);
         }
+        super::pkg::normalize_projection(&mut result);
         if json {
-            println!("{result:#}");
+            let fields = std::mem::take(result.as_object_mut().unwrap());
+            crate::utils::exit_handler::print_json_object(fields)?;
         } else {
             println!("{}", format_versions(&result));
         }
@@ -651,9 +651,27 @@ fn create_workspace_lock(
 
 // Version.list uses the truthiness of the raw value without converting
 // it to a string. Assigning __proto__ on the plain result adds no own key.
-fn listed_version(version: &serde_json::Value) -> bool {
+fn listed_manifest(path: &std::path::Path) -> Result<serde_json::Value, String> {
+    let data = std::fs::read(path.join("package.json")).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&data);
+    if text.starts_with('\u{feff}') {
+        // A leading BOM is valid for PackageJson::load but not JSON.parse.
+        // Include the V8 prefix only if no manifest value would be exposed.
+        let prefix = text.chars().take(10).collect::<String>();
+        let preview = match prefix.split_once(':') {
+            Some((_, rest)) if !matches!(rest.trim(), "" | "\"") => String::new(),
+            _ => format!(", \"{prefix}\"..."),
+        };
+        return Err(format!(
+            "Unexpected token '\u{feff}'{preview} is not valid JSON"
+        ));
+    }
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+fn listed_field(field: &serde_json::Value) -> bool {
     use serde_json::Value;
-    match version {
+    match field {
         Value::Null => false,
         Value::Bool(value) => *value,
         Value::String(value) => !value.is_empty(),

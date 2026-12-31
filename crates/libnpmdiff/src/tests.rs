@@ -418,7 +418,18 @@ fn archive_filters_see_the_prefix_and_respect_minimatch_dot_rules() {
     }
     let folder = ["lib/config.js", "lib/.hidden.js", "lib/utils/x.js"];
     check_files(root, &["package/lib"], &folder);
+    check_files(root, &["lib/"], &folder);
+    for filter in ["lib/config.js/", "package/lib/*.js/", "lib/**/", "lib/*/"] {
+        check_files(root, &[filter], &[]);
+    }
     check_files(root, &["package/lib/*.js"], &["lib/config.js"]);
+    // minimatch reduces parent segments after collapsing slash runs.
+    // The independent folderMatch prefix still compares the raw filter.
+    for filter in ["a/../lib/*.js", "lib//gone//../*.js", "*/../lib/*.js"] {
+        check_files(root, &[filter], &["lib/config.js"]);
+    }
+    check_files(root, &["gone/../lib/**"], &scripts);
+    check_files(root, &["missing/../lib"], &[]);
     check_files(root, &[r"lib\\utils"], &["lib/utils/x.js"]);
     check_files(root, &["lib//utils/*"], &["lib/utils/x.js"]);
     check_files(root, &["lib/.*.js"], &["lib/.hidden.js"]);
@@ -616,6 +627,64 @@ fn diff_filters_non_file_headers_independently_of_manifest_loading() {
         }
         assert_eq!(source.refs["keep"].data, b"found");
     }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js entry.type ===
+// 'File', with the special records named in node-tar types.js.
+#[test]
+fn non_file_payloads_do_not_hide_later_diff_members() {
+    let mut tar = tar::Builder::new(Vec::new());
+    for flag in *b"346ADIMV" {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::new(flag));
+        header.set_size(5);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "package/skipped", &b"extra"[..])
+            .unwrap();
+    }
+    let mut header = tar::Header::new_ustar();
+    header.set_size(2);
+    header.set_mode(0o644);
+    tar.append_data(&mut header, "package/package.json", &b"{}"[..])
+        .unwrap();
+    let bytes = tar.into_inner().unwrap();
+    let source = crate::archive::read_from(bytes.as_slice(), |_| true).unwrap();
+    assert_eq!(source.files, ["package.json"]);
+    assert_eq!(source.refs["package.json"].data, b"{}");
+    assert!(crate::archive::read_from(&bytes[..514], |_| true).is_err());
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js filters and
+// strips node-tar's effective path, including old GNU and PAX names.
+#[test]
+fn legacy_metadata_applies_to_one_diff_member_and_preserves_path_checks() {
+    let read = |flag: u8, body: &[u8]| {
+        let mut tar = tar::Builder::new(Vec::new());
+        for (name, kind, bytes) in [
+            ("package/package.json", b'0', &b"{}"[..]),
+            ("package/meta", flag, body),
+            ("package/physical", b'0', &b"changed"[..]),
+            ("package/next", b'0', &b"next"[..]),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(tar::EntryType::new(kind));
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, bytes).unwrap();
+        }
+        let bytes = tar.into_inner().unwrap();
+        crate::archive::read_from(bytes.as_slice(), |p| p != "package/physical")
+    };
+    for (flag, body) in [
+        (b'N', &b"package/foo.txt\0extra"[..]),
+        (b'X', &b"24 path=package/foo.txt\n10 size=7\n"[..]),
+    ] {
+        let source = read(flag, body).unwrap();
+        assert_eq!(source.files, ["package.json", "foo.txt", "next"]);
+        assert_eq!(source.refs["foo.txt"].data, b"changed");
+    }
+    assert!(read(b'N', b"package/../bad\0").is_err());
+    assert!(read(b'X', b"10 size=8\n").is_err());
 }
 
 // npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js uses the

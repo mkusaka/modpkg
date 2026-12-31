@@ -17,23 +17,41 @@ fn select<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
     max: bool,
     o: Options,
 ) -> Option<T> {
-    let range = Range::from_input(r, o).ok()?;
+    try_select(versions, r, max, o).ok().flatten()
+}
+
+fn try_select<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
+    versions: &[T],
+    r: impl Into<RangeInput<'r>>,
+    max: bool,
+    o: Options,
+) -> Result<Option<T>, crate::Error> {
+    let Ok(range) = Range::from_input(r, o) else {
+        return Ok(None);
+    };
     let mut best: Option<(Cow<'a, SemVer>, T)> = None;
     for &s in versions {
         let Some(v) = parse_with(s, range.test_options()) else {
             continue;
         };
-        if !range.test(&v) {
+        if !range.try_test(&v)? {
             continue;
         }
         if best.as_ref().is_none_or(|(b, _)| {
             let order = v.compare_npm(b);
             if max { order.is_gt() } else { order.is_lt() }
         }) {
-            best = Some((v, s));
+            // new SemVer(best, options) may reject a loose version
+            // even after a wildcard accepted the original object.
+            let best_version = if v.options == o {
+                v
+            } else {
+                Cow::Owned(SemVer::from_version(&v, o)?.into_owned())
+            };
+            best = Some((best_version, s));
         }
     }
-    best.map(|(_, s)| s)
+    Ok(best.map(|(_, s)| s))
 }
 // npm/node-semver 10745038 ranges/{min,max}-satisfying.js and
 // ranges/simplify.js all test the original strings against the range.
@@ -79,6 +97,53 @@ pub fn min_satisfying_input<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
 ) -> Option<T> {
     select(versions, range, false, options)
 }
+/// Preserve candidate errors while treating invalid ranges as no match.
+pub fn try_max_satisfying_input<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
+    versions: &[T],
+    range: impl Into<RangeInput<'r>>,
+    options: Options,
+) -> Result<Option<T>, crate::Error> {
+    try_select(versions, range, true, options)
+}
+
+/// Checked counterpart of min_satisfying_input.
+pub fn try_min_satisfying_input<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
+    versions: &[T],
+    range: impl Into<RangeInput<'r>>,
+    options: Options,
+) -> Result<Option<T>, crate::Error> {
+    try_select(versions, range, false, options)
+}
+
+// npm/node-semver 10745038 ranges/{min,max}-satisfying.js catches
+// range construction errors only. Compare and winner conversion can throw.
+#[test]
+fn checked_selection_reports_invalid_loose_prereleases() {
+    let strict = Options::default();
+    let loose = Options {
+        loose: true,
+        ..strict
+    };
+    let pre = Options {
+        include_prerelease: true,
+        ..strict
+    };
+    let v = SemVer::parse_with("1.2.3-09007199254740991", loose).unwrap();
+    let candidates = [&v];
+    for (spec, opts, expected) in [
+        (">=1.2.3-0", strict, Err(crate::Error::InvalidVersion)),
+        (">=1.2.3-0", loose, Ok(Some(&v))),
+        ("*", strict, Ok(None)),
+        ("*", pre, Err(crate::Error::InvalidVersion)),
+        ("invalid", strict, Ok(None)),
+    ] {
+        assert_eq!(try_max_satisfying_input(&candidates, spec, opts), expected);
+        assert_eq!(try_min_satisfying_input(&candidates, spec, opts), expected);
+    }
+    assert!(max_satisfying_input(&candidates, "*", pre).is_none());
+    assert!(min_satisfying_input(&candidates, "*", pre).is_none());
+}
+
 mod min_version;
 mod outside;
 pub use min_version::{min_version, min_version_with};

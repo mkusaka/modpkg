@@ -44,7 +44,8 @@ fn text(value: &Value) -> Option<String> {
 fn exportable(key: &str) -> bool {
     matches!(
         key,
-        "all"
+        "access"
+            | "all"
             | "allow-same-version"
             | "audit"
             | "audit-level"
@@ -92,6 +93,7 @@ fn exportable(key: &str) -> bool {
             | "logs-max"
             | "long"
             | "maxsockets"
+            | "message"
             | "node-options"
             | "offline"
             | "omit"

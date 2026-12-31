@@ -351,3 +351,74 @@ fn virtual_source_uses_only_the_manifest_fields_present_on_disk() {
         assert_eq!(child["whileInstalling"], expected);
     }
 }
+
+// npm/cli@7acc3775 lib/node.js [_explain] tests packageName truthiness.
+// Top nodes report the value itself. Children report the install name.
+#[test]
+fn explanation_preserves_truthy_package_names_without_flagging_them_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    for name in [
+        json!(42),
+        json!(true),
+        json!(["a","b"]),
+        json!([]),
+        json!({}),
+    ] {
+        let package = json!({"name":name,"version":"1.0.0"});
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+            "":{"name":"root"},"local":package,"node_modules/dep":package
+        }}))
+        .unwrap();
+        let tree = arb.load_inspection_tree(lock, None).unwrap();
+        let explain = Explainer::new(&tree, tmp.path());
+        for (slot, expected) in [("local", name), ("node_modules/dep", json!("dep"))] {
+            let why = explain.explain(slot).unwrap();
+            assert_eq!(why["name"], expected);
+            assert!(why.get("errors").is_none());
+            assert!(why.get("package").is_none());
+        }
+    }
+}
+
+// npm/cli@7acc3775 Node._explain and Edge.explain, verified with linked
+// loadActual. The workspace request is absolute before overrides apply.
+#[test]
+fn workspace_explanation_expands_only_the_original_request() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("a")).unwrap();
+    let member = json!({"name":"a","version":"1.0.0"});
+    fs::write(root.join("a/package.json"), member.to_string()).unwrap();
+    let raw = format!("file:{}", root.join("a").display());
+    for spec in [None, Some("1.0.0"), Some("file:a"), Some("file:other")] {
+        let mut project = json!({"name":"root","workspaces":["a"]});
+        if let Some(value) = spec {
+            project["overrides"] = json!({"a":value});
+        }
+        fs::write(root.join("package.json"), project.to_string()).unwrap();
+        let mut tree = Arborist::new(root).load_actual_force().unwrap();
+        tree.synthesize_workspace_links().unwrap();
+        let edge = &tree.root().unwrap().edges_out["a"];
+        let explain = Explainer::new(&tree, root);
+        let via = explain.explain_via("a", &explain, edge).unwrap();
+        let why = explain.explain("a").unwrap();
+        for dependent in [
+            &via["dependents"][0],
+            &via["linksIn"][0]["dependents"][0],
+            &why["linksIn"][0]["dependents"][0],
+        ] {
+            assert_eq!(dependent["spec"], spec.unwrap_or(&raw));
+            if spec.is_some() {
+                assert_eq!(dependent["rawSpec"], raw);
+                assert_eq!(dependent["overridden"], true);
+            } else {
+                assert!(dependent.get("rawSpec").is_none());
+                assert!(dependent.get("overridden").is_none());
+            }
+        }
+        assert_eq!(edge.raw_spec, "file:a");
+    }
+}

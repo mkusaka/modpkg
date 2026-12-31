@@ -3063,7 +3063,7 @@ require('fs').writeFileSync(file, JSON.stringify(process.argv.slice(2)))"#;
     assert!(!root.join("node_modules").exists());
 }
 
-// npm/cli config definitions.js preid and tag-version-prefix, combined
+// npm/cli 7acc3775 config definitions.js preid, tag-version-prefix and message, combined
 // with test/lib/commands/install.js and test/lib/commands/run.js hooks.
 #[test]
 fn version_options_are_configuration_for_owner_lifecycle_scripts() {
@@ -3074,7 +3074,8 @@ fn version_options_are_configuration_for_owner_lifecycle_scripts() {
     }});
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     let script = r#"const e = process.env
-const row = [e.npm_config_preid, e.npm_config_tag_version_prefix, ...process.argv.slice(2)]
+const row = [e.npm_config_preid, e.npm_config_tag_version_prefix,
+  e.npm_config_message, ...process.argv.slice(2)]
 require('fs').writeFileSync('observed', JSON.stringify(row))"#;
     fs::write(root.join("probe.cjs"), script).unwrap();
     for action in ["install", "ci", "run", "version"] {
@@ -3095,7 +3096,8 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
             .unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
         let path = root.join("observed");
-        assert_eq!(fs::read_to_string(&path).unwrap(), r#"["rc","release-"]"#);
+        let observed = fs::read_to_string(&path).unwrap();
+        assert_eq!(observed, r#"["rc","release-","note"]"#, "{action}");
         fs::remove_file(path).unwrap();
     }
     let check = |flags: &[&str], expected: &str| {
@@ -3971,5 +3973,89 @@ fn implicit_restart_normalizes_numeric_start_options_without_changing_tail() {
             "tail",
         ],
         r#"["start","4","0","1","3","tail"]"#,
+    );
+}
+
+// npm/cli 7acc3775 run.js starts npm start with the nested options.
+#[test]
+fn implicit_restart_exports_version_message_only_to_start() {
+    let check = restart_option_probe([
+        "npm_config_message",
+        "npm_config_preid",
+        "npm_config_tag_version_prefix",
+    ]);
+    check(
+        &["-m", "release %s", "--preid=rc", "--", "--message=literal"],
+        r#"["start","release %s","rc",null,"--message=literal"]"#,
+    );
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js and
+// set-envs.js. Access is a nullable choice, never an install or run target.
+#[test]
+fn access_is_lifecycle_configuration_before_the_separator() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({"name":"app","version":"1.0.0","scripts":{
+        "preinstall":"node probe.cjs","test":"node probe.cjs"
+    }});
+    let source = pkg.to_string();
+    fs::write(root.join("package.json"), &source).unwrap();
+    let lock = serde_json::json!({"lockfileVersion":3,"packages":{"":pkg}});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let script = r#"const row = [process.env.npm_config_access, ...process.argv.slice(2)]
+require('fs').writeFileSync('observed', JSON.stringify(row))"#;
+    fs::write(root.join("probe.cjs"), script).unwrap();
+    let probe = |args: &[&str], expected: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true")
+            .env_remove("npm_config_access")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let path = root.join("observed");
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected, "{args:?}");
+        fs::remove_file(path).unwrap();
+        assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), source);
+    };
+    probe(&["ci", "--access", "public"], r#"["public"]"#);
+    probe(
+        &["install", "--access", "restricted", "--package-lock-only"],
+        r#"["restricted"]"#,
+    );
+    probe(
+        &["--access", "private", "test", "--", "--access=public"],
+        r#"["private","--access=public"]"#,
+    );
+    probe(&["run", "--access=null", "test"], "[null]");
+    probe(&["run", "--access=wrong", "test"], "[null]");
+    probe(
+        &["exec", "-c", "node probe.cjs", "--access", "public"],
+        r#"["public"]"#,
+    );
+}
+
+// npm/cli 7acc3775 run.js implicit restart invokes a nested npm start.
+// Its diagnostics and access settings end at the second separator.
+#[test]
+fn restart_scopes_diagnostics_and_access_to_start() {
+    let check = restart_option_probe([
+        "npm_config_timing",
+        "npm_config_logs_max",
+        "npm_config_access",
+    ]);
+    check(
+        &[
+            "--timing",
+            "--logs-max=0",
+            "--access=restricted",
+            "--",
+            "--timing=false",
+        ],
+        r#"["start","true","0","restricted","--timing=false"]"#,
     );
 }

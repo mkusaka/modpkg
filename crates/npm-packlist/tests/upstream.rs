@@ -528,6 +528,13 @@ fn files_wildcards_use_utf16_widths_for_unicode_paths() {
         (vec!["pkg-*.js", "!pkg-?.js"], vec!["pkg-𐐨.js"]),
         (vec!["dir-?"], vec!["dir-α/a.js", "dir-漢/a.js"]),
         (vec!["dir-??/*"], vec!["dir-𐐨/a.js"]),
+        // npm-packlist's globSync uses Unicode mode for POSIX cntrl.
+        (vec!["pkg?[[:cntrl:]].js"], vec![]),
+        (vec!["pkg?[![:cntrl:]]?.js"], vec![]),
+        (
+            vec!["pkg?[![:cntrl:]].js"],
+            vec!["pkg-α.js", "pkg-漢.js", "pkg-𐐨.js"],
+        ),
     ] {
         let pkg = serde_json::json!({"files":files});
         let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
@@ -1023,6 +1030,50 @@ fn dollar_prefixed_file_groups_are_literal() {
         let pkg = serde_json::json!({"files":[rule]});
         let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
         assert_eq!(files, expected);
+    }
+}
+
+// npm/npm-packlist v11.3.0 processPackage uses globSync. Reversed
+// ranges in one class leave the other members available to both signs.
+#[test]
+fn files_keep_class_members_beside_descending_ranges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["package.json", "a.js", "b.js", "z.js"] {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    for (files, expected) in [
+        (vec!["[z-ab].js"], vec!["b.js"]),
+        (vec!["[!z-a].js"], vec![]),
+        (vec!["*.js", "![bz-a].js"], vec!["a.js", "z.js"]),
+    ] {
+        let pkg = serde_json::json!({"files":files});
+        let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths.pop().as_deref(), Some("package.json"));
+        paths.sort_unstable();
+        assert_eq!(paths, expected);
+    }
+}
+
+// npm/npm-packlist v11.3.0 processPackage expands both signs with
+// globSync, where an unclosed bracket matches the literal character.
+#[test]
+fn files_keep_unclosed_brackets_in_globs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["package.json", "tmp[0.js", "tmp[0a.js", "tmp0.js"] {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    for (files, expected) in [
+        (vec!["tmp[0.js"], vec!["tmp[0.js"]),
+        (vec!["tmp[0*.js"], vec!["tmp[0.js", "tmp[0a.js"]),
+        (vec!["*.js", "!tmp[0*.js"], vec!["tmp0.js"]),
+    ] {
+        let pkg = serde_json::json!({"files":files});
+        let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths.pop().as_deref(), Some("package.json"));
+        paths.sort_unstable();
+        assert_eq!(paths, expected);
     }
 }
 

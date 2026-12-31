@@ -779,6 +779,7 @@ fn synthesized_link_keeps_the_members_declared_name_state() {
         assert_eq!(edge.to.as_deref(), Some("node_modules/lib"));
         for location in ["packages/lib", "node_modules/lib"] {
             let node = tree.inventory.get(location).unwrap();
+            assert_eq!(node.manifest_name_value(), member.get("name"));
             assert_eq!(node.declared_name(), member["name"].as_str());
             assert_eq!(tree.is_workspace(node), member["name"] == "lib");
         }
@@ -1425,4 +1426,173 @@ fn actual_workspace_override_keeps_an_invalid_link_visible() {
     assert_eq!(edge.to.as_deref(), Some("node_modules/member"));
     assert_eq!(edge.spec, "1.2.3");
     assert!(!tree.edge_valid(edge));
+}
+
+// npm/cli@7acc3775 load-actual.js #linkActualWorkspaces. Both entries
+// survive in the workspace map. Only the winning edge and child slots
+// are case-insensitive, and the child slot is filled first-to-last.
+#[test]
+fn linked_workspace_spellings_reserve_the_first_eligible_slot() {
+    for (declared, slot, target) in [
+        (None, "node_modules/Pkg", "one"),
+        (Some("Pkg"), "node_modules/pkg", "two"),
+        (Some("pkg"), "node_modules/Pkg", "one"),
+        (Some("PKG"), "node_modules/Pkg", "one"),
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let mut pkg = json!({"name":"root","workspaces":["one","two"]});
+        if let Some(name) = declared {
+            pkg["dependencies"] = json!({(name):"1"});
+        }
+        package(root, "", pkg);
+        package(root, "one", json!({"name":"Pkg","version":"1.0.0"}));
+        package(root, "two", json!({"name":"pkg","version":"2.0.0"}));
+        let mut tree = Arborist::new(root).load_actual_force().unwrap();
+        for _ in 0..2 {
+            tree.synthesize_workspace_links().unwrap();
+            let edge = &tree.root().unwrap().edges_out["pkg"];
+            assert_eq!(edge.raw_spec, "file:two");
+            assert_eq!(edge.to.as_deref(), Some(slot));
+            assert_eq!(tree.link(slot).unwrap().target().location, target);
+            assert_eq!(tree.edge_valid(edge), target == "two");
+            assert_eq!(tree.inventory.iter().len(), 4);
+        }
+    }
+}
+
+// npm/cli@7acc3775 load-actual.js loadActual resets only extraneous
+// after reading a valid hidden lock, then calcDepFlags unsets flags.
+#[test]
+fn hidden_cache_retains_non_extraneous_flags_until_unset() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let a = "node_modules/a";
+    let b = "node_modules/b";
+    package(root, "", json!({"name":"root"}));
+    package(root, a, json!({"name":"a","version":"1.0.0"}));
+    package(root, b, json!({"name":"b","version":"1.0.0"}));
+    hidden(
+        root,
+        json!({
+            (a):{"version":"1.0.0"},
+            (b):{"version":"1.0.0","optional":true}
+        }),
+    );
+    let arb = Arborist::new(root);
+    for field in ["none", "devDependencies", "dependencies"] {
+        let mut manifest = json!({"name":"root"});
+        if field != "none" {
+            manifest[field] = json!({"a":"1","b":"1"});
+        }
+        package(root, "", manifest);
+        let (tree, rejection) = arb.load_actual_with_cache_status().unwrap();
+        assert!(rejection.is_none());
+        let flags = tree.virtual_flags().unwrap();
+        assert_eq!(flags[a].extraneous, field == "none");
+        assert_eq!(flags[b].extraneous, field == "none");
+        assert!(!flags[a].dev && !flags[a].optional && !flags[a].peer);
+        assert_eq!(flags[b].optional, field == "none");
+        assert_eq!(flags[b].dev_optional, field != "dependencies");
+        assert!(!flags[b].dev && !flags[b].peer);
+        // Install planning still starts from fresh flags.
+        let fresh = tree.calc_dep_flags(modpkg_arborist::Flags::default());
+        assert_eq!(fresh[a].dev, field != "dependencies");
+    }
+}
+
+// npm/cli@7acc3775 load-actual.js #loadFSNode and libnpmfund readTree.
+// node.package.name is independent of node.name and node.packageName.
+#[test]
+fn actual_manifest_name_keeps_missing_null_and_non_string_values_distinct() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    package(root, "", json!({"name":"root"}));
+    let cases = [
+        ("node_modules/a", json!({})),
+        ("node_modules/b", json!({"name":null})),
+        ("node_modules/c", json!({"name":"other"})),
+        ("node_modules/d", json!({"name":false})),
+    ];
+    for (slot, data) in &cases {
+        package(root, slot, data.clone());
+    }
+    let tree = Arborist::new(root).load_actual_force().unwrap();
+    for (slot, data) in cases {
+        let node = tree.inventory.get(slot).unwrap();
+        assert_eq!(node.manifest_name_value(), data.get("name"), "{slot}");
+        assert_eq!(node.declared_name(), data["name"].as_str(), "{slot}");
+    }
+}
+
+// npm/cli@7acc3775 load-actual.js and query-selector-all.js edgeIsType.
+// A hidden lock with four unattached entries exposes different class
+// predicates even though all four are extraneous.
+#[test]
+fn hidden_actual_query_uses_recorded_classes_and_live_reachability() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    package(root, "", json!({"name":"root"}));
+    let mut records = json!({});
+    for (name, flag) in [
+        ("a", None),
+        ("b", Some("optional")),
+        ("c", Some("peer")),
+        ("d", Some("dev")),
+    ] {
+        let path = format!("node_modules/{name}");
+        package(root, &path, json!({"name":name,"version":"1.0.0"}));
+        let mut row = json!({"version":"1.0.0"});
+        if let Some(key) = flag {
+            row[key] = true.into();
+        }
+        records[&path] = row;
+    }
+    hidden(root, records);
+    let arb = Arborist::new(root);
+    let (tree, rejection) = arb.load_actual_with_cache_status().unwrap();
+    assert!(rejection.is_none());
+    for (selector, expected) in [
+        (".prod", "abc"),
+        (".optional", "b"),
+        (".peer", "c"),
+        (".dev", "d"),
+        (":extraneous", "abcd"),
+    ] {
+        let hits = tree.query_selector_all(selector, "").unwrap();
+        let names: String = hits
+            .iter()
+            .filter(|hit| !hit.node.location.is_empty())
+            .map(|hit| hit.node.name.as_str())
+            .collect();
+        assert_eq!(names, expected, "{selector}");
+    }
+    let scanned = arb.load_actual_force().unwrap();
+    let hits = scanned.query_selector_all(".dev", "").unwrap();
+    assert_eq!(hits.len(), 4);
+}
+
+// npm/cli@7acc3775 lib/node.js get pkgid. A root prefers its manifest
+// name, while an installed alias tests strict equality before rendering.
+#[test]
+fn actual_pkgid_interpolates_truthy_non_string_manifest_names() {
+    for (name, rendered) in [
+        (json!(true), "true"),
+        (json!(42), "42"),
+        (json!(["dep"]), "dep"),
+        (json!(["a","b"]), "a,b"),
+        (json!([]), ""),
+        (json!({}), "[object Object]"),
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let data = json!({"name":name,"version":"1.0.0"});
+        package(root, "", data.clone());
+        package(root, "node_modules/dep", data);
+        let tree = Arborist::new(root).load_actual_force().unwrap();
+        let dep = tree.inventory.get("node_modules/dep").unwrap();
+        assert_eq!(dep.pkgid(), format!("dep@npm:{rendered}@1.0.0"));
+        assert_eq!(tree.root().unwrap().pkgid(), format!("{rendered}@1.0.0"));
+        assert_eq!(dep.declared_name(), None);
+    }
 }

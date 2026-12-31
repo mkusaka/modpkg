@@ -299,6 +299,10 @@ fn virtual_link_markers_are_coerced_only_for_reading() {
             assert_eq!(dep.target.as_deref(), linked.then_some("target"));
             assert_eq!(dep.version(), if linked { "1.0.0" } else { "2.0.0" });
         }
+        let mut supplied = arb.load_actual_force().unwrap();
+        arb.load_virtual_into(&mut supplied, None).unwrap();
+        let dep = supplied.inventory.get("node_modules/dep").unwrap();
+        assert_eq!(dep.target.as_deref(), linked.then_some("target"));
         let error = arb.load_virtual_for_install().unwrap_err();
         assert_eq!(error.code, "EINVALIDLOCK");
     }
@@ -685,5 +689,316 @@ fn supplied_virtual_root_preserves_install_name_and_declared_name() {
             "@scope/folder@1.0.0"
         };
         assert_eq!(root.pkgid(), id);
+    }
+}
+
+// npm/cli@7acc3775 load-virtual.js loadVirtual({ root }) reuses the
+// original Node. #loadNode applies the new loader's mode to children.
+#[test]
+fn supplied_root_retains_its_peer_mode_independently_of_children() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    for source in [false, true] {
+        let spec = if source { json!(42) } else { json!("1") };
+        let pkg = json!({
+            "name":"root","dependencies":{"child":"1"},"peerDependencies":{"peer":spec}
+        });
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":pkg,
+            "node_modules/child":{"version":"1.0.0","peerDependencies":{"peer":"1"}},
+            "node_modules/peer":{"version":"1.0.0"}
+        }});
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+        let original = Arborist::new(dir).with_legacy_peer_deps(source);
+        for legacy in [false, true] {
+            let arb = Arborist::new(dir).with_legacy_peer_deps(legacy);
+            let mut tree = original.load_actual_force().unwrap();
+            arb.load_virtual_into(&mut tree, None).unwrap();
+            tree.reload_edges().unwrap();
+            let root = tree.root().unwrap();
+            assert_eq!(root.edges_out.contains_key("peer"), !source);
+            assert!(root.edges_out.contains_key("child"));
+            let child = tree.inventory.get("node_modules/child").unwrap();
+            assert_eq!(child.edges_out.contains_key("peer"), !legacy);
+        }
+    }
+}
+
+// npm/cli@7acc3775 load-virtual.js #loadFromShrinkwrap leaves errors on
+// the supplied root. Hydrating descendants cannot repair its manifest.
+#[test]
+fn supplied_root_keeps_manifest_errors_with_or_without_metadata() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    let arb = Arborist::new(dir);
+    fs::write(dir.join("package.json"), "{").unwrap();
+    let data = json!({
+        "lockfileVersion":3,"packages":{"":{},"node_modules/a":{"version":"1.0.0"}}
+    });
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    for supplied in [false, true] {
+        let mut tree = arb.load_actual_force().unwrap();
+        let errors = tree.root().unwrap().errors.clone();
+        assert_eq!(errors[0].code, "EJSONPARSE");
+        let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+        let metadata = supplied.then_some(lock);
+        arb.load_virtual_into(&mut tree, metadata).unwrap();
+        assert_eq!(tree.root().unwrap().errors, errors);
+        assert!(tree.inventory.get("node_modules/a").is_some());
+    }
+}
+
+// npm/cli@7acc3775 load-virtual.js #loadFromShrinkwrap adds to the supplied
+// root. Node.root detaches the old subtree on an install-slot collision.
+#[test]
+fn supplied_virtual_root_preserves_unreplaced_children() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let old = json!({"lockfileVersion":3,"packages":{
+        "":{"name":"root","dependencies":{"a":"1","keep":"1"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"nested":"1"}},
+        "node_modules/a/node_modules/nested":{"version":"1.0.0"},
+        "node_modules/keep":{"version":"1.0.0"}
+    }});
+    for slot in [
+        None,
+        Some("node_modules/b"),
+        Some("node_modules/a"),
+        Some("node_modules/A"),
+    ] {
+        let lock = Shrinkwrap::from_json(old.clone()).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let metadata = slot.map(|location| {
+            let data = json!({"lockfileVersion":3,"packages":{
+                "":{},(location):{"version":"2.0.0"}
+            }});
+            Shrinkwrap::from_json(data).unwrap()
+        });
+        arb.load_virtual_into(&mut tree, metadata).unwrap();
+        let keep = tree.inventory.get("node_modules/keep").unwrap();
+        assert_eq!(keep.edges_in.len(), 1);
+        let reused = slot.is_none() || slot == Some("node_modules/b");
+        let nested = tree.inventory.get("node_modules/a/node_modules/nested");
+        assert_eq!(nested.is_some(), reused);
+        let edge = &tree.root().unwrap().edges_out["a"];
+        let target = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
+        let version = if reused { "1.0.0" } else { "2.0.0" };
+        assert_eq!(target.version.as_deref(), Some(version));
+        if let Some(location) = slot {
+            let loaded = tree.inventory.get(location).unwrap();
+            assert_eq!(loaded.version.as_deref(), Some("2.0.0"));
+        }
+    }
+}
+
+// npm/cli@7acc3775 #resolveLinks only consults this load's nodes map.
+// An old physical target must not satisfy an incomplete new lock.
+#[test]
+fn supplied_children_do_not_bypass_lock_target_validation() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let old = json!({"lockfileVersion":3,"packages":{
+        "":{"name":"root"},"packages/member":{"name":"member","version":"1.0.0"}
+    }});
+    let lock = Shrinkwrap::from_json(old).unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let next = json!({"lockfileVersion":3,"packages":{
+        "":{},"node_modules/member":{"link":true,"resolved":"packages/member"}
+    }});
+    let metadata = Shrinkwrap::from_json(next).unwrap();
+    let error = arb.load_virtual_into(&mut tree, Some(metadata)).unwrap_err();
+    assert_eq!(error.code, "EMISSINGTARGET");
+    assert!(tree.inventory.get("packages/member").is_some());
+    assert!(tree.inventory.get("node_modules/member").is_none());
+}
+
+// npm/cli@7acc3775 #loadFromShrinkwrap leaves untouched children in the
+// supplied root. Only new records receive the loader's legacyPeerDeps.
+#[test]
+fn supplied_existing_child_keeps_peer_edges_across_reload() {
+    let tmp = tempdir().unwrap();
+    let pkg = json!({"name":"root","dependencies":{"a":"1","b":"1"}});
+    let child = json!({"version":"1.0.0","peerDependencies":{"peer":"1"}});
+    let initial = json!({"lockfileVersion":3,"packages":{"":pkg,"node_modules/a":child}});
+    let added = json!({"lockfileVersion":3,"packages":{
+        "":pkg,"node_modules/b":child,"node_modules/peer":{"version":"1.0.0"}
+    }});
+    for legacy in [false, true] {
+        let arb = Arborist::new(tmp.path()).with_legacy_peer_deps(legacy);
+        let source = Shrinkwrap::from_json(initial.clone()).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(source, None).unwrap();
+        let next = Shrinkwrap::from_json(added.clone()).unwrap();
+        arb.load_virtual_into(&mut tree, Some(next)).unwrap();
+        tree.reload_edges().unwrap();
+        let a = tree.inventory.get("node_modules/a").unwrap();
+        let b = tree.inventory.get("node_modules/b").unwrap();
+        let edge = &a.edges_out["peer"];
+        assert_eq!(edge.to.as_deref(), Some("node_modules/peer"));
+        assert_eq!(b.edges_out.contains_key("peer"), !legacy);
+    }
+}
+
+// npm/cli@7acc3775 lib/node.js root and lib/link.js set target.
+// Replacing a supplied target updates a retained alias's package too.
+#[test]
+fn supplied_alias_rebinds_to_the_replacement_package() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let alias = "node_modules/alias";
+    let member = "packages/member";
+    let old = json!({"lockfileVersion":3,"packages":{
+        "":{"name":"root"},
+        (member):{"name":"member","version":"1.0.0","license":"MIT"},
+        (alias):{"link":true,"resolved":member}
+    }});
+    let source = Shrinkwrap::from_json(old).unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(source, None).unwrap();
+    let next = json!({"lockfileVersion":3,"packages":{
+        "":{},(member):{"name":"renamed","version":"2.0.0","license":"ISC"}
+    }});
+    let lock = Shrinkwrap::from_json(next).unwrap();
+    arb.load_virtual_into(&mut tree, Some(lock)).unwrap();
+    let link = tree.link(alias).unwrap();
+    assert_eq!(link.version(), "2.0.0");
+    assert_eq!(link.node().pkgid(), "alias@npm:renamed@2.0.0");
+    assert_eq!(link.package(), &link.target().package);
+    assert_eq!(link.package()["license"], "ISC");
+    let packages = tree.inventory.query("packageName", Some("renamed"));
+    assert_eq!(packages.count(), 2);
+    let old = tree.inventory.query("license", Some("MIT"));
+    assert_eq!(old.count(), 0);
+    let order: Vec<_> = tree.inventory.iter().map(|(path, _)| path).collect();
+    assert_eq!(order, ["", alias, member]);
+}
+
+// npm/cli@7acc3775 load-virtual.js #loadNode runs even when root was
+// supplied. Its initial parent may already exist in the supplied tree.
+#[test]
+fn supplied_root_normalizes_new_children_and_observes_existing_parents() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    let arb = Arborist::new(dir);
+    let child = "node_modules/a/node_modules/b";
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        "":{"name":"root"},
+        (child):{
+            "name":"","version":"1.0.0","dependencies":{"leaf":"1","opt":"1"},
+            "optionalDependencies":{"opt":"2"},"bundledDependencies":true,
+            "devDependencies":{"tool":"1"}
+        }
+    }});
+    fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+    for parent in [false, true] {
+        let mut packages = json!({"":{"name":"root"}});
+        if parent {
+            packages["node_modules/a"] = json!({"version":"1.0.0"});
+        }
+        let old = json!({"lockfileVersion":3,"packages":packages});
+        for supplied in [false, true] {
+            let source = Shrinkwrap::from_json(old.clone()).unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(source, None).unwrap();
+            let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+            let metadata = supplied.then_some(lock);
+            arb.load_virtual_into(&mut tree, metadata).unwrap();
+            let node = tree.inventory.get(child).unwrap();
+            assert_eq!(node.package["name"], "b");
+            assert_eq!(node.package["_id"], "b@1.0.0");
+            assert_eq!(node.package["dependencies"], json!({"leaf":"1"}));
+            assert_eq!(node.package["bundleDependencies"], json!(["leaf", "opt"]));
+            assert_eq!(node.edges_out.contains_key("tool"), !parent);
+        }
+    }
+}
+
+// npm/cli@7acc3775 load-virtual.js #loadFromShrinkwrap and Node.root.
+// Each lock row is installed immediately. A replacement detaches all
+// children at that instant, even those that came from this same lock.
+#[test]
+fn supplied_parent_replacement_observes_nested_lock_order() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let a = "node_modules/a";
+    let b = "node_modules/a/node_modules/b";
+    let c = "node_modules/a/node_modules/b/node_modules/c";
+    let old = json!({"lockfileVersion":3,"packages":{
+        "":{"name":"root"},(a):{"version":"1.0.0"},(b):{"version":"1.0.0"}
+    }});
+    for (order, keep_b, keep_c, dev) in [
+        ("abc", true, true, false),
+        ("acb", true, true, true),
+        ("bac", false, true, true),
+        ("bca", false, false, false),
+        ("cab", true, false, false),
+        ("cba", false, false, false),
+    ] {
+        let source = Shrinkwrap::from_json(old.clone()).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(source, None).unwrap();
+        let mut data = json!({"lockfileVersion":3,"packages":{"":{}}});
+        for name in order.bytes() {
+            let path = [a, b, c][usize::from(name - b'a')];
+            data["packages"][path] = json!({"version":"2.0.0","devDependencies":{"tool":"1"}});
+        }
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        arb.load_virtual_into(&mut tree, Some(lock)).unwrap();
+        assert_eq!(tree.inventory.get(b).is_some(), keep_b, "{order}");
+        let child = tree.inventory.get(c);
+        assert_eq!(child.is_some(), keep_c, "{order}");
+        if let Some(node) = child {
+            assert_eq!(node.edges_out.contains_key("tool"), dev, "{order}");
+        }
+        let snapshot = tree.loaded_lock_snapshot().unwrap();
+        assert!(snapshot.packages.contains_key(c));
+    }
+}
+
+// npm/cli@7acc3775 Node.root and Link.target. A link outside the
+// displaced subtree keeps the last manifest assigned to its target.
+#[test]
+fn supplied_alias_retains_its_snapshot_when_the_target_detaches() {
+    let tmp = tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let a = "node_modules/a";
+    let b = "node_modules/a/node_modules/b";
+    let alias = "node_modules/alias";
+    let old = json!({"lockfileVersion":3,"packages":{
+        "":{"name":"root"},(a):{"version":"1.0.0"},(b):{"version":"1.0.0"},
+        (alias):{"link":true,"resolved":b}
+    }});
+    for (order, version, attached) in [
+        ("a", "1.0.0", false),
+        ("ba", "2.0.0", false),
+        ("ab", "2.0.0", true),
+        ("b", "2.0.0", true),
+    ] {
+        let source = Shrinkwrap::from_json(old.clone()).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(source, None).unwrap();
+        let mut data = json!({"lockfileVersion":3,"packages":{"":{}}});
+        for name in order.bytes() {
+            let path = if name == b'a' { a } else { b };
+            data["packages"][path] = json!({"version":"2.0.0"});
+        }
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        arb.load_virtual_into(&mut tree, Some(lock)).unwrap();
+        let link = tree.inventory.get(alias).unwrap();
+        assert_eq!(link.package["version"], version, "{order}");
+        assert_eq!(tree.link(alias).is_some(), attached, "{order}");
+        assert_eq!(tree.inventory.get(b).is_some(), attached, "{order}");
+        // npm/cli@7acc3775 query-selector-all.js linkPseudo and
+        // dedupedPseudo: only the latter dereferences the absent target.
+        let links = tree.query_selector_all(":link", "").unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].node.location, alias);
+        assert!(tree.query_selector_all(":link > *", "").unwrap().is_empty());
+        let result = tree.query_selector_all(":deduped", "");
+        if attached {
+            assert!(result.unwrap().is_empty());
+        } else {
+            let Err(error) = result else {
+                panic!("expected :deduped to read a detached target");
+            };
+            assert_eq!(error.code, "EQUERYTARGET");
+            assert!(error.message.contains("edgesIn"));
+        }
     }
 }

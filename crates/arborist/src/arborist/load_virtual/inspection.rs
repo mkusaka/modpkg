@@ -1,5 +1,5 @@
 //! Read-only loadVirtual.#resolveLinks for ls and query.
-use super::{VirtualLoad, WorkspaceSource};
+use super::{RootSource, VirtualLoad};
 use crate::{Arborist, Error, Node, Shrinkwrap, Tree};
 use indexmap::IndexMap;
 use modpkg_package_json::PackageJson;
@@ -88,7 +88,7 @@ impl Arborist {
         // lock location or resolved value to the project path.
         let lock = std::sync::Arc::new(lock);
         let Some(pkg) = manifest.as_ref() else {
-            return self.read_virtual_nodes(lock, None, mode, folder, WorkspaceSource::Lock);
+            return self.read_virtual_nodes(lock, None, mode, folder, RootSource::Lock);
         };
         // A newly added workspace has no link or package in the lock
         // yet. Its missing root request still makes the flags suspect.
@@ -98,7 +98,7 @@ impl Arborist {
         } else {
             Default::default()
         };
-        let source = WorkspaceSource::Live(&members);
+        let source = RootSource::Live(&members);
         let mut tree = self.read_virtual_nodes(lock, manifest, mode, folder, source)?;
         let mut updates = IndexMap::new();
         if !members.is_empty() {

@@ -60,7 +60,7 @@ impl Arborist {
         root: &Path,
         actual: &Tree,
         baseline: &mut Option<Tree>,
-        refresh: bool,
+        refresh: impl FnOnce(&LockfileEditor, &mut Tree) -> bool,
     ) -> Result<Option<LockfileEditor>, Error> {
         let shrinkwrap = root.join("npm-shrinkwrap.json");
         if self.linked || shrinkwrap.try_exists().map_err(io_error)? {
@@ -112,11 +112,16 @@ impl Arborist {
         }
         let lock = crate::Shrinkwrap::from_json(editor.data().clone())?;
         let manifest = actual.root().map(|node| node.package.clone());
-        let tree = self.read_virtual(lock, manifest)?;
+        let mut tree = self.read_virtual(lock, manifest)?;
         if linked(&tree) {
             return Ok(None);
         }
         let mut changed = self.omit_registry_resolved && editor.omit_registry_urls(&tree);
+        if self.save {
+            changed |= actual
+                .root()
+                .is_some_and(|root| editor.refresh_pruned_root(root));
+        }
         for (loc, flags) in tree.calc_dep_flags(Flags::default()) {
             if flags.extraneous && loc.starts_with("node_modules/") {
                 let detached = loc
@@ -128,8 +133,9 @@ impl Arborist {
                 }
             }
         }
+        let save = changed || refresh(&editor, &mut tree);
         *baseline = Some(tree);
-        Ok((changed || refresh).then_some(editor))
+        Ok(save.then_some(editor))
     }
 
     /// Reify's packageLockOnly branch skips physical retirement entirely.
@@ -155,12 +161,12 @@ impl Arborist {
         let mut baseline = None;
         // --no-save disables the public write, but packageLockOnly still
         // reads the existing lock to construct the hidden ideal graph.
-        let editor = self.prune_lock(&root, &actual, &mut baseline, true)?;
+        let editor = self.prune_lock(&root, &actual, &mut baseline, |_, _| true)?;
         let (ideal, validated) = match &mut baseline {
             Some(tree) => (tree, true),
             None => (&mut actual, false),
         };
-        if !self.save {
+        if !self.save || editor.as_ref().is_some_and(|e| e.loaded_from_disk) {
             retain_header(ideal, editor.as_ref());
         }
         let editor = editor.filter(|_| self.save);
@@ -374,23 +380,42 @@ impl Arborist {
         let mut baseline = None;
         // --no-save still reads the public graph. Reuse source metadata
         // only after comparing the retained packages with that graph.
+        let mut compact_cache = None;
         let create = self.save && (empty_project || !removals.is_empty());
         let mut lock = if use_lock && (create || root.join("package-lock.json").is_file()) {
-            let refresh = !self.save || empty_project || version.is_some() || indent.is_some();
-            self.prune_lock(&root, &tree, &mut baseline, refresh)?
+            // Reformat a compact public lock on the next normal save,
+            // but do not rewrite an otherwise untouched, mismatched graph.
+            self.prune_lock(&root, &tree, &mut baseline, |editor, ideal| {
+                if !self.save || empty_project || version.is_some() || indent.is_some() {
+                    return true;
+                }
+                if !editor.indent.is_empty() || !root.join("package.json").is_file() {
+                    return false;
+                }
+                retain_header(ideal, Some(editor));
+                let cache = ideal.pruned_hidden(&tree, &removals);
+                let matched = cache.is_some();
+                compact_cache = Some(cache);
+                matched
+            })?
         } else {
             None
         };
-        if !self.save && matches!(policy, CachePolicy::Full { .. }) {
+        if matches!(policy, CachePolicy::Full { .. })
+            && (!self.save || lock.as_ref().is_some_and(|e| e.loaded_from_disk))
+        {
             retain_header(&mut tree, lock.as_ref());
             if let Some(ideal) = &mut baseline {
                 retain_header(ideal, lock.as_ref());
             }
-            lock = None;
+            if !self.save {
+                lock = None;
+            }
         }
         let retained_cache = || {
             let ideal = baseline.as_ref()?;
-            let mut data = ideal.pruned_hidden(&tree, &removals)?;
+            let project = || ideal.pruned_hidden(&tree, &removals);
+            let mut data = compact_cache.unwrap_or_else(project)?;
             if self.omit_registry_resolved {
                 ideal.omit_registry_urls(&mut data);
             }

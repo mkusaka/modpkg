@@ -346,6 +346,46 @@ impl LockfileEditor {
         Ok(())
     }
 
+    // shrinkwrap.js updates the project name and keeps a loaded version
+    // when the owner no longer declares one. The root record itself only
+    // includes fields from the current manifest. Preserve unrelated metadata.
+    pub(crate) fn refresh_pruned_root(&mut self, node: &Node) -> bool {
+        let name = node.package_name();
+        let mut changed = false;
+        if !name.is_empty() && self.data["name"] != name {
+            self.data["name"] = name.into();
+            changed = true;
+        }
+        if let Some(version) = node.package["version"].as_str()
+            && !version.is_empty()
+            && self.data["version"] != version
+        {
+            self.data["version"] = version.into();
+            changed = true;
+        }
+        let Some(packages) = self.data["packages"].as_object_mut() else {
+            return changed;
+        };
+        let record = packages.entry("").or_insert_with(|| json!({}));
+        if let Some(fields) = record.as_object_mut() {
+            for key in ["name", "version"] {
+                let value = node.package[key].as_str().filter(|s| !s.is_empty());
+                if let Some(value) = value {
+                    if fields.get(key).and_then(Value::as_str) != Some(value) {
+                        fields.insert(key.into(), value.into());
+                        changed = true;
+                    }
+                } else {
+                    changed |= fields.shift_remove(key).is_some();
+                }
+            }
+            if fields.is_empty() {
+                packages.shift_remove("");
+            }
+        }
+        changed
+    }
+
     /// Reconstruct v1/v2 from the edited table after deleting detached
     /// records. The pre-prune tree would reintroduce removed dependencies.
     pub(crate) fn set_pruned_version(&mut self, version: Option<u64>) -> Result<(), Error> {

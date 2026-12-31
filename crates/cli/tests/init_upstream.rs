@@ -588,3 +588,24 @@ fn workspace_updates_keep_the_effective_json_mode_after_template_output() {
         assert!(root.join("node_modules/new/package.json").is_file());
     }
 }
+
+// npm/cli 7acc3775 init-package-json/lib/default-input.js and
+// init-package-json.js select author before dropping an empty answer.
+#[test]
+fn init_does_not_replace_an_empty_author_object_name_with_personal_defaults() {
+    for (author, expected) in [
+        (json!({"name":""}), None),
+        (json!({"name":[]}), None),
+        (json!({"name":0}), Some("0")),
+        (json!(""), Some("Default Name")),
+        (Value::Null, Some("Default Name")),
+    ] {
+        let temp = unnamed_project();
+        let root = temp.path();
+        let pkg = json!({"name":"app","author":author});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        invoke(root, &["-y", "--init-author-name=Default Name"], true);
+        let result = read(root, "package.json");
+        assert_eq!(result.get("author"), expected.map(Value::from).as_ref());
+    }
+}

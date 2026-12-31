@@ -69,11 +69,43 @@ impl Tree {
         root: Flags,
         keep_optional_peers: bool,
     ) -> IndexMap<&str, Flags> {
+        self.walk_dep_flags(root, keep_optional_peers, None)
+    }
+
+    // loadVirtual only resets entries in its own nodes map. Retained
+    // children enter calcDepFlags with the flags from the supplied tree.
+    pub(crate) fn hydrated_dep_flags(&self) -> IndexMap<&str, Flags> {
+        self.walk_dep_flags(Flags::default(), false, Some(&self.inventory.supplied_flags))
+    }
+
+    fn walk_dep_flags(
+        &self,
+        root: Flags,
+        keep_optional_peers: bool,
+        initial: Option<&std::collections::HashMap<String, Flags>>,
+    ) -> IndexMap<&str, Flags> {
         let mut flags: IndexMap<_, _> = self
             .inventory
             .iter()
             .map(|(loc, _)| (loc, Flags::RESET))
             .collect();
+        if let Some(initial) = initial {
+            for (location, value) in initial {
+                if let Some(slot) = flags.get_mut(location.as_str()) {
+                    *slot = *value;
+                }
+            }
+        }
+        self.propagate_dep_flags(root, keep_optional_peers, flags)
+    }
+
+    /// The seed map must follow inventory order, as in walk_dep_flags.
+    pub(crate) fn propagate_dep_flags<'a>(
+        &'a self,
+        root: Flags,
+        keep_optional_peers: bool,
+        mut flags: IndexMap<&'a str, Flags>,
+    ) -> IndexMap<&'a str, Flags> {
         let Some(root_index) = flags.get_index_of("") else {
             return flags;
         };

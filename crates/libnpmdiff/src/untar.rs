@@ -82,7 +82,11 @@ pub fn read_with(
         let package = path.strip_prefix("package/");
         filters.is_empty()
             || filters.iter().any(|(pattern, glob)| {
-                let matches = |s: &str| s.starts_with(pattern) || glob.is_match(s);
+                // A trailing slash requires a directory in minimatch.
+                // Literal folders still select descendants via folderMatch.
+                let matches = |s: &str| {
+                    s.starts_with(pattern) || !pattern.ends_with('/') && glob.is_match(s)
+                };
                 matches(path)
                     || package.is_some_and(matches)
                     || pattern.starts_with('*')

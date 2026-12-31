@@ -178,6 +178,11 @@ fn only_tag_when_explicit_and_clean() {
     );
     assert_eq!(git(&["status", "--porcelain"]), "A  unrelated");
     assert_eq!(git(&["cat-file", "-t", "rel-1.1.1"]), "tag");
+    // npm/cli 7acc3775 version.js passes message="%s" to libnpmversion
+    // commit.js and tag.js. Only the tag name takes tag-version-prefix.
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "1.1.1");
+    let subject = git(&["tag", "--list", "rel-1.1.1", "--format=%(subject)"]);
+    assert_eq!(subject, "1.1.1");
 
     // npm/cli config definitions for message (-m), tag-version-prefix and
     // preid are resolved even before the version subcommand.
@@ -493,6 +498,31 @@ fn version_report_skips_empty_fields_and_preserves_json_types() {
     }
 }
 
+// npm/cli 7acc3775 Version.list and display.js getJsonBuffer apply
+// JavaScript property conversion and Number semantics to the report.
+#[test]
+fn version_report_coerces_truthy_names_and_buffers_numeric_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    for (name, key) in [
+        (json!(42), "42"),
+        (json!(true), "true"),
+        (json!(["a", "b"]), "a,b"),
+        (json!({}), "[object Object]"),
+        (json!([]), ""),
+    ] {
+        let pkg = json!({"name":name,"version":9_007_199_254_740_993_u64});
+        fs::write(&path, pkg.to_string()).unwrap();
+        let report: Value = serde_json::from_str(&run(root, &["--json"], true)).unwrap();
+        assert_eq!(report[key], 9_007_199_254_740_992_u64);
+        assert!(report["npm"].is_string());
+    }
+    fs::write(&path, r#"{"name":"0","version":"1.0.0"}"#).unwrap();
+    let report: Value = serde_json::from_str(&run(root, &["--json"], true)).unwrap();
+    assert_eq!(report, json!(["1.0.0"]));
+}
+
 // npm/cli 7acc3775 test/lib/commands/version.js "failure reading package.json".
 // JSON.parse in Version.list rejects a UTF-8 BOM even though the regular
 // manifest loader accepts it for other commands.
@@ -506,6 +536,37 @@ fn version_report_ignores_a_root_manifest_with_a_bom() {
     assert!(report.get("bom").is_none());
     assert!(report["npm"].is_string());
     assert_eq!(fs::read_to_string(path).unwrap(), body);
+}
+
+// npm/cli 7acc3775 Version.listWorkspaces parses each selected file
+// before list optionally loads the project. A BOM fails only that first pass.
+#[test]
+fn version_report_rejects_a_bom_in_selected_workspaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("member");
+    fs::create_dir(&member).unwrap();
+    let owner = r#"{"name":"owner","version":"1.0.0","workspaces":["member"]}"#;
+    let child = r#"{"name":"child","version":"2.0.0"}"#;
+    let owner_file = root.join("package.json");
+    let member_file = member.join("package.json");
+    let failure = |args: &[&str]| {
+        let output = run(root, args, false);
+        let report: Value = serde_json::from_str(&output).unwrap();
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert!(summary.contains("Unexpected token"), "{summary}");
+        assert!(summary.contains("is not valid JSON"), "{summary}");
+    };
+    fs::write(&owner_file, owner).unwrap();
+    fs::write(&member_file, format!("\u{feff}{child}")).unwrap();
+    failure(&["--workspaces", "--json"]);
+    fs::write(&member_file, child).unwrap();
+    fs::write(&owner_file, format!("\u{feff}{owner}")).unwrap();
+    let args = ["--workspaces", "--json", "--no-include-workspace-root"];
+    let report: Value = serde_json::from_str(&run(root, &args, true)).unwrap();
+    assert_eq!(report["child"], "2.0.0");
+    assert!(report.get("owner").is_none());
+    failure(&["--workspaces", "--json", "--include-workspace-root"]);
 }
 
 // npm/cli 7acc3775 test/lib/commands/version.js "with one arg, all
@@ -1239,6 +1300,12 @@ fn version_string_options_use_nopt_negation_and_separator_rules() {
             "1.1.0-true.0",
         ),
         (&["--preid", "--"], "v1.1.0-true.0", "1.1.0-true.0"),
+        // lib/utils/format.js escapes controls at display time only.
+        (
+            &["--tag-version-prefix=v\x07\x1b[2J\r\n>>", "--preid=rc"],
+            "v^G^[[2J\n>>1.1.0-rc.0",
+            "1.1.0-rc.0",
+        ),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
