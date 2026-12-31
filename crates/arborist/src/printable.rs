@@ -83,15 +83,15 @@ impl<'a> Printable<'a> {
             }
         }
         for group in children.values_mut() {
-            let by_name = |a: &&Node, b: &&Node| ENGLISH.compare(&a.name, &b.name);
+            let by_name = |a: &&Node, b: &&Node| compare_english(&a.name, &b.name);
             let by_path = |a: &&Node, b: &&Node| {
                 if a.location.starts_with("..") || b.location.starts_with("..") {
-                    ENGLISH.compare(
+                    compare_english(
                         &display_location(base, &a.location),
                         &display_location(base, &b.location),
                     )
                 } else {
-                    ENGLISH.compare(&a.location, &b.location)
+                    compare_english(&a.location, &b.location)
                 }
             };
             group.packages.sort_by(by_name);
@@ -252,7 +252,7 @@ impl<'a> Printable<'a> {
 
     fn edges(&self, node: &Node, out: &mut Value, compact: bool) {
         let mut outgoing: Vec<_> = node.edges_out.values().collect();
-        outgoing.sort_by(|a, b| ENGLISH.compare(&a.name, &b.name));
+        outgoing.sort_by(|a, b| compare_english(&a.name, &b.name));
         for edge in outgoing {
             out["edgesOut"][&edge.name] = self.edge(edge, false, compact);
         }
@@ -262,7 +262,7 @@ impl<'a> Printable<'a> {
             .filter_map(|(from, key)| self.tree.inventory.get(from)?.edges_out.get(key))
             .collect();
         if !incoming.is_empty() {
-            incoming.sort_by(|a, b| ENGLISH.compare(&a.from, &b.from));
+            incoming.sort_by(|a, b| compare_english(&a.from, &b.from));
             out["edgesIn"] = Value::Array(
                 incoming
                     .into_iter()
