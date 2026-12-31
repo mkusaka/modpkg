@@ -668,6 +668,10 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
     // endpoints discard their prefixes, but complete bounds may retain
     // spaces that must pass through the ordinary comparator parser.
     if let Some((from, to)) = stripped.trim_matches(' ').split_once(" - ")
+        // HYPHENRANGE allows only one space after either endpoint.
+        // Removing builds can expose extra spaces after normalization.
+        && !from.ends_with(' ')
+        && !s.ends_with("  ")
         && let Ok(bounds) = hyphen_replace(from, to, o)
     {
         if bounds.iter().any(|bound| bound.contains(' ')) {
@@ -703,9 +707,8 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
             // "~ > bad" has only one matching gap, while "~ ^ 2" has two.
             let mut last = word;
             while last.ends_with(['~', '^']) || last.ends_with("~>") {
-                while iter.peek() == Some(&"") {
-                    iter.next();
-                }
+                // Each trim consumes exactly one remaining space. An
+                // empty word left by BUILDSTRIPRE ends this token.
                 let Some(next) = iter.next() else { break };
                 if last.ends_with("~>") {
                     token.to_mut().pop();
@@ -1053,7 +1056,7 @@ mod tests {
             let err = Range::parse(raw).unwrap_err();
             assert_eq!(err, Error::InvalidComparator(token.into()));
         }
-        for raw in ["~ > 1.2.3", "~> 1.2.3"] {
+        for raw in ["~ > 1.2.3", "~> 1.2.3", "~ +a 1.2.3"] {
             let range = Range::parse(raw).unwrap();
             assert_eq!(range.format(), ">=1.2.3 <1.3.0-0");
         }
@@ -1184,6 +1187,17 @@ mod tests {
             assert_eq!(range.format(), "", "{raw}");
             assert!(range.test_str("1.2.3"));
             assert!(Range::parse(raw).is_err(), "{raw}");
+        }
+        for (raw, expected) in [
+            ("~ +a >1.2.3", ">1.2.3"),
+            ("^ +a +b 1.2.3", "1.2.3"),
+            ("~> +a ^1.2.3", ">=1.2.3 <2.0.0-0"),
+            ("^ +a +b", ""),
+            ("~> +a +b", ""),
+        ] {
+            assert!(Range::parse(raw).is_err(), "{raw}");
+            let range = Range::parse_with(raw, options).unwrap();
+            assert_eq!(range.format(), expected, "{raw}");
         }
         for raw in ["bad +build worse", "^ +build", "~> +build"] {
             assert!(Range::parse_with(raw, options).is_err(), "{raw}");
@@ -1399,6 +1413,8 @@ mod tests {
             ("1.2 - v 2.3.4-alpha", ">=1.2.0 <=2.3.4-alpha"),
             ("1.2 - 2.3 +build", ">=1.2.0 <2.4.0-0"),
             ("+build 1.2 - 2.3", ">=1.2.0 <2.4.0-0"),
+            ("1.2.3 - +a 2.0.0", ">=1.2.3 <=2.0.0"),
+            ("1.2.3  -  2.0.0", ">=1.2.3 <=2.0.0"),
         ] {
             assert_eq!(Range::parse(spec).unwrap().format(), expected, "{spec}");
         }
@@ -1410,6 +1426,8 @@ mod tests {
             ("v 1.2.3 - 2", "1.2.3 <3.0.0-0"),
             ("1.2 - v 2.3.4", ">=1.2.0 2.3.4"),
             ("v 1.2.3 - v 2.3.4", "1.2.3 2.3.4"),
+            ("1.2.3 +a - 2.0.0", "1.2.3 2.0.0"),
+            ("1.2.3 - 2.0.0 +a +b", "1.2.3 2.0.0"),
         ] {
             assert!(Range::parse(spec).is_err(), "{spec}");
             let range = Range::parse_with(spec, loose).unwrap();
@@ -1506,6 +1524,8 @@ mod tests {
             assert_eq!(words.join(" "), expected, "{raw}");
         }
         assert!(range.parse_range(">=1.2.3\u{85}<2.0.0").is_err());
+        assert!(range.parse_range("1.2.3  - 2.0.0").is_err());
+        assert!(range.parse_range("1.2.3 - 2.0.0  ").is_err());
     }
 
     // npm/node-semver@10745038 test/classes/range.js "cache" and

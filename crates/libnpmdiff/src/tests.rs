@@ -625,6 +625,32 @@ fn archived_manifest_decoding_does_not_rewrite_the_diff_input() {
     assert!(read(b"\xef\xbb\xbf\xef\xbb\xbf{}", true).is_err());
 }
 
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js and
+// node_modules/pacote/lib/file.js manifest() read the last member.
+#[test]
+fn replaced_manifests_are_not_parsed_before_the_last_member() {
+    let path = "package/package.json";
+    let valid = br#"{"name":"demo","version":"1.2.3"}"#;
+    let invalid = b"not json";
+    let repaired = archive_with_flags(&[(path, b'0', invalid), (path, b'0', valid)]);
+    let broken = archive_with_flags(&[(path, b'0', valid), (path, b'0', invalid)]);
+    for include in [true, false] {
+        let source = crate::archive::read_from(repaired.as_slice(), |_| include).unwrap();
+        assert_eq!(source.version, "1.2.3");
+        if include {
+            assert_eq!(source.files, ["package.json"]);
+            assert_eq!(source.refs["package.json"].data, valid);
+        } else {
+            assert!(source.files.is_empty());
+        }
+        let error = crate::archive::read_from(broken.as_slice(), |_| include)
+            .map_err(crate::archive::diagnostic)
+            .err()
+            .unwrap();
+        assert!(error.starts_with("EJSONPARSE: Invalid package.json:"));
+    }
+}
+
 // npm/cli 7acc3775 workspaces/libnpmdiff/test/untar.js "untar package
 // with folders", extended to node-tar's legacy and contiguous types.
 #[test]
@@ -971,6 +997,71 @@ fn diff_bin_modes_use_the_unprefixed_tar_job_path() {
         };
         assert!(error.contains(r#"The "path" argument must be of type string"#));
     }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/index.js, pacote/lib/{file,dir}.js.
+// The open error refers to the actual input, not a temporary directory.
+#[test]
+fn local_diff_reports_the_requested_tarball_or_directory_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir(root.join("existing")).unwrap();
+    std::fs::create_dir(root.join("folder.tgz")).unwrap();
+    std::fs::create_dir_all(root.join("blocked/package.json")).unwrap();
+    let failure = |spec: &str| {
+        let Err(error) = crate::untar::read(spec, root, &[]) else {
+            panic!("read invalid input {spec}");
+        };
+        error
+    };
+    for spec in ["./missing.tgz", "./absent", "./existing"] {
+        let error = failure(spec);
+        assert!(error.starts_with("ENOENT: "), "{error}");
+        let target = if spec.ends_with(".tgz") {
+            "missing.tgz"
+        } else {
+            "package.json"
+        };
+        assert!(error.ends_with(&format!("{target}'")), "{error}");
+        assert!(error.contains("no such file or directory, open '"));
+    }
+    #[cfg(unix)]
+    {
+        std::fs::write(root.join("leaf"), "").unwrap();
+        for spec in ["./leaf", "./leaf/sub.tgz"] {
+            let error = failure(spec);
+            assert!(error.starts_with("ENOTDIR: "), "{error}");
+            assert!(error.contains("not a directory, open '"));
+        }
+    }
+    for spec in ["./folder.tgz", "./blocked"] {
+        let error = failure(spec);
+        assert!(error.starts_with("EISDIR: "), "{error}");
+        assert!(error.ends_with("illegal operation on a directory, read"));
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/index.js resolves both
+// manifests via pacote before applying the untar.js filters.
+#[test]
+fn file_and_directory_manifests_validate_bin_arrays_before_filtering() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let invalid = r#"{"name":"demo","bin":[1]}"#;
+    std::fs::write(root.join("package.json"), invalid).unwrap();
+    archive(root, &[("package/package.json", invalid)]);
+    for spec in ["./", "./fixture.tgz"] {
+        let Err(error) = crate::untar::read(spec, root, &["index.js".into()]) else {
+            panic!("accepted an invalid bin in {spec}");
+        };
+        assert!(error.starts_with("ERR_INVALID_ARG_TYPE: "));
+        assert!(error.contains("Received type number (1)"));
+    }
+
+    let valid = r#"{"name":"demo","bin":["./bin/demo"]}"#;
+    archive(root, &[("package/package.json", valid)]);
+    let source = check_files(root, &[], &["package.json"]);
+    assert_eq!(source.refs["package.json"].data, valid.as_bytes());
 }
 
 #[test]

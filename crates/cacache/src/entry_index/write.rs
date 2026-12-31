@@ -37,7 +37,15 @@ fn append(cache: &Path, key: &str, entry: &Value) -> Result<()> {
     let path = bucket_path(cache, key)?;
     crate::util::mkdir(cache)?;
     crate::util::check_parent(cache, &path, true)?;
-    if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+    if let Ok(meta) = path.symlink_metadata()
+        && !meta.is_file()
+    {
+        if meta.is_dir() {
+            return Err(Error::new(
+                ErrorKind::IsADirectory,
+                "EISDIR: illegal operation on a directory, open",
+            ));
+        }
         return Err(Error::new(
             ErrorKind::InvalidData,
             "expected a regular cache bucket",
@@ -152,7 +160,7 @@ pub fn compact(
     let mut kept = vec![];
     // Decode newest first so a deletion can stop the scan without
     // retaining every superseded version and its metadata.
-    let bytes = fs::read(&path)?;
+    let bytes = super::read_bucket(&path)?;
     for record in super::records(&bytes).rev() {
         let entry = record?;
         if let Some(valid) = validate {
@@ -388,6 +396,26 @@ mod tests {
             let records = bucket_entries(&bucket_path(cache, "key").unwrap()).unwrap();
             assert_eq!(records.last().unwrap()["integrity"], expected);
         }
+    }
+
+    // npm/cacache v21.0.1 lib/entry-index.js insert and del use
+    // appendFile for both ordinary records and deletion markers.
+    #[test]
+    fn a_directory_rejects_appends_and_tombstones_without_removing_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let bucket = bucket_path(cache, "demo").unwrap();
+        fs::create_dir_all(&bucket).unwrap();
+        let marker = bucket.join("keep");
+        fs::write(&marker, "unchanged").unwrap();
+        let pin = from_data(b"demo", "sha512").unwrap().to_string();
+        let result = insert(cache, "demo", Some(&pin), EntryOptions::default());
+        let deletion = delete(cache, "demo", false);
+        for error in [result.unwrap_err(), deletion.unwrap_err()] {
+            assert_eq!(error.kind(), ErrorKind::IsADirectory);
+            assert!(error.to_string().ends_with("directory, open"));
+        }
+        assert_eq!(fs::read_to_string(marker).unwrap(), "unchanged");
     }
 
     #[test]

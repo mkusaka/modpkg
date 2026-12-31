@@ -9,13 +9,26 @@ use std::{
 
 const LIMIT: u64 = 1024 * 1024 * 1024;
 
-pub(super) fn read(path: &Path, include: impl Fn(&str) -> bool) -> io::Result<Source> {
-    read_from(BufReader::new(fs::File::open(path)?), include)
+type Archive = (Source, serde_json::Value);
+
+pub(super) fn read(path: &Path, include: impl Fn(&str) -> bool) -> Result<Source, String> {
+    let file = fs::File::open(path).map_err(diagnostic)?;
+    let (source, pkg) = read_parts(BufReader::new(file), include).map_err(diagnostic)?;
+    // FileFetcher reads the extracted manifest even for --diff-name-only.
+    // This check must not rewrite the archived bytes or probe local bin paths.
+    if pkg.get("bin").is_some() {
+        let mut manifest = modpkg_package_json::PackageJson::from_content(pkg)?;
+        crate::untar::normalize_bin(&mut manifest)?;
+    }
+    Ok(source)
 }
-pub(super) fn read_from(
-    mut file: impl BufRead,
-    include: impl Fn(&str) -> bool,
-) -> io::Result<Source> {
+
+pub(super) fn read_from(file: impl BufRead, include: impl Fn(&str) -> bool) -> io::Result<Source> {
+    // Registry manifests were normalized separately during version selection.
+    read_parts(file, include).map(|(source, _)| source)
+}
+
+fn read_parts(mut file: impl BufRead, include: impl Fn(&str) -> bool) -> io::Result<Archive> {
     // node-tar waits for four bytes before selecting its decompressor.
     // Replay a short initial read without buffering the rest of the input.
     let prefix = file.fill_buf()?;
@@ -40,7 +53,7 @@ fn unrecognized() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "unrecognized archive")
 }
 
-fn read_stream(mut file: impl BufRead, include: impl Fn(&str) -> bool) -> io::Result<Source> {
+fn read_stream(mut file: impl BufRead, include: impl Fn(&str) -> bool) -> io::Result<Archive> {
     if file.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
         unpack(modpkg_pacote::gzip_reader(file)?, include, true)
     } else {
@@ -49,6 +62,13 @@ fn read_stream(mut file: impl BufRead, include: impl Fn(&str) -> bool) -> io::Re
 }
 
 pub(super) fn diagnostic(error: io::Error) -> String {
+    // libnpmdiff resolves the package manifest before untar.js runs.
+    if let Some(json) = error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<serde_json::Error>())
+    {
+        return format!("EJSONPARSE: Invalid package.json: {json}");
+    }
     let detail = error.to_string();
     let code = match modpkg_pacote::archive_error_code(&error) {
         "ETAR" if detail == "Cache input stream was empty" => "ENODATA",
@@ -94,10 +114,10 @@ fn unpack(
     reader: impl Read,
     include: impl Fn(&str) -> bool,
     compressed: bool,
-) -> io::Result<Source> {
+) -> io::Result<Archive> {
     let mut archive = tar::Archive::new(reader.take(LIMIT + 1));
     let mut source = Source::default();
-    let mut manifest = false;
+    let mut filtered_manifest = None;
     let mut pending = modpkg_pacote::LegacyTarMetadata::default();
     let mut saw_header = false;
     for item in archive.entries()? {
@@ -203,16 +223,13 @@ fn unpack(
             return Err(io::Error::other("truncated archive entry"));
         }
         if name == "package.json" {
-            // pacote decodes the manifest as UTF-8 before package-json
-            // strips one leading BOM. Retain the original file for diffing.
-            let text = String::from_utf8_lossy(&data);
-            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-            let pkg: serde_json::Value = serde_json::from_str(text)?;
-            source.set_manifest(&pkg).map_err(io::Error::other)?;
-            manifest = true;
+            // FileFetcher reads the final manifest after extraction. Keep
+            // a separate copy only when untar.js excludes this member.
             if !selected {
+                filtered_manifest = Some(data);
                 continue;
             }
+            filtered_manifest = None;
         }
         let mode = modpkg_pacote::tar_mode(entry.header())?
             .ok_or_else(|| io::Error::other("invalid tarball mode"))?;
@@ -239,8 +256,14 @@ fn unpack(
     if trailer.limit() == 0 {
         return Err(io::Error::other("unpacked size limit exceeded"));
     }
-    if !manifest {
-        return Err(io::Error::other("missing package.json"));
-    }
-    Ok(source)
+    let data = filtered_manifest
+        .as_ref()
+        .or_else(|| source.refs.get("package.json").map(|file| &file.data))
+        .ok_or_else(|| io::Error::other("missing package.json"))?;
+    // Decode like pacote without rewriting the original file for diffing.
+    let text = String::from_utf8_lossy(data);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let pkg: serde_json::Value = serde_json::from_str(text).map_err(io::Error::other)?;
+    source.set_manifest(&pkg).map_err(io::Error::other)?;
+    Ok((source, pkg))
 }

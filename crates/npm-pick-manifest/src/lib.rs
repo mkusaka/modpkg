@@ -177,18 +177,20 @@ fn legacy_day(date: &str) -> Option<String> {
     let end = date
         .bytes()
         .take(11)
-        .position(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))?;
+        .position(|b| b.is_ascii_whitespace() || matches!(b, b',' | b'Z' | b'z'))?;
     if !(8..=10).contains(&end) {
         return None;
     }
     let (day, tail) = date.split_at_checked(end)?;
-    let (first, rest) = day.split_once(['/', '-'])?;
-    let (second, last) = rest.split_once(['/', '-'])?;
+    // The legacy parser accepts dotted dates and a comma before the
+    // clock. Leave the explicit zone check to the caller.
+    let (first, rest) = day.split_once(['/', '-', '.'])?;
+    let (second, last) = rest.split_once(['/', '-', '.'])?;
     // V8 reads a short first field as a month when the year comes last.
     // Keep already-normalized YYYY-MM-DD on the ISO path.
     let (year, month, day) = if last.len() == 4 {
         (last, first, second)
-    } else if end == 10 && !day.contains('/') {
+    } else if end == 10 && !day.contains(['/', '.']) {
         return None;
     } else {
         (first, second, last)
@@ -209,13 +211,21 @@ fn legacy_day(date: &str) -> Option<String> {
 // the instant. Date.parse also ignores a mismatched day of the week.
 fn without_zone_label(date: &str) -> Option<&str> {
     let date = date.trim_ascii_end();
-    if let Some((stamp, label)) = date.split_once(" (") {
-        if label.strip_suffix(')')?.contains(['(', ')']) {
-            return None;
+    let Some((stamp, labels)) = date.split_once('(') else {
+        return Some(date);
+    };
+    // V8 skips balanced trailing comments on legacy dates, including
+    // adjacent and nested labels. Reject any trailing non-comment text.
+    let mut depth = 1_usize;
+    for byte in labels.bytes() {
+        match byte {
+            b'(' => depth += 1,
+            b')' if depth > 0 => depth -= 1,
+            _ if depth == 0 && !byte.is_ascii_whitespace() => return None,
+            _ => {}
         }
-        return Some(stamp);
     }
-    Some(date)
+    (depth == 0).then(|| stamp.trim_ascii_end())
 }
 
 fn js_date_string(date: &str) -> Option<i64> {
@@ -360,6 +370,10 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "2024-01-01 10:02:03 GMT+0900 (Japan Standard Time)",
         "2023/12/31 17:02:03 -0800 (Pacific Standard Time)",
         "2024-01-01 01:02:03Z (UTC)",
+        "2024-01-01 10:02:03 +0900(JST)",
+        "2024-01-01 01:02:03 GMT  (UTC)",
+        "2024-01-01 10:02:03 GMT+0900 (Japan (JST))",
+        "2024-01-01 01:02:03 GMT (UTC) (winter)",
     ] {
         pack["time"]["2.0.0"] = date.into();
         for (before, expected) in [(ms - 1, "1.0.0"), (ms, "2.0.0")] {
@@ -373,6 +387,8 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
     }
     assert_eq!(publication_time("2024-01-01T01:02:03Z (UTC)"), None);
     assert_eq!(publication_time("Jan 1 2024 01:02:03 JST"), None);
+    assert_eq!(publication_time("2024-01-01 01:02:03 GMT (UTC) x"), None);
+    assert_eq!(publication_time("2024-01-01T01:02:03Z(UTC)"), None);
     assert_eq!(publication_time("Jan 1 2024 +0100"), None);
     let midnight = timestamp("2024-01-01T00:00:00Z");
     assert_eq!(publication_time("January 1, 2024 UTC"), midnight);
@@ -603,6 +619,10 @@ fn legacy_slash_dates_keep_the_explicit_zone() {
         ("2/29/2024 1:02 PM UTC", "2024-02-29T13:02:00Z"),
         ("02/31/2024Z", "2024-03-02"),
         ("2024/02-03Z", "2024-02-03"),
+        ("2024.02.03Z", "2024-02-03"),
+        ("2.3.2024 01:02:03 UTC", "2024-02-03T01:02:03Z"),
+        ("2/3/2024, 1:02 PM UTC", "2024-02-03T13:02:00Z"),
+        ("2024/02/03,10:02:03 +0900", "2024-02-03T01:02:03Z"),
         ("2026/2/8 13:04 UTC", "2026-02-08T13:04:00Z"),
         ("2026/02/8 13:04 UTC", "2026-02-08T13:04:00Z"),
         ("2026/2/08 GMT", "2026-02-08T00:00:00Z"),

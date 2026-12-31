@@ -111,7 +111,14 @@ impl<'a> Visit<'a> {
         let mut result = Map::new();
         let mut trailing = Map::new();
         for (node, name) in direct {
-            let children = self.dependencies(tree, node, depth + 1)?;
+            // getFundingDependencies checks edgesOut.size before
+            // recursing. A leaf needs no child map or extra depth.
+            let children = if node.edges_out.is_empty() {
+                None
+            } else {
+                let deps = self.dependencies(tree, node, depth + 1)?;
+                (!deps.is_empty()).then_some(deps)
+            };
             let funding = &node.package["funding"];
             if is_valid_funding(funding) {
                 self.count += 1;
@@ -123,12 +130,12 @@ impl<'a> Visit<'a> {
                 let mut item = json!({});
                 attach_version(&mut item, &node.package);
                 item["funding"] = normalize_funding(funding);
-                if !children.is_empty() {
-                    item["dependencies"] = Value::Object(children);
+                if let Some(deps) = children {
+                    item["dependencies"] = Value::Object(deps);
                 }
                 result.insert(name.into_owned(), item);
-            } else {
-                trailing.extend(children);
+            } else if let Some(deps) = children {
+                trailing.extend(deps);
             }
         }
         result.extend(trailing);
@@ -183,6 +190,38 @@ pub fn read_tree_with_options(
     }
     result["dependencies"] = Value::Object(deps);
     Ok(result)
+}
+
+// npm/cli 7acc3775 workspaces/libnpmfund/test/index.js "multi-level
+// nested items tree" and "countOnly option", at the native depth limit.
+#[test]
+fn a_funded_leaf_needs_no_additional_recursion_level() {
+    use modpkg_arborist::{Arborist, Shrinkwrap};
+
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"name":"root","dependencies":{"leaf":"*"}},
+        "node_modules/leaf":{
+            "name":"leaf","version":"1.0.0","funding":"https://example.com"
+        }
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let root = tree.root().unwrap();
+    for count_only in [true, false] {
+        let mut visit = Visit {
+            count_only,
+            ..Default::default()
+        };
+        let deps = visit.dependencies(&tree, root, 128).unwrap();
+        assert_eq!(visit.count, 1);
+        assert_eq!(deps.is_empty(), count_only);
+        if !count_only {
+            assert_eq!(deps["leaf"]["funding"]["url"], "https://example.com");
+            assert!(deps["leaf"].get("dependencies").is_none());
+        }
+        let error = visit.dependencies(&tree, root, 129).unwrap_err();
+        assert!(error.starts_with("EFUNDDEPTH:"));
+    }
 }
 
 /// Load the actual project tree, including links, before gathering funding data.

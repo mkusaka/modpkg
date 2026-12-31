@@ -42,8 +42,33 @@ pub fn bucket_path(cache: &Path, key: &str) -> Result<PathBuf> {
     bucket(cache, "index-v5", key)
 }
 
+fn directory_error() -> Error {
+    Error::new(
+        ErrorKind::IsADirectory,
+        "EISDIR: illegal operation on a directory, read",
+    )
+}
+
+fn bucket_error(path: &Path, error: Error) -> Error {
+    // Windows may fail at open rather than read. Only inspect the
+    // pathname on access errors, never on ordinary cache misses.
+    if error.kind() == ErrorKind::IsADirectory
+        || (cfg!(windows)
+            && error.kind() == ErrorKind::PermissionDenied
+            && path.symlink_metadata().is_ok_and(|meta| meta.is_dir()))
+    {
+        directory_error()
+    } else {
+        error
+    }
+}
+
+fn read_bucket(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).map_err(|error| bucket_error(path, error))
+}
+
 fn existing_bucket(path: &Path) -> Result<Vec<u8>> {
-    match fs::read(path) {
+    match read_bucket(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
         result => result,
     }
@@ -75,16 +100,20 @@ fn records(data: &[u8]) -> impl DoubleEndedIterator<Item = Result<Value>> + '_ {
 }
 
 pub fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
-    records(&fs::read(path)?).collect()
+    records(&read_bucket(path)?).collect()
 }
 
 fn latest(path: &Path, key: &str) -> Result<Option<Value>> {
     let mut file = match fs::File::open(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        result => result?,
+        Err(e) => return Err(bucket_error(path, e)),
+        Ok(file) => file,
     };
-    let len = file.metadata()?.len();
-    latest_in(&mut file, len, key)
+    let meta = file.metadata()?;
+    if meta.is_dir() {
+        return Err(directory_error());
+    }
+    latest_in(&mut file, meta.len(), key)
 }
 
 const BUCKET_TAIL: usize = 64 * 1024;
@@ -210,8 +239,14 @@ fn scan(dir: &Path, depth: usize, items: &mut BTreeMap<String, Value>) -> Result
     for child in entries {
         let entry = child?;
         let kind = entry.file_type()?;
-        if depth < 2 && kind.is_dir() {
+        if kind.is_dir() {
+            // Only the first two levels use readdirOrEmpty. lsStream
+            // reads a leaf as a file and propagates EISDIR on all hosts.
+            if depth == 2 {
+                return Err(directory_error());
+            }
             scan(&entry.path(), depth + 1, items)?;
+            continue;
         }
         if depth != 2 || !kind.is_file() {
             continue;
@@ -524,6 +559,44 @@ mod test {
             ErrorKind::NotFound
         );
     }
+    // npm/cli 7acc3775 cacache/lib/entry-index.js lsStream ignores
+    // ENOTDIR in readdirOrEmpty but only ENOENT in bucketEntries.
+    #[test]
+    fn listing_distinguishes_intermediate_files_from_leaf_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let index = cache.join("index-v5");
+        fs::create_dir_all(index.join("00/01")).unwrap();
+        fs::write(index.join("02"), "").unwrap();
+        fs::write(index.join("00/02"), "").unwrap();
+        fs::write(index.join("00/01/empty"), "").unwrap();
+        assert!(ls(cache).unwrap().is_empty());
+        fs::create_dir(index.join("00/01/leaf")).unwrap();
+        let error = ls(cache).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::IsADirectory);
+        assert!(error.to_string().starts_with("EISDIR:"));
+        assert!(listing(cache).is_err());
+    }
+
+    // npm/cli 7acc3775 cacache/lib/entry-index.js: find and compact
+    // both propagate bucketEntries' directory read failure.
+    #[test]
+    fn direct_bucket_reads_and_compaction_report_directory_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let path = bucket_path(cache, "demo").unwrap();
+        fs::create_dir_all(&path).unwrap();
+        for error in [
+            bucket_entries(&path).unwrap_err(),
+            find(cache, "demo").unwrap_err(),
+            compact(cache, "demo", |_, _| true, None).unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), ErrorKind::IsADirectory);
+            assert!(error.to_string().starts_with("EISDIR:"));
+        }
+        assert!(path.is_dir());
+    }
+
     #[test]
     fn listing_directory_errors() {
         let cache = tempfile::tempdir().unwrap();

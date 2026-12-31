@@ -2,7 +2,7 @@
 use modpkg_map_workspaces::PathPattern;
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
-use std::{collections::HashMap, fs, path::Path};
+use std::{collections::HashMap, fs, io, path::Path};
 
 #[derive(PartialEq, Eq)]
 pub struct File {
@@ -62,6 +62,42 @@ fn normalize_filter(raw: &str) -> String {
     strip_dot(&path).to_owned()
 }
 
+pub(super) fn normalize_bin(manifest: &mut PackageJson) -> Result<(), String> {
+    manifest.normalize_steps(&["bin"], None).map_err(|error| {
+        if error.starts_with(r#"The "path" argument must be of type string."#) {
+            format!("ERR_INVALID_ARG_TYPE: {error}")
+        } else {
+            error
+        }
+    })
+}
+
+// FileFetcher opens the requested tarball. DirFetcher opens its
+// package.json, even if the directory itself is missing.
+fn local_error(path: &Path, error: io::Error, manifest: bool) -> String {
+    let (code, detail) = match error.kind() {
+        io::ErrorKind::IsADirectory => ("EISDIR", "illegal operation on a directory, read".into()),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+            let (code, reason) = if error.kind() == io::ErrorKind::NotFound {
+                ("ENOENT", "no such file or directory")
+            } else {
+                ("ENOTDIR", "not a directory")
+            };
+            let mut path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+            if manifest {
+                path.push("package.json");
+            }
+            (code, format!("{reason}, open '{}'", path.display()))
+        }
+        _ => return error.to_string(),
+    };
+    if manifest {
+        format!("{code}: Could not read package.json: Error: {code}: {detail}")
+    } else {
+        format!("{code}: {detail}")
+    }
+}
+
 pub fn read_with(
     raw: &str,
     cwd: &Path,
@@ -119,13 +155,19 @@ pub fn read_with(
         return Ok(source);
     }
     let path = Path::new(spec.fetch_spec.as_deref().ok_or("Missing diff path")?);
+    let manifest_error = |e| local_error(path, e, true);
     let root = match spec.kind {
-        Kind::Directory => path.canonicalize().map_err(|e| e.to_string())?,
+        Kind::Directory => path.canonicalize().map_err(manifest_error)?,
         Kind::File => {
-            if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            let file_error = |e| local_error(path, e, false);
+            let meta = path.symlink_metadata().map_err(file_error)?;
+            if meta.is_dir() {
+                return Err(file_error(io::ErrorKind::IsADirectory.into()));
+            }
+            if !meta.is_file() {
                 return Err("Expected regular tarball file".into());
             }
-            return crate::archive::read(path, include).map_err(crate::archive::diagnostic);
+            return crate::archive::read(path, include);
         }
         _ => {
             return Err(
@@ -133,11 +175,14 @@ pub fn read_with(
             );
         }
     };
-    if !root
+    let meta = root
         .join("package.json")
         .symlink_metadata()
-        .is_ok_and(|m| m.is_file())
-    {
+        .map_err(manifest_error)?;
+    if meta.is_dir() {
+        return Err(manifest_error(io::ErrorKind::IsADirectory.into()));
+    }
+    if !meta.is_file() {
         return Err("Expected regular package.json in diff source".into());
     }
     let mut manifest = PackageJson::load(&root)?;
@@ -162,7 +207,7 @@ pub fn read_with(
         packed_manifest = Some(manifest.render_for_pack()?.into_bytes());
         manifest.content["patchedDependencies"] = patches;
     }
-    manifest.normalize_steps(&["bin"], None)?;
+    normalize_bin(&mut manifest)?;
     let mut pkg = manifest.content;
     let mut source = Source::default();
     source.set_manifest(&pkg)?;

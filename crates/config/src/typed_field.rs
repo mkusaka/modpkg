@@ -84,17 +84,26 @@ fn legacy_clock(clock: &str, half_day: Option<u8>) -> Option<String> {
     Some(format!("{hour:02}:{minute:0>2}:{second:0>2}{fraction}"))
 }
 
-fn spaced_clock(date: &str, time: &str) -> Option<i64> {
-    // Legacy clocks can end in a display label after an explicit zone.
-    let time = time.trim_start_matches(',').trim_ascii();
-    let time = if let Some((time, label)) = time.split_once(" (") {
-        if label.strip_suffix(')')?.contains(['(', ')']) {
-            return None;
-        }
-        time
-    } else {
-        time
+fn without_zone_label(time: &str) -> Option<&str> {
+    let Some((stamp, labels)) = time.split_once('(') else {
+        return Some(time);
     };
+    // V8 skips balanced trailing comments on legacy dates, including
+    // adjacent and nested labels. Reject any trailing non-comment text.
+    let mut depth = 1_usize;
+    for byte in labels.bytes() {
+        match byte {
+            b'(' => depth += 1,
+            b')' if depth > 0 => depth -= 1,
+            _ if depth == 0 && !byte.is_ascii_whitespace() => return None,
+            _ => {}
+        }
+    }
+    (depth == 0).then(|| stamp.trim_ascii_end())
+}
+
+fn spaced_clock(date: &str, time: &str) -> Option<i64> {
+    let time = without_zone_label(time.trim_start_matches(',').trim_ascii())?;
     let end = time.find(|c: char| !c.is_ascii_digit() && !matches!(c, ':' | '.'))?;
     let (clock, suffix) = time.split_at(end);
     // A named zone alone means midnight. A bare numeric offset still
@@ -273,18 +282,20 @@ fn legacy_day(date: &str) -> Option<String> {
     let end = date
         .bytes()
         .take(11)
-        .position(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))?;
+        .position(|b| b.is_ascii_whitespace() || matches!(b, b',' | b'Z' | b'z'))?;
     if !(8..=10).contains(&end) {
         return None;
     }
     let (day, tail) = date.split_at_checked(end)?;
-    let (first, rest) = day.split_once(['/', '-'])?;
-    let (second, last) = rest.split_once(['/', '-'])?;
+    // The legacy parser accepts dotted dates and a comma before the
+    // clock. Leave the explicit zone check to the caller.
+    let (first, rest) = day.split_once(['/', '-', '.'])?;
+    let (second, last) = rest.split_once(['/', '-', '.'])?;
     // V8 reads a short first field as a month when the year comes last.
     // Keep already-normalized YYYY-MM-DD on the ISO path.
     let (year, month, day) = if last.len() == 4 {
         (last, first, second)
-    } else if end == 10 && !day.contains('/') {
+    } else if end == 10 && !day.contains(['/', '.']) {
         return None;
     } else {
         (first, second, last)
@@ -502,6 +513,10 @@ fn before_accepts_spaced_clocks_with_explicit_zones() {
         ("2/29/2024 1:02 PM UTC", "2024-02-29T13:02:00Z"),
         ("02/31/2024Z", "2024-03-02"),
         ("2024/02-03Z", "2024-02-03"),
+        ("2024.02.03Z", "2024-02-03"),
+        ("2.3.2024 01:02:03 UTC", "2024-02-03T01:02:03Z"),
+        ("2/3/2024, 1:02 PM UTC", "2024-02-03T13:02:00Z"),
+        ("2024/02/03,10:02:03 +0900", "2024-02-03T01:02:03Z"),
         (" 2024/05/01Z ", "2024-05-01"),
         (" 2024/05/01 01:02 UTC ", "2024-05-01T01:02Z"),
         ("2024/02/30 UTC", "2024-03-01"),
@@ -585,11 +600,17 @@ fn before_reads_the_numeric_offset_from_date_strings() {
         "2024-01-01 10:02:03 GMT+0900 (Japan Standard Time)",
         "2023/12/31 17:02:03 -0800 (Pacific Standard Time)",
         "2024-01-01 01:02:03Z (UTC)",
+        "2024-01-01 10:02:03 +0900(JST)",
+        "2024-01-01 01:02:03 GMT  (UTC)",
+        "2024-01-01 10:02:03 GMT+0900 (Japan (JST))",
+        "2024-01-01 01:02:03 GMT (UTC) (winter)",
         "Sun Jan 01 2024 10:02:03 GMT+0900",
     ] {
         assert_eq!(timestamp(raw), Some(ms), "{raw}");
     }
     assert_eq!(timestamp("Jan 1 2024 01:02:03 JST"), None);
+    assert_eq!(timestamp("2024-01-01 01:02:03 GMT (UTC) x"), None);
+    assert_eq!(timestamp("2024-01-01T01:02:03Z(UTC)"), None);
     assert_eq!(timestamp("Jan 1 2024 +0100"), None);
     let midnight = timestamp("2024-01-01T00:00:00Z");
     assert_eq!(timestamp("January 1, 2024 UTC"), midnight);
