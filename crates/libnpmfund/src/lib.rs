@@ -132,6 +132,21 @@ impl<'a> Visit<'a> {
             }
         }
         result.extend(trailing);
+        // Object.assign keeps insertion order for ordinary keys, but
+        // index keys enumerate first, including promoted descendants.
+        // Sort only after tracking and merging so traversal is unchanged.
+        let index = |name: &str| {
+            if name.starts_with('+') || name.len() > 1 && name.starts_with('0') {
+                u32::MAX
+            } else {
+                name.parse::<u32>().unwrap_or(u32::MAX)
+            }
+        };
+        if !result.keys().map(|name| index(name)).is_sorted() {
+            let mut items: Vec<_> = result.into_iter().collect();
+            items.sort_by_key(|(name, _)| index(name));
+            result = items.into_iter().collect();
+        }
         Ok(result)
     }
 }

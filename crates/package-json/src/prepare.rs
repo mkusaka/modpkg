@@ -165,11 +165,22 @@ fn comment(text: &str) -> Option<Value> {
         rest.strip_prefix(js_space)
     })?;
     let mut body = String::new();
+    let mut blank_start = 0;
     for line in std::iter::once(first).chain(lines) {
         let last = line.trim_end_matches(EOL).strip_suffix("**/");
         let part = last.unwrap_or(line);
         let trimmed = part.trim_start_matches(js_space);
-        body.push_str(trimmed.strip_prefix('*').unwrap_or(part));
+        if let Some(content) = trimmed.strip_prefix('*') {
+            // /^\s*\*/mg can span preceding whitespace-only lines.
+            // Keep them until a star actually completes the match.
+            body.truncate(blank_start);
+            body.push_str(content);
+        } else {
+            body.push_str(part);
+        }
+        if !trimmed.is_empty() {
+            blank_start = body.len();
+        }
         if last.is_some() {
             return parse(&body).ok();
         }
@@ -370,7 +381,33 @@ fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
 }
 
 fn is_gyp(name: &str) -> bool {
-    !name.starts_with('.') && name.ends_with(".gyp")
+    let nocase = cfg!(any(windows, target_os = "macos"));
+    !name.starts_with('.')
+        && name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext == "gyp" || nocase && ext.eq_ignore_ascii_case("gyp"))
+}
+
+// npm/package-json v8.0.0 test/prepare.js "gypfile". The *.gyp glob
+// inherits path-scurry's default nocase on Windows and macOS.
+#[test]
+fn mixed_case_gyp_discovery_uses_native_glob_defaults() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in [".hidden.GYP", "file.gypp", "demo.gyp.js"] {
+        fs::write(root.join(name), "").unwrap();
+    }
+    assert!(preparation_files(root, true, false).unwrap().is_empty());
+    fs::write(root.join("addon.GyP"), "").unwrap();
+    let files = preparation_files(root, true, false).unwrap();
+    let mut data = json!({});
+    infer_gypfile(&mut data, &files, None);
+    if cfg!(any(windows, target_os = "macos")) {
+        assert_eq!(data["gypfile"], true);
+        assert_eq!(data["scripts"]["install"], "node-gyp rebuild");
+    } else {
+        assert_eq!(data, json!({}));
+    }
 }
 
 fn is_readme(name: &str) -> bool {
@@ -532,12 +569,23 @@ fn init_description_prefers_an_existing_readme_without_reloading_it() {
     assert_eq!(pkg.content["description"], "on disk");
 }
 
+// PackageJson.load(path, true) tries the index comment on a read
+// failure, including a directory named package.json. Keep regular-file
+// permission and parsing errors, and never follow a directory symlink.
+fn can_read_index(dir: &Path, error: &str) -> bool {
+    error.starts_with("ENOENT:")
+        || dir
+            .join("package.json")
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_dir())
+}
+
 impl PackageJson {
     /// npm pkg fix can read a legacy package comment, but that metadata
     /// is detached. Never execute index.js or turn it into a manifest.
     pub fn load_for_fix(dir: &Path) -> Result<Self, String> {
         match Self::load(dir) {
-            Err(error) if error.starts_with("ENOENT:") => {
+            Err(error) if can_read_index(dir, &error) => {
                 let data = read(dir, "index.js")
                     .and_then(|text| comment(&text))
                     .ok_or(error)?;
@@ -652,7 +700,7 @@ impl PackageJson {
         }
         let mut pkg = match Self::load(&root) {
             Ok(pkg) => pkg,
-            Err(error) if error.starts_with("ENOENT:") => {
+            Err(error) if can_read_index(&root, &error) => {
                 let value = read(&root, "index.js")
                     .and_then(|text| comment(&text))
                     .ok_or(error)?;

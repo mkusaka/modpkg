@@ -301,6 +301,17 @@ fn legacy_day(date: &str) -> Option<String> {
 }
 
 pub fn timestamp(s: &str) -> Option<i64> {
+    // Date-only Z forms use the legacy parser, which accepts padding.
+    // Preserve the original input for strict ISO timestamps with a T.
+    let named = s.trim_ascii();
+    let s = if named.len() != s.len()
+        && named.ends_with(['Z', 'z'])
+        && !named.contains(['T', 't'])
+    {
+        named
+    } else {
+        s
+    };
     // With a terminal Z and no other fields, V8 treats years 0..99
     // as legacy numbers. Bare ISO years without Z retain their year.
     if matches!(s.len(), 5 | 8)
@@ -319,9 +330,6 @@ pub fn timestamp(s: &str) -> Option<i64> {
         let day = NaiveDate::from_ymd_opt(year, month, 1)?;
         return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
     }
-    // Trim only candidates for legacy date formats. An ISO T
-    // timestamp with surrounding whitespace must remain invalid.
-    let named = s.trim_ascii();
     let bytes = named.as_bytes();
     let separator = |i: usize| {
         matches!(bytes.get(i), Some(b' ' | b'-' | b',' | b'\t' | b'\r' | b'\n'))
@@ -645,6 +653,9 @@ fn before_expanded_years_clip_after_applying_the_zone() {
     for (raw, ms) in [
         ("+010000", 253_402_300_800_000),
         ("0000Z", 946_684_800_000),
+        (" 0001Z ", 978_307_200_000),
+        (" 2024-01-01z\n", 1_704_067_200_000),
+        (" 2024-02Z ", 1_706_745_600_000),
         ("+000012z", 1_007_164_800_000),
         ("0050Z", -631_152_000_000),
         ("+010000Z", 253_402_300_800_000),

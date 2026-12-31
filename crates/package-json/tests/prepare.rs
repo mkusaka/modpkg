@@ -851,6 +851,8 @@ fn index_comments_follow_javascript_line_and_space_rules() {
         ("/**package\n * {\"name\":\"two\"} **/", "two"),
         ("/**package\r * {\"name\":\"three\"}\r**/", "three"),
         (separated, "four"),
+        ("/**package\n\u{a0}\n * {\"name\":\"six\"} **/", "six"),
+        ("/**package\n\u{2028}\n * {\"name\":\"seven\"} **/", "seven"),
         ("/**package\u{feff}{\"name\":\"five\"} **/", "five"),
     ] {
         write(root, "index.js", text);
@@ -865,11 +867,38 @@ fn index_comments_follow_javascript_line_and_space_rules() {
     for text in [
         "/**package\u{85}{\"name\":\"six\"} **/",
         r#"/**package {"name":"eight"} **/ extra"#,
+        "/**package\n\u{a0}\n {\"name\":\"nine\"}\n**/",
     ] {
         write(root, "index.js", text);
         let error = PackageJson::prepare(root).unwrap_err();
         assert!(error.starts_with("ENOENT:"), "{error}");
     }
+}
+
+// npm/package-json v8.0.0 test/prepare.js "parseable index.js" and
+// lib/index.js load(path, true) on a directory read error.
+#[test]
+fn directory_manifest_can_only_fall_back_to_detached_index_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let canonical = tmp.path().canonicalize().unwrap();
+    let root = canonical.as_path();
+    let manifest = root.join("package.json");
+    fs::create_dir(&manifest).unwrap();
+    let text = r#"/**package {"name":"from-index","version":"1.0.0"} **/"#;
+    write(root, "index.js", text);
+    let error = PackageJson::load(root).unwrap_err();
+    let fixed = PackageJson::load_for_fix(root).unwrap();
+    let prepared = PackageJson::prepare(root).unwrap();
+    assert_eq!(prepared.content["_id"], "from-index@1.0.0");
+    for mut pkg in [fixed, prepared] {
+        assert_eq!(pkg.content["name"], "from-index");
+        let reason = pkg.save().unwrap_err().to_string();
+        assert_eq!(reason, "No package.json to save to");
+    }
+    assert!(manifest.is_dir());
+    write(root, "index.js", "not metadata");
+    assert_eq!(PackageJson::load_for_fix(root).unwrap_err(), error);
+    assert_eq!(PackageJson::prepare(root).unwrap_err(), error);
 }
 
 #[test]

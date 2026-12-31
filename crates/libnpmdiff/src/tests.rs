@@ -447,9 +447,18 @@ fn archive_filters_see_the_prefix_and_respect_minimatch_dot_rules() {
     check_files(root, &["missing/../lib"], &[]);
     // minimatch checks matchBase after expanding the brace alternatives.
     check_files(root, &["*{.js,/x.js}"], &scripts);
+    // npm/cli 7acc3775 libnpmdiff/lib/untar.js matchBase applies
+    // independently even when another brace arm contains a globstar.
+    check_files(root, &["*{.js,/missing/**}"], &scripts);
+    check_files(root, &["*.{js,src/**}"], &scripts);
+    check_files(root, &["*{.css,/missing/**}"], &[]);
+    check_files(root, &["*{.none,/lib/**}"], &scripts);
+    check_files(root, &["*{.none,/lib/**/config.js}"], &["lib/config.js"]);
+    check_files(root, &["*{.none,/lib/**/.hidden.js}"], &["lib/.hidden.js"]);
     check_files(root, &["*{.js,/x}.js"], &[]);
     let mixed = ["package.json", "lib/config.js", "lib/utils/x.js"];
     check_files(root, &["*{.js,/x,.json}"], &mixed);
+    check_files(root, &["*{.js,/missing/**,.json}"], &mixed);
     check_files(root, &[r"lib\\utils"], &["lib/utils/x.js"]);
     check_files(root, &["lib//utils/*"], &["lib/utils/x.js"]);
     check_files(root, &["lib/.*.js"], &["lib/.hidden.js"]);

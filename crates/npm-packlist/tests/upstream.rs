@@ -534,7 +534,10 @@ fn files_wildcards_use_utf16_widths_for_unicode_paths() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fs::write(root.join("package.json"), "{}").unwrap();
+    let nested = root.join("p/a/漢");
+    fs::create_dir_all(&nested).unwrap();
     for tag in ["α", "漢", "𐐨"] {
+        fs::write(nested.join(format!("{tag}.js")), "").unwrap();
         fs::write(root.join(format!("pkg-{tag}.js")), "").unwrap();
         fs::write(root.join(format!("漢{tag}字.js")), "").unwrap();
         let dir = root.join(format!("dir-{tag}"));
@@ -551,6 +554,17 @@ fn files_wildcards_use_utf16_widths_for_unicode_paths() {
         (vec!["漢?字.js"], vec!["漢α字.js", "漢漢字.js"]),
         (vec!["漢??字.js"], vec!["漢𐐨字.js"]),
         (vec!["漢[!z]?字.js"], vec!["漢𐐨字.js"]),
+        (vec!["p/*/漢/?.js"], vec!["p/a/漢/α.js", "p/a/漢/漢.js"]),
+        (vec!["p/*/漢/??.js"], vec!["p/a/漢/𐐨.js"]),
+        (vec!["p/*/漢/???.js"], vec![]),
+        (vec!["**/漢/?.js"], vec!["p/a/漢/α.js", "p/a/漢/漢.js"]),
+        (vec!["p/a/**/漢/??.js"], vec!["p/a/漢/𐐨.js"]),
+        (vec!["p/**/漢/???.js"], vec![]),
+        (vec!["p/*/*/[![:cntrl:]]?.js"], vec![]),
+        (
+            vec!["p/*/*/[![:cntrl:]].js"],
+            vec!["p/a/漢/α.js", "p/a/漢/漢.js", "p/a/漢/𐐨.js"],
+        ),
         // npm-packlist's globSync uses Unicode mode for POSIX cntrl.
         (vec!["pkg?[[:cntrl:]].js"], vec![]),
         (vec!["pkg?[![:cntrl:]]?.js"], vec![]),
@@ -1249,6 +1263,27 @@ fn main_and_browser_keep_dot_components_in_strict_rules() {
     );
 }
 
+// npm/npm-packlist v11.3.0 processPackage feeds bin targets to
+// ignore-walk as strict rules after npm-normalize-package-bin.
+#[test]
+fn bin_rules_preserve_directory_markers_and_trim_trailing_whitespace() {
+    let tmp = tempfile::tempdir().unwrap();
+    materialize(
+        tmp.path(),
+        &serde_json::json!({"package.json":"{}", "bin":{"cli.js":""}}),
+    );
+    let list = |target: &str| {
+        let pkg = serde_json::json!({"name":"demo","files":[],"bin":{"demo":target}});
+        modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap()
+    };
+    for path in ["bin/cli.js/", "bin/cli.js///", "bin/cli.js/ "] {
+        assert_eq!(list(path), ["package.json"]);
+    }
+    for path in ["bin//cli.js", "bin/cli.js  ", "bin/cli.js\u{feff}"] {
+        assert_eq!(list(path), ["bin/cli.js", "package.json"]);
+    }
+}
+
 // npm/npm-packlist v11.3.0 test/package-json-main.js and processPackage
 // use ignore-walk's minimatch slashSplit on the strict entry points.
 #[test]
@@ -1497,6 +1532,106 @@ fn ignore_file_matches_and_negations_ignore_case() {
         let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
         assert_eq!(files, ["package.json", "nested/Public.Log"]);
     }
+}
+
+// npm/cli 7acc3775 ignore-walk v9.0.0 onReadIgnoreFile sets nocase
+// for Unicode literals as well as ASCII, including later negations.
+#[test]
+fn ignore_files_match_reversible_unicode_case_pairs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":"{}","Жfile.js":"","sub":{"жfile.js":""},
+            "src":{"РаннеЕ.ts":""}
+        }),
+    );
+    let rules = tmp.path().join(".npmignore");
+    fs::write(&rules, "жfile.js\nsrc/раннее.ts\n").unwrap();
+    let list = || modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    assert_eq!(list(), ["package.json"]);
+    fs::write(&rules, "*.js\n!жfile.js\nsrc/раннее.ts\n").unwrap();
+    assert_eq!(list(), ["sub/жfile.js", "Жfile.js", "package.json"]);
+}
+
+// npm/cli 7acc3775 ignore-walk v9.0.0 onReadIgnoreFile sets nocase.
+// Minimatch's /i equates all BMP units with the same uppercase form.
+#[test]
+fn ignore_rules_cover_final_sigma_micro_sign_and_titlecase() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":"{}", "ς-one.js":"", "μ-two.js":"", "ǅ-three.js":""
+        }),
+    );
+    let rules = tmp.path().join(".npmignore");
+    let list = || modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    fs::write(&rules, "σ-*.js\nµ-*.js\nǆ-three.js\n").unwrap();
+    assert_eq!(list(), ["package.json"]);
+    fs::write(&rules, "*.js\n!Σ-one.js\n").unwrap();
+    assert_eq!(list(), ["ς-one.js", "package.json"]);
+}
+
+// npm/cli 7acc3775 ignore-walk v9.0.0 uses minimatch for every
+// rule. '?' consumes a UTF-16 unit, including inside a negated rule.
+#[test]
+fn ignore_questions_match_utf16_units_relative_to_each_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":"{}","中.js":"","😀.js":"",
+            "src":{"日.js":"","😀.js":""}
+        }),
+    );
+    let rules = tmp.path().join(".npmignore");
+    let list = || modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    for rule in ["?.js", "[!a-z].js", "[a-z].js\n?.js"] {
+        fs::write(&rules, rule).unwrap();
+        assert_eq!(list(), ["😀.js", "src/😀.js", "package.json"]);
+    }
+    let commented = "# 説明\n\u{feff}??.js\n";
+    for rule in ["??.js\n", "*.js\n!?.js\n", commented, "[!a-z]?.js"] {
+        fs::write(&rules, rule).unwrap();
+        let files = list();
+        assert_eq!(files.len(), 3);
+        assert!(files.iter().any(|f| f == "中.js"));
+        assert!(files.iter().any(|f| f == "src/日.js"));
+    }
+
+    // A nested rule must apply to the relative name in its own directory
+    // and override the parent only for that subtree.
+    let child = tmp.path().join("src/.npmignore");
+    for (rule, excluded) in [("?.js", "中.js"), ("??.js", "😀.js")] {
+        fs::write(&rules, rule).unwrap();
+        fs::write(&child, format!("!{rule}")).unwrap();
+        let files = list();
+        assert_eq!(files.len(), 4);
+        assert!(files.iter().any(|f| f == "src/日.js"));
+        assert!(files.iter().any(|f| f == "src/😀.js"));
+        assert!(!files.iter().any(|f| f == excluded));
+    }
+}
+
+// npm/npm-packlist v11.3.0 injects globalIgnoreRules into ignore-walk
+// before local ignores, using the same minimatch wildcard semantics.
+#[test]
+fn global_ignore_wildcards_use_the_same_units_as_local_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("pkg");
+    let global = tmp.path().join("global-ignore");
+    materialize(
+        &root,
+        &serde_json::json!({"package.json":"{}", "中.js":"", "😀.js":""}),
+    );
+    fs::write(&global, "??.js\n").unwrap();
+    let pkg = serde_json::json!({});
+    let files = modpkg_npm_packlist::packlist_with_global(&root, &pkg, Some(&global)).unwrap();
+    assert_eq!(files, ["中.js", "package.json"]);
 }
 
 // npm/cli 7acc3775 ignore-walk onReadIgnoreFile and Minimatch.parseNegate.

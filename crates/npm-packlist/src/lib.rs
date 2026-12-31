@@ -297,15 +297,21 @@ fn file_pattern_groups(pattern: &str) -> Option<String> {
 }
 
 pub fn bins(pkg: &Value) -> Vec<String> {
+    // A trailing separator survives npm-normalize-package-bin and
+    // marks a directory, so it must not force in a same-named file.
+    let bin_target = |s: &str| {
+        let path = s.replace('\\', "/");
+        collapse_slashes(path.trim_start_matches("./").trim_start_matches('/'))
+    };
     match &pkg["bin"] {
         // A string bin derives its key from the declared package name.
         // A dependency alias does not make a nameless bin executable.
-        Value::String(s) if pkg["name"].is_string() => vec![normalized(s)],
-        Value::Array(a) => a.iter().filter_map(Value::as_str).map(normalized).collect(),
+        Value::String(s) if pkg["name"].is_string() => vec![bin_target(s)],
+        Value::Array(a) => a.iter().filter_map(Value::as_str).map(bin_target).collect(),
         Value::Object(m) => m
             .values()
             .filter_map(Value::as_str)
-            .map(normalized)
+            .map(bin_target)
             .collect(),
         _ => vec![],
     }
@@ -491,20 +497,57 @@ fn ignore_space(c: char) -> bool {
 // ignore-walk evaluates rules in source order, including matches against
 // parent directories. Mirror directory matches on descendant files so a
 // later "test" rule can override an earlier "!**/*.js" rule.
-fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()> {
+#[derive(Clone, Copy, Default)]
+struct IgnoreEncoding {
+    unit_match: bool,
+    byte_sensitive: bool,
+}
+
+impl IgnoreEncoding {
+    // Ordinary ASCII classes, including negated ranges, cannot
+    // distinguish a non-ASCII code unit from NUL. POSIX classes may
+    // change the regex's Unicode mode, so leave those rules alone.
+    fn include(&mut self, text: &str) {
+        self.unit_match |= text.contains(['?', '[']);
+        self.byte_sensitive |= !text.is_ascii() || text.contains('\0') || text.contains("[:");
+    }
+
+    fn matched<'a>(
+        &self,
+        rules: &'a Gitignore,
+        path: &Path,
+    ) -> ignore::Match<&'a ignore::gitignore::Glob> {
+        let subject = if self.unit_match && !self.byte_sensitive && !path.as_os_str().is_ascii() {
+            ignore_subject(rules, path)
+        } else {
+            None
+        };
+        rules.matched_path_or_any_parents(subject.as_deref().unwrap_or(path), false)
+    }
+}
+
+fn add_ignore_file(
+    builder: &mut GitignoreBuilder,
+    path: &Path,
+    encoding: &mut IgnoreEncoding,
+) -> io::Result<()> {
     if !path.is_file() {
         return Err(io::Error::other("expected a regular ignore file"));
     }
     // ignore-walk applies nocase to every ignore file on all platforms,
     // independently of the glob expansion used by package.json files[].
     builder.case_insensitive(true).map_err(io::Error::other)?;
-    for raw in std::fs::read_to_string(path)?.lines() {
+    let contents = std::fs::read_to_string(path)?;
+    for raw in contents.lines() {
         // ignore-walk trims each rule with String.trim before checking
         // comments and negations. A BOM can also precede a later rule.
         let mut line = raw.trim_matches(ignore_space);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+        // A BOM or a non-ASCII comment does not change how a later
+        // ASCII pattern counts wildcard units.
+        encoding.include(line);
         // Minimatch toggles negation on every leading '!'. Gitignore
         // understands one marker, so remove pairs before adding either rule.
         while let Some(rest) = line.strip_prefix("!!") {
@@ -575,6 +618,28 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
         }
     }
     Ok(())
+}
+
+// Match the ignore file relative to its real root. One NUL per non-ASCII
+// UTF-16 unit cannot collide with literal text in these rules. This key
+// is only passed to the matcher and never used for filesystem access.
+fn ignore_subject(ignore: &Gitignore, path: &Path) -> Option<PathBuf> {
+    let root = ignore.path();
+    let relative = path.strip_prefix(root).ok()?.to_str()?;
+    if relative.is_ascii() {
+        return None;
+    }
+    let units: String = relative
+        .encode_utf16()
+        .map(|unit| {
+            if unit < 128 {
+                char::from(unit as u8)
+            } else {
+                '\0'
+            }
+        })
+        .collect();
+    Some(root.join(units))
 }
 
 // Seven binary choices produce at most 128 rules, matching the bound
@@ -674,7 +739,62 @@ fn optional_ignore(line: &str) -> Option<[String; 2]> {
     Some([without, with])
 }
 
+// Minimatch uses ECMAScript non-Unicode /i. Group non-ASCII BMP
+// characters by equal single-unit uppercase mappings. These are the
+// groups larger than a pair (including final sigma and titlecase).
+const MULTI_CASE: &str = concat!(
+    "µΜμ Ǆǅǆ Ǉǈǉ Ǌǋǌ Ǳǲǳ \u{345}Ιιι Ββϐ Εεϵ Θθϑ Κκϰ Ππϖ Ρρϱ Σςσ Φφϕ ",
+    "Ввᲀ Ддᲁ Ооᲂ Ссᲃ Ттᲄᲅ Ъъᲆ Ѣѣᲇ ᲈꙊꙋ Ṡṡẛ",
+);
+
+// Globset applies byte-oriented case folding. Represent reversible
+// non-ASCII BMP letter pairs explicitly for ignore-walk's nocase rules.
+// Keep expansions, character classes and escaped syntax out of this pass.
+fn ignore_case_pairs(line: &str) -> String {
+    let mut result = String::with_capacity(line.len());
+    for c in line.chars() {
+        if !c.is_ascii() && c.len_utf16() == 1 {
+            if let Some(group) = MULTI_CASE.split(' ').find(|g| g.contains(c)) {
+                result.push('{');
+                for (i, member) in group.chars().enumerate() {
+                    if i > 0 {
+                        result.push(',');
+                    }
+                    result.push(member);
+                }
+                result.push('}');
+                continue;
+            }
+            let lower = c.to_lowercase().next().unwrap();
+            let upper = c.to_uppercase().next().unwrap();
+            if lower != upper
+                && (c == lower || c == upper)
+                && !lower.is_ascii()
+                && !upper.is_ascii()
+                && lower.to_uppercase().eq([upper])
+                && upper.to_lowercase().eq([lower])
+            {
+                result.push('{');
+                result.push(lower);
+                result.push(',');
+                result.push(upper);
+                result.push('}');
+                continue;
+            }
+        }
+        result.push(c);
+    }
+    result
+}
+
 fn add_ignore_rule(builder: &mut GitignoreBuilder, line: &str) -> io::Result<()> {
+    let paired;
+    let line = if !line.is_ascii() && !line.contains(['[', ']', '{', '}', '\\']) {
+        paired = ignore_case_pairs(line);
+        paired.as_str()
+    } else {
+        line
+    };
     builder.add_line(None, line).map_err(io::Error::other)?;
     let (negate, pattern) = line.strip_prefix('!').map_or(("", line), |p| ("!", p));
     let pattern = pattern.trim_end_matches('/');
@@ -755,6 +875,7 @@ pub fn packlist_report(
     workspaces: &[PathBuf],
 ) -> io::Result<Report> {
     let mut builder = GitignoreBuilder::new(root);
+    let mut encoding = IgnoreEncoding::default();
     if let Some(prefix) = workspace_prefix {
         let prefix = prefix.canonicalize()?;
         let absolute = root.canonicalize()?;
@@ -774,6 +895,7 @@ pub fn packlist_report(
                         .replace(std::path::MAIN_SEPARATOR, "/");
                     // A bare workspace name is a matchBase rule. A
                     // multi-component name matches only from the root.
+                    encoding.include(&text);
                     let anchor = if text.contains('/') { "/" } else { "**/" };
                     builder
                         .add_line(None, &format!("{anchor}{text}"))
@@ -784,7 +906,7 @@ pub fn packlist_report(
         let mut ancestor = prefix;
         for part in rel.components() {
             if let Some(path) = ignore_path(&ancestor)? {
-                add_ignore_file(&mut builder, &path)?;
+                add_ignore_file(&mut builder, &path, &mut encoding)?;
             }
             ancestor.push(part);
         }
@@ -795,11 +917,12 @@ pub fn packlist_report(
         if !file.is_file() {
             return Err(io::Error::other("Invalid global-ignore-file"));
         }
-        add_ignore_file(&mut builder, file)?;
+        add_ignore_file(&mut builder, file, &mut encoding)?;
     }
     let global = builder.build().map_err(io::Error::other)?;
     let mut warnings = vec![];
-    let mut result = walk(root, pkg, Some(&global), Kind::Root, &mut warnings)?;
+    let rules = Some((&global, encoding));
+    let mut result = walk(root, pkg, rules, Kind::Root, &mut warnings)?;
     let links = bundles::gather(root, pkg, &mut result)?;
     sort_paths(&mut result);
     result.dedup();
@@ -853,11 +976,16 @@ fn patch_paths(pkg: &Value, kind: Kind) -> Vec<String> {
 fn walk(
     root: &Path,
     pkg: &Value,
-    global: Option<&Gitignore>,
+    global: Option<(&Gitignore, IgnoreEncoding)>,
     kind: Kind,
     warnings: &mut Vec<(&'static str, String)>,
 ) -> io::Result<Vec<String>> {
     let mut required = bins(pkg);
+    // ignore-walk trims the strict bin rules, while archive mode
+    // checks continue to use the declared target spelling.
+    for path in &mut required {
+        path.truncate(path.trim_end_matches(ignore_space).len());
+    }
     for key in ["main", "browser"] {
         if let Some(path) = pkg[key].as_str() {
             // processPackage interpolates main and browser directly into
@@ -954,7 +1082,13 @@ fn walk(
     let selected = |path: &Path| rules.iter().any(|(g, allow)| *allow && g.matches(path));
     // WalkDir is depth-first. Keep only active ancestors, so sibling
     // ignore files can be released as soon as their subtrees finish.
-    let mut ignores = Vec::<(usize, Gitignore, bool)>::new();
+    struct LocalIgnore {
+        depth: usize,
+        rules: Gitignore,
+        nested_package: bool,
+        encoding: IgnoreEncoding,
+    }
+    let mut ignores = Vec::<LocalIgnore>::new();
     let mut result = Vec::new();
     let entries = WalkDir::new(root)
         .follow_links(false)
@@ -969,7 +1103,7 @@ fn walk(
         });
     for entry in entries {
         let entry = entry?;
-        while ignores.last().is_some_and(|rule| rule.0 >= entry.depth()) {
+        while ignores.last().is_some_and(|rule| rule.depth >= entry.depth()) {
             ignores.pop();
         }
         let path = entry.path();
@@ -996,7 +1130,8 @@ fn walk(
                     ));
                 }
                 let mut builder = GitignoreBuilder::new(path);
-                add_ignore_file(&mut builder, &file)?;
+                let mut encoding = IgnoreEncoding::default();
+                add_ignore_file(&mut builder, &file, &mut encoding)?;
                 let rules = builder.build().map_err(io::Error::other)?;
                 // In a workspace tree npm-packlist gives a nested package.json
                 // precedence over sibling ignore files. A negation there cannot
@@ -1008,7 +1143,12 @@ fn walk(
                         .join("package.json")
                         .symlink_metadata()
                         .is_ok_and(|m| m.is_file());
-                ignores.push((entry.depth(), rules, nested_package));
+                ignores.push(LocalIgnore {
+                    depth: entry.depth(),
+                    rules,
+                    nested_package,
+                    encoding,
+                });
             }
             continue;
         }
@@ -1072,13 +1212,13 @@ fn walk(
         let mut ignore_file_allowed = whitelist.is_some() && entry.depth() == 1;
         if included {
             if whitelist.is_none()
-                && global.is_some_and(|g| g.matched_path_or_any_parents(path, false).is_ignore())
+                && global.is_some_and(|(g, mode)| mode.matched(g, path).is_ignore())
             {
                 included = false;
             }
-            for (_, ignore, nested_package) in ignores.iter().rev() {
-                let rule = ignore.matched_path_or_any_parents(path, false);
-                if *nested_package && rule.is_whitelist() {
+            for ignore in ignores.iter().rev() {
+                let rule = ignore.encoding.matched(&ignore.rules, path);
+                if ignore.nested_package && rule.is_whitelist() {
                     continue;
                 }
                 if !rule.is_none() {

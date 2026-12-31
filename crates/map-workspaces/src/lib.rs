@@ -138,7 +138,7 @@ fn wildcard_parts<'a>(pat: &'a str, key: &'a str) -> Option<(&'a str, &'a str, &
 }
 
 /// Match the code units used by minimatch against globset's byte patterns.
-/// Ordinary wildcards consume UTF-16 units. A basename using `[:cntrl:]`
+/// Ordinary wildcards consume UTF-16 units. A component using `[:cntrl:]`
 /// instead enables Unicode mode and tests one scalar for category Cc.
 /// Reserve a byte outside ASCII so ordinary letters never look like NUL.
 pub fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
@@ -146,10 +146,47 @@ pub fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
     if key.is_ascii() || !pat.contains(['?', '[']) || pat.contains('\0') {
         return matcher.is_match(key);
     }
-    let Some((prefix, subject, suffix)) = wildcard_parts(pat, key) else {
-        return matcher.is_match(key);
-    };
     let mut units = Vec::with_capacity(key.len());
+    // A single globstar must consume exactly the excess components.
+    // Leave ambiguous alignments to the original full-path matcher.
+    if pat.contains('/')
+        && (!pat.is_ascii() || pat.contains("[:cntrl:]"))
+        && !pat.contains(['\\', '{', '}'])
+        && pat.split('/').filter(|&s| s == "**").count() <= 1
+    {
+        let mut parts = key.split('/');
+        let patterns = pat.split('/').flat_map(|pattern| {
+            let width = if pattern == "**" {
+                let depth = key.split('/').count();
+                depth.saturating_sub(pat.matches('/').count())
+            } else {
+                1
+            };
+            std::iter::repeat_n(pattern, width)
+        });
+        for (i, pattern) in patterns.enumerate() {
+            let Some(part) = parts.next() else {
+                return false;
+            };
+            if i > 0 {
+                units.push(b'/');
+            }
+            append_units(&mut units, pattern, part);
+        }
+        if parts.next().is_some() {
+            return false;
+        }
+    } else {
+        append_units(&mut units, pat, key);
+    }
+    matcher.is_match_candidate(&globset::Candidate::from_bytes(&units))
+}
+
+fn append_units(units: &mut Vec<u8>, pat: &str, key: &str) {
+    let Some((prefix, subject, suffix)) = wildcard_parts(pat, key) else {
+        units.extend_from_slice(key.as_bytes());
+        return;
+    };
     units.extend_from_slice(prefix.as_bytes());
     if !pat.contains('/') && pat.contains("[:cntrl:]") {
         units.extend(subject.chars().map(|c| match c {
@@ -163,7 +200,6 @@ pub fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
         }
     }
     units.extend_from_slice(suffix.as_bytes());
-    matcher.is_match_candidate(&globset::Candidate::from_bytes(&units))
 }
 
 /// The literal alternatives in a +(...) or *(...) path component.
@@ -781,6 +817,33 @@ pub struct PathPattern {
     compiled: Pattern,
     extended: bool,
     basename: bool,
+    globstar_arms: Vec<Pattern>,
+}
+
+// Minimatch expands braces before recognizing ** as a complete path
+// component. Only expand one simple group, bounding the total copied
+// prefixes and suffixes as in dotted_paths.
+fn globstar_arms(pattern: &str) -> Option<Vec<Pattern>> {
+    let (prefix, rest) = pattern.split_once('{')?;
+    let (choices, suffix) = rest.split_once('}')?;
+    if prefix.contains('}')
+        || suffix.contains(['{', '}'])
+        || choices.contains('{')
+        || pattern.contains(['[', ']', '(', ')'])
+        || !choices.contains(',')
+        || !choices.contains('/')
+    {
+        return None;
+    }
+    let count = choices.split(',').count();
+    let overhead = prefix.len() + suffix.len();
+    if count > 128 || overhead.saturating_mul(count) > 65_536 {
+        return None;
+    }
+    choices
+        .split(',')
+        .map(|choice| Pattern::workspace(&format!("{prefix}{choice}{suffix}")).ok())
+        .collect()
 }
 
 impl PathPattern {
@@ -868,20 +931,38 @@ impl PathPattern {
         // basename. Globstars need the complete path for dot guards.
         let basename = !pattern.contains('/')
             || pattern.contains('{') && pattern.contains(',') && !pattern.contains("**");
+        let globstar_arms = if !basename && pattern.contains("**") {
+            globstar_arms(pattern).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             compiled,
             extended,
             basename,
+            globstar_arms,
         })
     }
 
     /// Minimatch applies matchBase after coalescing separators and
     /// reducing parent segments. A directory marker still counts.
     pub fn matches_basename(&self, path: &str) -> bool {
-        self.basename && path.rsplit('/').next().is_some_and(|s| self.is_match(s))
+        if !self.basename && self.globstar_arms.is_empty() {
+            return false;
+        }
+        let name = path.rsplit('/').next().unwrap_or_default();
+        if self.basename {
+            return self.is_match(name);
+        }
+        self.globstar_arms
+            .iter()
+            .any(|arm| !arm.full.glob().glob().contains('/') && arm.lock_match(name))
     }
 
     pub fn is_match(&self, key: &str) -> bool {
+        if !self.globstar_arms.is_empty() {
+            return self.globstar_arms.iter().any(|arm| arm.lock_match(key));
+        }
         if !self.extended {
             return glob_match(&self.compiled.full, key) && self.compiled.visible(key, true);
         }
@@ -2510,6 +2591,35 @@ mod tests {
                 let mut keys = result.into_keys().collect::<Vec<_>>();
                 keys.sort_unstable();
                 assert_eq!(keys, expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob
+    // and minimatch on separate components of a multi-level path.
+    #[test]
+    fn literal_directories_do_not_change_neighboring_wildcard_widths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["p/a/漢/α", "p/a/漢/𐐨", "p/b/字/界"];
+        let mut lock = workspace_fixture(root, &names);
+        for (pattern, expected) in [
+            ("p/*/漢/?", vec![names[0]]),
+            ("p/*/漢/??", vec![names[1]]),
+            ("p/*/漢/???", vec![]),
+            ("p/*/漢/[!a-z]", vec![names[0]]),
+            ("**/漢/?", vec![names[0]]),
+            ("p/**/漢/??", vec![names[1]]),
+            ("p/a/**/漢/??", vec![names[1]]),
+            ("p/**/漢/???", vec![]),
+            ("p/*/*/[![:cntrl:]]?", vec![]),
+            ("p/*/*/[[:cntrl:]]", vec![]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
             }
         }
     }

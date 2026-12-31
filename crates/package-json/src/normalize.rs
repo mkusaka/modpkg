@@ -96,7 +96,7 @@ pub(super) fn normalize_bin(
                 result.insert(name, format!("{prefix}/{target}").into());
             }
         }
-        data["bin"] = ordered_bins(result);
+        data["bin"] = ordered_object(result);
     } else if let Some(invalid) = data["bin"]
         .as_array()
         .and_then(|paths| paths.iter().find(|path| !path.is_string()))
@@ -205,7 +205,7 @@ fn normalize_bin_field(
                 })
         })
     {
-        data["bin"] = ordered_bins(bins);
+        data["bin"] = ordered_object(bins);
         return Ok(());
     }
     let mut keys: Vec<_> = bins.keys().cloned().collect();
@@ -240,7 +240,7 @@ fn normalize_bin_field(
         change!(changes, r#"empty "bin" was removed"#);
         data.as_object_mut().unwrap().shift_remove("bin");
     } else {
-        data["bin"] = ordered_bins(bins);
+        data["bin"] = ordered_object(bins);
     }
     Ok(())
 }
@@ -287,13 +287,13 @@ fn bin_arrays_resolve_windows_drive_aliases_before_sanitizing_keys() {
     }
 }
 
-fn ordered_bins(mut bins: Map<String, Value>) -> Value {
-    if !bins.keys().is_sorted_by_key(|k| object_key_index(k)) {
-        let mut entries: Vec<_> = bins.into_iter().collect();
+fn ordered_object(mut object: Map<String, Value>) -> Value {
+    if !object.keys().is_sorted_by_key(|k| object_key_index(k)) {
+        let mut entries: Vec<_> = object.into_iter().collect();
         entries.sort_by_key(|(key, _)| object_key_index(key));
-        bins = entries.into_iter().collect();
+        object = entries.into_iter().collect();
     }
-    Value::Object(bins)
+    Value::Object(object)
 }
 
 fn dependency_keys(value: &Value) -> Option<Vec<String>> {
@@ -600,7 +600,7 @@ fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<Stri
         } else {
             continue;
         }
-        *deps = out.into();
+        *deps = ordered_object(out);
     }
     for kind in ["dependencies", "devDependencies"] {
         let Some(deps) = data.get_mut(kind) else {
@@ -1300,6 +1300,28 @@ fn bundle_dependencies_enumerates_javascript_string_indices() {
         assert_eq!(pkg.content["bundleDependencies"], expected);
         assert_eq!(pkg.content["dependencies"], raw);
         assert_eq!(changes.len(), 1);
+    }
+}
+
+// npm/package-json v8.0.0 test/fix.js "array dependencies" and
+// "string dependencies". Object assignment sorts integer keys first.
+#[test]
+fn converted_dependencies_keep_js_key_order_and_the_last_version() {
+    let raw = "foo@1,42@2,2@3,bar@4,042@5,42@6,4294967295@7,4294967294@8";
+    let items = raw.split(',').collect::<Vec<_>>();
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies":items,
+        "devDependencies":raw,
+        "optionalDependencies":items
+    }))
+    .unwrap();
+    pkg.normalize_steps(&["fixDependencies"], None).unwrap();
+    for key in ["dependencies", "devDependencies", "optionalDependencies"] {
+        let deps = pkg.content[key].as_object().unwrap();
+        let keys = deps.keys().map(String::as_str).collect::<Vec<_>>();
+        let expected = ["2", "42", "4294967294", "foo", "bar", "042", "4294967295"];
+        assert_eq!(keys, expected);
+        assert_eq!(deps["42"], "6");
     }
 }
 

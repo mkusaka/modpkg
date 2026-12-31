@@ -13,13 +13,27 @@ thread_local! {
 }
 
 fn parsed_group(raw: &str, options: Options) -> Result<Group, Error> {
+    cached_group(raw, options, false)
+}
+
+fn cached_group(raw: &str, options: Options, direct: bool) -> Result<Group, Error> {
     // Range.parseRange strips builds before the cache lookup. Preserve the
     // original range.raw separately for reconstruction with other options.
     let stripped = strip_build_metadata(raw);
     let raw = stripped.as_ref();
+    let parse = || {
+        // The constructor trims and collapses whitespace before invoking
+        // parseRange. A direct call retains it in the memo key. Convert
+        // separators only for parsing and preserve empty edge comparators.
+        if direct && raw.chars().any(|c| c != ' ' && whitespace(c)) {
+            parse_range(&raw.replace(whitespace, " "), options)
+        } else {
+            parse_range(raw, options)
+        }
+    };
     // Do not retain unusually large untrusted inputs in worker-local caches.
     if raw.len() > 1024 {
-        return parse_range(raw, options).map(Arc::from);
+        return parse().map(Arc::from);
     }
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -31,7 +45,7 @@ fn parsed_group(raw: &str, options: Options) -> Result<Group, Error> {
         if let Some(group) = cache.get(&key) {
             return Ok(group.clone());
         }
-        let group: Group = parse_range(raw, options)?.into();
+        let group: Group = parse()?.into();
         // Range.parseRange returns an unsatisfiable comparator before
         // memoization. An empty list from loose filtering is still cached.
         if !group.first().is_some_and(null_set) {
@@ -153,9 +167,12 @@ impl Range {
     /// Parse one conjunction with this range's options, without splitting
     /// at "||" or discarding an empty list from loose comparator filtering.
     pub fn parse_range(&self, group: &str) -> Result<Arc<[Comparator]>, Error> {
-        // A direct parseRange call can bypass the constructor. Its
-        // comparator expansions still split on ECMAScript whitespace.
-        parsed_group(&normalize(group), self.options)
+        // Constructing from a Comparator returns before assigning options.
+        // parseRange reads includePrerelease to build even a cached key.
+        if self.direct_comparator {
+            return Err(Error::MissingRangeOptions);
+        }
+        cached_group(group, self.options, true)
     }
 
     /// Parse a string with the range's options. An invalid version never
@@ -220,24 +237,30 @@ impl Range {
         // An incremented SemVer may have a core above MAX_SAFE_INTEGER
         // or a prerelease longer than MAX_LENGTH. JS revalidates only
         // when a non-wildcard comparator changes the parsing options.
-        let oversized = v.options != self.options
+        let oversized = (self.direct_comparator || v.options != self.options)
             && v.core().into_iter().any(|n| n > crate::MAX_SAFE_INTEGER);
         let needs_check = !v.prerelease.is_empty() || oversized;
         if needs_check
             && let Some(first) = self.set.first().and_then(|group| group.first())
         {
-            if self.direct_comparator && !v.prerelease.is_empty() {
+            if self.direct_comparator {
                 // new Range(comparator) returns before setting options.
-                // testSet reads includePrerelease only after a match.
+                // cmp uses the comparator's own loose flag, even when
+                // an incremented release has no prerelease identifiers.
                 if let Some(bound) = &first.semver {
                     let version = SemVer::from_version(v, bound.options)?;
                     if !first.test(&version) {
                         return Ok(false);
                     }
                 }
-                return Err(Error::MissingRangeOptions);
+                // testSet reads includePrerelease only after a match.
+                return if v.prerelease.is_empty() {
+                    Ok(true)
+                } else {
+                    Err(Error::MissingRangeOptions)
+                };
             }
-            if !self.direct_comparator && v.options != self.options && first.semver.is_some() {
+            if v.options != self.options && first.semver.is_some() {
                 let version = SemVer::from_version(v, self.options)?;
                 return self.test_bounds(&version);
             }
@@ -657,7 +680,10 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
     if !valid {
         let normalized = crate::trim_comparator_whitespace(&stripped);
         crate::debug(format_args!("comparator trim {normalized}"));
-        valid = normalized.is_empty() || (o.loose && normalized.starts_with(' '));
+        // A group containing only stripped builds can leave spaces
+        // between empty comparators. It still denotes the wildcard.
+        let blank = normalized.trim_start_matches(' ').is_empty();
+        valid = blank || (o.loose && normalized.starts_with(' '));
         let mut iter = normalized.split(' ').peekable();
         while let Some(word) = iter.next() {
             if word.is_empty() {
@@ -853,6 +879,13 @@ mod tests {
         assert!(crate::satisfies_input(&version, &cmp, loose));
         let rebuilt = Range::from_input(direct.as_ref(), loose).unwrap();
         assert!(rebuilt.test_str("01.02.03"));
+        // classes/range.js parseRange checks options before consulting
+        // the cache. The reconstructed instance has its own options.
+        for group in ["", "*", "1.2.3", "1.2.3+build"] {
+            assert!(rebuilt.parse_range(group).is_ok());
+            let error = direct.parse_range(group).unwrap_err();
+            assert_eq!(error, Error::MissingRangeOptions);
+        }
         let zero = Comparator::parse_with(">=0.0.0", loose).unwrap();
         let direct = Range::from_input(&zero, loose).unwrap();
         assert_eq!(direct.format(), ">=0.0.0");
@@ -955,6 +988,18 @@ mod tests {
         }
         let same = Range::parse(">=1.0.0").unwrap();
         assert_eq!(same.try_test(high.parsed()), Ok(true));
+        let loose = Options {
+            loose: true,
+            ..strict
+        };
+        for (flags, expected) in [(loose, Err(Error::InvalidVersion)), (strict, Ok(true))] {
+            let cmp = Comparator::parse_with(">=1.0.0", flags).unwrap();
+            let direct = Range::from_input(&cmp, strict).unwrap();
+            assert_eq!(direct.try_test(high.parsed()), expected);
+            let any = Comparator::parse_with("", flags).unwrap();
+            let wildcard = Range::from_input(&any, strict).unwrap();
+            assert_eq!(wildcard.try_test(high.parsed()), Ok(true));
+        }
         assert_eq!(same.try_test(long.parsed()), Ok(false));
     }
 
@@ -1471,6 +1516,22 @@ mod tests {
         let group = range.parse_range("1.2.3+build").unwrap();
         assert!(Arc::ptr_eq(&range.set[0], &group));
         assert!(range.parse_range("1 || 2").is_err());
+        for raw in [" \t ", "+foo +bar", "+a +b +c"] {
+            let blank = range.parse_range(raw).unwrap();
+            assert_eq!(blank.len(), 1);
+            assert_eq!(blank[0].to_string(), "");
+            assert_eq!(Range::parse(raw).unwrap().format(), "");
+        }
+        let padded = range.parse_range(" 1.2.3 ").unwrap();
+        assert!(!Arc::ptr_eq(&padded, &group));
+        let same = range.parse_range(" 1.2.3+build ").unwrap();
+        assert!(Arc::ptr_eq(&padded, &same));
+        let plain = range.parse_range("1.x 2.x").unwrap();
+        for raw in ["1.x\t2.x", "1.x  2.x"] {
+            let spaced = range.parse_range(raw).unwrap();
+            assert!(!Arc::ptr_eq(&plain, &spaced));
+            assert_eq!(plain.len(), spaced.len());
+        }
         for raw in ["<0.0.0-0", "<0.0.0-0 1.2.3"] {
             let first = range.parse_range(raw).unwrap();
             let second = range.parse_range(raw).unwrap();
@@ -1484,6 +1545,11 @@ mod tests {
         };
         let loose = Range::parse_with("*", options).unwrap();
         assert!(loose.parse_range("garbage").unwrap().is_empty());
+        for raw in [" garbage", "garbage ", "  garbage  "] {
+            let padded = loose.parse_range(raw).unwrap();
+            assert_eq!(padded.len(), 1);
+            assert_eq!(padded[0].to_string(), "");
+        }
         assert_eq!(loose.parse_range("01.2.3").unwrap()[0].to_string(), "1.2.3");
     }
 

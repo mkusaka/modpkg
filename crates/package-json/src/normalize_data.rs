@@ -96,27 +96,160 @@ impl crate::PackageJson {
                 return !path.is_empty() && !path.starts_with(['\n', '\r', '\u{2028}', '\u{2029}']);
             }
         }
-        if license.contains("LicenseRef-")
-            || license.contains("DocumentRef-")
-            || license.chars().any(|c| c != ' ' && c.is_whitespace())
-        {
+        license_expression(license)
+    }
+}
+
+// npm/cli 7acc3775 pins spdx-license-ids 3.0.23 (including deprecated
+// IDs) and spdx-exceptions 2.5.0. Keep only the differences from the
+// spdx 0.10.9 identifier tables locked here.
+fn known_license(id: &str) -> bool {
+    const ADDITIONS: &[&str] = &[
+        "ALGLIB-Documentation",
+        "Advanced-Cryptics-Dictionary",
+        "BOLA-1.1",
+        "BSD-3-Clause-Tso",
+        "BSD-Mark-Modifications",
+        "Buddy",
+        "CAPEC-tou",
+        "ESA-PL-permissive-2.4",
+        "ESA-PL-strong-copyleft-2.4",
+        "ESA-PL-weak-copyleft-2.4",
+        "HPND-SMC",
+        "HPND-sell-variant-critical-systems",
+        "ISO-permission",
+        "MIT-STK",
+        "MMPL-1.0.1",
+        "NIST-PD-TNT",
+        "OSC-1.0",
+        "OSSP",
+        "OpenMDW-1.0",
+        "ParaType-Free-Font-1.3",
+        "SGMLUG-PM",
+        "TekHVC",
+        "UnRAR",
+        "Vixie-Cron",
+        "WTFNMFPL",
+        "WordNet",
+        "X11-no-permit-persons",
+        "hyphen-bulgarian",
+    ];
+    const EXCLUSIONS: &[&str] = &[
+        "GFDL-1.1-invariants",
+        "GFDL-1.1-no-invariants",
+        "GFDL-1.2-invariants",
+        "GFDL-1.2-no-invariants",
+        "GFDL-1.3-invariants",
+        "GFDL-1.3-no-invariants",
+        "NOASSERTION",
+    ];
+    if spdx::license_id(id).is_some() {
+        !EXCLUSIONS.contains(&id)
+    } else {
+        ADDITIONS.contains(&id)
+    }
+}
+
+fn known_exception(id: &str) -> bool {
+    const EXCLUSIONS: &[&str] = &[
+        "Asterisk-linking-protocols-exception",
+        "CGAL-linking-exception",
+        "Digia-Qt-LGPL-exception-1.1",
+        "GPL-3.0-389-ds-base-exception",
+        "Independent-modules-exception",
+        "Nokia-Qt-exception-1.1",
+        "PCRE2-exception",
+        "RRDtool-FLOSS-exception-2.0",
+        "erlang-otp-linking-exception",
+        "harbour-exception",
+        "mxml-exception",
+        "polyparse-exception",
+        "romic-exception",
+    ];
+    spdx::exception_id(id).is_some() && !EXCLUSIONS.contains(&id)
+}
+
+// npm/cli 7acc3775 spdx-expression-parse/scan.js matches operators
+// before identifiers. Only spaces are skipped and '+' must immediately
+// follow a license, including a GNU identifier. parse.js allows WITH
+// only after a single license. Validation needs no AST or recursion.
+fn license_expression(mut source: &str) -> bool {
+    let mut depth = 0usize;
+    loop {
+        source = source.trim_start_matches(' ');
+        while let Some(rest) = source.strip_prefix('(') {
+            depth += 1;
+            source = rest.trim_start_matches(' ');
+        }
+        let (id, tail) = identifier(source);
+        if !known_license(id) {
             return false;
         }
-        // spdx-expression-parse/scan.js ignores case only for operators.
-        let mut expression = String::with_capacity(license.len());
-        for token in license.split_inclusive([' ', '(', ')']) {
-            let word = token.trim_end_matches([' ', '(', ')']);
-            if ["OR", "AND", "WITH"]
-                .iter()
-                .any(|op| word.eq_ignore_ascii_case(op))
-            {
-                expression.push_str(&word.to_ascii_uppercase());
-            } else {
-                expression.push_str(word);
+        let rest = tail.strip_prefix('+').unwrap_or(tail);
+        source = rest.trim_start_matches(' ');
+        if let Some(rest) = operator(source, "WITH") {
+            let (exception, tail) = identifier(rest.trim_start_matches(' '));
+            if !known_exception(exception) {
+                return false;
             }
-            expression.push_str(&token[word.len()..]);
+            source = tail.trim_start_matches(' ');
         }
-        spdx::Expression::parse(&expression).is_ok()
+        while let Some(rest) = source.strip_prefix(')') {
+            if depth == 0 {
+                return false;
+            }
+            depth -= 1;
+            source = rest.trim_start_matches(' ');
+        }
+        if source.is_empty() {
+            return depth == 0;
+        }
+        let Some(rest) = operator(source, "OR").or_else(|| operator(source, "AND")) else {
+            return false;
+        };
+        source = rest;
+    }
+}
+
+fn identifier(source: &str) -> (&str, &str) {
+    let end = source
+        .bytes()
+        .take_while(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+        .count();
+    source.split_at(end)
+}
+
+fn operator<'a>(source: &'a str, op: &str) -> Option<&'a str> {
+    let (head, tail) = source.split_at_checked(op.len())?;
+    head.eq_ignore_ascii_case(op).then_some(tail)
+}
+
+// npm/cli 7acc3775 @npmcli/package-json/lib/license.js calls
+// spdx-expression-parse with npm's own license and exception lists.
+#[test]
+fn npm_license_identifiers_and_compact_operators() {
+    for valid in [
+        "Buddy",
+        "GFDL-1.2-invariants-only",
+        "(MIT-STK)orISC",
+        "GPL-2.0+AND(MIT OR WordNet)",
+        "MIT WITH LLVM-exception OR ISC",
+        "MIT ORMIT",
+    ] {
+        assert!(crate::PackageJson::valid_license(valid), "{valid:?}");
+    }
+    for invalid in [
+        "NOASSERTION",
+        "GFDL-1.2-invariants",
+        "MIT WITH CGAL-linking-exception",
+        "MIT WITH LLVM-exception+",
+        "(MIT) WITH LLVM-exception",
+        "MITAND ISC",
+        "MIT OR (ISC",
+        "(MIT OR )",
+        "MIT AND LicenseRef-example",
+    ] {
+        assert!(!crate::PackageJson::valid_license(invalid), "{invalid:?}");
     }
 }
 
@@ -129,6 +262,10 @@ fn license_operators_and_file_references_use_node_token_rules() {
         "MIT Or ISC",
         "MIT aNd ISC",
         "GPL-2.0-only with Classpath-exception-2.0",
+        "GPL-2.0+",
+        "AGPL-3.0+",
+        "GPL-2.0+or MIT",
+        "LGPL-2.1+ WITH Classpath-exception-2.0",
         "SEE LICENSE IN LICENSE.TXT",
         "SEE LICENCE IN x\nfile",
         "SEE LICENSE IN \u{85}file",
@@ -137,6 +274,9 @@ fn license_operators_and_file_references_use_node_token_rules() {
     }
     for invalid in [
         "MIT\tAND ISC",
+        "GPL-2.0 +",
+        "GPL-2.0++",
+        "MIT / ISC",
         "MIT\nAND ISC",
         "SEE LICENSE IN ",
         "SEE LICENSE IN \nfile",

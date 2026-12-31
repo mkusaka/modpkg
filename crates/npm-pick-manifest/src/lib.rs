@@ -65,6 +65,17 @@ const TIME_CLIP: u64 = 8_640_000_000_000_000;
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
+    // Date-only Z forms use the legacy parser, which accepts padding.
+    // Preserve the original input for strict ISO timestamps with a T.
+    let named = date.trim_ascii();
+    let date = if named.len() != date.len()
+        && named.ends_with(['Z', 'z'])
+        && !named.contains(['T', 't'])
+    {
+        named
+    } else {
+        date
+    };
     // With a terminal Z and no other fields, V8 treats years 0..99
     // as legacy numbers. Bare ISO years without Z retain their year.
     if matches!(date.len(), 5 | 8)
@@ -83,9 +94,6 @@ fn publication_time(date: &str) -> Option<i64> {
         let day = NaiveDate::from_ymd_opt(year, month, 1)?;
         return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
     }
-    // Trim only the candidate for a legacy named date. An ISO T
-    // timestamp with surrounding whitespace must remain invalid.
-    let named = date.trim_ascii();
     let bytes = named.as_bytes();
     let separator = |i: usize| {
         matches!(bytes.get(i), Some(b' ' | b'-' | b',' | b'\t' | b'\r' | b'\n'))
@@ -627,6 +635,9 @@ fn expanded_years_shift_whole_gregorian_cycles_before_clipping() {
     for (date, expected) in [
         ("+010000", 253_402_300_800_000),
         ("0000Z", 946_684_800_000),
+        (" 0001Z ", 978_307_200_000),
+        (" 2024-01-01z\n", 1_704_067_200_000),
+        (" 2024-02Z ", 1_706_745_600_000),
         ("+000012z", 1_007_164_800_000),
         ("0050Z", -631_152_000_000),
         ("+010000Z", 253_402_300_800_000),
@@ -783,6 +794,19 @@ fn deprecated(m: &Value) -> bool {
     truthy(&m["deprecated"])
 }
 
+// Bracket lookup coerces a singleton array to its sole string, even
+// when nested. Only unwrap for property access, never to turn an array
+// into a valid operand of semver.satisfies.
+fn tag_key(mut value: &Value) -> Option<&str> {
+    while let Value::Array(items) = value {
+        let [item] = items.as_slice() else {
+            return None;
+        };
+        value = item;
+    }
+    value.as_str()
+}
+
 fn js_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -802,6 +826,14 @@ fn js_text(value: &Value) -> String {
             .collect::<Vec<_>>()
             .join(","),
         other => other.to_string(),
+    }
+}
+
+fn package_label(pack: &Value) -> std::borrow::Cow<'_, str> {
+    match pack.get("name") {
+        None => "undefined".into(),
+        Some(Value::String(s)) => s.as_str().into(),
+        Some(value) => js_text(value).into(),
     }
 }
 
@@ -862,7 +894,7 @@ fn cutoff_suffix(before: Option<i64>) -> String {
 
 fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Error> {
     let name = pack["name"].as_str();
-    let label = name.unwrap_or("undefined");
+    let label = package_label(pack);
     let empty = Map::new();
     let versions = pack["versions"].as_object().unwrap_or(&empty);
     let restricted = pack["policyRestrictions"]["versions"]
@@ -883,6 +915,17 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
         avoid: o.avoid.clone(),
     };
     let resolve_selector = |selector: &str| {
+        // npa's Result calls setName for truthy values before parsing
+        // the selector. Do not silently discard non-string names.
+        if name.is_none() && truthy(&pack["name"]) {
+            let raw = format!("{label}@{selector}");
+            return Err(error(
+                "EINVALIDPACKAGENAME",
+                format!(
+                    r#"Invalid package name "{label}" of package "{raw}": name must be a string."#
+                ),
+            ));
+        }
         resolve(name, selector, Path::new(".")).map_err(|e| error(e.code, e.message))
     };
     let unsupported = || {
@@ -978,7 +1021,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
     let mut exact = None;
     match spec.kind {
         Kind::Tag if !wanted.is_empty() => {
-            let Some(v) = tags[wanted].as_str() else {
+            let Some(v) = tag_key(&tags[wanted]) else {
                 return Err(target_error());
             };
             if before(v) {
@@ -1027,7 +1070,13 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
                     && !avoid.as_ref().is_some_and(|r| r.test(&version))
             })
         };
-        if let Some(v) = tags[&o.default_tag].as_str()
+        let default = &tags[&o.default_tag];
+        let preferred = if request == "*" && avoid.is_none() {
+            tag_key(default)
+        } else {
+            default.as_str()
+        };
+        if let Some(v) = preferred
             && !v.is_empty()
             && !restricted.get(v).is_some_and(truthy)
             && fits_default(v)
@@ -1165,7 +1214,7 @@ pub fn pick_manifest_with_key(
         entry.is_some_and(truthy)
     });
     if forbidden {
-        let name = packument["name"].as_str().unwrap_or("undefined");
+        let name = package_label(packument);
         let message = policy
             .get("message")
             .map(js_text)

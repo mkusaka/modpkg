@@ -365,6 +365,26 @@ fn default_shortcut_checks_avoid_and_reuses_the_range_on_fallback() {
     }
 }
 
+// npm/npm-pick-manifest 32e5062c lib/index.js versions[ver] and
+// versions[defaultVer] use JS property keys for exact and wildcard picks.
+#[test]
+fn singleton_tag_keys_lookup_one_version_and_still_check_policy() {
+    let opts = Options::default();
+    let mut p = versions(&["1.0.0", "2.0.0"]);
+    for tag in [json!(["1.0.0"]), json!([["1.0.0"]])] {
+        p["dist-tags"] = json!({"latest":tag});
+        for selector in ["latest", "*", ""] {
+            assert_eq!(version(&p, selector, &opts), "1.0.0");
+        }
+    }
+    p["policyRestrictions"] = versions(&["1.0.0"]);
+    assert_eq!(pick_manifest(&p, "latest", &opts).unwrap_err().code, "E403");
+    assert_eq!(version(&p, "*", &opts), "2.0.0");
+    p["dist-tags"] = json!({"latest":["1.0.0","2.0.0"]});
+    let error = pick_manifest(&p, "latest", &opts).unwrap_err();
+    assert_eq!(error.code, "ETARGET");
+}
+
 #[test]
 fn default_tag_for_prereleases() {
     let mut p = versions(&["1.0.0-pre.0", "1.0.0-pre.1", "2.0.0-beta.0", "2.0.0-beta.1"]);

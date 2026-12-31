@@ -276,8 +276,8 @@ fn formatting_prerelease_parts_preserves_large_numeric_strings() {
 // numbers, even after an increment exceeds the constructor's numeric limit.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct IncState {
-    grouped_parts: usize,
-    numeric: Option<usize>,
+    pub(super) grouped_parts: usize,
+    pub(super) numeric: Option<usize>,
 }
 
 // A class instance can outlive the constructor's safe-integer limit.

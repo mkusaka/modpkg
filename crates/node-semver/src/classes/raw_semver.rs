@@ -1,7 +1,7 @@
 //! Optional source-preserving representation of npm's SemVer class.
 use super::semver::IncState;
 use crate::{Error, Options, SemVer};
-use std::fmt;
+use std::{borrow::Cow, cmp::Ordering, fmt};
 
 /// Keep the exact constructor input alongside the normalized version.
 /// Range parsing can continue to use the smaller [`SemVer`] directly.
@@ -40,6 +40,68 @@ impl RawSemVer {
     /// Original input until the first increment, then the full updated version.
     pub fn raw(&self) -> &str {
         &self.raw
+    }
+
+    // inc assigns an identifier as a single string, even when it looks
+    // numeric or contains dots. Keep parsed() canonical for range APIs.
+    fn identifiers(&self) -> impl Iterator<Item = (Cow<'_, str>, bool)> {
+        let pre = &self.parsed.prerelease;
+        let grouped = self.state.grouped_parts;
+        let id = match grouped {
+            0 => None,
+            1 => Some((Cow::Borrowed(pre[0].as_str()), false)),
+            _ => Some((Cow::Owned(pre[..grouped].join(".")), false)),
+        };
+        let rest = pre.iter().enumerate().skip(grouped).map(|(i, part)| {
+            let numeric = self.state.numeric == Some(i)
+                || super::semver::number(part, true).is_ok_and(|n| n < crate::MAX_SAFE_INTEGER);
+            (Cow::Borrowed(part.as_str()), numeric)
+        });
+        id.into_iter().chain(rest)
+    }
+
+    /// SemVer.comparePre on class instances, including the JS types
+    /// retained after an increment. A numeric tie need not advance.
+    pub fn compare_pre(&self, other: &Self) -> Ordering {
+        let a = self.parsed.prerelease.is_empty();
+        let b = other.parsed.prerelease.is_empty();
+        if a || b {
+            return a.cmp(&b);
+        }
+        let mut left = self.identifiers();
+        let mut right = other.identifiers();
+        loop {
+            match (left.next(), right.next()) {
+                (Some(a), Some(b)) if a == b => {}
+                (Some(a), Some(b)) => return crate::compare_identifiers(&a.0, &b.0),
+                (a, b) => return a.is_some().cmp(&b.is_some()),
+            }
+        }
+    }
+
+    /// SemVer.compare checks the formatted version before comparePre.
+    pub fn compare(&self, other: &Self) -> Ordering {
+        if self.version == other.version {
+            return Ordering::Equal;
+        }
+        self.parsed
+            .compare_main(&other.parsed)
+            .then_with(|| self.compare_pre(other))
+    }
+
+    /// SemVer.compare accepts the instance's current version verbatim
+    /// even if an increment made it too long for the constructor.
+    pub fn compare_str(&self, raw: &str) -> Result<Ordering, Error> {
+        if raw == self.version {
+            return Ok(Ordering::Equal);
+        }
+        Ok(self.compare(&Self::parse_with(raw, self.parsed.options)?))
+    }
+
+    /// comparePre always constructs the other operand using this
+    /// instance's options, even for the same version string.
+    pub fn compare_pre_str(&self, raw: &str) -> Result<Ordering, Error> {
+        Ok(self.compare_pre(&Self::parse_with(raw, self.parsed.options)?))
     }
 
     /// Update the parsed and textual forms together, preserving build identifiers.
@@ -147,6 +209,50 @@ fn repeated_dotted_prereleases_differ_from_reparsed_increments() {
     v.inc("prerelease", "rc", Some(false)).unwrap();
     v.inc("prerelease", "rc", Some(false)).unwrap();
     assert_eq!(v.version(), "1.2.4-rc.1");
+}
+
+// npm/node-semver@10745038 classes/semver.js comparePre and compare,
+// extending test/classes/semver.js "increment side-effects".
+#[test]
+fn compare_preserves_identifier_boundaries_and_types_after_inc() {
+    let mut v = RawSemVer::parse("1.2.3+build.4").unwrap();
+    v.inc("prerelease", "alpha.beta", Some(false)).unwrap();
+    let same = RawSemVer::parse(v.version()).unwrap();
+    assert!(v.compare_pre(&same).is_gt());
+    assert!(v.compare(&same).is_eq());
+
+    let next = RawSemVer::parse("1.2.4-alpha.beta.1").unwrap();
+    assert!(v.compare(&next).is_gt());
+    assert!(next.compare(&v).is_lt());
+    assert!(same.compare(&next).is_lt());
+
+    let mut numeric = RawSemVer::parse("1.2.3").unwrap();
+    numeric.inc("prerelease", "12", Some(false)).unwrap();
+    let later = RawSemVer::parse("1.2.4-12.1").unwrap();
+    assert!(numeric.compare_pre(&later).is_eq());
+    assert!(numeric.compare(&later).is_eq());
+}
+
+// npm/node-semver@10745038 classes/semver.js compare and comparePre
+// differ when the current version is passed as a constructor input.
+#[test]
+fn compare_string_after_inc_uses_receiver_options_and_the_exact_version_shortcut() {
+    let options = Options {
+        loose: true,
+        ..Default::default()
+    };
+    let mut v = RawSemVer::parse_with("1.2.3", options).unwrap();
+    v.inc("prerelease", "alpha.beta", Some(false)).unwrap();
+    assert!(v.compare_str("01.2.4-alpha.beta.1").unwrap().is_gt());
+    assert!(v.compare_pre_str(v.version()).unwrap().is_gt());
+    assert!(v.compare_str(v.version()).unwrap().is_eq());
+
+    let mut long = RawSemVer::parse("1.2.3").unwrap();
+    long.inc("pre", &"x".repeat(251), Some(false)).unwrap();
+    assert!(long.version().len() > crate::MAX_LENGTH);
+    assert!(long.compare_str(long.version()).unwrap().is_eq());
+    let pre = long.compare_pre_str(long.version());
+    assert_eq!(pre, Err(Error::InvalidVersion));
 }
 
 // npm/node-semver@10745038 test/classes/semver.js "increment side-effects"

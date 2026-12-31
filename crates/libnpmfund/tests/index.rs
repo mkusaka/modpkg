@@ -164,6 +164,33 @@ fn funding_versions_are_strings_only_for_duplicate_detection() {
     assert_eq!(count, json!({"length":2}));
 }
 
+// npm/cli 7acc3775 workspaces/libnpmfund/lib/index.js retrieveDependencies
+// promotes transitive funding through Object.assign before enumeration.
+#[test]
+fn numeric_funding_names_sort_after_promotion_but_before_other_keys() {
+    let child = |name: &str| {
+        json!({"to":{"package":{"name":name,"funding":"https://example.test/demo"}}})
+    };
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":{}}})).unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let input = json!({
+        "package":{"name":"root"},
+        "edgesOut":{
+            "a":child("z"),"b":child("10"),
+            "c":{"to":{"package":{"name":"carrier"},"edgesOut":{
+                "a":child("3"),"b":child("1"),"c":child("x")
+            }}},
+            "d":child("02"),"e":child("2")
+        }
+    });
+    insert_fixture(&mut tree, "", &input);
+    let info = read_tree(&tree).unwrap();
+    assert_eq!(info["length"], 7);
+    let deps = info["dependencies"].as_object().unwrap();
+    let keys: Vec<_> = deps.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["1", "2", "3", "10", "z", "02", "x"]);
+}
+
 // npm/cli 7acc3775 workspaces/libnpmfund/test/index.js "duplicate items
 // along the tree": tracked uses String(name) + String(version).
 #[test]
