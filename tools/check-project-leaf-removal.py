@@ -25,7 +25,7 @@ def metadata(work, snapshot):
 
 
 def checked(runner, command, operation, cache, env, work, success):
-    result = subprocess.run([*command, operation, *FLAGS, "--cache", cache],
+    result = subprocess.run([*command, operation, *FLAGS, *([] if success else ["--json"]), "--cache", cache],
                             cwd=work, env=env, capture_output=True, timeout=180)
     if (result.returncode == 0) != success:
         raise ValueError(f"{runner} {operation} unexpected exit {result.returncode}: "
@@ -69,7 +69,8 @@ def run_arm(directory, runner, command, files, seed, dirty):
                    if previous.get(p) != current.get(p) or identities.get(p) != current_ids.get(p))
     return initial, after, current, {
         "retained": kept, "survivors": len(survivors), "remove": TREE["summary"](after),
-        "failed_restore_status": failure.returncode, "failed_restore_changed": paths,
+        "failed_restore_status": failure.returncode, "failed_restore_error": json.loads(failure.stdout)["error"],
+        "failed_restore_changed": paths,
         "failed_restore": TREE["summary"](current),
         "failed_restore_stderr": failure.stderr.decode(errors="replace")[-500:],
     }
@@ -115,6 +116,10 @@ def main():
         issues.append("unexpected pinned npm reference")
     if actual_data["survivors"] != 749:
         issues.append("unexpected native survivor count")
+    if reference_data["failed_restore_error"].get("code") != "ENOTCACHED":
+        issues.append("unexpected cache-only npm reversal diagnostic")
+    if actual_data["failed_restore_error"] != reference_data["failed_restore_error"]:
+        issues.append("failed restoration's structured diagnostic differs from npm")
     if reference_data["failed_restore_changed"] or actual_data["failed_restore_changed"]:
         issues.append("at least one failed restoration changed live contents, metadata, or identities")
     if not (args.observe_dirty and removed == [EDIT] and failed == [EDIT]):

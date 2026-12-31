@@ -1,4 +1,5 @@
 //! Ordinary registry dependency path for install, update and uninstall.
+mod registry_error;
 use super::ci::config_at;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
@@ -1167,7 +1168,7 @@ pub(super) fn install_with_config(
                         .map_err(Error::archive_manifest);
                 }
                 modpkg_pacote::registry::manifest(&cfg, &edge.name, &edge.spec)
-                    .map_err(|e| Error::new("EFETCH", e))
+                    .map_err(|err| registry_error::for_install(&cfg, &edge.name, &edge.spec, err))
             },
             |node, dest| super::ci::extract_node(&cfg, &bundle_root, node, dest),
         )

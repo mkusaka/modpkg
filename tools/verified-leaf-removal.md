@@ -28,9 +28,13 @@ This is an inode/write qualification, not a runtime speed or general parity clai
 For a deliberately changed survivor README, the strict verifier refuses
 retention. On the ordinary path the native implementation restores its original
 archive contents, whereas npm retains the local edit. This known difference is
-not classified as parity. Likewise, restoring the removed request offline
-without its registry metadata was rejected by both CLIs; the different error
-diagnostics are not counted as equivalent.
+not classified as parity.
+
+Restoring the removed request offline without registry metadata must fail in
+both CLIs. Compare the complete structured npm error as well as the project
+state: cache-only misses name the validated registry endpoint and retain
+`ENOTCACHED` rather than adding an outer `EFETCH`. Invalid or credentialed
+registry URLs remain redacted and are not reclassified.
 
 The hermetic `pure_dev_leaf` integration tests exercise the public API with
 checked-in tarballs. Transaction tests additionally inject failure after the
