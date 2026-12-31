@@ -2,6 +2,7 @@ pub(crate) mod archive_links;
 mod bundles;
 pub mod isolated_reifier;
 mod load_peer_set;
+mod omitted_bundle;
 mod rebuild;
 mod workspace_deps;
 mod workspace_modules;
@@ -87,6 +88,8 @@ pub struct Arborist {
     rebuild_bundle: bool,
     global_scripts: bool,
     global_install: bool,
+    // Only qualifies an already omitted, unscoped registry name; never used for I/O.
+    frozen_omission_registry: Option<String>,
     script_policy: Option<serde_json::Value>,
     strict_review_policy: Option<serde_json::Value>,
     install_links: bool,
@@ -356,6 +359,7 @@ impl Arborist {
             rebuild_bundle: true,
             global_scripts: false,
             global_install: false,
+            frozen_omission_registry: None,
             script_policy: None,
             strict_review_policy: None,
             install_links: false,

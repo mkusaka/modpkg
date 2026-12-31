@@ -659,6 +659,9 @@ pub(super) fn script_arborist_with_history(
         policy(cfg, &cwd, Mode::Project)?
     };
     let mut arb = Arborist::new(".").with_cli_root_scripts(super::run_script::owner_diagnostic);
+    if command == "ci" {
+        arb = arb.with_frozen_omission_registry(cfg.registry_for(""));
+    }
     if !custom_user_agent
         && cfg.launcher_node().is_none()
         && cfg.get("ignore-scripts") != Some("true")

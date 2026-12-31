@@ -583,13 +583,24 @@ impl Tree {
         linked: bool,
         global_archive: bool,
     ) -> Result<HashSet<String>, Error> {
+        self.validate_bundle_layout_omitting(linked, global_archive, None)
+    }
+
+    pub(super) fn validate_bundle_layout_omitting(
+        &self,
+        linked: bool,
+        global_archive: bool,
+        unmaterialized: Option<&str>,
+    ) -> Result<HashSet<String>, Error> {
         let mut deferred = HashSet::new();
         let mut reached = HashSet::new();
         for (_, node) in self.inventory.iter() {
             if node.is_top() || node.target.is_some() || self.is_archive_member(node) {
                 continue;
             }
-            if linked && self.implicit_bundle(node)? {
+            if unmaterialized == Some(node.location.as_str())
+                || linked && self.implicit_bundle(node)?
+            {
                 deferred.insert(node.location.clone());
                 continue;
             }

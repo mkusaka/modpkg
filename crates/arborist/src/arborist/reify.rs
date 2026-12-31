@@ -568,7 +568,8 @@ impl Arborist {
         }
         tree.repair_shadowed_edges()?;
         self.verify_patches(&tree)?;
-        self.validate_graph(&tree, true)?;
+        let omitted = self.unmaterialized_frozen_bundle(&tree, options)?;
+        self.validate_graph_omitting(&tree, true, omitted.as_deref())?;
         // Validate the original link graph first. A different install-links
         // setting changes the materialized tree, never the public lock.
         if !copies.is_empty() {
@@ -893,11 +894,24 @@ impl Arborist {
     }
 
     fn validate_graph(&self, tree: &Tree, frozen: bool) -> Result<(), Error> {
+        self.validate_graph_omitting(tree, frozen, None)
+    }
+
+    fn validate_graph_omitting(
+        &self,
+        tree: &Tree,
+        frozen: bool,
+        unmaterialized: Option<&str>,
+    ) -> Result<(), Error> {
         let global_archive = self.global_install
             && self.install_strategy == crate::InstallStrategy::Shallow
             && !frozen
             && tree.original.is_none();
-        let deferred = tree.validate_bundle_layout(self.linked && frozen, global_archive)?;
+        let deferred = tree.validate_bundle_layout_omitting(
+            self.linked && frozen,
+            global_archive,
+            unmaterialized,
+        )?;
         // A file URL in the lock alone is not an authorization. Trace only
         // matching archive edges from the project, excluding disconnected
         // cycles and file requests originating in registry packages.

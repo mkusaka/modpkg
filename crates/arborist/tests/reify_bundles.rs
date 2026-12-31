@@ -82,3 +82,6 @@ fn bundled_scripts_cannot_be_approved_by_name() {
         install(arb, options, false);
     }
 }
+
+#[path = "support/frozen_omitted_bundles.rs"]
+mod frozen_omitted_bundles;
