@@ -84,9 +84,11 @@ impl Tree {
         // Do not size this to the whole inventory: a project with isolated
         // or extraneous packages may only reach its first few entries.
         let mut seen = Vec::<u64>::new();
-        let mut queue = vec![""];
-        while let Some(location) = queue.pop() {
-            let (index, _, &current) = flags.get_full(location).unwrap();
+        // Queue the index obtained during edge lookup. This avoids retaining
+        // a second path slice and hashing it again when we visit the node.
+        let mut queue = vec![root_index];
+        while let Some(index) = queue.pop() {
+            let (&location, &current) = flags.get_index(index).unwrap();
             let word = index / 64;
             if word >= seen.len() {
                 seen.resize(word + 1, 0);
@@ -116,7 +118,7 @@ impl Tree {
                         .get(index / 64)
                         .is_none_or(|word| word & bit(index) == 0)
                 {
-                    queue.push(target)
+                    queue.push(index)
                 }
                 continue;
             }
@@ -145,7 +147,7 @@ impl Tree {
                                 .and_then(|key| self.inventory.get(&key))
                                 .is_some_and(|other| !other.dep_valid(&edge.spec))
                         }));
-                let Some(child_flags) = flags.get_mut(to) else {
+                let Some((index, _, child_flags)) = flags.get_full_mut(to) else {
                     continue;
                 };
                 if child_flags.unset(Flags {
@@ -156,7 +158,7 @@ impl Tree {
                         || edge.kind == EdgeType::PeerOptional && !keep_provider,
                     peer: current.peer || edge.peer(),
                 }) {
-                    queue.push(to);
+                    queue.push(index);
                 }
             }
         }

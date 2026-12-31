@@ -2748,7 +2748,8 @@ The dependency flag walk already owns an ordered map of all inventory
 locations. Track visits with bits at those stable indices, rather than
 hashing every reached path again. Only visited non-root flags receive
 the final dev/optional overlap adjustment. The visited words grow up to
-the highest reached index, not the total number of installed packages.
+the highest reached index, not the total number of installed packages. The work
+stack stores those indices as well, avoiding another path lookup on pop.
 
 On Linux x86-64, three paired runs of the same stable development probe
 on 1,000 installed packages at the baseline and with this change produced
@@ -2757,8 +2758,12 @@ not fixture generation, loading the inventory or checking the results.
 
 | Packages reachable from the root | Allocations before / after | Reallocations before / after | Requested bytes before / after | Retained bytes before / after |
 | --- | ---: | ---: | ---: | ---: |
-| All 1,000 | 13 / 4 | 9 / 10 | 152,924 / 83,360 | 50,480 / 50,480 |
-| First package only | 4 / 4 | 0 / 0 | 50,580 / 50,528 | 50,480 / 50,480 |
+| All 1,000 | 13 / 4 | 9 / 10 | 152,924 / 67,000 | 50,480 / 50,480 |
+| First package only | 4 / 4 | 0 / 0 | 50,580 / 50,520 | 50,480 / 50,480 |
+
+At the intermediate revision with indexed visit bits but a path-based work
+stack, the dense and sparse walks requested 83,360 and 50,528 bytes. Changing
+the stack to indices saved another 16,360 and 8 bytes respectively.
 
 Reproduce both cases with
 `cargo run --locked -p modpkg-arborist --example inventory-alloc -- --walk-flags`.
