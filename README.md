@@ -177,9 +177,14 @@ and [Windows](https://github.com/mkusaka/modpkg/actions/runs/52329557281/job/161
 at `eed7b958`.
 
 The workspace flags test seeds a loopback registry with synthetic packages,
-then stops it before running 88 offline comparisons. It checks full installed
+then stops it before running 206 offline comparisons. It checks full installed
 trees and the public and hidden lockfiles for hoisted and linked installs,
-omission policies, manifest edits and repeated installs.
+omission policies, manifest edits and repeated installs. Run the same command
+with `--joint-optional` to check 64 additional offline `ci` cases separately.
+Two optional packages fail independent OS and engine checks while sharing
+a dependency cycle. The cycle has no surviving consumer or is still needed
+through a production, development or peer dependency. Each layout runs with
+both lock-entry orders and all eight omission policies.
 
 Eighteen cases use `--install-strategy=linked --workspace=beta` with and
 without `--include-workspace-root`. Fresh `ci` and `install` each run with

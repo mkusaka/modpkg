@@ -1,4 +1,5 @@
 """Compare npm's newly generated workspace lock with native ci omission behavior."""
+import argparse
 import base64
 import difflib
 import hashlib
@@ -11,7 +12,6 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
-import sys
 import tarfile
 import tempfile
 from threading import Thread
@@ -150,32 +150,41 @@ CYCLE = {
 }
 
 
-def seed_cycles(root, npm, seed, common, env):
+def seed_cycles(root, npm, seed, common, env, *, joint=False):
+    sections = ("dependencies", "devDependencies", "peerDependencies")
+    failures = ("broken-os", "broken-engine")
+    # Joint failures exercise two independently removed optional roots.
+    # Without a surviving consumer, their entire shared cycle must go.
+    cases = (itertools.product((None, *sections), (failures,)) if joint else
+             itertools.product(sections, ((failures[0],), (failures[1],))))
     fixtures = []
-    for section, broken in itertools.product(
-            ("dependencies", "devDependencies", "peerDependencies"), ("broken-os", "broken-engine")):
+    for section, broken in cases:
         manifest = {"name": "cycle-root", "version": VERSION, "dependencies": deps("anchor"),
-                    "optionalDependencies": deps(broken)}
-        manifest.setdefault(section, {}).update(deps("left"))
-        source = root / f"{section}-{broken}"
+                    "optionalDependencies": deps(*broken)}
+        if section:
+            manifest.setdefault(section, {}).update(deps("left"))
+        source = root / f"{section or 'no-survivor'}-{'-'.join(broken)}"
         source.mkdir()
         (source / "package.json").write_text(json.dumps(manifest))
         subprocess.run([*npm, "install", "--cache", seed, *common], cwd=source,
                        env=env, check=True, timeout=45)
         lock = json.loads((source / "package-lock.json").read_bytes())
-        expected = {
-            "node_modules/anchor": (),
-            "node_modules/left": {"dependencies": (), "devDependencies": ("dev",),
-                                  "peerDependencies": ("peer",)}[section],
-            "node_modules/" + broken: ("optional",),
-            "node_modules/private": ("optional",),
-        }
+        expected = {"node_modules/anchor": ()}
+        if section:
+            expected["node_modules/left"] = {"dependencies": (), "devDependencies": ("dev",),
+                                            "peerDependencies": ("peer",)}[section]
+        removed = [*broken, "private"]
+        expected.update(("node_modules/" + name, ("optional",)) for name in removed)
+        shared = {None: ("optional",), "devDependencies": ("devOptional",)}.get(section, ())
         for name in ("shared", "tail"):
-            expected["node_modules/" + name] = ("devOptional",) if section == "devDependencies" else ()
+            expected["node_modules/" + name] = shared
         assert flags(lock) == expected, (source.name, flags(lock), expected)
-        expected.pop("node_modules/" + broken)
-        expected.pop("node_modules/private")
+        if not section:
+            removed.extend(("shared", "tail"))
+        for name in removed:
+            expected.pop("node_modules/" + name)
         fixtures.append((source, lock, expected))
+    assert len(fixtures) == (4 if joint else 6)
     return fixtures
 
 
@@ -215,7 +224,7 @@ def compare_cycles(root, npm, binary, seed, common, env, fixtures):
                 assert not changes, (case, changes[:20])
                 comparisons += 1
         print(f"Matched 16 shared-cycle installs for {source.name}", flush=True)
-    assert comparisons == 96
+    assert comparisons == 16 * len(fixtures)
     return comparisons
 
 
@@ -268,7 +277,14 @@ def compare_nested_init(root, npm, binary, env):
 
 
 def main():
-    binary, oracle = (Path(s).resolve(strict=True) for s in sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("oracle", type=Path)
+    parser.add_argument("--joint-optional", action="store_true",
+                        help="only compare simultaneous optional platform and engine failures")
+    args = parser.parse_args()
+    joint = args.joint_optional
+    binary, oracle = (path.resolve(strict=True) for path in (args.binary, args.oracle))
     npm = ["node", oracle]
     metadata = json.loads((oracle.parent.parent / "package.json").read_bytes())
     assert (metadata["name"], metadata["version"]) == ("npm", "12.2.3")
@@ -284,7 +300,8 @@ def main():
                "npm_config_userconfig": str(root / "user.npmrc"),
                "npm_config_globalconfig": str(root / "global.npmrc")}
         common = ["--no-fund", "--no-audit", "--ignore-scripts"]
-        compare_nested_init(root, npm, binary, env)
+        if not joint:
+            compare_nested_init(root, npm, binary, env)
         seed = root / "seed"
         with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
             origin = f"http://127.0.0.1:{server.server_port}"
@@ -293,12 +310,18 @@ def main():
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                subprocess.run([*npm, "install", "--cache", seed, *common], cwd=source,
-                               env=env, check=True, timeout=45)
-                fixtures = seed_cycles(root, npm, root / "cycle-seed", common, env)
+                if not joint:
+                    subprocess.run([*npm, "install", "--cache", seed, *common], cwd=source,
+                                   env=env, check=True, timeout=45)
+                fixtures = seed_cycles(root, npm, root / "cycle-seed", common, env, joint=joint)
             finally:
                 server.shutdown()
                 thread.join()
+        if joint:
+            count = compare_cycles(root, npm, binary, root / "cycle-seed", common, env, fixtures)
+            assert count == 64
+            print(f"Matched {count} joint optional-failure trees and both locks")
+            return
         public = (source / "package-lock.json").read_bytes()
         expected = check_graph(json.loads(public))
         check_graph(json.loads((source / TREE["HIDDEN"]).read_bytes()))
