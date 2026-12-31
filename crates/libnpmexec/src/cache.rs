@@ -260,7 +260,14 @@ impl RegistryCache<'_> {
             .collect::<Result<Vec<_>, String>>()?;
         // @npmcli/package-json's update-dependencies sorts the saved keys
         // independently of the request list and the install/prompt order.
-        ranges.sort_by(|(a, _), (b, _)| modpkg_arborist::printable::compare_english(a, b));
+        // JSON.stringify enumerates an object's canonical array-index keys
+        // numerically first. Numeric-looking names such as "01" are strings.
+        let index = |key: &str| modpkg_run_script::array_index(key).unwrap_or(u32::MAX);
+        ranges.sort_by(|(a, _), (b, _)| {
+            index(a)
+                .cmp(&index(b))
+                .then_with(|| modpkg_arborist::printable::compare_english(a, b))
+        });
         let mut saved = json!({
             "dependencies": Value::Object(ranges.into_iter().collect()),
             "_npx": {"packages": packages}

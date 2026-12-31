@@ -510,3 +510,38 @@ fn saved_registry_dependencies_follow_npm_english_order_without_sorting_the_requ
     );
     assert!(deps.values().all(|range| range == "^1.0.0"));
 }
+
+#[test]
+fn saved_dependency_keys_enumerate_integer_names_before_english_string_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = RegistryCache {
+        path: Some(temp.path()),
+        prompt: Prompt {
+            yes: Some(true),
+            ..Default::default()
+        },
+        policy: Policy::default(),
+        reify: Default::default(),
+    };
+    let specs = ["2@1.0.0", "10@1.0.0", "01@1.0.0", "desk_note@1.0.0"].map(str::to_string);
+    let dir = cache
+        .prepare(
+            &specs,
+            manifest,
+            extract,
+            |_, _| unreachable!(),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(dir, temp.path().join("3bfc4d3b9aaae35f"));
+    let saved: Value =
+        serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap();
+    assert_eq!(saved["_npx"]["packages"], json!(specs));
+    let keys: Vec<_> = saved["dependencies"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, ["2", "10", "01", "desk_note"]);
+}
