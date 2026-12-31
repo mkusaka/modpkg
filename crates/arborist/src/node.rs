@@ -120,6 +120,14 @@ pub(crate) fn indexed_string(field: &Value) -> Option<Value> {
     Some(Value::Array(entries))
 }
 
+// Resolve a single JS string property without materializing every
+// numeric slot. Keep the same surrogate handling as indexed_string.
+pub(crate) fn string_index(text: &str, key: &str) -> Option<String> {
+    let index = modpkg_run_script::array_index(key)?;
+    let unit = text.encode_utf16().nth(index as usize)?;
+    Some(String::from_utf16_lossy(&[unit]))
+}
+
 // Most nodes have neither an explicit directory grant nor an incoming
 // workspace URL. Keep both independent capabilities out of the common
 // node layout. Neither is populated from serialized package metadata.

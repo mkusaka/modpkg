@@ -347,3 +347,163 @@ fn numeric_override_references_use_the_same_keys_as_dependency_edges() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/override-set.js constructor, extending
+// test/override-set.js "coerces empty string to *". npm 11.21.3
+// keeps the qualified parent rule and applies its child to b.
+#[test]
+fn falsy_dot_values_keep_the_key_range_and_nested_rules() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for value in [json!(false), json!(0), json!(null), json!("")] {
+        let overrides = json!({"a@^1":{".":value,"b":"2"}});
+        let rules = OverrideSet::new(&overrides).unwrap();
+        let a = rules.get_edge_rule(0, "a", "^1");
+        let expected = if value == "" { "*" } else { "^1" };
+        assert_eq!(rules.rule(a).value, expected);
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+            "":{"name":"root","dependencies":{"a":"^1"},"overrides":overrides},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"b":"1"}},
+            "node_modules/b":{"version":"2.0.0"}
+        }}))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        assert_eq!(tree.root().unwrap().edges_out["a"].spec, "^1");
+        let owner = tree.inventory.get("node_modules/a").unwrap();
+        assert_eq!(owner.edges_out["b"].spec, "2");
+    }
+}
+
+// npm 11.21.3 reads no properties from boxed boolean/number children.
+// A null child is distinct from a null dot field and still errors.
+#[test]
+fn scalar_children_inherit_the_named_rule_range() {
+    for value in [json!(false), json!(true), json!(0), json!(1)] {
+        let rules = OverrideSet::new(&json!({"a@^1":value})).unwrap();
+        let a = rules.get_edge_rule(0, "a", "1");
+        assert_eq!(rules.rule(a).value, "^1");
+        assert!(rules.rule(a).children.is_empty());
+    }
+    assert!(OverrideSet::new(&json!({"a@^1":null})).is_err());
+}
+
+// npm/cli 7acc3775 lib/override-set.js getEdgeRule, extending
+// test/override-set.js "alias specs work" and "git specs work".
+// npm 11.21.3 loadVirtual reports "Invalid comparator: latest" only
+// when a matching edge actually invokes semver.intersects.
+#[test]
+fn override_comparator_errors_follow_the_raw_dependency_kind() {
+    use modpkg_arborist::{Node, Shrinkwrap};
+
+    for (spec, invalid) in [
+        ("1", true),
+        ("npm:b@^1", true),
+        ("github:x/y#semver:^1", true),
+        ("github:x/y#main", false),
+        ("latest", false),
+        ("file:lib", false),
+    ] {
+        let project = json!({
+            "name":"root","dependencies":{"a":spec},"overrides":{"a@latest":spec}
+        });
+        let mut root = Node::new("", project).unwrap();
+        let detached = root.load_root_overrides();
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+            "":{"name":"root","dependencies":{"host":"1"},"overrides":{"a@latest":spec}},
+            "node_modules/host":{"version":"1.0.0","dependencies":{"a":spec}}
+        }}))
+        .unwrap();
+        let attached = Arborist::load_from_shrinkwrap(lock, None).map(|_| ());
+        for result in [detached, attached] {
+            if invalid {
+                let error = result.unwrap_err();
+                assert_eq!(error.message, "Invalid comparator: latest", "{spec}");
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/override-set.js "no conflict when rules are
+// equal". npm 11.21.3 skips a common rule across independent trees,
+// including an unsatisfiable range that cannot intersect itself.
+#[test]
+fn shared_empty_ranges_do_not_conflict_across_equivalent_trees() {
+    for range in ["<0.0.0-0", ">3 <1"] {
+        let left = OverrideSet::new(&json!({"a":"1","b":"2","foo":range})).unwrap();
+        let right = OverrideSet::new(&json!({"foo":range,"b":"2","a":"1"})).unwrap();
+        let a = left.rule(0).children["a"];
+        let b = right.rule(0).children["b"];
+        assert!(!left.conflicts_with(a, &right, b));
+        assert_eq!(left.find_common_ancestor(a, &right, b), Some(0));
+
+        let other = OverrideSet::new(&json!({"a":"1","b":"2","foo":range,"c":"3"})).unwrap();
+        let b = other.rule(0).children["b"];
+        assert!(left.conflicts_with(a, &other, b));
+    }
+}
+
+// npm/cli 7acc3775 override-set.js constructor uses Object.entries
+// below each named rule. npm 11.21.3 loadVirtual applies index "0"
+// as either a replacement or the parent of a further nested rule.
+#[test]
+fn array_children_apply_to_numeric_package_names() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for (rules, zero_spec, b_spec) in [
+        (json!([]), "1", "1"),
+        (json!(["2"]), "2", "1"),
+        (json!([{"b":"2"}]), "1", "2"),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+            "":{"name":"root","dependencies":{"a":"^1"},"overrides":{"a@^1":rules}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"0":"1"}},
+            "node_modules/0":{"version":"1.0.0","dependencies":{"b":"1"}},
+            "node_modules/b":{"version":"2.0.0"}
+        }}))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let a = tree.inventory.get("node_modules/a").unwrap();
+        let zero = tree.inventory.get("node_modules/0").unwrap();
+        assert_eq!(a.edges_out["0"].spec, zero_spec);
+        assert_eq!(zero.edges_out["b"].spec, b_spec);
+    }
+    assert!(OverrideSet::new(&json!({"a@^1":[null]})).is_err());
+}
+
+// npm/cli 7acc3775 edge.js #calculateReferentialOverrideSpec uses a
+// property lookup even on strings. npm 11.21.3 loadVirtual resolves
+// $0 on the root first and then on the requesting package.
+#[test]
+fn virtual_override_references_index_string_declarations() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for field in [
+        "devDependencies",
+        "optionalDependencies",
+        "dependencies",
+        "peerDependencies",
+    ] {
+        let deps = if field == "dependencies" {
+            "optionalDependencies"
+        } else {
+            "dependencies"
+        };
+        for owner in ["", "node_modules/parent"] {
+            let mut packages = json!({
+                "":{"name":"root",(deps):{"parent":"1"},"overrides":{"child":"$0"}},
+                "node_modules/parent":{"version":"1.0.0",(deps):{"child":"1"}},
+                "node_modules/child":{"version":"2.0.0"},
+                "node_modules/0":{"version":"2.0.0"}
+            });
+            packages[owner][field] = json!("23");
+            let data = json!({"lockfileVersion":3,"packages":packages});
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            let tree = Arborist::new(".").load_inspection_tree(lock, None).unwrap();
+            let parent = tree.inventory.get("node_modules/parent").unwrap();
+            assert_eq!(parent.edges_out["child"].spec, "2", "{field} {owner}");
+            assert_eq!(tree.inventory.get(owner).unwrap().package[field], "23");
+        }
+    }
+}

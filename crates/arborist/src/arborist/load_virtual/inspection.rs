@@ -191,12 +191,23 @@ impl Arborist {
         // physical target. Later aliases of the same target therefore
         // inherit the refreshed package, including indexed fields. Read
         // the manifest once and reindex only those subsequent aliases.
+        let migrated = mode == VirtualLoad::Inspection
+            && tree
+                .original
+                .as_ref()
+                .is_some_and(|s| s.bundle_inference == BundleInference::Project);
         let mut seen = HashSet::new();
         let mut aliases = Vec::new();
         for link in tree.inventory.nodes.values_mut() {
             if let Some(target) = link.target.as_ref().and_then(|loc| updates.get(loc)) {
                 if seen.insert(target.location.as_str()) {
                     link.version.clone_from(&target.version);
+                    // v1 migration infers bundle lists before links exist.
+                    // #assignBundles runs after this snapshot in npm.
+                    if migrated {
+                        let fields = link.package.as_object_mut().unwrap();
+                        fields.shift_remove("bundleDependencies");
+                    }
                 } else {
                     aliases.push(refreshed_node(
                         &link.location,
@@ -210,7 +221,7 @@ impl Arborist {
         let infer = tree
             .original
             .as_ref()
-            .is_some_and(|s| s.bundle_inference == BundleInference::All);
+            .is_some_and(|s| s.bundle_inference != BundleInference::None);
         let refreshed = if infer {
             updates.keys().cloned().collect()
         } else {
@@ -227,7 +238,7 @@ impl Arborist {
 
 impl Tree {
     // load-virtual.js #assignBundles runs *after* links and live workspaces.
-    // A migrated lock still needs the live root's active requests.
+    // A migrated lock still needs active requests from every refreshed top.
     pub(super) fn assign_record_bundles(&mut self, mut refreshed: HashSet<String>) {
         use crate::case_insensitive_map::normalize;
         use crate::node::truthy;
@@ -251,7 +262,8 @@ impl Tree {
                 continue;
             };
             let migrated = lock.bundle_inference == BundleInference::Project;
-            if (migrated && !owner.location.is_empty()) || truthy(&owner.package["inBundle"]) {
+            let live = owner.location.is_empty() || refreshed.contains(&owner.location);
+            if (migrated && !live) || truthy(&owner.package["inBundle"]) {
                 continue;
             }
             // Allocate a folded index only when the exact lookup fails.
@@ -1263,6 +1275,70 @@ fn removed_workspace_override_never_applies_to_a_stale_slot() {
             let ws = tree.inventory.get("ws").unwrap();
             assert_eq!(ws.edges_out["arg"].spec, "4.1.2");
             assert!(tree.flags_suspect(true).unwrap());
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #resolveLinks precedes
+// #assignBundles. npm 11.21.3 uses the refreshed top's active requests,
+// even for development edges absent from the v1 requires table.
+#[cfg(test)]
+#[test]
+fn migrated_link_bundles_follow_the_live_target_requests() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = json!({"name":"root","dependencies":{"host":"file:lib"}});
+    fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    fs::create_dir(dir.join("lib")).unwrap();
+    let input = json!({"lockfileVersion":1,"requires":true,"dependencies":{
+        "host":{"version":"file:lib","requires":{"foo":"1"},"dependencies":{
+            "foo":{"version":"1.0.0","bundled":true},
+            "bar":{"version":"1.0.0","bundled":true}
+        }}
+    }});
+    // Without a readable package.json the link still shares the lock
+    // target, including any inferred list on an original v1 document.
+    for version in [1, 2, 3] {
+        let mut document = input.clone();
+        document["lockfileVersion"] = json!(version);
+        fs::write(dir.join("package-lock.json"), document.to_string()).unwrap();
+        let lock = Shrinkwrap::load_for_inspection(dir).unwrap();
+        let tree = Arborist::new(dir)
+            .load_inspection_tree(lock, Some(root.clone()))
+            .unwrap();
+        for location in ["lib", "node_modules/host"] {
+            let node = tree.inventory.get(location).unwrap();
+            if version == 1 {
+                assert_eq!(node.package["bundleDependencies"], json!(["foo"]));
+            } else {
+                assert!(node.package.get("bundleDependencies").is_none());
+            }
+        }
+    }
+    fs::write(dir.join("package-lock.json"), input.to_string()).unwrap();
+    for field in ["dependencies", "devDependencies"] {
+        for (dep, declared, expected) in [
+            ("foo", false, json!(["foo"])),
+            ("bar", false, json!(["bar"])),
+            ("bar", true, json!(["bar", "bar"])),
+            ("other", false, Value::Null),
+        ] {
+            let mut host = json!({"name":"host","version":"1.0.0",(field):{(dep):"1"}});
+            if declared {
+                host["bundleDependencies"] = json!(["bar"]);
+            }
+            fs::write(dir.join("lib/package.json"), host.to_string()).unwrap();
+            let lock = Shrinkwrap::load_for_inspection(dir).unwrap();
+            let tree = Arborist::new(dir)
+                .load_inspection_tree(lock, Some(root.clone()))
+                .unwrap();
+            let owner = tree.inventory.get("lib").unwrap();
+            assert_eq!(owner.package["bundleDependencies"], expected, "{field} {dep}");
+            let first = tree.inventory.get("node_modules/host").unwrap();
+            assert!(first.package.get("bundleDependencies").is_none());
         }
     }
 }

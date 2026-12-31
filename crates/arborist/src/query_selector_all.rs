@@ -199,6 +199,11 @@ impl Tree {
                 }
             }
         }
+        // The forward bundle walk is a superset. getBundler shares its
+        // visited set across the parent and incoming-edge walks, so a
+        // cycle through the owner can exclude a hoisted dependency.
+        let mut bundled = self.bundle_members(false);
+        bundled.retain(|loc| self.bundler(loc).is_some());
         Ok(QueryView {
             lookup_parents,
             global_prefix: None,
@@ -206,9 +211,7 @@ impl Tree {
             tree: self,
             warn: &|_| {},
             flags,
-            // loadVirtual has already inferred pre-v2 declarations from active
-            // edges. A raw inBundle marker cannot establish membership by itself.
-            bundled: self.bundle_members(false),
+            bundled,
         })
     }
 }
@@ -1451,5 +1454,42 @@ fn virtual_bundle_queries_use_the_original_header_and_active_edges() {
                 assert_eq!(tree.inventory.get(lib).unwrap().package["inBundle"], true);
             }
         }
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js getBundler and query-selector-all.js
+// .bundled. npm 11.21.3 visits x while checking a's incoming edges in
+// the cyclic case, so x cannot subsequently confer membership on z.
+#[cfg(test)]
+#[test]
+fn hoisted_bundle_queries_share_the_owner_cycle_detection() {
+    use crate::{Arborist, Shrinkwrap};
+
+    for cycle in [false, true] {
+        let mut deps = json!({"z":"1"});
+        if cycle {
+            deps["a"] = json!("1");
+        }
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"requires":true,"packages":{
+                "":{"name":"root","dependencies":{"a":"1"}},
+                "node_modules/a":{
+                    "version":"1.0.0","dependencies":{"x":"1"},"bundleDependencies":["x"]
+                },
+                "node_modules/a/node_modules/x":{"version":"1.0.0","dependencies":deps},
+                "node_modules/a/node_modules/z":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(".").load_inspection_tree(lock, None).unwrap();
+        let hits = tree.query_selector_all(".bundled", "").unwrap();
+        let names: Vec<_> = hits.iter().map(|item| item.node.name.as_str()).collect();
+        if cycle {
+            assert_eq!(names, ["x"]);
+        } else {
+            assert_eq!(names, ["x", "z"]);
+        }
+        let z = tree.query_selector_all("#z", "").unwrap();
+        assert_eq!(z[0].bundled, !cycle);
     }
 }

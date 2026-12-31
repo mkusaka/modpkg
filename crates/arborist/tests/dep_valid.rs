@@ -333,3 +333,26 @@ fn positional_directory_selectors_use_the_parsed_fetch_path() {
         assert_eq!(link.satisfies_spec(&parsed), valid, "{request}");
     }
 }
+
+// npm/cli 7acc3775 test/dep-valid.js "unsupported dependency type"
+// and "invalid request all together". npm 11.21.3 distinguishes a
+// missing type on a truthy request from a missing request.
+#[test]
+fn truthy_requests_without_a_string_type_report_unsupported() {
+    let kid = Node::new("node_modules/kid", json!({"version":"1.2.3"})).unwrap();
+    for raw in [
+        json!({}),
+        json!([]),
+        json!(1),
+        json!(true),
+        json!({"type":null}),
+        json!({"type":0}),
+    ] {
+        let mut errors = Vec::new();
+        assert!(!kid.dep_valid_request(&raw, None, &mut errors));
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["message"], "Unsupported dependency type");
+        assert_eq!(errors[0]["dependency"], "kid");
+        assert_eq!(errors[0]["requested"], raw);
+    }
+}

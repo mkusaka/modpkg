@@ -86,7 +86,7 @@ impl super::Shrinkwrap {
         let requires = crate::node::truthy(&document["requires"]);
         lock.ancient = (headerless || lock.version < 2) && !requires;
         if legacy {
-            lock.hydrate_legacy_root(root)?;
+            lock.hydrate_legacy_root(root, true)?;
             lock.project_legacy_root(&document);
         }
         Ok(lock)
@@ -178,14 +178,18 @@ impl super::Shrinkwrap {
             }
             for (target, (name, dep)) in targets {
                 if let Some(member) = lock.packages.get_mut(&target) {
+                    if header.is_some_and(|v| v >= 2) {
+                        let fields = member.as_object_mut().unwrap();
+                        fields.shift_remove("bundleDependencies");
+                    }
                     project_directory_target(root, name, dep, member);
                 }
             }
         }
-        // A manifest-authorized live package still supersedes any
-        // synthetic lock metadata, just as it does for load().
+        // #resolveLinks takes the first alias snapshot before reading
+        // the live target. Let read_disk_virtual refresh authorized links.
         if legacy {
-            lock.hydrate_legacy_root(root)?;
+            lock.hydrate_legacy_root(root, false)?;
             lock.project_legacy_root(&document);
         }
         Ok(lock)
@@ -1581,9 +1585,11 @@ mod tests {
         }
     }
 
+    // npm/cli 7acc3775 load-virtual.js #resolveLinks. npm 11.21.3
+    // preserves the locked integrity only on the first link snapshot.
     #[test]
     fn authorized_live_target_supersedes_the_projected_legacy_record() {
-        use crate::Shrinkwrap;
+        use crate::{Arborist, Shrinkwrap};
         use serde_json::json;
         use std::fs;
 
@@ -1602,10 +1608,19 @@ mod tests {
         fs::write(root.join("lib/package.json"), live.to_string()).unwrap();
         let inspected = Shrinkwrap::load_for_inspection(root).unwrap();
         let installed = Shrinkwrap::load(root).unwrap();
-        let member = &inspected.packages["lib"];
-        assert_eq!(member, &installed.packages["lib"]);
+        let member = &installed.packages["lib"];
         assert_eq!(member["version"], "3.0.0");
         assert!(member.get("integrity").is_none());
+
+        let tree = Arborist::new(root)
+            .load_inspection_tree(inspected, Some(project))
+            .unwrap();
+        let first = tree.inventory.get("node_modules/x").unwrap();
+        assert_eq!(first.package["integrity"], "sha512-one");
+        assert!(first.package.get("version").is_none());
+        let target = tree.inventory.get("lib").unwrap();
+        assert_eq!(target.package["version"], "3.0.0");
+        assert!(target.package.get("integrity").is_none());
     }
 
     // npm 11.21.3 shrinkwrap.js #loadAll. The first file link owns the

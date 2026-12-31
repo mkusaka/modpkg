@@ -161,12 +161,15 @@ impl Node {
             })
         };
         let kind = requested.get("type").and_then(serde_json::Value::as_str);
-        if kind.is_some_and(|value| {
-            !matches!(
+        // dep-valid.js rejects falsy requests before the type switch.
+        // A truthy non-string with no type falls through to its default.
+        let supported = kind.is_some_and(|value| {
+            matches!(
                 value,
                 "version" | "range" | "tag" | "alias" | "remote" | "directory" | "file" | "git"
             )
-        }) {
+        });
+        if !requested.is_string() && crate::node::truthy(requested) && !supported {
             errors.push(invalid("Unsupported dependency type"));
             return false;
         }

@@ -2,6 +2,7 @@ use super::parser::{boundaries, compound, escaped_char, split, steps, unquote};
 use crate::Error;
 use modpkg_node_semver as semver;
 use serde_json::Value;
+use std::borrow::Cow;
 
 pub(super) fn truthy(val: &Value) -> bool {
     !val.is_null() && val != false && val.as_f64() != Some(0.0) && val != ""
@@ -229,25 +230,45 @@ impl<'a> AttributeMatcher<'a> {
             return self.test(&pkg[self.key]);
         }
         for obj in self.objects(pkg, false)? {
-            if self.test(Self::property(obj, self.key)?)? {
+            if self.test(&Self::property(obj, self.key)?)? {
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    fn property<'b>(obj: &'b Value, key: &str) -> Result<&'b Value, Error> {
+    fn property<'b>(obj: Cow<'b, Value>, key: &str) -> Result<Cow<'b, Value>, Error> {
         if obj.is_null() {
             return Err(Error::new(
                 "EQUERYTARGET",
                 format!("Cannot read properties of null (reading '{key}')"),
             ));
         }
-        Ok(&obj[key])
+        // attrPseudo can reach strings and nested arrays after flatMap.
+        // JS string offsets and length count UTF-16 code units.
+        if let Some(text) = obj.as_str() {
+            if key == "length" {
+                return Ok(Cow::Owned(Value::from(text.encode_utf16().count())));
+            }
+            if let Some(value) = crate::node::string_index(text, key) {
+                return Ok(Cow::Owned(Value::String(value)));
+            }
+            return Ok(Cow::Borrowed(&Value::Null));
+        }
+        // Only computed scalars are owned, so array and object results
+        // can keep borrowing the manifest even for deeply nested paths.
+        let Cow::Borrowed(value) = obj else {
+            return Ok(Cow::Borrowed(&Value::Null));
+        };
+        if let (Value::Array(items), "length") = (value, key) {
+            return Ok(Cow::Owned(Value::from(items.len())));
+        }
+        let field = crate::node::dependency_metadata(value, key).unwrap_or(&Value::Null);
+        Ok(Cow::Borrowed(field))
     }
 
-    fn objects<'b>(&self, pkg: &'b Value, semver: bool) -> Result<Vec<&'b Value>, Error> {
-        let mut objects = vec![pkg];
+    fn objects<'b>(&self, pkg: &'b Value, semver: bool) -> Result<Vec<Cow<'b, Value>>, Error> {
+        let mut objects = vec![Cow::Borrowed(pkg)];
         for key in &self.path {
             let mut next = Vec::new();
             for obj in objects {
@@ -255,9 +276,9 @@ impl<'a> AttributeMatcher<'a> {
                     Some(key) => Self::property(obj, key)?,
                     None => obj,
                 };
-                if let Some(array) = item.as_array() {
-                    next.extend(array);
-                } else if truthy(item) {
+                if let Cow::Borrowed(Value::Array(array)) = item {
+                    next.extend(array.iter().map(Cow::Borrowed));
+                } else if truthy(&item) {
                     next.push(item);
                 }
             }
@@ -341,7 +362,7 @@ impl<'a> SemverFilter<'a> {
         for obj in self.matcher.objects(pkg, true)? {
             let value = AttributeMatcher::property(obj, self.matcher.key)?;
             // A bare attribute must accept empty strings as semver "*".
-            if !self.matcher.op.is_empty() && !self.matcher.test(value)? {
+            if !self.matcher.op.is_empty() && !self.matcher.test(&value)? {
                 continue;
             }
             let Some(actual) = value.as_str() else {
@@ -395,5 +416,48 @@ impl<'a> SemverFilter<'a> {
             }
         }
         Ok(false)
+    }
+}
+
+// npm/cli 7acc3775 lib/query-selector-all.js attrPseudo and attributeMatch.
+// npm 11.21.3 flattens one level per property and tests indexed values
+// on the resulting strings or arrays, including intermediate lookups.
+#[cfg(test)]
+#[test]
+fn attribute_paths_follow_string_and_array_properties() {
+    use serde_json::json;
+
+    let pkg = json!({
+        "keywords":["foo","💬"],"username":"abc","metadata":[["abc","def"],["x"]]
+    });
+    for (selector, expected) in [
+        (":attr(keywords,[length=2])", true),
+        (":attr(keywords,[length=1])", false),
+        (":attr(keywords,[0=f])", true),
+        (":attr(username,[2=c])", true),
+        (":attr(username,[02=c])", false),
+        (":attr(metadata,[0=abc])", true),
+        (":attr(metadata,[00=abc])", false),
+        (":attr(metadata,[length=2])", true),
+        (":attr(metadata,0,[length=3])", true),
+        (":attr(keywords,0,[length=1])", true),
+    ] {
+        let matcher = AttributeMatcher::parse(selector).unwrap();
+        assert_eq!(matcher.matches(&pkg).unwrap(), expected, "{selector}");
+    }
+}
+
+// npm/cli 7acc3775 semverPseudo uses the same indexed property lookup.
+#[cfg(test)]
+#[test]
+fn semver_matches_the_indexed_version_in_a_nested_array() {
+    let pkg = serde_json::json!({"metadata":[["1.0.0","def"],["invalid"]]});
+    for (args, expected) in [
+        ("1.0.0,:attr(metadata,[0])", true),
+        (":attr(metadata,[0]),1.0.0", true),
+        ("1.1.0,:attr(metadata,[0])", false),
+    ] {
+        let filter = SemverFilter::parse(args).unwrap();
+        assert_eq!(filter.test(&pkg).unwrap(), expected, "{args}");
     }
 }

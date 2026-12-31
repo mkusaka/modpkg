@@ -79,15 +79,17 @@ impl OverrideSet {
     }
 
     fn load(&mut self, parent: usize, entries: &Value) -> Result<(), Error> {
-        let children = entries
-            .as_object()
-            .ok_or_else(|| Error::new("EOVERRIDE", "Expected overrides object"))?;
-        for (key, overrides) in crate::node::declaration_entries(children) {
+        if parent == Self::ROOT && !entries.is_object() {
+            return Err(Error::new("EOVERRIDE", "Expected overrides object"));
+        }
+        // Object.entries enumerates nested arrays as numeric package
+        // names. Root package normalization still requires an object.
+        for (key, overrides) in crate::node::dependency_entries(entries) {
             if key == "." {
                 continue;
             }
             let mut spec =
-                npa(key, Path::new(".")).map_err(|e| Error::new("EOVERRIDE", e.to_string()))?;
+                npa(&key, Path::new(".")).map_err(|e| Error::new("EOVERRIDE", e.to_string()))?;
             let name = spec
                 .name
                 .take()
@@ -97,9 +99,13 @@ impl OverrideSet {
             let key_spec = spec.to_string();
             let value = match overrides {
                 Value::String(s) => s,
+                // Boxed scalars and arrays have no dot property.
+                Value::Bool(_) | Value::Number(_) | Value::Array(_) => &key_spec,
                 Value::Object(m) => match m.get(".") {
                     None => &key_spec,
+                    // An empty string becomes '*' before the fallback.
                     Some(Value::String(s)) => s,
+                    Some(value) if !crate::node::truthy(value) => &key_spec,
                     _ => {
                         return Err(Error::new(
                             "EOVERRIDE",
@@ -115,10 +121,11 @@ impl OverrideSet {
                 }
             };
             let child = self.rules.len();
+            let key = key.into_owned();
             self.rules[parent].children.insert(key.clone(), child);
             self.rules.push(Rule {
                 name,
-                key: key.clone(),
+                key,
                 value: if value.is_empty() {
                     "*".to_owned()
                 } else {
@@ -128,7 +135,7 @@ impl OverrideSet {
                 parent: Some(parent),
                 children: IndexMap::new(),
             });
-            if overrides.is_object() {
+            if overrides.is_object() || overrides.is_array() {
                 self.load(child, overrides)?;
             }
         }
@@ -158,13 +165,19 @@ impl OverrideSet {
     }
 
     pub fn get_edge_rule(&self, source: usize, name: &str, raw: &str) -> usize {
+        self.try_get_edge_rule(source, name, raw).unwrap_or(source)
+    }
+
+    // A tag or local request accepts a named override without comparing
+    // versions. Only a matching range-bearing request parses the rule key.
+    fn try_get_edge_rule(&self, source: usize, name: &str, raw: &str) -> Result<usize, Error> {
         for id in self.ruleset(source).into_values() {
             let rule = self.rule(id);
             if rule.name != name {
                 continue;
             }
             if rule.key_spec == "*" {
-                return id;
+                return Ok(id);
             }
             let Ok(spec) = resolve(Some(name), raw, Path::new(".")) else {
                 continue;
@@ -173,18 +186,18 @@ impl OverrideSet {
             let range = match spec.kind {
                 Kind::Git => spec.git_range.as_deref(),
                 Kind::Version | Kind::Range => spec.fetch_spec.as_deref(),
-                _ => return id,
+                _ => return Ok(id),
             };
-            if let (Some(a), Ok(b)) = (
-                range.and_then(|s| Range::parse(s).ok()),
-                Range::parse(&rule.key_spec),
-            ) {
-                if a.intersects(&b) {
-                    return id;
-                }
+            let Some(range) = range else {
+                continue;
+            };
+            if modpkg_node_semver::intersects(range, rule.key_spec.as_str())
+                .map_err(|error| Error::new("EOVERRIDE", error.to_string()))?
+            {
+                return Ok(id);
             }
         }
-        source
+        Ok(source)
     }
 
     pub fn get_matching_rule(&self, source: usize, name: &str, version: &str) -> Option<usize> {
@@ -265,19 +278,24 @@ impl OverrideSet {
     fn conflicting_rules(&self, a: usize, rhs: &Self, b: usize) -> bool {
         let other = rhs.ruleset(b);
         for (key, id) in self.ruleset(a) {
-            let Some(&second) = other.get(key) else {
+            let Some(&second_id) = other.get(key) else {
                 continue;
             };
-            if std::ptr::eq(self, rhs) && id == second {
+            if std::ptr::eq(self, rhs) && id == second_id {
                 continue;
             }
             let first = &self.rule(id).value;
-            let second = &rhs.rule(second).value;
+            let second = &rhs.rule(second_id).value;
             if first.starts_with('$') || second.starts_with('$') {
                 continue;
             }
             if let (Ok(x), Ok(y)) = (Range::parse(first), Range::parse(second)) {
-                if !x.intersects(&y) {
+                // A shared rule in separately loaded arenas is still
+                // equal, even if its range has no solutions. Defer the
+                // structural comparison until a potential conflict.
+                if matches!(x.try_intersects(Some(&y)), Ok(false))
+                    && !self.is_equal(id, Some((rhs, second_id)))
+                {
                     return true;
                 }
             }
@@ -299,7 +317,7 @@ impl OverrideSet {
     }
 }
 
-fn reference<'a>(name: &str, pkg: &'a Value) -> Option<&'a str> {
+fn reference(name: &str, pkg: &Value) -> Option<String> {
     [
         "devDependencies",
         "optionalDependencies",
@@ -308,9 +326,14 @@ fn reference<'a>(name: &str, pkg: &'a Value) -> Option<&'a str> {
     ]
     .iter()
     .find_map(|field| {
-        crate::node::dependency_metadata(&pkg[*field], name)?
+        let requests = &pkg[*field];
+        if let Some(text) = requests.as_str() {
+            return crate::node::string_index(text, name);
+        }
+        crate::node::dependency_metadata(requests, name)?
             .as_str()
             .filter(|v| !v.is_empty())
+            .map(str::to_owned)
     })
 }
 
@@ -385,9 +408,9 @@ impl Rule {
                     )
                 })?
         } else {
-            &self.value
+            self.value.clone()
         };
-        edge.spec = value.to_owned();
+        edge.spec = value;
         edge.override_key = Some(self.key_spec.clone());
         Ok(())
     }
@@ -489,8 +512,11 @@ impl Node {
         let root = root.unwrap_or(&self.package);
         let mut edges = self.edges_out.clone();
         for edge in edges.values_mut() {
-            if let Some(rules) = &context {
-                rules.child(edge).rule().apply(edge, root, &self.package)?;
+            if let Some(active) = &context {
+                let child = active
+                    .rules
+                    .try_get_edge_rule(active.id, &edge.name, &edge.raw_spec)?;
+                active.rules.rule(child).apply(edge, root, &self.package)?;
             } else if edge.override_key.is_some() {
                 edge.reset_override(&self.package);
             }
@@ -549,9 +575,9 @@ impl Tree {
         rules: &OverrideSet,
         context: usize,
         misses: &mut HashSet<String>,
-    ) -> bool {
+    ) -> Result<bool, Error> {
         let Some(first) = self.inventory.get(location) else {
-            return false;
+            return Ok(false);
         };
         let mut seen = HashSet::new();
         let mut stack = vec![first];
@@ -565,9 +591,9 @@ impl Tree {
                 continue;
             }
             for edge in node.edges_out.values() {
-                let id = rules.get_edge_rule(context, &edge.name, &edge.raw_spec);
+                let id = rules.try_get_edge_rule(context, &edge.name, &edge.raw_spec)?;
                 if rules.rule(id).name == edge.name {
-                    return true;
+                    return Ok(true);
                 }
                 if let Some(to) = &edge.to {
                     stack.extend(self.inventory.get(to));
@@ -577,7 +603,7 @@ impl Tree {
         // Only cache a completed negative search. A partially visited cycle
         // can still lead to a matching edge elsewhere in the traversal.
         misses.extend(seen.into_iter().map(str::to_owned));
-        false
+        Ok(false)
     }
 
     pub(crate) fn apply_overrides(&mut self) -> Result<(), Error> {
@@ -649,14 +675,14 @@ impl Tree {
             });
             if let Some(target) = source.target.clone() {
                 let absent = misses.entry(context).or_default();
-                if self.link_override_matches(&target, &rules, context, absent) {
+                if self.link_override_matches(&target, &rules, context, absent)? {
                     queue.push_back((target, context));
                 }
                 continue;
             }
             let mut resolved = Vec::new();
             for edge in source.edges_out.values_mut() {
-                let child = rules.get_edge_rule(context, &edge.name, &edge.raw_spec);
+                let child = rules.try_get_edge_rule(context, &edge.name, &edge.raw_spec)?;
                 rules.rule(child).apply(edge, &pkg, &source.package)?;
                 // Actual workspace requests are synthetic. Their original
                 // direct declarations were checked before setWorkspaces.
