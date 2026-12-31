@@ -403,6 +403,24 @@ impl Node {
         ))
     }
 
+    // Link.target assigns an existing package object. It does not repeat
+    // the syncNormalize step used for a fresh manifest.
+    pub(crate) fn link_snapshot(&self, location: &str) -> Result<Self, Error> {
+        if !self.package.is_object() {
+            return Err(Error::new("EINVALIDPACKAGEDATA", location));
+        }
+        let mut link = Self::from_package_object(
+            location,
+            self.package.clone(),
+            Some(self.location.clone()),
+            self.legacy_peer_deps,
+        );
+        link.manifest_name = self.manifest_name;
+        link.manifest_resolution = self.manifest_resolution;
+        link.manifest_name.restore(&mut link.package);
+        Ok(link)
+    }
+
     // Node.package assignment and virtual source references reuse the
     // object directly, without repeating constructor normalization.
     fn from_package_object(

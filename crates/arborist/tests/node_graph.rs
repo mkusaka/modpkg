@@ -870,3 +870,23 @@ fn replacing_a_consumer_drops_its_registry_and_bundle_votes() {
     tree.inventory.delete(registry).unwrap();
     assert!(!tree.is_registry_dependency(tree.inventory.get(slot).unwrap()));
 }
+
+// npm/cli 7acc3775 lib/node.js getBundler, with an array supplied to
+// the outer call. A visited consumer cannot confer its bundler twice.
+#[test]
+fn hoisted_bundle_walk_reuses_the_callers_visited_consumers() {
+    let owner = "node_modules/owner";
+    let child = "node_modules/child";
+    let tree = graph(json!({
+        "":{"dependencies":{"owner":"1"},"bundleDependencies":["owner"]},
+        (owner):{"version":"1.0.0","dependencies":{"child":"1"}},
+        (child):{"version":"1.0.0","dependencies":{"owner":"1"}}
+    }));
+    assert_eq!(tree.bundler(child), tree.root());
+    let mut seen = vec!["removed".to_owned(), owner.to_owned()];
+    assert!(tree.bundler_with_visited(child, &mut seen).is_none());
+    assert_eq!(seen, ["removed", owner, child, ""]);
+    let mut seen = Vec::new();
+    assert_eq!(tree.bundler_with_visited(child, &mut seen), tree.root());
+    assert_eq!(seen, [child, "", owner]);
+}

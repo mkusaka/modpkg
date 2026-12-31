@@ -46,7 +46,7 @@ impl Tree {
     // loadVirtual keeps lock flags unless #checkRootEdges rejected them.
     // Fresh install graphs derive flags from reachability.
     pub(crate) fn inspection_flags(&self) -> Result<IndexMap<&str, Flags>, crate::Error> {
-        if self.inventory.virtual_inspection
+        if self.inventory.uses_virtual_metadata()
             || self.inventory.scanned_packages && self.supplied_virtual_root
         {
             self.virtual_flags()

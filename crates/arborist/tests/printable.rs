@@ -476,14 +476,20 @@ fn printable_uses_the_lock_directory_for_virtual_resolutions() {
     }});
     fs::write(root.join("package.json"), manifest.to_string()).unwrap();
     fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
-    let tree = Arborist::new(root).load_virtual().unwrap();
-    let view = tree.printable(Path::new(ROOT));
+    let arb = Arborist::new(root);
+    let disk = arb.load_virtual().unwrap();
+    let mut supplied = graph(json!({"":manifest}));
+    let metadata = Shrinkwrap::from_json(lock).unwrap();
+    arb.load_virtual_into(&mut supplied, Some(metadata)).unwrap();
     let archive = format!("file:{}", root.join("vendor").join("a.tgz").display());
-    assert_eq!(view["children"]["a"]["resolved"], archive);
-    assert_eq!(
-        view["children"]["b"]["resolved"],
-        "git+ssh://git@github.com/a/b.git#main"
-    );
+    for tree in [disk, supplied] {
+        let view = tree.printable(Path::new(ROOT));
+        assert_eq!(view["children"]["a"]["resolved"], archive);
+        assert_eq!(
+            view["children"]["b"]["resolved"],
+            "git+ssh://git@github.com/a/b.git#main"
+        );
+    }
     assert!(!root.join("vendor").exists());
 }
 

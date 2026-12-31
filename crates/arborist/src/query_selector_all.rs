@@ -866,7 +866,7 @@ impl Query<'_> {
                             // constructing the Link. Attribute predicates
                             // read that Link's own earlier package, even
                             // though the CLI later projects the target.
-                            if self.tree.inventory.virtual_inspection {
+                            if self.tree.inventory.uses_virtual_metadata() {
                                 return manifest(n);
                             }
                             let target = n

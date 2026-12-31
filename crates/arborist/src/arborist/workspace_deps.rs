@@ -25,7 +25,8 @@ impl Tree {
                 root.edges_out
                     .values()
                     .filter(|edge| edge.kind != EdgeType::Workspace)
-                    .filter_map(|edge| edge.to.as_deref()),
+                    .filter_map(|edge| edge.to.as_deref())
+                    .filter(|to| self.inventory.get(to).is_some()),
             );
         }
         let mut cursor = 0;
@@ -37,8 +38,9 @@ impl Tree {
             for edge in node.edges_out.values() {
                 if let Some(dep) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) {
                     selected.insert(dep.location.as_str());
-                    if let Some(target) = &dep.target {
-                        selected.insert(target.as_str());
+                    let target = dep.target.as_deref();
+                    if let Some(path) = target.filter(|p| self.inventory.get(p).is_some()) {
+                        selected.insert(path);
                     }
                 }
             }
@@ -179,10 +181,9 @@ impl Tree {
                 let location = dep.location.as_str();
                 if !selected.contains(location)
                     && !self.is_workspace(dep)
-                    && dep
-                        .edges_in
-                        .iter()
-                        .any(|(from, _)| from.is_empty() || selected.contains(from.as_str()))
+                    && self.live_incoming(dep).any(|(from, _)| {
+                        from.location.is_empty() || selected.contains(from.location.as_str())
+                    })
                 {
                     selected.insert(location);
                 }

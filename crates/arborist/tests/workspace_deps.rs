@@ -348,3 +348,45 @@ fn virtual_workspace_extras_follow_flag_trust_and_recalculation() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/arborist/index.js workspaceDependencySet after
+// Node.root detaches the former destination of an edge.
+#[test]
+fn workspace_selection_does_not_retain_removed_root_slots_or_link_targets() {
+    let mut tree = graph(json!({
+        "":{"workspaces":["pkgs/*"],"dependencies":{"gone":"*"}},
+        "pkgs/a":{"name":"a","dependencies":{"alias":"file:../../lib"}},
+        "node_modules/a":{"link":true,"resolved":"pkgs/a"},
+        "node_modules/gone":{"version":"1.0.0"},
+        "node_modules/alias":{"link":true,"resolved":"lib"},
+        "lib":{"name":"alias","version":"1.0.0"}
+    }));
+    tree.inventory.delete("node_modules/gone").unwrap();
+    tree.inventory.delete("lib").unwrap();
+    check(
+        tree.workspace_dependency_set(&["a"], true, |_, _| {}),
+        &["pkgs/a", "node_modules/alias"],
+    );
+}
+
+// excludeWorkspacesDependencySet checks the current edgesIn of a provider.
+// A stale root entry cannot retain a workspace-only dependency.
+#[test]
+fn excluding_workspaces_ignores_stale_root_reverse_entries() {
+    let mut tree = graph(json!({
+        "":{"workspaces":["pkgs/*"],"dependencies":{"shared":"*"}},
+        "pkgs/a":{"name":"a"},
+        "node_modules/a":{"name":"a","version":"1.0.0","dependencies":{"shared":"*"}},
+        "node_modules/shared":{"version":"1.0.0"}
+    }));
+    let member = tree.inventory.get("node_modules/a").unwrap();
+    assert!(tree.is_workspace(member));
+    check(
+        tree.exclude_workspaces_dependency_set(),
+        &["node_modules/shared"],
+    );
+    let mut root = tree.root().unwrap().clone();
+    root.edges_out["shared"].to = None;
+    tree.inventory.add(root);
+    check(tree.exclude_workspaces_dependency_set(), &[]);
+}

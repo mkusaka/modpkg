@@ -453,10 +453,8 @@ impl LockfileEditor {
             self.data["name"] = name.into();
             changed = true;
         }
-        if let Some(version) = node.package["version"].as_str()
-            && !version.is_empty()
-            && self.data["version"] != version
-        {
+        let version = node.package["version"].as_str().filter(|v| !v.is_empty());
+        if let Some(version) = version.filter(|v| self.data["version"] != *v) {
             self.data["version"] = version.into();
             changed = true;
         }
@@ -688,11 +686,8 @@ impl LockfileEditor {
         // Hidden-only commits never run #buildLegacyLockfile, which
         // normally refreshes the header. Keep even an absent version
         // from the cache that loadActual actually accepted.
-        if self.hidden
-            && tree.inventory.scanned_packages
-            && tree.supplied_virtual_root
-            && let Some(original) = &tree.original
-        {
+        let cached = tree.inventory.scanned_packages && tree.supplied_virtual_root;
+        if let Some(original) = tree.original.as_ref().filter(|_| self.hidden && cached) {
             let fields = editor.data.as_object_mut().unwrap();
             for (key, value) in ["name", "version"].into_iter().zip(&original.header) {
                 if let Some(value) = value {

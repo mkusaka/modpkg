@@ -82,6 +82,8 @@ pub struct PendingLink {
     realpath: String,
     target: Option<Node>,
     fallback: Value,
+    errors: Vec<Error>,
+    legacy_peer_deps: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -128,6 +130,8 @@ impl PendingLink {
             realpath: realpath.into(),
             target: Some(target),
             fallback: json!({}),
+            errors: Vec::new(),
+            legacy_peer_deps: None,
         })
     }
 
@@ -179,6 +183,7 @@ impl PendingLink {
             if !node.name.is_empty() {
                 target.name = node.name;
             }
+            target.errors = node.errors;
             target.manifest_name = node.manifest_name;
             target.manifest_resolution = node.manifest_resolution;
             if restore_name {
@@ -245,7 +250,12 @@ impl PendingLink {
         }
         // Prefer provenance from the live target when the pending
         // snapshot has the same package but came from another reader.
-        let link = link_node(&location, existing.unwrap_or(&target))?;
+        let mut link = link_node(&location, existing.unwrap_or(&target))?;
+        // Detaching cleared the package, but the logical link survives.
+        link.errors = self.errors;
+        if let Some(legacy) = self.legacy_peer_deps {
+            link.legacy_peer_deps = legacy;
+        }
         let inserted = existing.is_none();
         if inserted {
             tree.inventory.add(target);
@@ -264,18 +274,7 @@ impl PendingLink {
 pub(crate) fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
     // Link._loadDeps is a no-op. The target already validated its own
     // declarations, and the alias may have a different package parent.
-    let mut link = Node::without_edges(
-        location,
-        target.package.clone(),
-        Some(target.location.clone()),
-        target.legacy_peer_deps,
-    )?;
-    // The package object belongs to the target. Its inferred folder
-    // name and lock resolution are not declared manifest attributes.
-    link.manifest_name = target.manifest_name;
-    link.manifest_resolution = target.manifest_resolution;
-    link.manifest_name.restore(&mut link.package);
-    Ok(link)
+    target.link_snapshot(location)
 }
 
 impl Tree {
@@ -345,7 +344,11 @@ impl Tree {
                 return Err(Error::new("EINVALIDLOCATION", path));
             }
             if path != old {
-                let link = link_node(location, self.link_destination(path)?)?;
+                let mut link = link_node(location, self.link_destination(path)?)?;
+                // Link.target replaces the package and realpath, not the
+                // link's own diagnostics or construction options.
+                link.errors.clone_from(&current.errors);
+                link.legacy_peer_deps = current.legacy_peer_deps;
                 self.replace_link(location, Some(link))?;
             }
             Ok(None)
@@ -355,6 +358,8 @@ impl Tree {
                 realpath: old.into(),
                 target: None,
                 fallback: json!({}),
+                errors: current.errors.clone(),
+                legacy_peer_deps: Some(current.legacy_peer_deps),
             };
             self.replace_link(location, None)?;
             Ok(Some(detached))
@@ -371,6 +376,70 @@ mod tests {
         let data = json!({"lockfileVersion":3,"packages":packages});
         let lock = Shrinkwrap::from_json(data).unwrap();
         Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    }
+
+    // npm/cli 7acc3775 test/link.js "link.target setter" and "temporary
+    // link node pending attachment to a tree". The target and the logical
+    // slot retain their own errors through both operations.
+    #[test]
+    fn link_retargeting_keeps_errors_with_their_original_nodes() {
+        let slot = "node_modules/old";
+        let mut graph = tree(json!({
+            "":{"name":"root"},
+            "one":{"name":"old","version":"1.0.0"},
+            (slot):{"link":true,"resolved":"one"}
+        }));
+        let link = &mut graph.inventory.nodes[slot];
+        link.errors.push(Error::new("EINVALID", "slot"));
+        let mut target = Node::new("two", json!({"name":"new","version":"2.0.0"})).unwrap();
+        target.errors.push(Error::new("ENOENT", "target"));
+        let mut pending = PendingLink::new("alias", "two", json!({})).unwrap();
+        pending.set_target(Some(target)).unwrap();
+        pending.attach(&mut graph, LinkParent::Parent("")).unwrap();
+        graph.set_link_target(slot, Some("two")).unwrap();
+        let moved = graph.link(slot).unwrap();
+        assert_eq!(moved.node().errors[0].message, "slot");
+        assert_eq!(moved.target().errors[0].message, "target");
+        let alias = graph.link("node_modules/alias").unwrap();
+        assert!(alias.node().errors.is_empty());
+        assert_eq!(alias.target().errors[0].message, "target");
+        graph.set_link_target(slot, Some("one")).unwrap();
+        let restored = graph.link(slot).unwrap();
+        assert_eq!(restored.node().errors[0].message, "slot");
+        assert!(restored.target().errors.is_empty());
+
+        // An installed link whose target is cleared can be attached
+        // again without attributing its errors to the new target.
+        let mut pending = graph.set_link_target(slot, None).unwrap().unwrap();
+        assert_eq!(pending.package(), &json!({}));
+        let replacement = graph.inventory.get("two").unwrap().clone();
+        pending.set_target(Some(replacement)).unwrap();
+        pending.attach(&mut graph, LinkParent::Parent("")).unwrap();
+        let attached = graph.link(slot).unwrap();
+        assert_eq!(attached.node().errors[0].message, "slot");
+        assert_eq!(attached.target().errors[0].message, "target");
+    }
+
+    // npm/cli 7acc3775 test/link.js "link.target setter": assigning a
+    // target uses its current package object, including edits made after
+    // the target's own constructor normalized its original manifest.
+    #[test]
+    fn retargeting_captures_the_assigned_package_without_normalizing_it_again() {
+        let slot = "node_modules/leaf";
+        let mut graph = tree(json!({
+            "":{"name":"root"},
+            "one":{"name":"leaf","version":"1.0.0"},
+            "two":{"name":"leaf","version":"2.0.0"},
+            (slot):{"link":true,"resolved":"one"}
+        }));
+        let package = &mut graph.inventory.nodes["two"].package;
+        package["funding"] = json!("https://example.test/fund");
+        package["scripts"] = json!({"test":false});
+        graph.set_link_target(slot, Some("two")).unwrap();
+        let link = graph.link(slot).unwrap();
+        assert_eq!(link.package(), &link.target().package);
+        assert_eq!(link.node().package["scripts"]["test"], false);
+        assert_eq!(link.node().package["funding"], "https://example.test/fund");
     }
 
     // npm/cli 7acc3775 lib/link.js target setter and Link._loadDeps.

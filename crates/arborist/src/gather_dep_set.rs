@@ -25,8 +25,10 @@ impl Tree {
             for edge in node.edges_out.values() {
                 // A detached optional dependency can still satisfy the
                 // filter. Only follow it if it remains in the inventory.
-                if let Some(to) = edge.to.as_ref()
-                    && (boundary == 0 || !deps.contains(to))
+                let Some(to) = edge.to.as_ref() else {
+                    continue;
+                };
+                if (boundary == 0 || !deps.contains(to))
                     && self.inventory.get(to).is_some()
                     && filter(edge)
                 {

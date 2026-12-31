@@ -487,3 +487,70 @@ fn filtered_virtual_children_follow_the_hydrated_extraneous_bit() {
         }
     }
 }
+
+// npm/cli 7acc3775 load-virtual.js #loadFromShrinkwrap trusts supplied
+// root.meta when its requests match. Both graph readers see those flags.
+#[test]
+fn supplied_root_metadata_controls_filtered_extras_and_omitted_releases() {
+    use modpkg_arborist::Flags;
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let host = "node_modules/host";
+    let extra = "node_modules/host/node_modules/extra";
+    let root = json!({"name":"app","dependencies":{"host":"1"}});
+    let ideal = tree(json!({"":root,(host):{"version":"1.0.0"}}));
+    let omit = Flags {
+        dev: true,
+        ..Flags::default()
+    };
+    for marked in [false, true] {
+        let mut actual = tree(json!({"":root}));
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+            "":root,
+            (host):{"version":"1.0.0","dev":marked},
+            (extra):{"version":"1.0.0","extraneous":marked}
+        }}))
+        .unwrap();
+        Arborist::new(base)
+            .load_virtual_into(&mut actual, Some(lock))
+            .unwrap();
+        let target = actual.inventory.get(host).unwrap();
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[target], base).unwrap();
+        assert_eq!(diff.removed.iter().any(|p| p == extra), marked);
+        let view = actual.printable(base);
+        assert_eq!(view["children"]["host"].get("dev").is_some(), marked);
+        let diff = FilteredDiff::calculate_with_omit(&actual, &actual, &[], base, omit).unwrap();
+        assert_eq!(diff.removed.iter().any(|p| p == host), marked);
+    }
+}
+
+// npm/cli 7acc3775 lib/diff.js getAction compares Node.resolved after
+// each load-virtual.js #loadNode resolved its own lock-relative archive.
+#[test]
+fn virtual_diff_uses_each_project_path_before_comparing_archives() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let load = |project: &str, source: &str| {
+        let path = base.join(project);
+        fs::create_dir_all(&path).unwrap();
+        let pkg = json!({"name":"app","dependencies":{"a":"1"}});
+        let lock = json!({"lockfileVersion":3,"packages":{
+            "":pkg,
+            "node_modules/a":{"version":"1.0.0","resolved":source}
+        }});
+        fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(path.join("package-lock.json"), lock.to_string()).unwrap();
+        Arborist::new(path).load_virtual().unwrap()
+    };
+    let actual = load("one", "file:pkg.tgz");
+    for (source, changed) in [("file:pkg.tgz", true), ("file:../one/pkg.tgz", false)] {
+        let ideal = load("two", source);
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], base).unwrap();
+        assert_eq!(diff.unchanged.is_empty(), changed);
+        assert_eq!(!diff.changed.is_empty(), changed);
+    }
+    assert!(!base.join("one/pkg.tgz").exists());
+}

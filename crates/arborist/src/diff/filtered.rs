@@ -85,7 +85,8 @@ fn selected<'a>(
     // Include direct extraneous children without following their dependencies.
     // An inspected virtual graph keeps the lock's extraneous bit unless
     // #checkRootEdges invalidated it. Keep physical prune selection separate.
-    let recorded = (actual.inventory.virtual_inspection && !actual.inventory.scanned_packages)
+    let inventory = &actual.inventory;
+    let recorded = (inventory.uses_virtual_metadata() && !inventory.scanned_packages)
         .then(|| actual.virtual_flags())
         .transpose()?;
     let mut flags = None;
@@ -171,7 +172,7 @@ pub(super) fn changed(
         || a.target != b.target
         || !crate::node::same_node_value(old_patch, new_patch)
         || desired["patchRemoved"] == true
-        || (b.target.is_none() && !super::same_diff_source(a, b, dir))
+        || (b.target.is_none() && !super::same_diff_source(actual, ideal, a, b, dir))
     {
         return Ok(true);
     }

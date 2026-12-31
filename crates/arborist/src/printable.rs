@@ -398,7 +398,7 @@ impl<'a> Printable<'a> {
         if let Some((realpath, rel)) = link {
             out["realpath"] = realpath.into();
             out["resolved"] = format!("file:{rel}").into();
-        } else if self.tree.inventory.virtual_inspection {
+        } else if self.tree.inventory.uses_virtual_metadata() {
             // #loadNode resolves against the lock directory, which can
             // differ from the display base supplied to Printable.
             let root = self.tree.inventory.known_root_path().unwrap_or(self.base);

@@ -99,7 +99,7 @@ impl Node {
         }
         // loadVirtual uses consistentResolve for each lock independently.
         // Integrity takes precedence over local paths and hosted Git forms.
-        if tree.inventory.virtual_inspection && other_tree.inventory.virtual_inspection {
+        if tree.inventory.uses_virtual_metadata() && other_tree.inventory.uses_virtual_metadata() {
             if let Some(same) = self.matching_integrity(other) {
                 return same;
             }
@@ -203,13 +203,12 @@ impl Tree {
     // the snapshot. A detached placement candidate can occupy the same
     // logical slot as an installed link without sharing its target.
     pub(crate) fn attached_version<'a>(&'a self, node: &'a Node) -> &'a str {
-        if node.target.is_some()
-            && let Some(link) = self.link(&node.location)
-            && std::ptr::eq(link.node(), node)
-        {
-            return link.version();
+        if node.target.is_none() {
+            return node.version();
         }
-        node.version()
+        self.link(&node.location)
+            .filter(|link| std::ptr::eq(link.node(), node))
+            .map_or_else(|| node.version(), |link| link.version())
     }
 
     /// Inventory membership encodes Node.root, independently of the
@@ -368,29 +367,45 @@ impl Tree {
 
 impl Tree {
     pub fn bundler(&self, location: &str) -> Option<&Node> {
-        self.bundler_with_visited(location, &mut Vec::new())
+        self.find_bundler(location, None)
     }
 
     /// Mirror Node.getBundler without recursion on deep dependency chains.
     /// Visit the physical parent first. A consumer can share its bundler only
     /// when that bundler is also the current node's direct parent.
     pub fn bundler_with_visited(&self, location: &str, visited: &mut Vec<String>) -> Option<&Node> {
+        self.find_bundler(location, Some(visited))
+    }
+
+    fn find_bundler(&self, location: &str, mut log: Option<&mut Vec<String>>) -> Option<&Node> {
         enum Step<'a> {
             Enter(&'a Node),
             Parent(&'a Node, &'a Node),
             Consumer(&'a Node, &'a Node, usize),
         }
-        let mut seen: std::collections::HashSet<_> = visited.iter().cloned().collect();
+        // The tree stays borrowed for the whole walk. Keep the cycle
+        // guard on inventory locations and allocate owned names only if
+        // the caller supplied getBundler's optional traversal log.
+        let mut seen = std::collections::HashSet::new();
+        if let Some(paths) = &log {
+            for path in paths.iter() {
+                if let Some(node) = self.inventory.get(path) {
+                    seen.insert(node.location.as_str());
+                }
+            }
+        }
         let mut pending = vec![Step::Enter(self.inventory.get(location)?)];
         let mut owner: Option<&Node> = None;
         while let Some(step) = pending.pop() {
             match step {
                 Step::Enter(node) => {
                     owner = None;
-                    if !seen.insert(node.location.clone()) {
+                    if !seen.insert(node.location.as_str()) {
                         continue;
                     }
-                    visited.push(node.location.clone());
+                    if let Some(paths) = &mut log {
+                        paths.push(node.location.clone());
+                    }
                     if let Some(parent) = node.in_node_modules().and_then(|p| self.inventory.get(p))
                     {
                         pending.push(Step::Parent(node, parent));
@@ -525,12 +540,17 @@ mod tests {
             ("./x.tgz", "", "", false),
             ("file:../a/x.tgz", "sha512-a", "sha512-b", false),
         ] {
-            let a = make("a", "file:x.tgz", left);
+            let mut a = make("a", "file:x.tgz", left);
             let b = make("b", source, right);
-            let x = a.inventory.get("node_modules/x").unwrap();
-            let y = b.inventory.get("node_modules/x").unwrap();
-            assert_eq!(x.matches_in(&a, y, &b), expected);
-            assert_eq!(y.matches_in(&b, x, &a), expected);
+            for supplied in [false, true] {
+                // loadVirtual({root}) also loads each child via #loadNode.
+                a.inventory.virtual_inspection = !supplied;
+                a.inventory.hydrated_root = supplied;
+                let x = a.inventory.get("node_modules/x").unwrap();
+                let y = b.inventory.get("node_modules/x").unwrap();
+                assert_eq!(x.matches_in(&a, y, &b), expected);
+                assert_eq!(y.matches_in(&b, x, &a), expected);
+            }
         }
 
         // test/consistent-resolve.js hosted forms also apply across locks.

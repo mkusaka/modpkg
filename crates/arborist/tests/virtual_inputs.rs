@@ -870,6 +870,25 @@ fn supplied_alias_rebinds_to_the_replacement_package() {
     assert_eq!(old.count(), 0);
     let order: Vec<_> = tree.inventory.iter().map(|(path, _)| path).collect();
     assert_eq!(order, ["", alias, member]);
+
+    // npm/cli 7acc3775 lib/link.js set target shares the package object.
+    // A later Node.package assignment updates Link.version, but attribute
+    // matching still reads the object captured during reattachment.
+    let updated = json!({"name":"renamed","version":"3.0.0","license":"BSD"});
+    let target = modpkg_arborist::Node::new(member, updated).unwrap();
+    tree.inventory.add(target);
+    tree.reload_edges().unwrap();
+    for (selector, path) in [
+        ("[license=ISC]", alias),
+        ("[license=BSD]", member),
+        (r#"[version="2.0.0"]"#, alias),
+        (r#"[version="3.0.0"]"#, member),
+    ] {
+        let items = tree.query_selector_all(selector, "").unwrap();
+        assert_eq!(items.len(), 1, "{selector}");
+        assert_eq!(items[0].node.location, path);
+        assert_eq!(items[0].node.version(), "3.0.0");
+    }
 }
 
 // npm/cli@7acc3775 load-virtual.js #loadNode runs even when root was

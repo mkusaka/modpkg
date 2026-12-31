@@ -40,27 +40,33 @@ fn same_integrity(left: &str, right: &str) -> bool {
 
 // Diff compares Node.integrity and Node.resolved after construction.
 // Keep the raw archive reuse checks in same_source independent.
-fn same_diff_source(actual: &crate::Node, ideal: &crate::Node, dir: &Path) -> bool {
+fn same_diff_source(
+    actual_tree: &Tree,
+    ideal_tree: &Tree,
+    actual: &crate::Node,
+    ideal: &crate::Node,
+    dir: &Path,
+) -> bool {
+    fn lock_root<'a>(tree: &'a Tree, fallback: &'a Path) -> &'a Path {
+        if tree.inventory.uses_virtual_metadata() {
+            tree.inventory.known_root_path().unwrap_or(fallback)
+        } else {
+            fallback
+        }
+    }
+
     let old = actual.package_integrity().filter(|s| !s.is_empty());
     let new = ideal.package_integrity().filter(|s| !s.is_empty());
     match (old, new) {
         (None, None) => {
-            if actual.identity_resolution() == ideal.identity_resolution() {
+            // loadVirtual normalizes each lock against its own project.
+            // An identical local spec can name two different archives.
+            let left = lock_root(actual_tree, dir);
+            let right = lock_root(ideal_tree, dir);
+            if left == right && actual.identity_resolution() == ideal.identity_resolution() {
                 return true;
             }
-            // loadVirtual normalizes each lock resolution from the
-            // project path. Only parse differing values, and leave
-            // manifest _resolved fallback and archive reuse unchanged.
-            let resolve = |node: &crate::Node| {
-                crate::consistent_resolve::consistent_resolve(
-                    node.package.get("resolved"),
-                    dir,
-                    None,
-                    false,
-                )
-                .or_else(|| node.resolved_from(Path::new(".")))
-            };
-            resolve(actual) == resolve(ideal)
+            actual.virtual_resolution(left) == ideal.virtual_resolution(right)
         }
         (Some(left), Some(right)) => same_integrity(right, left),
         _ => false,

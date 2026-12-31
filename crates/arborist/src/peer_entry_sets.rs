@@ -15,11 +15,10 @@ impl Tree {
             for edge in node.edges_out.values() {
                 // A missing peerOptional edge is valid, but cannot
                 // contribute a member to the peer group.
-                if edge.peer()
-                    && let Some(to) = edge.to.as_deref()
-                    && self.inventory.get(to).is_some()
-                    && self.edge_valid(edge)
-                {
+                let Some(to) = edge.to.as_deref() else {
+                    continue;
+                };
+                if edge.peer() && self.inventory.get(to).is_some() && self.edge_valid(edge) {
                     set.insert(to);
                 }
             }
