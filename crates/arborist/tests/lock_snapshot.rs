@@ -115,3 +115,37 @@ fn singleton_maps_still_order_nested_keys_in_arrays() {
         "{\n  \"nested\": [\n    {\n      \"record\": {\n        \"name\": \"sample\",\n        \"a\": 1,\n        \"z\": 0\n      }\n    }\n  ]\n}\n"
     );
 }
+
+#[test]
+fn saved_plain_install_formats_an_equal_table_but_frozen_bytes_stay_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(dir.path());
+    let indented = b"{\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {}\n  }\n}\n";
+    let compact = b"{\"lockfileVersion\":3,\"requires\":true,\"packages\":{\"\":{}}}";
+    let tab_crlf = String::from_utf8(indented.to_vec())
+        .unwrap()
+        .replace("  ", "\t")
+        .replace('\n', "\r\n");
+    let table = parsed(indented);
+    let unusual = b"\xef\xbb\xbf{\"packages\":{\"\":{}},\"requires\":true,\"lockfileVersion\":3}";
+    for input in [indented.as_slice(), compact, unusual] {
+        let (_, source) = arb.load_install_snapshot(input).unwrap();
+        for (manifest, formatted, expected) in [
+            ("{\"name\":\"app\"}", true, indented.as_slice()),
+            ("{\r\n\t\"name\": \"app\"\r\n}", true, tab_crlf.as_bytes()),
+            ("{\n  \"name\": \"app\"\n}", false, compact.as_slice()),
+        ] {
+            let result = source
+                .render_plain_install(table.clone(), manifest, formatted)
+                .unwrap();
+            assert_eq!(result.is_none(), expected == input);
+            assert_eq!(result.as_ref().map_or(input, |s| s.as_bytes()), expected);
+        }
+        assert!(source.render_if_changed(table.clone()).unwrap().is_none());
+    }
+    let (_, source) = arb.load_install_snapshot(tab_crlf.as_bytes()).unwrap();
+    assert!(source
+        .render_plain_install(table, "{\r\n\t\"name\": \"app\"\r\n}", true)
+        .unwrap()
+        .is_none());
+}

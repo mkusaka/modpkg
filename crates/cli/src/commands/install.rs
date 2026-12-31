@@ -1265,9 +1265,28 @@ pub(super) fn install_with_config(
                 bundle_root["dependencies"][name].clone();
         }
         let serialized = if let Some(source) = &reference {
-            source
-                .render_if_changed(resolved)
-                .map_err(|e| e.to_string())?
+            if run_root
+                && !fresh
+                && members.is_empty()
+                && project
+                    .join("yarn.lock")
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                // npm's reify save uses the root manifest, not the input lock,
+                // to format a saved no-argument install. This is after the
+                // dry-run and no-save returns, and still staged until success.
+                let manifest =
+                    fs::read_to_string(project.join("package.json")).map_err(|e| e.to_string())?;
+                source.render_plain_install(
+                    resolved,
+                    &manifest,
+                    cfg.get("format-package-lock") != Some("false"),
+                )
+            } else {
+                source.render_if_changed(resolved)
+            }
+            .map_err(|e| e.to_string())?
         } else {
             let template = if fresh {
                 b"{}".as_slice()

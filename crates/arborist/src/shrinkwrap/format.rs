@@ -115,19 +115,105 @@ impl super::InstallReference<'_> {
             let text = Shrinkwrap::render(&data, self.bytes)?;
             return Ok((text.as_bytes() != self.bytes).then_some(text));
         }
-        if let (Some(input), Some(output)) = (self.fields.as_object(), data.as_object()) {
-            if output.len() == input.len() + 1
-                && input
-                    .iter()
-                    .all(|(key, value)| output.get(key) == Some(value))
-                && data["packages"].as_object() == Some(&self.original.packages)
+        if self.same_table(&data) {
+            return Ok(None);
+        }
+        let text =
+            std::str::from_utf8(self.bytes).map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
+        Shrinkwrap::render_changed(&data, text).map(Some)
+    }
+
+    fn same_table(&self, data: &Value) -> bool {
+        match (self.fields.as_object(), data.as_object()) {
+            (Some(input), Some(output)) => {
+                output.len() == input.len() + 1
+                    && input
+                        .iter()
+                        .all(|(key, value)| output.get(key) == Some(value))
+                    && data["packages"].as_object() == Some(&self.original.packages)
+            }
+            _ => false,
+        }
+    }
+
+    /// A no-argument, saved install rewrites even an unchanged v3 package
+    /// table using the project's manifest style. Frozen ci never takes this
+    /// path. Return no staged file when npm's canonical output already fits.
+    pub fn render_plain_install(
+        &self,
+        data: Value,
+        project_manifest: &str,
+        formatted: bool,
+    ) -> Result<Option<String>, Error> {
+        if self.original.version != 3 || !self.same_table(&data) {
+            return self.render_if_changed(data);
+        }
+        let indent = if formatted {
+            Shrinkwrap::detect_indent(project_manifest).unwrap_or("  ")
+        } else {
+            ""
+        };
+        let manifest = project_manifest.trim_start_matches('\u{feff}').trim_start();
+        let newline = if formatted
+            && manifest
+                .strip_prefix('{')
+                .is_some_and(|body| body.starts_with("\r\n"))
+        {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        if newline == "\n" {
+            // The common path compares directly to the borrowed input without
+            // allocating another whole lock or asking the filesystem to write.
+            let mut check = ByteMatch {
+                rest: self.bytes,
+                unequal: false,
+            };
+            use serde_core::Serialize;
+            use std::io::Write;
+            let compare = if indent.is_empty() {
+                Ordered(&data).serialize(&mut serde_json::Serializer::new(&mut check))
+            } else {
+                Ordered(&data).serialize(&mut serde_json::Serializer::with_formatter(
+                    &mut check,
+                    serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes()),
+                ))
+            };
+            if let Err(error) = compare {
+                if !check.unequal {
+                    return Err(Error::new("EJSON", error.to_string()));
+                }
+            } else if (indent.is_empty() || check.write_all(b"\n").is_ok()) && check.rest.is_empty()
             {
                 return Ok(None);
             }
         }
         let text =
-            std::str::from_utf8(self.bytes).map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
-        Shrinkwrap::render_changed(&data, text).map(Some)
+            Shrinkwrap::stringify_with_hint(&data, indent, newline, false, self.bytes.len())?;
+        Ok((text.as_bytes() != self.bytes).then_some(text))
+    }
+}
+
+// Stop the optimistic comparison as soon as the first byte differs.
+struct ByteMatch<'a> {
+    rest: &'a [u8],
+    unequal: bool,
+}
+
+impl std::io::Write for ByteMatch<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if let Some(rest) = self.rest.strip_prefix(bytes) {
+            self.rest = rest;
+            Ok(bytes.len())
+        } else {
+            self.unequal = true;
+            Err(std::io::ErrorKind::InvalidData.into())
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

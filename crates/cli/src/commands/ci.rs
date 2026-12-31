@@ -166,6 +166,7 @@ pub(super) fn config_from_flags(
                     | "strict-allow-scripts"
                     | "package-lock"
                     | "package-lock-only"
+                    | "format-package-lock"
                     | "save"
                     | "save-exact"
                     | "save-bundle"
