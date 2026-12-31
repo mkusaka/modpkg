@@ -1,4 +1,4 @@
-"""Compare npm and mod ci in fresh directories from two pinned projects.
+"""Compare npm and mod ci in fresh directories from pinned projects.
 
 Example: python3 tools/bench-project.py target/release/mod /oracle/bin/npm-cli.js \
     typicode/lowdb /checkout /seed-cache --runs 3
@@ -35,6 +35,11 @@ FILES = ("package.json", "package-lock.json")
 # Bind the inputs even when the source was unpacked without .git. Changing
 # either pin requires reviewing the new lock for non-registry dependencies.
 PINS = {
+    "11ty/eleventy-navigation": (
+        "c0f067b69d7b3c869aa68533a668780ebddeaf88",
+        "5270e01a9461628b61964017835daacf3695a4be98659eb1c826780affab629c",
+        "17436e5d1ddb25430fa7f413dafe58867d0cfe6972fb5004ce41486337336c3f",
+    ),
     "typicode/lowdb": (
         "6a6a4398d6c9ee72459491d89c81b818fc26e949",
         "196edfb7a62aa79fe037ab6468bfe9f7634c07a380d727412e80721585957fa7",

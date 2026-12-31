@@ -3012,6 +3012,28 @@ same checkout lock digest. With `--frozen-lockfile --lockfile-only`, Bun
 returned success but produced neither a Bun lock nor an installed tree.
 Lowdb's matching inputs still require installed-tree and lock byte checks.
 
+#### A small, eligible three-client control
+
+A lock-only screen froze the 44 pinned project source archives then available
+at or below 512 KiB. It checked only root npm v2/v3 registry-only locks with
+a single SHA-512 pin per package. For 18 inputs that rule did not apply;
+of 26 eligible conversions, 7 preserved every package placement and identity
+and 19 did not. This bounded subset is not a prevalence estimate for all npm
+projects. A matching lock is a reason to try an install, not parity evidence.
+
+One of those matches, `11ty/eleventy-navigation` at `c0f067b6`, is now an
+optional replay input. Its only pinned archive is `dependency-graph@1.0.0`
+(9,333 verified bytes). On Linux x64, npm 12.2.3 and the native release from
+`3817b741` produced the same 17 entries including both locks, with tree digest
+`4e257c0b860014e4a23948b583e6000344e3b8ce7422959af74f069c37a203e2`.
+Bun 1.5.0 matched all 13 common `node_modules` entries and preserved the
+public inputs; it did not emit npm's hidden lock. A fresh Bun cache was primed
+from a separate manifest and a loopback registry serving the verified archive.
+npm and native used private caches offline; Bun's evaluated install also ran
+offline, after the server closed. A local-file-only Bun prime was insufficient.
+No elapsed-time comparison or upstream application-test result is implied.
+This optional input does not change the default release profile workloads.
+
 ### Whole-gzip predecode and private handoff on lowdb (PERF-021)
 
 A bounded package-extraction experiment on Linux used lowdb's ten independently
