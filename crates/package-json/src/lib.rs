@@ -189,7 +189,25 @@ impl PackageJson {
             return Ok(());
         }
         let parent = self.filename.parent().unwrap_or(Path::new("."));
-        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        #[cfg(unix)]
+        let mut builder = tempfile::Builder::new();
+        #[cfg(not(unix))]
+        let builder = tempfile::Builder::new();
+        // Node creates a new package.json with 0666 filtered by the process
+        // umask. Other destinations and existing files keep private staging.
+        #[cfg(unix)]
+        if self.original.is_none()
+            && self
+                .filename
+                .file_name()
+                .is_some_and(|name| name == "package.json")
+            && fs::symlink_metadata(&self.filename)
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
+        }
+        let mut temp = builder.tempfile_in(parent)?;
         temp.write_all(text.as_bytes())?;
         if let Some(original) = &self.original {
             let meta = fs::symlink_metadata(&self.filename)?;
