@@ -7,7 +7,7 @@
 Without --allow-downloads, archives and locked tarballs must already be available.
 With it, only the seed stage may download pinned project archives and public
 npm dependencies. Measured installs are offline and do not run install hooks.
-These three pinned projects use Node 24. The authored tests/build run only in
+These pinned projects use Node 24. The authored tests/build run only in
 disposable project directories. This is not a general-purpose script runner.
 """
 import argparse
@@ -30,12 +30,14 @@ PINS = {
     'navigation': ('11ty/eleventy-navigation', 'c0f067b69d7b3c869aa68533a668780ebddeaf88', 25),
     'rss': ('11ty/eleventy-plugin-rss', '0501c47ca805fd6646892142159e474e78d00889', 44),
     'azure': ('Azure/cli', '9426457e542f7a383d50b7a964b4a29a283b7259', 0),
+    'octokit': ('octokit/auth-token.js', '7265e62635a91994d35e5be6897dd94bf935a81b', 16),
 }
 # Pin the bytes as well as the Git archive comment before running project code.
 ARCHIVE_SHA256 = {
     'navigation': 'bb639e959bd1b3f4aa5dd89b9745570c20259f8d05280c79b5a9c8e74c7b11f6',
     'rss': 'b5bb81319c4709fe6ada44fbe00a17b729c3b0beb1755781e29c85e1f74fdeaa',
     'azure': 'ab948992951046134768260e552fa0dadff60d60bc3f1b35e114ca0ba6cefba0',
+    'octokit': 'c32947e37dbafc62c803ddc8a1d7e15e70019bb4eb3e5971dcbb46f97860e619',
 }
 CI = ['ci', '--ignore-scripts', '--no-audit', '--no-fund']
 
@@ -104,6 +106,42 @@ def test_titles(output, expected):
     return sorted(titles)
 
 
+def octokit_checks(project, command, env, scratch, client, manifest):
+    if os.name != 'posix':
+        raise ValueError('Octokit nested npm selection requires a POSIX host')
+    scripts = manifest['scripts']
+    if [scripts[k] for k in ('build', 'pretest', 'test')] != [
+        'node scripts/build.mjs && tsc -p tsconfig.json', 'npm run -s lint', 'vitest run --coverage',
+    ]:
+        raise ValueError('Unexpected Octokit scripts')
+    # The project invokes npm in pretest. Make its nested command use the
+    # matching client rather than silently using a global npm in both arms.
+    binary_dir = scratch / (client + '-bin')
+    binary_dir.mkdir()
+    (binary_dir / 'npm').symlink_to(command[-1])
+    env['PATH'] = str(binary_dir) + os.pathsep + env['PATH']
+    run(command + ['run', 'build'], project, env)
+    outputs = PROJECT_FILES(project / 'pkg')
+    files = {p for p, (mode, _) in outputs.items() if stat.S_ISREG(int(mode, 8))}
+    if files != {
+        'LICENSE', 'README.md', 'package.json', 'dist-bundle/index.js', 'dist-bundle/index.js.map',
+        'dist-src/auth.js', 'dist-src/hook.js', 'dist-src/index.js', 'dist-src/is-jwt.js',
+        'dist-src/with-authorization-prefix.js', 'dist-types/auth.d.ts', 'dist-types/hook.d.ts',
+        'dist-types/index.d.ts', 'dist-types/is-jwt.d.ts', 'dist-types/types.d.ts',
+        'dist-types/with-authorization-prefix.d.ts',
+    }:
+        raise ValueError(f'Unexpected Octokit package files: {files}')
+    report = re.sub(r'\x1b\[[\d;]*m', '', run(command + ['test'], project, env))
+    per_file = sorted((path, int(n)) for path, n in re.findall(r'✓ (test/[^ ]+) \((\d+) tests\)', report))
+    if (per_file != [('test/index.test.ts', 14), ('test/is-jwt-token.test.ts', 2)]
+            or not re.search(r'\bTests\s+16 passed\s*\(16\)', report)
+            or not re.search(r'Test Files\s+2 passed\s*\(2\)', report)
+            or 'Coverage enabled with v8' not in report
+            or 'All matched files use Prettier code style!' not in report):
+        raise ValueError(f'Unexpected Vitest or pretest result: {report[-2000:]}')
+    return outputs, dict(per_file)
+
+
 def check(name, paths, archive_dir, seed_cache, online, scratch):
     repo, pin, count = PINS[name]
     src = scratch / 'source'
@@ -129,13 +167,13 @@ def check(name, paths, archive_dir, seed_cache, online, scratch):
         run(npm + CI, root, environment(scratch / 'seed-home', seed, online=True))
         if PROJECT_FILES(root) != pristine:
             raise ValueError('Seed installation changed project source')
-    out = root / ('dist' if name == 'azure' else 'sample/_site')
+    out = root / {'azure': 'dist', 'octokit': 'pkg'}.get(name, 'sample/_site')
     expected_dist = PROJECT_FILES(out) if name == 'azure' else None
     reference = None
     rows = []
     for client, command in [('npm', npm), ('mod', native)]:
         # Keep the physical source files: RSS dates undated posts using file creation times.
-        for generated in [root / 'node_modules', out]:
+        for generated in [root / 'node_modules', out, *([root / 'coverage'] if name == 'octokit' else [])]:
             if generated.exists():
                 shutil.rmtree(generated)
         cache = scratch / (client + '-cache')
@@ -143,8 +181,8 @@ def check(name, paths, archive_dir, seed_cache, online, scratch):
         env = environment(scratch / (client + '-home'), cache)
         run(command + [*CI, '--offline'], root, env)
         installed = TREE['snapshot'](root)
-        titles, outputs = [], {}
-        if count:
+        titles, outputs, per_file = [], {}, {}
+        if name in ('navigation', 'rss'):
             if manifest['scripts']['test'] != 'node --test':
                 raise ValueError('Unexpected test script')
             titles = test_titles(run(command + ['test'], root, env), count)
@@ -168,25 +206,31 @@ def check(name, paths, archive_dir, seed_cache, online, scratch):
             outputs = PROJECT_FILES(out)
             if not outputs or outputs != expected_dist or 'index.js' not in outputs:
                 raise ValueError('Fresh ncc output differs from the source release')
-        if name == 'rss':
+        elif name == 'octokit':
+            outputs, per_file = octokit_checks(root, command, env, scratch, client, manifest)
+            if (root / 'coverage').exists():
+                shutil.rmtree(root / 'coverage')
+        if name in ('rss', 'octokit'):
             shutil.rmtree(out)
         if PROJECT_FILES(root) != pristine:
             raise ValueError(f'{client} changed project files')
-        outcome = (installed, titles, outputs)
+        outcome = (installed, titles, per_file, outputs)
         if reference is None:
             reference = outcome
         elif outcome != reference:
             raise ValueError(f'Native install, test names or generated output differs: {repo}')
         rows.append({'client': client, 'entries': len(installed), 'tree_sha256': TREE['tree_digest'](installed),
                      'public_lock_sha256': installed['package-lock.json'][1],
-                     'hidden_lock_sha256': installed[TREE['HIDDEN']][1], 'passed_tests': len(titles),
-                     'test_titles_sha256': hashlib.sha256(json.dumps(titles).encode()).hexdigest(),
+                     'hidden_lock_sha256': installed[TREE['HIDDEN']][1], 'passed_tests': len(titles) + sum(per_file.values()),
+                     'test_titles_sha256': hashlib.sha256(json.dumps(titles).encode()).hexdigest() if titles else None,
+                     'test_files': per_file,
                      'output_files': {p: value for p, (mode, value) in outputs.items() if stat.S_ISREG(int(mode, 8))}})
         shutil.rmtree(cache)
     return {'project': repo, 'revision': pin, 'archive_sha256': archive_digest, 'rows': rows,
             'execution': {'navigation': 'authored test; no build script',
                           'rss': 'authored test; locked local sample renderer, not the unversioned npx script',
-                          'azure': 'authored build; placeholder test not counted'}[name]}
+                          'azure': 'authored build; placeholder test not counted',
+                          'octokit': 'authored build, same-client Prettier pretest and Vitest coverage tests'}[name]}
 
 
 def main():
@@ -196,7 +240,7 @@ def main():
     p.add_argument('--archives', type=Path, help='pinned project archive directory')
     p.add_argument('--seed-cache', type=Path, help='read-only public npm cache (parent of _cacache)')
     p.add_argument('--allow-downloads', action='store_true', help='allow source and dependency downloads during seeding only')
-    p.add_argument('--project', action='append', choices=tuple(PINS), help='repeat to select projects; default: all three')
+    p.add_argument('--project', action='append', choices=tuple(PINS), help='repeat to select projects; default: all four')
     args = p.parse_args()
     npm = ['node', str(TREE['pinned_npm'](args.npm_cli))]
     native = args.mod.resolve(strict=True)
