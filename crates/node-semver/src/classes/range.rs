@@ -177,6 +177,26 @@ impl Range {
         self.set.iter().any(|g| test_group(g, v, self.options))
     }
 
+    // Comparator.test calls cmp on a parsed version. A loose numeric
+    // prerelease may not be valid in strict mode. The wildcard returns
+    // before cmp, and a direct Comparator retains its own parser options.
+    pub(crate) fn try_test(&self, v: &SemVer) -> Result<bool, Error> {
+        if v.options.loose
+            && !v.prerelease.is_empty()
+            && let Some(first) = self.set.first().and_then(|group| group.first())
+            && let Some(bound) = &first.semver
+        {
+            let options = if self.direct_comparator {
+                bound.options
+            } else {
+                self.options
+            };
+            let version = SemVer::from_version(v, options)?;
+            return Ok(self.test(&version));
+        }
+        Ok(self.test(v))
+    }
+
     // The predicate only needs one result per group. Parse every branch:
     // a later invalid range can reject a match, and a wildcard supersedes
     // explicit prerelease comparisons regardless of its position.

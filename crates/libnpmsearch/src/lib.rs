@@ -30,23 +30,29 @@ impl Options {
     /// Nested --searchopts only affects search parameters. Registry and
     /// credential choices remain under the control of the caller.
     pub fn parse(query: &str) -> Result<Self, String> {
+        Self::parse_with_limit(query, None)
+    }
+
+    /// The CLI's top-level searchlimit replaces nested opts.limit before
+    /// libnpmsearch constructs the request, including an explicit zero.
+    pub fn parse_with_limit(query: &str, limit: Option<usize>) -> Result<Self, String> {
         let mut options = Self::default();
         let mut sort = None;
         let mut repeated_sort = false;
         let mut seen_detailed = false;
+        let mut invalid_weight = false;
         for (key, value) in modpkg_config::search_pairs(query) {
-            let weight = || {
-                value
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|v| v.is_finite())
-                    .ok_or("EUSAGE: invalid search weight")
+            // searchStream assigns a recognized sort preset after
+            // merging nested options. Only validate weights it will send.
+            let mut weight = |slot: &mut f64| match value.parse::<f64>() {
+                Ok(v) if v.is_finite() => *slot = v,
+                _ => invalid_weight = true,
             };
             match key.as_ref() {
-                "quality" => options.quality = weight()?,
-                "maintenance" => options.maintenance = weight()?,
-                "popularity" => options.popularity = weight()?,
-                "limit" => {
+                "quality" => weight(&mut options.quality),
+                "maintenance" => weight(&mut options.maintenance),
+                "popularity" => weight(&mut options.popularity),
+                "limit" if limit.is_none() => {
                     options.limit = value.parse().map_err(|_| "EUSAGE: invalid search limit")?
                 }
                 "from" => {
@@ -62,6 +68,9 @@ impl Options {
                 _ => {}
             }
         }
+        if let Some(limit) = limit {
+            options.limit = limit;
+        }
         let weights = match sort.as_deref().filter(|_| !repeated_sort) {
             Some("optimal") => Some((0.65, 0.98, 0.5)),
             Some("quality") => Some((1., 0., 0.)),
@@ -71,6 +80,8 @@ impl Options {
         };
         if let Some(values) = weights {
             (options.quality, options.popularity, options.maintenance) = values;
+        } else if invalid_weight {
+            return Err("EUSAGE: invalid search weight".into());
         }
         Ok(options)
     }

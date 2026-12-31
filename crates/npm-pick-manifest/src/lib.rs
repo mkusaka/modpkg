@@ -196,25 +196,44 @@ fn without_zone_label(date: &str) -> Option<&str> {
 fn js_date_string(date: &str) -> Option<i64> {
     let date = without_zone_label(date)?;
     let (weekday, rest) = date.split_once(' ')?;
-    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let name = weekday.strip_suffix(',').unwrap_or(weekday);
-    if !days.iter().any(|day| name.eq_ignore_ascii_case(day)) {
+    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let date = if days.iter().any(|day| name.eq_ignore_ascii_case(day)) {
+        // Date.toUTCString can have a stale weekday in registry metadata.
+        if weekday.ends_with(',')
+            && let Ok(date) = DateTime::parse_from_rfc2822(rest)
+        {
+            let valid = date.timestamp_subsec_nanos() < 1_000_000_000;
+            return valid.then(|| date.timestamp_millis());
+        }
+        rest
+    } else {
+        date
+    };
+    // The legacy parser accepts month-first dates with or without a
+    // weekday. Require an explicit zone so the host clock cannot affect
+    // which version is selected.
+    let (month, rest) = date.trim_ascii_start().split_once(' ')?;
+    let (day, rest) = rest.trim_ascii_start().split_once(' ')?;
+    let day = day.strip_suffix(',').unwrap_or(day);
+    let (year, rest) = rest.trim_ascii_start().split_at_checked(4)?;
+    if !clock_field(day)
+        || !year.bytes().all(|c| c.is_ascii_digit())
+        || year.starts_with("00")
+        || !rest.starts_with(' ')
+    {
         return None;
     }
-    // RFC-style Date.toUTCString values also ignore the day label in
-    // JavaScript. Chrono would otherwise reject a stale weekday.
-    if weekday.ends_with(',') {
-        let date = DateTime::parse_from_rfc2822(rest).ok()?;
-        return (date.timestamp_subsec_nanos() < 1_000_000_000).then(|| date.timestamp_millis());
-    }
-    let (day, rest) = rest.split_at_checked(11)?;
-    if day.get(7..)?.starts_with("00") {
-        return None;
-    }
-    let day = NaiveDate::parse_from_str(day, "%b %d %Y").ok()?;
-    let (clock, zone) = rest.strip_prefix(' ')?.split_once(' ')?;
-    let zone = legacy_zone(zone, true)?;
-    let iso = legacy_time(&day.to_string(), clock, &zone)?;
+    let date = format!("{month} {day} {year}");
+    let date = NaiveDate::parse_from_str(&date, "%b %d %Y")
+        .or_else(|_| NaiveDate::parse_from_str(&date, "%B %d %Y"))
+        .ok()?;
+    let (clock, zone) = legacy_clock_zone(rest)?;
+    let iso = if clock.trim_ascii().is_empty() {
+        format!("{date}T00:00{zone}")
+    } else {
+        legacy_time(&date.to_string(), clock, &zone)?
+    };
     publication_timestamp(&iso)
 }
 
@@ -238,6 +257,16 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "Tue, 01 Jan 2024 01:02:03 GMT",
         "Wed, 01 Jan 2024 10:02:03 +0900",
         "Mon, 31 Dec 2023 17:02:03 -0800",
+        "Jan 1 2024 01:02:03 GMT",
+        "January 1, 2024 10:02:03 GMT+0900",
+        "Dec 31, 2023 17:02:03 PST",
+        "Mon Jan 1 2024 01:02:03 UTC",
+        "Mon Jan  1 2024 01:02:03 UTC",
+        "Jan   1,  2024  01:02:03 UTC",
+        "Mon, Jan 1 2024 01:02:03 UTC",
+        "Mon Jan 1, 2024 1:2:3Z",
+        "Jan 1, 2024 01:02:03Z (UTC)",
+        "January 01 2024 02:02:03 +0100",
         "2024-01-01 10:02:03 GMT+0900 (Japan Standard Time)",
         "2023/12/31 17:02:03 -0800 (Pacific Standard Time)",
         "2024-01-01 01:02:03Z (UTC)",
@@ -253,6 +282,11 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         }
     }
     assert_eq!(publication_time("2024-01-01T01:02:03Z (UTC)"), None);
+    assert_eq!(publication_time("Jan 1 2024 01:02:03 JST"), None);
+    assert_eq!(publication_time("Jan 1 2024 +0100"), None);
+    let midnight = timestamp("2024-01-01T00:00:00Z");
+    assert_eq!(publication_time("January 1, 2024 UTC"), midnight);
+    assert_eq!(publication_time("Mon Jan  1 2024 GMT"), midnight);
 }
 
 // A space-separated date can have an offset directly on the clock.

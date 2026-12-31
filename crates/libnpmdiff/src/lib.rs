@@ -1,4 +1,13 @@
 //! Local directory, tarball and registry comparisons from npm/cli workspaces/libnpmdiff.
+//!
+//! # Invalid UTF-8 in file contents
+//!
+//! npm/cli 7acc3775 decodes both inputs as UTF-8 in libnpmdiff/lib/untar.js
+//! before checking equality. Single bytes 0xfe and 0xff both become U+FFFD,
+//! so npm omits that change even for a binary file with --diff-name-only.
+//! This port compares the original bytes and modes first. A byte-only change
+//! still produces a filename or a patch header. Text hunks use replacement
+//! characters and can be empty when the decoded lines are identical.
 mod archive;
 mod format_diff;
 mod untar;

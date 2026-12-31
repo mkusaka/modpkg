@@ -186,24 +186,39 @@ fn spaced_clock(date: &str, time: &str) -> Option<i64> {
 // label is stale. Match only the four-digit form of this representation.
 fn date_string(s: &str) -> Option<i64> {
     let (weekday, rest) = s.split_once(' ')?;
-    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let name = weekday.strip_suffix(',').unwrap_or(weekday);
-    if !days.iter().any(|day| name.eq_ignore_ascii_case(day)) {
+    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let date = if days.iter().any(|day| name.eq_ignore_ascii_case(day)) {
+        // Date.toUTCString can have a stale weekday in registry metadata.
+        if weekday.ends_with(',')
+            && let Ok(date) = DateTime::parse_from_rfc2822(rest)
+        {
+            let valid = date.timestamp_subsec_nanos() < 1_000_000_000;
+            return valid.then(|| date.timestamp_millis());
+        }
+        rest
+    } else {
+        s
+    };
+    // The legacy parser accepts month-first dates with or without a
+    // weekday. Require an explicit zone so the host clock cannot affect
+    // which version is selected.
+    let (month, rest) = date.trim_ascii_start().split_once(' ')?;
+    let (day, rest) = rest.trim_ascii_start().split_once(' ')?;
+    let day = day.strip_suffix(',').unwrap_or(day);
+    let (year, rest) = rest.trim_ascii_start().split_at_checked(4)?;
+    if !clock_field(day)
+        || !year.bytes().all(|c| c.is_ascii_digit())
+        || year.starts_with("00")
+        || !rest.starts_with(' ')
+    {
         return None;
     }
-    // RFC-style Date.toUTCString values also ignore the day label in
-    // JavaScript. Chrono would otherwise reject a stale weekday.
-    if weekday.ends_with(',') {
-        let date = DateTime::parse_from_rfc2822(rest).ok()?;
-        return (date.timestamp_subsec_nanos() < 1_000_000_000).then(|| date.timestamp_millis());
-    }
-    let (day, tail) = rest.split_at_checked(11)?;
-    if day.get(7..)?.starts_with("00") {
-        return None;
-    }
-    let day = NaiveDate::parse_from_str(day, "%b %d %Y").ok()?;
-    let time = tail.strip_prefix(' ')?;
-    spaced_clock(&day.to_string(), time)
+    let date = format!("{month} {day} {year}");
+    let date = NaiveDate::parse_from_str(&date, "%b %d %Y")
+        .or_else(|_| NaiveDate::parse_from_str(&date, "%B %d %Y"))
+        .ok()?;
+    spaced_clock(&date.to_string(), rest)
 }
 
 // As in packument selection, accept one-digit month and day fields
@@ -256,7 +271,7 @@ pub fn timestamp(s: &str) -> Option<i64> {
         let day = NaiveDate::from_ymd_opt(year, month, 1)?;
         return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
     }
-    if matches!(s.as_bytes().get(3), Some(b' ' | b','))
+    if s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
         && let Some(ms) = date_string(s)
     {
         return Some(ms);
@@ -463,6 +478,16 @@ fn before_reads_the_numeric_offset_from_date_strings() {
         "Tue, 01 Jan 2024 01:02:03 GMT",
         "Wed, 01 Jan 2024 10:02:03 +0900",
         "Mon, 31 Dec 2023 17:02:03 -0800",
+        "Jan 1 2024 01:02:03 GMT",
+        "January 1, 2024 10:02:03 GMT+0900",
+        "Dec 31, 2023 17:02:03 PST",
+        "Mon Jan 1 2024 01:02:03 UTC",
+        "Mon Jan  1 2024 01:02:03 UTC",
+        "Jan   1,  2024  01:02:03 UTC",
+        "Mon, Jan 1 2024 01:02:03 UTC",
+        "Mon Jan 1, 2024 1:2:3Z",
+        "Jan 1, 2024 01:02:03Z (UTC)",
+        "January 01 2024 02:02:03 +0100",
         "2024-01-01 10:02:03 GMT+0900 (Japan Standard Time)",
         "2023/12/31 17:02:03 -0800 (Pacific Standard Time)",
         "2024-01-01 01:02:03Z (UTC)",
@@ -470,6 +495,11 @@ fn before_reads_the_numeric_offset_from_date_strings() {
     ] {
         assert_eq!(timestamp(raw), Some(ms), "{raw}");
     }
+    assert_eq!(timestamp("Jan 1 2024 01:02:03 JST"), None);
+    assert_eq!(timestamp("Jan 1 2024 +0100"), None);
+    let midnight = timestamp("2024-01-01T00:00:00Z");
+    assert_eq!(timestamp("January 1, 2024 UTC"), midnight);
+    assert_eq!(timestamp("Mon Jan  1 2024 GMT"), midnight);
     assert_eq!(timestamp("Mon Jan 01 2024 25:00:00 GMT+0900"), None);
     assert_eq!(timestamp("Mon Jan 32 2024 10:02:03 GMT-0800"), None);
 }

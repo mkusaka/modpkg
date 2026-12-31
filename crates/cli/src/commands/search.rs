@@ -210,8 +210,9 @@ fn search_with(
         return Err("search must be called with arguments".into());
     }
     let limit = cfg.get("searchlimit").unwrap_or("20");
-    let mut options = Options::parse(cfg.get("searchopts").unwrap_or(""))?;
-    options.limit = limit.parse().map_err(|_| "EUSAGE: invalid searchlimit")?;
+    let limit = limit.parse().map_err(|_| "EUSAGE: invalid searchlimit")?;
+    let nested = cfg.get("searchopts").unwrap_or("");
+    let options = Options::parse_with_limit(nested, Some(limit))?;
     let exclude = cfg.get("searchexclude").unwrap_or("").to_lowercase();
     let mut literals = vec![];
     let mut expressions = vec![];

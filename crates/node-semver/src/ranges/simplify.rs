@@ -10,7 +10,7 @@ pub fn simplify_with<'a>(
     o: Options,
 ) -> Result<String, Error> {
     let sorted = ordered(versions, o)?;
-    Ok(simplified(&sorted, range.into(), o))
+    simplified(&sorted, range.into(), o)
 }
 
 /// npm's simplifyRange sorts the input by SemVer precedence before checking
@@ -34,7 +34,7 @@ pub fn simplify_input_in_place<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
     for (slot, &(_, raw)) in versions.iter_mut().zip(&sorted) {
         *slot = raw;
     }
-    Ok(simplified(&sorted, range.into(), options))
+    simplified(&sorted, range.into(), options)
 }
 
 fn ordered<'a, T: Copy + Into<VersionInput<'a>>>(
@@ -61,10 +61,10 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
     sorted: &[(Cow<'a, SemVer>, T)],
     input: RangeInput<'_>,
     o: Options,
-) -> String {
+) -> Result<String, Error> {
     // satisfies returns false on invalid ranges.
     let Ok(r) = Range::from_input(input, o) else {
-        return String::new();
+        return Ok(String::new());
     };
     let range = match input {
         RangeInput::Raw(raw) => raw,
@@ -77,7 +77,7 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
         let included = if strict_strings && let VersionInput::Text(text) = (*raw).into() {
             r.test_str(text)
         } else {
-            r.test(v)
+            r.try_test(v)?
         };
         if included {
             first.get_or_insert(i);
@@ -107,7 +107,7 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
             // three UTF-8 bytes, so this bound also covers Unicode spaces
             // in raw inputs without repeatedly scanning the output.
             if result.len() >= range.len().saturating_mul(3) {
-                return range.to_owned();
+                return Ok(range.to_owned());
             }
         }
     }
@@ -123,10 +123,32 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
         }
     }
     if result.encode_utf16().count() < range.encode_utf16().count() {
-        result
+        Ok(result)
     } else {
-        range.to_string()
+        Ok(range.to_string())
     }
+}
+
+// npm/node-semver 10745038 ranges/simplify.js calls satisfies even
+// when sort skips the only item and never reconstructs a parsed object.
+#[test]
+fn simplify_checks_singleton_versions_at_the_first_non_wildcard_comparator() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let version = SemVer::parse_with("1.2.3-09007199254740991", loose).unwrap();
+    let run = |range: &str, options| simplify_input_in_place(&mut [&version], range, options);
+    let strict = Options::default();
+    assert_eq!(run(">=1.2.3-0", strict), Err(Error::InvalidVersion));
+    assert_eq!(run(">=1.2.3-0", loose).unwrap(), "*");
+    assert_eq!(run("invalid", strict).unwrap(), "");
+    assert_eq!(run("*", strict).unwrap(), "");
+    let pre = Options {
+        include_prerelease: true,
+        ..strict
+    };
+    assert_eq!(run("*", pre).unwrap(), "*");
 }
 
 // npm/node-semver 10745038 test/ranges/simplify.js, extended to

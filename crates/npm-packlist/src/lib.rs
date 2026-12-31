@@ -171,6 +171,22 @@ fn compile_files_glob(pattern: &str, magic: bool) -> Option<GlobMatcher> {
         .map(|glob| glob.compile_matcher())
 }
 
+// A pipe inside a class is literal. Do not split a class into multiple
+// globset alternatives or reinterpret an incomplete class as an arm.
+fn independent_classes(body: &str) -> bool {
+    let mut inside = false;
+    for byte in body.bytes() {
+        match byte {
+            b'[' if !inside => inside = true,
+            b']' if inside => inside = false,
+            b'[' | b']' => return false,
+            b'|' if inside => return false,
+            _ => {}
+        }
+    }
+    !inside
+}
+
 // globSync recognizes alternation and optional groups inside files
 // patterns. Keep the groups independent instead of expanding every
 // combination. Leave nested groups and character classes untouched.
@@ -204,7 +220,8 @@ fn file_extglobs(mut pattern: &str) -> Option<String> {
         // parenthesis in a class or split its literal pipe into arms.
         if prefix.contains(')')
             || prefix.rsplit(']').next()?.contains('[')
-            || body.contains(['(', '/', ',', '[', ']'])
+            || body.contains(['(', '/', ',', '{', '}'])
+            || !independent_classes(body)
             || body.contains("**")
         {
             return None;
@@ -689,7 +706,7 @@ fn can_omit_group(prefix: &str, suffix: &str) -> bool {
 }
 
 // GitignoreBuilder discards the empty arm in e.g. index{,.min}.js.
-// Split one optional literal group into two rules without constructing
+// Split one optional group into two rules without constructing
 // a Cartesian product or changing the meaning of adjacent wildcards.
 fn optional_brace(line: &str) -> Option<[String; 2]> {
     if !line.contains('{') || line.contains(['(', ')']) {
@@ -700,7 +717,10 @@ fn optional_brace(line: &str) -> Option<[String; 2]> {
         let (group, suffix) = tail.split_once('}')?;
         // Independent classes include those emitted for numeric ranges.
         // Leave groups that cross a class boundary to the base matcher.
-        if before.rsplit(']').next()?.contains('[') || group.contains(['{', '[', ']']) {
+        if before.rsplit(']').next()?.contains('[')
+            || group.contains('{')
+            || !group.split(',').all(independent_classes)
+        {
             return None;
         }
         rest = suffix;
@@ -711,7 +731,7 @@ fn optional_brace(line: &str) -> Option<[String; 2]> {
         if !can_omit_group(prefix, suffix)
             || !group
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-_,+".contains(&b))
+                .all(|b| b.is_ascii_alphanumeric() || b".-_,+[]".contains(&b))
         {
             return None;
         }
@@ -735,7 +755,7 @@ fn optional_ignore(line: &str) -> Option<[String; 2]> {
         || line.strip_prefix('!').unwrap_or(line).contains(['!', '#'])
         || !body
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.|".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.|[]".contains(&b))
     {
         return None;
     }

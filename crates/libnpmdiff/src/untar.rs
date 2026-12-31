@@ -13,8 +13,20 @@ pub struct File {
 pub struct Source {
     pub name: Option<String>,
     pub version: String,
+    pub version_is_string: bool,
     pub files: Vec<String>,
     pub refs: HashMap<String, File>,
+}
+
+impl Source {
+    pub(super) fn set_manifest(&mut self, pkg: &serde_json::Value) -> Result<(), String> {
+        self.name = pkg["name"].as_str().map(str::to_owned);
+        // The patch header interpolates manifest.version. Preserve the
+        // original type separately for registry identity validation.
+        self.version = PackageJson::version_key(pkg)?.into_owned();
+        self.version_is_string = pkg["version"].is_string();
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -89,7 +101,10 @@ pub fn read_with(
         let fetched = fetch(name, &spec.raw_spec)?;
         let source = crate::archive::read_from(&fetched.bytes[..], include)
             .map_err(crate::archive::diagnostic)?;
-        if source.name.as_deref() != Some(name) || source.version != fetched.version {
+        if source.name.as_deref() != Some(name)
+            || !source.version_is_string
+            || source.version != fetched.version
+        {
             return Err(
                 "EMANIFESTMISMATCH: downloaded tarball does not match registry metadata".into(),
             );
@@ -119,20 +134,31 @@ pub fn read_with(
         return Err("Expected regular package.json in diff source".into());
     }
     let mut manifest = PackageJson::load(&root)?;
-    manifest.normalize_steps(&["bin"], None)?;
-    let mut pkg = manifest.content;
-    let mut source = Source {
-        name: pkg["name"].as_str().map(str::to_owned),
-        version: pkg["version"].as_str().unwrap_or("undefined").into(),
-        files: vec![],
-        refs: HashMap::new(),
-    };
     // tarball.js tests relative(where, resolved), so a shared
     // node_modules ancestor does not mark a sibling as installed.
     let in_modules = match modules_parent(path) {
         Some(dir) => std::path::absolute(cwd).is_ok_and(|base| !base.starts_with(dir)),
         None => false,
     };
+    // A directory goes through DirFetcher, which strips project-local
+    // patches from the packed manifest. Installed copies bypass DirFetcher.
+    // Render before bin normalization, then restore the declaration so the
+    // packlist still excludes the referenced files.
+    let mut packed_manifest = None;
+    if !in_modules
+        && include("package/package.json")
+        && let Some(patches) = manifest
+            .content
+            .as_object_mut()
+            .and_then(|fields| fields.shift_remove("patchedDependencies"))
+    {
+        packed_manifest = Some(manifest.render_for_pack()?.into_bytes());
+        manifest.content["patchedDependencies"] = patches;
+    }
+    manifest.normalize_steps(&["bin"], None)?;
+    let mut pkg = manifest.content;
+    let mut source = Source::default();
+    source.set_manifest(&pkg)?;
     // nodeModulesTarball uses installed-package-contents, so the publish
     // whitelist must not hide generated files. Retain packlist's ignore
     // and link protections, including the whitelist for linked workspaces.
@@ -177,7 +203,13 @@ pub fn read_with(
         if modpkg_pacote::dir::is_package_bin(&pkg, &name) {
             mode |= 0o111;
         }
-        let data = fs::read(path).map_err(|e| e.to_string())?;
+        let data = if name == "package.json"
+            && let Some(bytes) = packed_manifest.take()
+        {
+            bytes
+        } else {
+            fs::read(path).map_err(|e| e.to_string())?
+        };
         source.refs.insert(
             name.clone(),
             File {

@@ -231,7 +231,12 @@ fn extglob_segment(mut segment: &str, result: &mut String) -> Option<()> {
         let optional = before.ends_with('?');
         let prefix = before.strip_suffix(['@', '?'])?;
         let (body, suffix) = rest.split_once(')')?;
-        if !simple(prefix) || body.contains(['(', ')', '[', ']', '{', '}', ',']) {
+        // Keep classes inside individual arms. A pipe within a class
+        // is a literal, so never turn a split class into alternatives.
+        if !simple(prefix)
+            || body.contains(['(', ')', '{', '}', ','])
+            || body.contains(['[', ']']) && !body.split('|').all(simple)
+        {
             return None;
         }
         result.push_str(prefix);
@@ -1542,6 +1547,10 @@ mod tests {
             ("p{1..2}@(a|b)", vec!["p1a", "p1b", "p2a", "p2b"]),
             ("p{1,2}?(a)", vec!["p1", "p1a", "p2", "p2a"]),
             ("p@(a|b){1,2}", vec!["pa1", "pb2"]),
+            ("p@([12]a|1b)", vec!["p1a", "p1b", "p2a"]),
+            ("p@([12]b|a1)", vec!["p1b", "p2b", "pa1"]),
+            ("p?([12])", vec!["p1", "p2"]),
+            ("p@([ab]1|b2)", vec!["pa1", "pb2"]),
         ] {
             lock["packages"][""]["workspaces"] = json!([rule]);
             let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();

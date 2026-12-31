@@ -31,6 +31,31 @@ fn check(case: &str, a: &Source, b: &Source, opts: Options) {
     assert_eq!(format(a, b, &opts), snapshots[case], "{case}");
 }
 
+// Intentional difference from npm/cli 7acc3775 workspaces/libnpmdiff/lib/
+// untar.js and format-diff.js. Neither kind of file should lose a byte
+// change when the two replacement strings compare equal.
+#[test]
+fn distinct_invalid_utf8_payloads_remain_visible_without_a_text_hunk() {
+    let opts = Options {
+        name_only: true,
+        ..Options::default()
+    };
+    for name in ["file.png", "file.txt"] {
+        let input = |byte| {
+            let mut item = source("1.0.0", &[(name, "100644", "")]);
+            item.refs.get_mut(name).unwrap().data.push(byte);
+            item
+        };
+        let a = input(0xfe);
+        let b = input(0xff);
+        assert_eq!(format(&a, &a, &opts), "");
+        assert_eq!(format(&a, &b, &opts), name);
+        let patch = format(&a, &b, &Options::default());
+        assert!(patch.starts_with(&format!("diff --git a/{name} b/{name}\n")));
+        assert!(!patch.contains("@@"));
+    }
+}
+
 #[test]
 fn filename_extensions() {
     for name in [
@@ -869,6 +894,7 @@ fn only_named_registry_specs_delegate_to_registry_transport() {
     for pkg in [
         r#"{"name":"unrelated","version":"1.0.0"}"#,
         r#"{"name":"abbrev","version":"2.0.0"}"#,
+        r#"{"name":"abbrev","version":["1.0.0"]}"#,
     ] {
         archive(root, &[("package/package.json", pkg)]);
         assert!(
@@ -878,6 +904,62 @@ fn only_named_registry_specs_delegate_to_registry_transport() {
                 .starts_with("EMANIFESTMISMATCH")
         );
     }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/index.js passes both
+// manifest versions to format-diff.js for template interpolation.
+#[test]
+fn local_version_labels_match_javascript_for_directories_and_archives() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let after = source("2.0.0", &[]);
+    for (raw, label) in [
+        ("null", "null"),
+        ("false", "false"),
+        ("1e21", "1e+21"),
+        (r#"["1.0.0"]"#, "1.0.0"),
+        (r#"["1",2]"#, "1,2"),
+        ("{}", "[object Object]"),
+    ] {
+        let pkg = format!(r#"{{"name":"demo","version":{raw}}}"#);
+        std::fs::write(root.join("package.json"), &pkg).unwrap();
+        archive(root, &[("package/package.json", &pkg)]);
+        for spec in ["./", "./fixture.tgz"] {
+            let before = crate::untar::read(spec, root, &["package.json".into()]).unwrap();
+            let patch = format(&before, &after, &Options::default());
+            let index = format!("index v{label}..v2.0.0 ");
+            assert!(patch.contains(&index), "{patch}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/tarball.js and npm/pacote
+// v22.0.1 test/dir-patched-dependencies.js, preserving manifest formatting.
+#[test]
+fn diff_strips_project_patches_only_when_packing_a_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let fields = "{\r\n\t\"name\": \"demo\",\r\n\t\"bin\": \"./tool\"";
+    let patches = r#""patchedDependencies": {"dep": "dep.patch"}"#;
+    let raw = format!("{fields},\r\n\t{patches}\r\n}}\r\n");
+    let stripped = format!("{fields}\r\n}}\r\n");
+    for dir in ["project", "node_modules/demo"] {
+        let path = root.join(dir);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("package.json"), &raw).unwrap();
+        std::fs::write(path.join("dep.patch"), "local").unwrap();
+        let source = crate::untar::read(&format!("./{dir}"), root, &[]).unwrap();
+        let expected = if dir == "project" { &stripped } else { &raw };
+        assert_eq!(source.refs["package.json"].data, expected.as_bytes());
+        let original = std::fs::read(path.join("package.json")).unwrap();
+        assert_eq!(original, raw.as_bytes());
+        if dir == "project" {
+            assert!(!source.refs.contains_key("dep.patch"));
+        }
+    }
+    archive(root, &[("package/package.json", &raw)]);
+    let source = crate::untar::read("./fixture.tgz", root, &[]).unwrap();
+    assert_eq!(source.refs["package.json"].data, raw.as_bytes());
 }
 
 #[test]

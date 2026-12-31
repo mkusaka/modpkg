@@ -33,17 +33,30 @@ pub fn satisfies_input<'a>(
     range: impl Into<RangeInput<'a>>,
     options: Options,
 ) -> bool {
-    match range.into() {
-        RangeInput::Raw(raw) => {
-            let Some(version) = parse_with(version, options) else {
-                return false;
-            };
-            Range::test_spec(raw, &version, options)
-        }
-        input => Range::from_input(input, options).is_ok_and(|range| {
-            parse_with(version, range.test_options()).is_some_and(|v| range.test(&v))
-        }),
+    try_satisfies_input(version, range, options).unwrap_or(false)
+}
+
+/// Like functions/satisfies.js, catch invalid range construction but
+/// preserve an error raised by Comparator.test on a parsed version.
+pub fn try_satisfies_input<'a>(
+    version: impl Into<VersionInput<'a>>,
+    range: impl Into<RangeInput<'a>>,
+    options: Options,
+) -> Result<bool, Error> {
+    let (version, range) = (version.into(), range.into());
+    if let (VersionInput::Text(raw), RangeInput::Raw(spec)) = (version, range) {
+        let Some(version) = parse_with(raw, options) else {
+            return Ok(false);
+        };
+        return Ok(Range::test_spec(spec, &version, options));
     }
+    let Ok(range) = Range::from_input(range, options) else {
+        return Ok(false);
+    };
+    let Some(version) = parse_with(version, range.test_options()) else {
+        return Ok(false);
+    };
+    range.try_test(&version)
 }
 
 mod diff;
@@ -164,6 +177,33 @@ fn satisfies_preserves_parsed_versions_and_rebuilds_ranges() {
     assert!(satisfies_input(&v, "1.2", options));
     assert!(!satisfies_input(&v, "blerg", options));
     assert!(!satisfies_input("bad", &r, loose));
+}
+
+// npm/node-semver 10745038 functions/satisfies.js catches only the
+// Range constructor. A wildcard bypasses cmp, even for a loose SemVer.
+#[test]
+fn checked_satisfaction_keeps_comparison_errors_separate_from_parse_misses() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let v = SemVer::parse_with("1.2.3-09007199254740991", loose).unwrap();
+    let strict = Options::default();
+    let spec = ">=1.2.3-0";
+    let range = Range::parse(spec).unwrap();
+    let error = Err(Error::InvalidVersion);
+    assert_eq!(try_satisfies_input(&v, spec, strict), error);
+    assert_eq!(try_satisfies_input(&v, &range, strict), error);
+    assert!(!satisfies_input(&v, &range, strict));
+    assert_eq!(try_satisfies_input(&v, spec, loose), Ok(true));
+    assert_eq!(try_satisfies_input(&v, "invalid", strict), Ok(false));
+    assert_eq!(try_satisfies_input("invalid", &range, strict), Ok(false));
+    assert_eq!(try_satisfies_input(&v, "*", strict), Ok(false));
+    let pre = Options {
+        include_prerelease: true,
+        ..strict
+    };
+    assert_eq!(try_satisfies_input(&v, "*", pre), Ok(true));
 }
 
 // npm/node-semver 10745038 test/functions/clean.js, "clean tests".

@@ -128,8 +128,7 @@ fn unpack(
             let text = String::from_utf8_lossy(&data);
             let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
             let pkg: serde_json::Value = serde_json::from_str(text)?;
-            source.name = pkg["name"].as_str().map(str::to_owned);
-            source.version = pkg["version"].as_str().unwrap_or("undefined").to_owned();
+            source.set_manifest(&pkg).map_err(io::Error::other)?;
             manifest = true;
             if !selected {
                 continue;

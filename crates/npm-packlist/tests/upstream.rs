@@ -200,7 +200,14 @@ fn optional_brace_suffixes_in_ignores_keep_the_empty_choice() {
             "b.js":"", "b.min.js":"", "sub":{"a.js":""}
         }),
     );
-    for rules in ["a{,.min,.map}.js", "a{.min,.map,}.js", "*.js\n!b{,.min}.js"] {
+    for rules in [
+        "a{,.min,.map}.js",
+        "a{.min,.map,}.js",
+        "*.js\n!b{,.min}.js",
+        "a{,.[m]in,.ma[p]}.js",
+        "a{.mi[n],.map,}.js",
+        "*.js\n!b{,.[mn]in}.js",
+    ] {
         fs::write(root.join(".npmignore"), rules).unwrap();
         let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
         assert_eq!(files, ["b.js", "b.min.js", "package.json"], "{rules}");
@@ -964,16 +971,21 @@ fn file_classes_and_extglobs_share_a_segment() {
     for files in [
         ["p[12]@(a|b)", "!p[12]?(a)", "p@(a|b)[12]"],
         ["p{1..2}@(a|b)", "!p{1,2}?(a)", "p@(a|b){1,2}"],
+        ["p@([12]a|[12]b)", "!p?([12]a)", "p@([ab]1|[ab]2)"],
     ] {
         let pkg = serde_json::json!({"files":files});
         let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
         assert_eq!(files, ["p1b", "p2b", "pa1", "pb2", "package.json"]);
     }
     // npm/cli 7acc3775 ignore-walk passes these same groups to minimatch.
-    let ignore = "p{1..2}@(a|b)\n!p{1,2}?(a)\np@(a|b){1,2}";
-    fs::write(root.join(".npmignore"), ignore).unwrap();
-    let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
-    assert_eq!(files, ["p1", "p1a", "p2", "p2a", "package.json"]);
+    for ignore in [
+        "p{1..2}@(a|b)\n!p{1,2}?(a)\np@(a|b){1,2}",
+        "p@([12]a|[12]b)\n!p?([12]a)\np@([ab]1|[ab]2)",
+    ] {
+        fs::write(root.join(".npmignore"), ignore).unwrap();
+        let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+        assert_eq!(files, ["p1", "p1a", "p2", "p2a", "package.json"]);
+    }
 }
 
 // npm/cli 7acc3775 minimatch braceExpand runs before class matching

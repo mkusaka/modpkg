@@ -65,12 +65,7 @@ fn exact_subset(v: &SemVer, dom: &[Comparator], o: Options) -> Result<bool, Erro
         let Ok(range) = Range::parse_with(&c.to_string(), o) else {
             return Ok(false);
         };
-        let version = if range.set[0][0].semver.is_some() {
-            SemVer::from_version(v, o)?
-        } else {
-            std::borrow::Cow::Borrowed(v)
-        };
-        if !range.test(&version) {
+        if !range.try_test(v)? {
             return Ok(false);
         }
     }
