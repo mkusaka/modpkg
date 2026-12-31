@@ -270,3 +270,54 @@ fn configured_member_prune_preserves_siblings_and_respects_root_overrides() {
     assert!(root.join("packages/b/node_modules/abbrev").is_dir());
     assert!(root.join("node_modules/loose").is_dir());
 }
+
+#[test]
+fn lock_only_never_applies_a_workspace_removal_plan() {
+    for (cwd, args) in [
+        ("", vec!["--workspace=a", "--package-lock-only"]),
+        ("packages/a", vec!["--package-lock-only"]),
+        (
+            "",
+            vec!["-w", "b", "--include-workspace-root", "--package-lock-only"],
+        ),
+        (
+            "",
+            vec![
+                "-w",
+                "a",
+                "--workspace=b",
+                "--package-lock-only",
+                "--no-save",
+            ],
+        ),
+    ] {
+        let temp = fixture();
+        let root = temp.path();
+        let member_a = root.join("node_modules/a");
+        let member_b = root.join("node_modules/b");
+        let links = [
+            fs::read_link(&member_a).unwrap(),
+            fs::read_link(&member_b).unwrap(),
+        ];
+        let live = [
+            "node_modules/shared/node_modules/nested",
+            "node_modules/rootdep/node_modules/other",
+            "node_modules/loose",
+            "packages/a/node_modules/once",
+            "packages/b/node_modules/abbrev",
+        ]
+        .map(|p| root.join(p).join("package.json"));
+        let before = live.each_ref().map(|p| fs::read(p).unwrap());
+        let report = plan(&root.join(cwd), &args, false);
+        assert_eq!(report["removed"], 0, "{args:?}");
+        assert_eq!(report["remove"], json!([]));
+        assert_eq!(live.each_ref().map(|p| fs::read(p).unwrap()), before);
+        assert_eq!(
+            [
+                fs::read_link(member_a).unwrap(),
+                fs::read_link(member_b).unwrap()
+            ],
+            links
+        );
+    }
+}
