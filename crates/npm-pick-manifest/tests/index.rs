@@ -98,6 +98,37 @@ fn array_version_indexes_count_only_when_visible_at_the_cutoff() {
     assert_eq!(failed(&restricted, &opts).code, "ETARGET");
 }
 
+// npm/npm-pick-manifest 32e5062c lib/index.js uses Object.entries
+// before semver filtering and Object.keys for diagnostic versions.
+#[test]
+fn string_version_tables_use_utf16_indices_for_history_and_errors() {
+    let failed = |p: &Value, opts: &Options| pick_manifest(p, "*", opts).unwrap_err();
+    let mut opts = Options::default();
+    let mut p = json!({"name":"demo","versions":"😀","time":{"0":"bad"}});
+    let err = failed(&p, &opts);
+    assert_eq!(err.code, "ETARGET");
+    assert_eq!(err.versions, ["0", "1"]);
+    p["time"]["1"] = json!("bad");
+    let err = failed(&p, &opts);
+    assert_eq!(err.code, "ENOVERSIONS");
+    assert_eq!(err.versions, ["0", "1"]);
+
+    let staged = json!({"stagedVersions":{"versions":"x"}});
+    assert_eq!(failed(&staged, &opts).code, "ENOVERSIONS");
+    opts.include_staged = true;
+    assert_eq!(failed(&staged, &opts).code, "ETARGET");
+    let restricted = json!({"policyRestrictions":{"versions":"x"}});
+    assert_eq!(failed(&restricted, &opts).code, "ETARGET");
+
+    let mut large = json!({"name":"demo","versions":"x".repeat(4097),"time":{}});
+    for i in 0..4096 {
+        large["time"][i.to_string()] = json!("bad");
+    }
+    let err = failed(&large, &opts);
+    assert_eq!(err.code, "ETARGET");
+    assert_eq!(err.versions.len(), 4096);
+}
+
 // npm/npm-pick-manifest 32e5062c lib/index.js recurses for a tag
 // published after the cutoff and throws ENOVERSIONS inside that call.
 #[test]

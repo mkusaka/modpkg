@@ -361,6 +361,25 @@ fn zero_step_ranges_select_adjacent_files() {
     }
 }
 
+// npm/cli 7acc3775 brace-expansion expandSequence crosses the ASCII
+// case boundary both in npm-packlist globSync and in ignore-walk.
+#[test]
+fn mixed_case_ranges_share_empty_and_literal_punctuation_choices() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["xZ", "xa", "x[", "x]", "x", "x^", "x_", "x`", "xB"] {
+        fs::write(root.join(format!("{name}.js")), "").unwrap();
+    }
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let pkg = serde_json::json!({"files":["x{Z..a}.js"]});
+    let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(paths.len(), 9);
+    assert!(paths.iter().all(|name| name != "xB.js"));
+    fs::write(root.join(".npmignore"), "x{Z..a}.js\n").unwrap();
+    let paths = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+    assert_eq!(paths, ["xB.js", "package.json"]);
+}
+
 // npm/cli 7acc3775 brace-expansion expandSequence: a padded step
 // activates zero filling without contributing to the width.
 #[test]
@@ -632,6 +651,11 @@ fn file_patterns_normalize_internal_separators_before_negation() {
         vec!["lib//sub/./*.js", "!lib/./sub/b.js"],
         vec!["./lib/./sub/.", "!lib///sub/b.js", "!lib//sub/other.txt"],
         vec!["lib//*/a.js"],
+        vec!["/./lib/sub/a.js"],
+        vec!["/./lib/sub/*.js", "!/./lib/sub/b.js"],
+        vec!["absent/../lib/sub/a.js"],
+        vec!["lib/*/../sub/*.js", "!lib/sub/absent/../b.js"],
+        vec!["lib/sub/a.js", "../outside.js", "lib/../../outside.js"],
     ] {
         let pkg = serde_json::json!({"files":files});
         let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
@@ -1225,6 +1249,62 @@ fn main_and_browser_keep_dot_components_in_strict_rules() {
     );
 }
 
+// npm/npm-packlist v11.3.0 test/package-json-main.js and processPackage
+// use ignore-walk's minimatch slashSplit on the strict entry points.
+#[test]
+fn strict_entry_points_collapse_separator_runs_but_keep_directory_markers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut pkg = serde_json::json!({
+        "name":"demo","files":[],"main":"src//main.js","browser":"src///sub//entry.js"
+    });
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":pkg.to_string(),
+            "src":{"main.js":"","other.js":"","sub":{"entry.js":""}}
+        }),
+    );
+    let list = |pkg: &Value| modpkg_npm_packlist::packlist(tmp.path(), pkg).unwrap();
+    let expected = ["src/sub/entry.js", "src/main.js", "package.json"];
+    assert_eq!(list(&pkg), expected);
+    pkg["main"] = "src//main.js/".into();
+    pkg["browser"] = "src/./sub//entry.js".into();
+    assert_eq!(list(&pkg), ["package.json"]);
+}
+
+// npm/cli 7acc3775 npm-packlist processPackage injects !/main and
+// !/browser before ignore-walk trims and minimatch folds each rule.
+#[test]
+fn strict_entry_points_preserve_leading_spaces_and_resolve_local_parent_pairs() {
+    let tmp = tempfile::tempdir().unwrap();
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":"{}", "src":{"main.js":"","sub":{"entry.js":""}}
+        }),
+    );
+    let list = |main: &str, browser: &str| {
+        let pkg = serde_json::json!({"files":[], "main":main, "browser":browser});
+        modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap()
+    };
+    assert_eq!(
+        list("src/main.js\u{feff}", "src/sub/entry.js\u{85}"),
+        ["src/main.js", "package.json"]
+    );
+    assert_eq!(
+        list(" src/main.js", "src/sub/entry.js\t"),
+        ["src/sub/entry.js", "package.json"]
+    );
+    assert_eq!(
+        list("src/absent/../main.js", "tmp/../src/sub/entry.js"),
+        ["src/sub/entry.js", "src/main.js", "package.json"]
+    );
+    assert_eq!(
+        list("../src/main.js", "tmp/../../src/sub/entry.js"),
+        ["package.json"]
+    );
+}
+
 // npm/npm-packlist v11.3.0 test/package-json-main.js:52 and
 // test/package-json-bin-multiple.js:37, with different on-disk spelling.
 #[test]
@@ -1456,6 +1536,32 @@ fn ignore_rules_collapse_repeated_separators_before_matching() {
         fs::write(tmp.path().join(name), rules).unwrap();
         let files = modpkg_npm_packlist::packlist(tmp.path(), &serde_json::json!({})).unwrap();
         assert_eq!(files, ["other/lib/a.js", "lib/b.js", "package.json"]);
+    }
+}
+
+// npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
+// uses minimatch levelOneOptimize before testing matchBase and anchors.
+#[test]
+fn ignore_rules_fold_ordinary_parent_segments_without_traversing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", "a.js":"",
+            "src":{"a.js":"", "nested":{"b.js":""}}
+        }),
+    );
+    for (rule, mut expected) in [
+        ("absent/../a.js", vec!["src/nested/b.js"]),
+        ("/absent/../a.js", vec!["src/a.js", "src/nested/b.js"]),
+        ("src/nested/../a.js", vec!["a.js", "src/nested/b.js"]),
+        ("*.js\n!foo/../a.js", vec!["a.js", "src/a.js"]),
+    ] {
+        fs::write(root.join(".npmignore"), rule).unwrap();
+        let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+        expected.push("package.json");
+        assert_eq!(files, expected, "{rule}");
     }
 }
 

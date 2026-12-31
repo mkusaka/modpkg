@@ -442,6 +442,9 @@ fn scripts(data: &mut Map<String, Value>, fix: bool, mut changes: Option<&mut Ve
             if let Some(rest) = path
                 .strip_prefix("node_modules")
                 .and_then(|s| s.strip_prefix(['/', '\\']))
+                // normalize.js uses an unescaped dot here. Keep the
+                // directory literal so e.g. xbin/tool is never changed
+                // into a different command resolved through PATH.
                 .and_then(|s| s.strip_prefix(".bin"))
                 .and_then(|s| s.strip_prefix(['/', '\\']))
             {

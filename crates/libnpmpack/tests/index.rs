@@ -200,6 +200,34 @@ fn directory_bins_reach_all_hooks_without_changing_tar_modes() {
     assert_eq!(entry["mode"], 0o600);
 }
 
+// npm/cli 7acc3775 pacote/lib/dir.js prepareDir: package-json binDir
+// only falls back to directories.bin when the original bin is falsy.
+#[cfg(unix)]
+#[test]
+fn prepare_uses_the_original_bin_to_choose_directory_expansion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("tools")).unwrap();
+    fs::write(root.join("tools/demo"), "").unwrap();
+    for (bin, expected) in [
+        (json!({}), "none"),
+        (json!([]), "none"),
+        (json!({"demo":5}), "none"),
+        (json!(false), "tools/demo"),
+        (json!(0), "tools/demo"),
+        (json!(""), "tools/demo"),
+    ] {
+        let pkg = json!({
+            "name":"demo", "version":"1.0.0", "directories":{"bin":"tools"},
+            "bin":bin, "scripts":{"prepare":"echo ${npm_package_bin_demo:-none} >seen"}
+        });
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        Package::load(root).unwrap().pack(&options(root)).unwrap();
+        let seen = fs::read_to_string(root.join("seen")).unwrap();
+        assert_eq!(seen.trim(), expected, "{bin}");
+    }
+}
+
 // npm/cli 7acc3775 libnpmpack and pacote/lib/dir.js use distinct
 // manifests. @npmcli/run-script/lib/run-script-pkg.js logs pkg._id.
 #[test]
@@ -275,6 +303,29 @@ fn prepare_edits_the_payload_but_not_the_tar_bin_filter() {
     for (name, mode) in [("old.js", 0o711), ("new.js", 0o600)] {
         let file = files.iter().find(|file| file["path"] == name).unwrap();
         assert_eq!(file["mode"], mode, "{name}");
+    }
+}
+
+// npm/cli 7acc3775 pacote/lib/dir.js manifest() calls package-json
+// normalize before running prepare, including when ignoreScripts is set.
+#[test]
+fn directory_bins_are_validated_even_when_scripts_are_disabled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut opts = options(root);
+    opts.ignore_scripts = true;
+    fs::write(root.join("run.js"), "").unwrap();
+    for dir in [json!(true), json!(1), json!([]), json!({})] {
+        let mut pkg = json!({
+            "name":"demo", "version":"1.0.0", "directories":{"bin":dir}
+        });
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let err = Package::load(root).unwrap().pack(&opts).unwrap_err();
+        assert_eq!(err.to_string(), "ref.replace is not a function");
+
+        pkg["bin"] = json!({"demo":"run.js"});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        Package::load(root).unwrap().pack(&opts).unwrap();
     }
 }
 

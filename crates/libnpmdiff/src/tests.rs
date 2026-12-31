@@ -423,13 +423,33 @@ fn archive_filters_see_the_prefix_and_respect_minimatch_dot_rules() {
         check_files(root, &[filter], &[]);
     }
     check_files(root, &["package/lib/*.js"], &["lib/config.js"]);
+    // npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js constructs
+    // {package/,} before minimatch coalesces slashes. folderMatch does not.
+    for filter in ["/lib/*.js", "//lib/config.js", r"\lib\*.js"] {
+        check_files(root, &[filter], &["lib/config.js"]);
+    }
+    check_files(root, &["/lib"], &[]);
+    check_files(root, &["/package/lib/*.js"], &[]);
     // minimatch reduces parent segments after collapsing slash runs.
     // The independent folderMatch prefix still compares the raw filter.
     for filter in ["a/../lib/*.js", "lib//gone//../*.js", "*/../lib/*.js"] {
         check_files(root, &[filter], &["lib/config.js"]);
     }
     check_files(root, &["gone/../lib/**"], &scripts);
+    // npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js selects
+    // matchBase on the raw wildcard prefix, then minimatch folds parents.
+    for filter in ["*/../*.js", "*//gone/../../*.js"] {
+        check_files(root, &[filter], &scripts);
+    }
+    for filter in ["gone/../*.js", "*/../*.js/", "**/../*.js"] {
+        check_files(root, &[filter], &[]);
+    }
     check_files(root, &["missing/../lib"], &[]);
+    // minimatch checks matchBase after expanding the brace alternatives.
+    check_files(root, &["*{.js,/x.js}"], &scripts);
+    check_files(root, &["*{.js,/x}.js"], &[]);
+    let mixed = ["package.json", "lib/config.js", "lib/utils/x.js"];
+    check_files(root, &["*{.js,/x,.json}"], &mixed);
     check_files(root, &[r"lib\\utils"], &["lib/utils/x.js"]);
     check_files(root, &["lib//utils/*"], &["lib/utils/x.js"]);
     check_files(root, &["lib/.*.js"], &["lib/.hidden.js"]);
@@ -452,6 +472,7 @@ fn nested_tarball_and_globs() {
             ("./test/utils/b.js", "d"),
         ],
     );
+    check_files(root, &["/lib/*.js"], &[]);
     let all = check_files(
         root,
         &[],

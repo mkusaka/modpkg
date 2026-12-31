@@ -332,6 +332,33 @@ fn normalize_optional_only_and_strip_internal_keys() {
     );
 }
 
+// npm/package-json v8.0.0 lib/normalize.js scriptpath. The upstream
+// regexp also strips xbin and /bin here. Only rewrite the actual .bin
+// directory so fixing a manifest cannot redirect another command to PATH.
+#[test]
+fn scriptpath_only_removes_the_literal_bin_directory() {
+    let input = json!({"scripts":{
+        "a":"./node_modules/.bin/tool",
+        "b":r".\node_modules\.bin\tool",
+        "c":"node_modules/xbin/tool",
+        "d":"node_modules//bin/tool",
+        "e":"node_modules/😀bin/tool"
+    }});
+    let mut pkg = fixture(input.clone());
+    pkg.normalize_steps(&["scripts"], None).unwrap();
+    assert_eq!(pkg.content["scripts"], input["scripts"]);
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["scriptpath"], Some(&mut changes))
+        .unwrap();
+    for key in ["a", "b"] {
+        assert_eq!(pkg.content["scripts"][key], "tool");
+    }
+    for key in ["c", "d", "e"] {
+        assert_eq!(pkg.content["scripts"][key], input["scripts"][key]);
+    }
+    assert_eq!(changes.len(), 2);
+}
+
 // Extend @npmcli/package-json v8.0.0 test/normalize.js script cleanup.
 #[test]
 fn script_arrays_preserve_indices_and_report_changes_in_enumeration_order() {

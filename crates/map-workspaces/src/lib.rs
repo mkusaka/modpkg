@@ -307,6 +307,37 @@ struct Pattern {
     parent: Option<GlobMatcher>,
     directory_only: bool,
     parts: Vec<Segment>,
+    dotted_paths: Box<[Pattern]>,
+}
+
+// A brace choice spanning directories cannot be split into segments.
+// Recheck explicit dot paths as whole arms, so a wildcard from another
+// arm cannot grant access to a different hidden name.
+fn dotted_paths(pattern: &str) -> Result<Box<[Pattern]>, Error> {
+    let mut paths = Vec::new();
+    if pattern.contains('.')
+        && let Some((prefix, rest)) = pattern.split_once('{')
+        && let Some((choices, suffix)) = rest.split_once('}')
+        && choices.contains('/')
+        && choices.contains(',')
+        && !pattern.contains(['[', ']', '(', ')'])
+        && !prefix.contains('}')
+        && !choices.contains('{')
+        && !suffix.contains(['{', '}'])
+    {
+        // Only expand one group and bound the total copied prefixes.
+        let count = choices.split(',').count();
+        let overhead = prefix.len() + suffix.len();
+        if count <= 128 && overhead.saturating_mul(count) <= 65_536 {
+            for choice in choices.split(',') {
+                let arm = format!("{prefix}{choice}{suffix}");
+                if arm.starts_with('.') || arm.contains("/.") {
+                    paths.push(Pattern::new(&arm)?);
+                }
+            }
+        }
+    }
+    Ok(paths.into_boxed_slice())
 }
 
 // Translate adjacent one-of and optional extglobs independently. Keep
@@ -404,9 +435,9 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
     result.into()
 }
 
-// minimatch expands brace ranges in either direction. When only the
-// last digit or ASCII letter changes, one class covers the entire range.
-fn brace_range(pattern: &str) -> Option<String> {
+/// Translate bounded minimatch sequences into globset alternatives
+/// shared by workspace discovery, package files and ignore rules.
+pub fn brace_range(pattern: &str) -> Option<String> {
     if !pattern.contains('{') {
         return None;
     }
@@ -543,9 +574,7 @@ fn sequence(range: &str) -> Option<String> {
     let a = last.as_bytes()[0];
     let numbers =
         common.bytes().all(|c| c.is_ascii_digit()) && a.is_ascii_digit() && b.is_ascii_digit();
-    let letters = common.is_empty()
-        && (a.is_ascii_lowercase() && b.is_ascii_lowercase()
-            || a.is_ascii_uppercase() && b.is_ascii_uppercase());
+    let letters = common.is_empty() && a.is_ascii_alphabetic() && b.is_ascii_alphabetic();
     if !numbers && !letters {
         return None;
     }
@@ -555,13 +584,30 @@ fn sequence(range: &str) -> Option<String> {
         .filter(|c| c.abs_diff(a).is_multiple_of(step))
         .map(char::from)
         .collect();
+    if letters && a.is_ascii_uppercase() != b.is_ascii_uppercase() {
+        // brace-expansion walks ASCII across the case boundary. The
+        // backslash expands to an empty alternative, never a separator.
+        let mut out = String::from("{");
+        for (i, ch) in choices.chars().enumerate() {
+            if i != 0 {
+                out.push(',');
+            }
+            match ch {
+                '[' => out.push_str("[[]"),
+                '\\' => {}
+                _ => out.push(ch),
+            }
+        }
+        out.push('}');
+        return Some(out);
+    }
     Some(format!("{common}[{choices}]"))
 }
 
-// npm/cli 7acc3775 minimatch levelOneOptimize reduces ordinary
-// segments before ".." lexically, even if the directory is absent.
-// Never traverse a parent. Preserve leading ".." and globstar cases.
-fn fold_parents(source: &str) -> Option<String> {
+/// npm/cli 7acc3775 minimatch levelOneOptimize reduces ordinary
+/// segments before ".." lexically, even if the directory is absent.
+/// Never traverse a parent. Preserve leading ".." and globstar cases.
+pub fn fold_parents(source: &str) -> Option<String> {
     if !source.contains("/..") {
         return None;
     }
@@ -629,6 +675,7 @@ impl Pattern {
             parent,
             directory_only: source.ends_with('/'),
             parts,
+            dotted_paths: dotted_paths(pattern)?,
         })
     }
 
@@ -643,6 +690,15 @@ impl Pattern {
         if key.is_empty() {
             return matches!(self.full.glob().glob(), "" | "**");
         }
+        // minimatch slashSplit also applies to the candidate. Keep the
+        // original lock key for callers that index package metadata.
+        let collapsed;
+        let key = if !key.starts_with('/') && key.contains("//") {
+            collapsed = collapse_slashes(key);
+            &collapsed
+        } else {
+            key
+        };
         !self.directory_only && glob_match(&self.full, key) && self.visible(key, true)
     }
 
@@ -661,7 +717,19 @@ impl Pattern {
     }
 
     fn visible(&self, key: &str, virtual_key: bool) -> bool {
-        (!key.starts_with('.') && !key.contains("/.")) || self.prefix_match(key, virtual_key)
+        if !key.starts_with('.') && !key.contains("/.") {
+            return true;
+        }
+        if self.dotted_paths.is_empty() {
+            return self.prefix_match(key, virtual_key);
+        }
+        self.dotted_paths.iter().any(|arm| {
+            if virtual_key {
+                arm.lock_match(key)
+            } else {
+                arm.directory_match(key)
+            }
+        })
     }
 
     // npm orders the discovered directories with minimatch({partial:true}).
@@ -697,11 +765,22 @@ impl Pattern {
     }
 }
 
+fn collapse_slashes(path: &str) -> String {
+    let mut value = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if ch != '/' || !value.ends_with('/') {
+            value.push(ch);
+        }
+    }
+    value
+}
+
 /// Match a complete inventory path without filesystem traversal. This uses
 /// the same minimatch segment and dot rules as virtual workspace discovery.
 pub struct PathPattern {
     compiled: Pattern,
     extended: bool,
+    basename: bool,
 }
 
 impl PathPattern {
@@ -710,13 +789,7 @@ impl PathPattern {
         // npm converts a backslash before a glob operator into a slash.
         let collapsed;
         let pattern = if pattern.contains("//") {
-            let mut value = String::with_capacity(pattern.len());
-            for ch in pattern.chars() {
-                if ch != '/' || !value.ends_with('/') {
-                    value.push(ch);
-                }
-            }
-            collapsed = value;
+            collapsed = collapse_slashes(pattern);
             &collapsed
         } else {
             pattern
@@ -790,7 +863,22 @@ impl PathPattern {
             };
             extended = true;
         }
-        Ok(Self { compiled, extended })
+        // A brace choice can have both a basename and a path arm.
+        // With literal separators, only slash-free arms can match a
+        // basename. Globstars need the complete path for dot guards.
+        let basename = !pattern.contains('/')
+            || pattern.contains('{') && pattern.contains(',') && !pattern.contains("**");
+        Ok(Self {
+            compiled,
+            extended,
+            basename,
+        })
+    }
+
+    /// Minimatch applies matchBase after coalescing separators and
+    /// reducing parent segments. A directory marker still counts.
+    pub fn matches_basename(&self, path: &str) -> bool {
+        self.basename && path.rsplit('/').next().is_some_and(|s| self.is_match(s))
     }
 
     pub fn is_match(&self, key: &str) -> bool {
@@ -886,6 +974,7 @@ fn virtual_pattern(source: &str) -> String {
     }
     let mut result = String::with_capacity(source.len());
     let mut chars = source.chars();
+    let mut group = None;
     while let Some(c) = chars.next() {
         if c == '\\' {
             match chars.next() {
@@ -896,6 +985,7 @@ fn virtual_pattern(source: &str) -> String {
                 Some('*') => result.push_str("[*]"),
                 Some('?') => result.push_str("[?]"),
                 Some('#') => result.push_str("[#]"),
+                Some(',') if group.is_some() => result.push_str("[,]"),
                 Some('[') => result.push_str("[[]"),
                 Some('{') => result.push_str("[{]"),
                 Some('}') => result.push_str("[}]"),
@@ -904,6 +994,20 @@ fn virtual_pattern(source: &str) -> String {
                 None => result.push('\\'),
             }
         } else if c != '/' || !result.ends_with('/') {
+            // brace-expansion protects quoted commas before deciding
+            // whether a group has more than one alternative.
+            if c == '{' {
+                group = Some(result.len());
+            } else if c == '}'
+                && let Some(start) = group.take()
+            {
+                let body = &result[start + 1..];
+                if body.contains("[,]") && body.split("[,]").all(|s| !s.contains(',')) {
+                    result.replace_range(start..=start, "[{]");
+                    result.push_str("[}]");
+                    continue;
+                }
+            }
             result.push(c);
         }
     }
@@ -1000,19 +1104,33 @@ fn get_package_name(pkg: &Value, path: &Path) -> String {
 }
 
 pub fn map_virtual(lockfile: &Value, cwd: &Path) -> Result<Workspaces, Error> {
+    map_virtual_from(lockfile, |key| Ok(cwd.join(key)))
+}
+
+fn map_virtual_from(
+    lockfile: &Value,
+    join: impl Fn(&str) -> Result<PathBuf, Error>,
+) -> Result<Workspaces, Error> {
     if missing(lockfile) {
         return Err(error(
             "EMAPWORKSPACESLOCKFILE",
             "mapWorkspaces.virtual missing lockfile info",
         ));
     }
-    let Some(packages) = lockfile.get("packages").and_then(Value::as_object) else {
-        return Ok(Workspaces::new());
+    let packages = match lockfile.get("packages") {
+        Some(Value::Object(packages)) => packages,
+        Some(Value::Null) => {
+            return Err(error(
+                "EWORKSPACESCONFIG",
+                "Cannot read properties of null (reading '')",
+            ));
+        }
+        _ => return Ok(Workspaces::new()),
     };
-    map_virtual_entries(
+    virtual_entries_from(
         packages.get("").unwrap_or(&Value::Null),
         packages.iter().map(|(path, value)| (path.as_str(), value)),
-        cwd,
+        join,
     )
 }
 
@@ -1023,6 +1141,14 @@ pub fn map_virtual_entries<'a>(
     root: &Value,
     entries: impl Iterator<Item = (&'a str, &'a Value)>,
     cwd: &Path,
+) -> Result<Workspaces, Error> {
+    virtual_entries_from(root, entries, |key| Ok(cwd.join(key)))
+}
+
+fn virtual_entries_from<'a>(
+    root: &Value,
+    entries: impl Iterator<Item = (&'a str, &'a Value)>,
+    join: impl Fn(&str) -> Result<PathBuf, Error>,
 ) -> Result<Workspaces, Error> {
     let patterns = append_negated_patterns(workspace_items(root)?, virtual_pattern)?;
     if patterns.patterns.is_empty() {
@@ -1052,7 +1178,15 @@ pub fn map_virtual_entries<'a>(
     for pattern in patterns.patterns {
         for &(_, key, pkg) in &candidates {
             if single || pattern.lock_match(key) {
-                let path = cwd.join(key);
+                let path = join(key)?;
+                // getPackageName reads pkg.name after path.join. A null
+                // record has no properties, unlike an unnamed object.
+                if pkg.is_null() {
+                    return Err(error(
+                        "EWORKSPACESCONFIG",
+                        "Cannot read properties of null (reading 'name')",
+                    ));
+                }
                 let name = get_package_name(pkg, &path);
                 results.insert(path, name);
             }
@@ -1192,6 +1326,26 @@ fn map_with_reader(
     map_patterns_with_reader(get_patterns(pkg)?, cwd, ignore, read)
 }
 
+// glob Ignore.add uses minimatch level two, then strips leading ./
+// components. A terminal dot is literal unless followed by a slash.
+fn disk_ignore(source: &str, directory_only: bool) -> Result<Pattern, Error> {
+    if source.starts_with('/') || source.contains('\\') {
+        return Pattern::new(source);
+    }
+    let mut parts = source.split('/').peekable();
+    let mut pattern = String::with_capacity(source.len());
+    while let Some(part) = parts.next() {
+        if part.is_empty() || part == "." && (directory_only || parts.peek().is_some()) {
+            continue;
+        }
+        if !pattern.is_empty() {
+            pattern.push('/');
+        }
+        pattern.push_str(part);
+    }
+    Pattern::workspace(&pattern)
+}
+
 fn map_patterns_with_reader(
     mut patterns: Patterns,
     cwd: &Path,
@@ -1211,8 +1365,19 @@ fn map_patterns_with_reader(
             *pattern = Pattern::new(directory)?;
         }
     }
+    // Exclusion ordering is already settled. Normalize disk-only
+    // ignore rules now, leaving virtual matching and re-inclusion intact.
+    for pattern in &mut patterns.negated {
+        let raw = pattern.full.glob().glob();
+        if raw.starts_with("./")
+            || raw.contains("/./")
+            || pattern.directory_only && raw.ends_with("/.")
+        {
+            *pattern = disk_ignore(raw, pattern.directory_only)?;
+        }
+    }
     for p in ignore {
-        patterns.negated.push(Pattern::new(p)?);
+        patterns.negated.push(disk_ignore(p, false)?);
     }
     let mut matches = Vec::new();
     for entry in workspace_entries(cwd, &patterns) {
@@ -1383,24 +1548,22 @@ pub fn map_virtual_with_options(options: &Value) -> Result<Workspaces, Error> {
     // Do not substitute the current directory for an invalid argument.
     let cwd = &options["cwd"];
     if !missing(cwd) && !cwd.is_string() {
-        let matches = map_virtual(lock, Path::new("."))?;
-        if matches.is_empty() {
-            return Ok(matches);
-        }
-        let received = match cwd {
-            Value::Array(_) => "an instance of Array".to_owned(),
-            Value::Object(_) => "an instance of Object".to_owned(),
-            Value::Bool(b) => format!("type boolean ({b})"),
-            _ => {
-                let label = modpkg_package_json::field_label(cwd)
-                    .map_err(|e| error("ERR_INVALID_ARG_TYPE", e))?;
-                format!("type number ({label})")
-            }
-        };
-        return Err(error(
-            "ERR_INVALID_ARG_TYPE",
-            format!(r#"The "path" argument must be of type string. Received {received}"#),
-        ));
+        return map_virtual_from(lock, |_| {
+            let received = match cwd {
+                Value::Array(_) => "an instance of Array".to_owned(),
+                Value::Object(_) => "an instance of Object".to_owned(),
+                Value::Bool(b) => format!("type boolean ({b})"),
+                _ => {
+                    let label = modpkg_package_json::field_label(cwd)
+                        .map_err(|e| error("ERR_INVALID_ARG_TYPE", e))?;
+                    format!("type number ({label})")
+                }
+            };
+            Err(error(
+                "ERR_INVALID_ARG_TYPE",
+                format!(r#"The "path" argument must be of type string. Received {received}"#),
+            ))
+        });
     }
     map_virtual(lock, &options_cwd(options)?)
 }
@@ -1450,6 +1613,63 @@ mod tests {
             lock["packages"][""]["workspaces"] = json!([pattern]);
             let result = map_virtual(&lock, Path::new(".")).unwrap();
             assert_eq!(result.into_keys().collect::<Vec<_>>(), expected, "{pattern}");
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces.virtual passes escapes
+    // through minimatch to brace-expansion's escapeBraces.
+    #[test]
+    fn quoted_lockfile_commas_do_not_start_new_alternatives() {
+        let mut lock = json!({"packages":{"":{}}});
+        for name in ["a", "b", "c", "a,b", "{a,b}"] {
+            lock["packages"][format!("p/{name}")] = json!({"name":name});
+        }
+        for (pattern, expected) in [
+            (r"p/{a\,b,c}", vec!["c", "a,b"]),
+            (r"p/{a\,b}", vec!["{a,b}"]),
+            (r"p/\{a,b\}", vec!["{a,b}"]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let result = map_virtual(&lock, Path::new(".")).unwrap();
+            assert_eq!(result.into_keys().collect::<Vec<_>>(), expected, "{pattern}");
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js and
+    // minimatch braceExpand test dot guards independently per arm.
+    #[test]
+    fn brace_choices_spanning_directories_match_only_explicit_dot_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = [
+            "packages/a",
+            ".hidden/b",
+            ".hidden/.inner/d",
+            "extras/.nested/c",
+            ".scratch/e",
+        ];
+        let mut lock = workspace_fixture(root, &names);
+        let both = vec![".hidden/b", "packages/a"];
+        for (patterns, expected) in [
+            (json!(["{packages/*,.hidden/*}"]), both.clone()),
+            (json!(["{*/*,.hidden/b}"]), both),
+            (
+                json!(["{.hidden/b,extras/.nested/*}"]),
+                vec![".hidden/b", "extras/.nested/c"],
+            ),
+            (
+                json!(["{.hidden/*,extras/.nested/*}", "!{.hidden/b,packages/*}"]),
+                vec!["extras/.nested/c"],
+            ),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                let mut keys = result.into_keys().collect::<Vec<_>>();
+                keys.sort_unstable();
+                assert_eq!(keys, expected);
+            }
         }
     }
 
@@ -1525,6 +1745,33 @@ mod tests {
             opts["ignore"] = ignore;
             let disk = map_workspaces_with_options(&opts).unwrap();
             assert_eq!(disk.into_keys().collect::<Vec<_>>(), expected);
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js passes
+    // explicit ignores and negated patterns through glob Ignore.add.
+    #[test]
+    fn disk_ignores_normalize_dot_segments_after_pattern_ordering() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["pkg/a", "pkg/b", "pkg/a/c"]);
+        let pkg = json!({"workspaces":["pkg/*","pkg/*/*"]});
+        for rule in ["pkg//a", "./pkg/a", "pkg/./a", "pkg/absent/../a"] {
+            let disk = map_workspaces(&pkg, root, &[rule]).unwrap();
+            assert_eq!(disk.into_keys().collect::<Vec<_>>(), ["pkg/b", "pkg/a/c"]);
+        }
+        let all = vec!["pkg/a", "pkg/b", "pkg/a/c"];
+        for (rule, expected) in [
+            ("!pkg/./a", vec!["pkg/b", "pkg/a/c"]),
+            ("!pkg/./a/**", vec!["pkg/b"]),
+            ("!pkg/a/.", all.clone()),
+            ("!pkg/a/./", vec!["pkg/b", "pkg/a/c"]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!(["pkg/*", "pkg/*/*", rule]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            assert_eq!(disk.into_keys().collect::<Vec<_>>(), expected, "{rule}");
+            assert_eq!(cached.into_keys().collect::<Vec<_>>(), all, "{rule}");
         }
     }
 
@@ -1718,6 +1965,31 @@ mod tests {
             let cached = map_virtual(&lock, root).unwrap();
             for result in [disk, cached] {
                 assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 brace-expansion expandSequence, used by glob
+    // and minimatch in @npmcli/map-workspaces/lib/index.js.
+    #[test]
+    fn mixed_case_sequences_include_punctuation_and_the_empty_choice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["xZ", "xa", "x[", "x]", "x", "x^", "x_", "x`", "xB"];
+        let mut lock = workspace_fixture(root, &names);
+        for (pattern, expected) in [
+            ("x{Z..a}", &names[..8]),
+            ("x{a..Z..2}", &["xa", "x[", "x]", "x_"][..]),
+            ("x{Z..a..3}", &["xZ", "x]", "x`"][..]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.len(), expected.len(), "{pattern}");
+                for name in expected {
+                    assert!(result.contains_key(*name), "{pattern} {name}");
+                }
             }
         }
     }
@@ -1995,6 +2267,31 @@ mod tests {
                 let names = result.into_keys().collect::<Vec<_>>();
                 assert_eq!(names, expected, "{pattern}");
             }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces.virtual uses minimatch
+    // slashSplit on both package keys and patterns, including exclusions.
+    #[test]
+    fn virtual_keys_collapse_internal_slashes_only_for_matching() {
+        let mut lock = json!({"packages":{
+            "":{},
+            "pkg//a":{"name":"a"},
+            "pkg///b":{"name":"b"},
+            "pkg////c":{"name":"c"},
+            "pkg/hidden//.d":{"name":"d"},
+            "pkg///node_modules/x":{"name":"x"}
+        }});
+        for (patterns, expected) in [
+            (json!(["pkg/*"]), vec!["a", "b", "c"]),
+            (json!(["pkg/*", "!pkg/b"]), vec!["a", "c"]),
+            (json!(["pkg/*", "!pkg///b"]), vec!["a", "c"]),
+            (json!(["pkg/hidden/.d"]), vec!["d"]),
+            (json!(["pkg/**"]), vec!["a", "b", "c"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let result = map_virtual(&lock, Path::new(".")).unwrap();
+            assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
         }
     }
 

@@ -69,7 +69,17 @@ fn read_manifest(root: &Path) -> io::Result<PackageJson> {
 }
 
 fn has_directory_bins(data: &Value) -> bool {
-    data.get("bin").is_none() && data["directories"]["bin"].is_string()
+    if !data["directories"]["bin"].is_string() {
+        return false;
+    }
+    // normalize.js selects binDir before normalizing an explicit bin.
+    // Even an empty object or array suppresses the directory fallback.
+    match &data["bin"] {
+        Value::Null | Value::Bool(false) => true,
+        Value::Number(n) => n.as_f64() == Some(0.0),
+        Value::String(s) => s.is_empty(),
+        _ => false,
+    }
 }
 
 fn flat_name(name: &str) -> String {
@@ -272,20 +282,25 @@ impl Package {
         // The later packlist walk and package.json payload see hook edits,
         // but tarCreateOptions still marks the original bins executable.
         let mut prepared = read_manifest(&self.root)?;
+        let directory_bins = has_directory_bins(&prepared.content);
+        let prepare = !options.ignore_scripts && prepared.content["scripts"]["prepare"].is_string();
+        // Skip the directory walk when there is no prepare hook. Non-string
+        // declarations must still be validated before packing.
+        let bin_step = if directory_bins && !prepare {
+            "bin"
+        } else {
+            "binDir"
+        };
         prepared
-            .normalize_steps(&["_attributes", "_id", "bin"], None)
+            .normalize_steps(&["_attributes", "_id", bin_step], None)
             .map_err(io::Error::other)?;
-        let bins = modpkg_npm_packlist::bins(&prepared.content);
         // Directory bins populate the hook environment without granting
         // executable permissions to additional files in the tarball.
-        if !options.ignore_scripts
-            && prepared.content["scripts"]["prepare"].is_string()
-            && has_directory_bins(&prepared.content)
-        {
-            prepared
-                .normalize_steps(&["binDir"], None)
-                .map_err(io::Error::other)?;
-        }
+        let bins = if directory_bins {
+            Vec::new()
+        } else {
+            modpkg_npm_packlist::bins(&prepared.content)
+        };
         self.lifecycle("prepare", &prepared.content, options, None, &reporter)?;
         let mut current = read_manifest(&self.root)?;
         // A mixed pack request can add independent directory arguments
@@ -300,17 +315,12 @@ impl Package {
         // manifest for both payload bytes and lifecycle metadata.
         let mut expanded;
         let packlist_manifest = if !current.content["bin"].is_null()
-            || current.content["directories"]["bin"].is_string()
+            || !current.content["directories"]["bin"].is_null()
         {
             expanded = PackageJson::create(&self.root);
             expanded.content = current.content.clone();
-            let step = if current.content["directories"]["bin"].is_string() {
-                "binDir"
-            } else {
-                "bin"
-            };
             expanded
-                .normalize_steps(&[step], None)
+                .normalize_steps(&["binDir"], None)
                 .map_err(io::Error::other)?;
             &expanded.content
         } else {

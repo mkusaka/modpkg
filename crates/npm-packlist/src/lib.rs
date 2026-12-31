@@ -20,9 +20,15 @@ fn normalized(s: &str) -> String {
 }
 
 // globSync walks repeated separators and standalone dots as the same
-// directory. Do not collapse parent components or rewrite bin paths.
+// directory. This normalization is separate from bin paths.
 fn files_pattern(entry: &str) -> String {
-    let pattern = entry.trim_start_matches("./").trim_matches('/');
+    // processPackage strips a leading slash before globSync resolves
+    // a relative dot prefix, including on negated entries.
+    let pattern = entry
+        .strip_prefix('/')
+        .unwrap_or(entry)
+        .trim_start_matches("./")
+        .trim_matches('/');
     if !pattern.contains("//") && !pattern.contains("/./") && !pattern.ends_with("/.") {
         return pattern.to_owned();
     }
@@ -127,6 +133,15 @@ fn files_matcher(entry: &str) -> Option<FilesMatcher> {
         return None;
     }
     let mut pattern = files_pattern(entry);
+    // globSync folds ordinary parent pairs even if the intermediate
+    // directory does not exist. Match only paths from the root walk,
+    // never join the user's pattern to a filesystem path.
+    if !entry.starts_with('/')
+        && !entry.contains('\\')
+        && let Some(folded) = modpkg_map_workspaces::fold_parents(&pattern)
+    {
+        pattern = folded;
+    }
     if pattern.is_empty() {
         return None;
     }
@@ -148,7 +163,7 @@ fn files_matcher(entry: &str) -> Option<FilesMatcher> {
     {
         pattern = pattern.replace('{', "[{]").replace('}', "[}]");
     }
-    if let Some(range) = brace_range(&pattern) {
+    if let Some(range) = modpkg_map_workspaces::brace_range(&pattern) {
         pattern = range;
     }
     if let Some(extglob) = file_pattern_groups(&pattern) {
@@ -279,160 +294,6 @@ fn file_pattern_groups(pattern: &str) -> Option<String> {
         }
     }
     Some(result)
-}
-
-// globSync expands brace ranges in either direction. When only the
-// last digit or ASCII letter changes, one class covers the entire range.
-fn brace_range(pattern: &str) -> Option<String> {
-    if !pattern.contains('{') {
-        return None;
-    }
-    // Keep independent alternatives in glob syntax. Bound the product
-    // of generated alternatives without constructing their Cartesian list.
-    let mut rest = pattern;
-    let mut result = String::with_capacity(pattern.len());
-    let last_comma = pattern.rfind(',');
-    let mut literal_tail = false;
-    let mut remaining = 128usize;
-    let mut changed = false;
-    while let Some((prefix, body)) = rest.split_once('{') {
-        let (range, suffix) = body.split_once('}')?;
-        // A closed character class before this group is independent.
-        // Do not rewrite a brace inside a class such as [{].
-        let in_class = prefix.rsplit(']').next()?.contains('[');
-        if in_class || prefix.contains('}') || range.contains('{') {
-            return None;
-        }
-        result.push_str(prefix);
-        // A dollar prefix protects just this group in brace-expansion.
-        // A later sequence still expands after the closing brace.
-        if prefix.ends_with('$') {
-            result.push_str("[{]");
-            result.push_str(range);
-            result.push_str("[}]");
-            changed = true;
-        } else if range.contains(',') {
-            result.push('{');
-            result.push_str(range);
-            result.push('}');
-        } else if literal_tail || !sequence_body(range) {
-            // brace-expansion stops at a singleton unless a later
-            // comma group restarts expansion. A preceding sequence
-            // stays expanded, even when the rest is literal.
-            literal_tail = last_comma.is_none_or(|i| i < pattern.len() - suffix.len());
-            result.push_str("[{]");
-            result.push_str(range);
-            result.push_str("[}]");
-            changed = true;
-        } else {
-            let replacement = sequence(range)?;
-            remaining /= 1 + replacement.matches(',').count();
-            if remaining == 0 {
-                return None;
-            }
-            result.push_str(&replacement);
-            changed = true;
-        }
-        rest = suffix;
-    }
-    if !changed || rest.contains('}') {
-        return None;
-    }
-    result.push_str(rest);
-    Some(result)
-}
-
-// brace-expansion leaves mixed endpoints, words and invalid strides
-// inside literal braces. Keep that distinct from a valid range which
-// exceeded the expansion limit.
-fn sequence_body(range: &str) -> bool {
-    let Some((start, rest)) = range.split_once("..") else {
-        return false;
-    };
-    let (end, step) = rest.split_once("..").unwrap_or((rest, "1"));
-    let number = |s: &str| {
-        let s = s.strip_prefix('-').unwrap_or(s);
-        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-    };
-    let letter = |s: &str| s.len() == 1 && s.as_bytes()[0].is_ascii_alphabetic();
-    number(step) && (number(start) && number(end) || letter(start) && letter(end))
-}
-
-fn sequence(range: &str) -> Option<String> {
-    let mut parts = range.split("..");
-    let start = parts.next()?;
-    let end = parts.next()?;
-    let stride = parts.next().unwrap_or("1");
-    if stride.len() > 15 || stride.contains('+') {
-        return None;
-    }
-    // brace-expansion's expandSequence clamps zero strides to one.
-    let step = stride.parse::<i64>().ok()?.abs().max(1);
-    if parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
-        return None;
-    }
-    let (common, last) = start.split_at(start.len().checked_sub(1)?);
-    // Crossing a decimal boundary needs alternatives instead of a
-    // character class. Bound the expansion before allocating any names.
-    if (start.starts_with('-') || start.len() != end.len() || !end.starts_with(common))
-        && end.len() <= 15
-        && !start.starts_with('+')
-        && !end.starts_with('+')
-    {
-        let a = start.parse::<i64>().ok()?;
-        let b = end.parse::<i64>().ok()?;
-        // Both endpoints are limited to 15 characters, including the sign.
-        let count = 1 + (a - b).abs() / step;
-        if count > 128 {
-            return None;
-        }
-        let padded = |s: &str| {
-            let digits = s.strip_prefix('-').unwrap_or(s);
-            digits.len() > 1 && digits.starts_with('0')
-        };
-        // brace-expansion checks all three fields for zero padding,
-        // but uses only the endpoints to determine the output width.
-        let width = if padded(start) || padded(end) || padded(stride) {
-            start.len().max(end.len())
-        } else {
-            0
-        };
-        let mut out = String::new();
-        if count > 1 {
-            out.push('{');
-        }
-        for i in 0..count {
-            if i > 0 {
-                out.push(',');
-            }
-            let delta = i * step;
-            let n = if a > b { a - delta } else { a + delta };
-            out.push_str(&format!("{n:0width$}"));
-        }
-        if count > 1 {
-            out.push('}');
-        }
-        return Some(out);
-    }
-    let &[b] = end.strip_prefix(common)?.as_bytes() else {
-        return None;
-    };
-    let a = last.as_bytes()[0];
-    let numbers =
-        common.bytes().all(|c| c.is_ascii_digit()) && a.is_ascii_digit() && b.is_ascii_digit();
-    let letters = common.is_empty()
-        && (a.is_ascii_lowercase() && b.is_ascii_lowercase()
-            || a.is_ascii_uppercase() && b.is_ascii_uppercase());
-    if !numbers && !letters {
-        return None;
-    }
-    // A stride wider than an ASCII class still selects its first endpoint.
-    let step = u8::try_from(step).unwrap_or(u8::MAX);
-    let choices: String = (a.min(b)..=a.max(b))
-        .filter(|c| c.abs_diff(a).is_multiple_of(step))
-        .map(char::from)
-        .collect();
-    Some(format!("{common}[{choices}]"))
 }
 
 pub fn bins(pkg: &Value) -> Vec<String> {
@@ -610,6 +471,23 @@ fn ignore_path(dir: &Path) -> io::Result<Option<PathBuf>> {
     Ok(None)
 }
 
+fn collapse_slashes(pattern: &str) -> String {
+    if !pattern.contains("//") {
+        return pattern.to_owned();
+    }
+    let mut result = String::with_capacity(pattern.len());
+    for c in pattern.chars() {
+        if c != '/' || !result.ends_with('/') {
+            result.push(c);
+        }
+    }
+    result
+}
+
+fn ignore_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
 // ignore-walk evaluates rules in source order, including matches against
 // parent directories. Mirror directory matches on descendant files so a
 // later "test" rule can override an earlier "!**/*.js" rule.
@@ -623,8 +501,7 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
     for raw in std::fs::read_to_string(path)?.lines() {
         // ignore-walk trims each rule with String.trim before checking
         // comments and negations. A BOM can also precede a later rule.
-        let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
-        let mut line = raw.trim_matches(space);
+        let mut line = raw.trim_matches(ignore_space);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -647,16 +524,27 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
         let mut collapsed;
         if line.contains("//") && !line.contains('\\') {
             let pattern = line.strip_prefix('!').unwrap_or(line);
-            collapsed = String::with_capacity(line.len());
-            for c in line.chars() {
-                if c != '/' || !collapsed.ends_with('/') {
-                    collapsed.push(c);
-                }
-            }
+            collapsed = collapse_slashes(line);
             if cfg!(windows) && pattern.starts_with("//") && !pattern.starts_with("///") {
                 collapsed.insert(line.len() - pattern.len(), '/');
             }
             line = &collapsed;
+        }
+        // ignore-walk removes the negation before minimatch folds
+        // parent segments. Never reinterpret a newly exposed marker.
+        let reduced;
+        if line.contains("/..") && !line.contains('\\') {
+            let pattern = line.strip_prefix('!').unwrap_or(line);
+            if let Some(mut folded) = modpkg_map_workspaces::fold_parents(pattern)
+                && !folded.is_empty()
+                && !folded.starts_with(['#', '!'])
+            {
+                if line.starts_with('!') {
+                    folded.insert(0, '!');
+                }
+                reduced = folded;
+                line = &reduced;
+            }
         }
         // Ignore files use the same minimatch character classes as files[].
         // Translate these before GitignoreBuilder rejects a reversed pair.
@@ -673,7 +561,7 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
             ranged = if modpkg_map_workspaces::lone_brace(line) {
                 Some(line.replace('{', "[{]").replace('}', "[}]"))
             } else {
-                brace_range(line)
+                modpkg_map_workspaces::brace_range(line)
             };
             line = ranged.as_deref().unwrap_or(line);
             let pattern = line.strip_prefix('!').unwrap_or(line);
@@ -734,7 +622,9 @@ fn optional_brace(line: &str) -> Option<[String; 2]> {
         // Leave groups that cross a class boundary to the base matcher.
         if before.rsplit(']').next()?.contains('[')
             || group.contains('{')
-            || !group.split(',').all(independent_classes)
+            || !group
+                .split(',')
+                .all(|s| matches!(s, "[[]" | "]") || independent_classes(s))
         {
             return None;
         }
@@ -746,7 +636,7 @@ fn optional_brace(line: &str) -> Option<[String; 2]> {
         if !can_omit_group(prefix, suffix)
             || !group
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-_,+[]".contains(&b))
+                .all(|b| b.is_ascii_alphanumeric() || b".-_,+[]^`".contains(&b))
         {
             return None;
         }
@@ -973,7 +863,16 @@ fn walk(
             // processPackage interpolates main and browser directly into
             // anchored ignore rules. Unlike files[] or a normalized bin,
             // a leading "./" or a directory suffix does not match a file.
-            required.push(path.trim_start_matches('/').to_owned());
+            // ignore-walk trims the entire "!/..." rule, so whitespace
+            // after the initial slash is preserved but trailing space is not.
+            let path = path.trim_end_matches(ignore_space).trim_start_matches('/');
+            let mut path = collapse_slashes(path);
+            if !path.contains('\\')
+                && let Some(folded) = modpkg_map_workspaces::fold_parents(&path)
+            {
+                path = folded;
+            }
+            required.push(path);
         }
     }
     // Reuse the lowercase lookup key from default exclusions. A package

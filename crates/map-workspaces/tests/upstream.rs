@@ -193,6 +193,39 @@ fn workspace_declarations_are_checked_before_ignore_patterns() {
     }
 }
 
+// npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js virtual()
+// defaults a missing packages table before reading the root entry.
+#[test]
+fn explicit_null_packages_does_not_act_like_an_absent_table() {
+    let options = json!({"lockfile":{"packages":null}});
+    let error = map_virtual_with_options(&options).unwrap_err();
+    assert_eq!(error.message, "Cannot read properties of null (reading '')");
+    let locks = [json!({}), json!({"packages":[]}), json!({"packages":false})];
+    for lockfile in locks {
+        let result = map_virtual_with_options(&json!({"lockfile":lockfile})).unwrap();
+        assert!(result.is_empty());
+    }
+}
+
+// npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js calls
+// getPackageName after path.join for each surviving virtual entry.
+#[test]
+fn null_members_fail_only_when_selected_and_after_joining_the_path() {
+    let mut opts = json!({"lockfile":{"packages":{
+        "":{"workspaces":["packages/*","!packages/a"]},
+        "packages/a":null,
+        "packages/b":{"name":null}
+    }}});
+    let result = map_virtual_with_options(&opts).unwrap();
+    assert_eq!(result.into_keys().collect::<Vec<_>>(), ["b"]);
+    opts["lockfile"]["packages"][""]["workspaces"] = json!(["packages/*"]);
+    let err = map_virtual_with_options(&opts).unwrap_err();
+    assert_eq!(err.message, "Cannot read properties of null (reading 'name')");
+    opts["cwd"] = true.into();
+    let err = map_virtual_with_options(&opts).unwrap_err();
+    assert_eq!(err.code, "ERR_INVALID_ARG_TYPE");
+}
+
 // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js passes cwd to
 // glob for disk discovery and path.join only for matched virtual entries.
 #[test]

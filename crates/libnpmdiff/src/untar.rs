@@ -72,7 +72,9 @@ pub fn read_with(
     let mut filters = Vec::with_capacity(files.len());
     for name in files {
         let pattern = normalize_filter(name);
-        let glob = PathPattern::new(&pattern).map_err(|e| e.to_string())?;
+        // The package/ arm of {package/,} collapses a following slash.
+        // Keep the original spelling for folderMatch and the bare arm.
+        let glob = PathPattern::new(pattern.trim_start_matches('/')).map_err(|e| e.to_string())?;
         filters.push((pattern, glob));
     }
     let include = |raw: &str| {
@@ -87,11 +89,12 @@ pub fn read_with(
                 let matches = |s: &str| {
                     s.starts_with(pattern) || !pattern.ends_with('/') && glob.is_match(s)
                 };
+                if pattern.starts_with('/') {
+                    return package.is_some_and(matches);
+                }
                 matches(path)
                     || package.is_some_and(matches)
-                    || pattern.starts_with('*')
-                        && !pattern.contains('/')
-                        && path.rsplit('/').next().is_some_and(|s| glob.is_match(s))
+                    || pattern.starts_with('*') && glob.matches_basename(path)
             })
     };
     // Trust only an explicitly named registry spec. This is the Rust

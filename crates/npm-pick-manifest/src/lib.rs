@@ -83,11 +83,16 @@ fn publication_time(date: &str) -> Option<i64> {
         let day = NaiveDate::from_ymd_opt(year, month, 1)?;
         return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
     }
-    let bytes = date.as_bytes();
+    // Trim only the candidate for a legacy named date. An ISO T
+    // timestamp with surrounding whitespace must remain invalid.
+    let named = date.trim_ascii();
+    let bytes = named.as_bytes();
+    let separator = |i: usize| matches!(bytes.get(i), Some(b' ' | b'-' | b'\t' | b'\r' | b'\n'));
     if (bytes.first().is_some_and(u8::is_ascii_alphabetic)
-        || matches!(bytes.get(1), Some(b' ' | b'-'))
-        || matches!(bytes.get(2), Some(b' ' | b'-')))
-        && let Some(ms) = js_date_string(date)
+        || separator(1)
+        || separator(2)
+        || (separator(4) && bytes.get(5).is_some_and(u8::is_ascii_alphabetic)))
+        && let Some(ms) = js_date_string(named)
     {
         return Some(ms);
     }
@@ -205,8 +210,14 @@ fn without_zone_label(date: &str) -> Option<&str> {
 
 fn js_date_string(date: &str) -> Option<i64> {
     let date = without_zone_label(date)?;
-    let (weekday, rest) = date.split_once(' ')?;
-    let name = weekday.strip_suffix(',').unwrap_or(weekday);
+    let normalized;
+    let date = if date.contains(['\t', '\r', '\n']) {
+        normalized = date.replace(['\t', '\r', '\n'], " ");
+        normalized.as_str()
+    } else {
+        date
+    };
+    let (name, rest) = date.split_once([' ', ',']).unwrap_or_default();
     let days = [
         "Sunday",
         "Monday",
@@ -221,8 +232,8 @@ fn js_date_string(date: &str) -> Option<i64> {
         .any(|day| name.eq_ignore_ascii_case(day) || name.eq_ignore_ascii_case(&day[..3]));
     let date = if weekday_name {
         // Date.toUTCString can have a stale weekday in registry metadata.
-        if weekday.ends_with(',')
-            && let Ok(date) = DateTime::parse_from_rfc2822(rest)
+        if date[name.len()..].starts_with(',')
+            && let Ok(date) = DateTime::parse_from_rfc2822(rest.trim_ascii_start())
         {
             let valid = date.timestamp_subsec_nanos() < 1_000_000_000;
             return valid.then(|| date.timestamp_millis());
@@ -231,28 +242,51 @@ fn js_date_string(date: &str) -> Option<i64> {
     } else {
         date
     };
-    // V8 accepts either order around a named month, with or without a
-    // weekday. Keep the explicit zone requirement for deterministic cutoffs.
-    let (first, rest) = date.trim_ascii_start().split_once([' ', '-'])?;
-    let (second, rest) = rest.trim_ascii_start().split_once([' ', '-'])?;
-    let (month, day) = if clock_field(first) {
-        (second, first)
+    // V8 also accepts a four-digit year before a named month. Keep the
+    // explicit zone requirement for deterministic cutoffs.
+    // Legacy dates accept commas between fields without requiring a
+    // following space. Leave punctuation in the clock untouched.
+    let separator = [' ', '-', ','];
+    let padding = |c: char| c == ',' || c.is_ascii_whitespace();
+    let (first, rest) = date.trim_start_matches(padding).split_once(separator)?;
+    let (second, rest) = rest.trim_start_matches(padding).split_once(separator)?;
+    let rest = rest.trim_start_matches(padding);
+    // An explicit named zone can follow the last digit directly
+    // (01-Jan-2024Z). Do not infer a zone for a host-local date.
+    let (third, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit())?);
+    if !rest.starts_with(' ') && !rest.as_bytes()[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let (month, day, year) = if clock_field(first) {
+        (second, first, third)
+    } else if first.len() == 4 && first.bytes().all(|c| c.is_ascii_digit()) {
+        (second, third, first)
     } else {
-        (first, second.strip_suffix(',').unwrap_or(second))
+        (first, second, third)
     };
-    let (year, rest) = rest.trim_ascii_start().split_at_checked(4)?;
     if !clock_field(day)
+        || year.len() != 4
         || !year.bytes().all(|c| c.is_ascii_digit())
         || year.starts_with("00")
-        || !rest.starts_with(' ')
     {
         return None;
     }
-    let date = format!("{month} {day} {year}");
+    // V8 checks the day against 1..=31 before applying the offset
+    // from the first of the month, even in a shorter month.
+    let day = day.parse::<u64>().ok()?;
+    if !(1..=31).contains(&day) {
+        return None;
+    }
+    let date = format!("{month} 01 {year}");
     let date = NaiveDate::parse_from_str(&date, "%b %d %Y")
         .or_else(|_| NaiveDate::parse_from_str(&date, "%B %d %Y"))
-        .ok()?;
-    let (clock, zone) = legacy_clock_zone(rest)?;
+        .ok()?
+        .checked_add_days(chrono::Days::new(day - 1))?;
+    let (clock, zone) = if rest.starts_with(' ') {
+        legacy_clock_zone(rest)?
+    } else {
+        ("", legacy_zone(rest, false)?)
+    };
     let iso = if clock.trim_ascii().is_empty() {
         format!("{date}T00:00{zone}")
     } else {
@@ -298,6 +332,10 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "Saturday, 01-Jan-2024 01:02:03 GMT",
         "Friday, 01 Jan 2024 01:02:03 GMT",
         "Jan-01-2024 01:02:03 UTC",
+        "2024 Jan 01 01:02:03 GMT",
+        "2024-January-1 10:02:03 +0900",
+        "2023-Dec-31 17:02:03 PST",
+        "Tue, 2024 Jan 01 01:02:03 UTC",
         "01 Jan 2024 10:02:03 GMT+0900 (Japan Standard Time)",
         "31 December 2023 17:02:03 PST",
         "Mon 1 Jan 2024 01:02:03Z",
@@ -323,6 +361,46 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
     assert_eq!(publication_time("January 1, 2024 UTC"), midnight);
     assert_eq!(publication_time("1 January 2024 GMT"), midnight);
     assert_eq!(publication_time("Mon Jan  1 2024 GMT"), midnight);
+    for raw in [
+        "Jan 1 2024Z",
+        "01-Jan-2024Z",
+        "Jan-01-2024UTC",
+        "2024-Jan-1z",
+        "1 Jan 2024GMT",
+        "1 Jan 2024z (UTC)",
+    ] {
+        assert_eq!(publication_time(raw), midnight, "{raw}");
+    }
+    assert_eq!(publication_time("1 Jan 2024PST"), timestamp("2024-01-01T08:00:00Z"));
+    assert_eq!(publication_time("Jan-01-2024+0500"), None);
+    // Date.parse and new Date agree at the rolled-over publication boundary.
+    for (raw, day) in [
+        ("Feb 31, 2024 GMT", "2024-03-02"),
+        ("2024-Feb-31Z", "2024-03-02"),
+        ("31 February 2024 02:00:00 +0200", "2024-03-02"),
+        ("Fri, 31 Feb 2024 00:00:00 GMT", "2024-03-02"),
+        ("February 29 2023 10:00:00 GMT+1000", "2023-03-01"),
+        ("31 Apr 2024Z", "2024-05-01"),
+    ] {
+        assert_eq!(publication_time(raw), timestamp(day), "{raw}");
+    }
+    assert_eq!(publication_time("32 April 2024Z"), None);
+    assert_eq!(publication_time("Nov 00 2024 GMT"), None);
+    for raw in [
+        "  January 1, 2024 00:00:00 UTC",
+        "   Mon Jan 01 2024 00:00:00 GMT",
+        " \t01-Jan-2024Z",
+        "Jan\t1\t2024 GMT",
+        "01\tJan\t2024 00:00:00 GMT",
+        "Mon,\t01\tJan 2024 00:00:00 GMT",
+        "Mon,01 Jan 2024 00:00:00 GMT",
+        "Monday,Jan 1,2024 UTC",
+        "1 Jan,2024 GMT",
+        "January 1,2024 GMT",
+        "Jan,1,2024 GMT",
+    ] {
+        assert_eq!(publication_time(raw), midnight, "{raw}");
+    }
 }
 
 // A space-separated date can have an offset directly on the clock.
@@ -730,6 +808,15 @@ fn version_keys(versions: &Value) -> Vec<String> {
             keys
         }
         Value::Array(entries) => (0..entries.len()).map(|n| n.to_string()).collect(),
+        // Object.keys also enumerates UTF-16 units of a malformed string.
+        // Unlike npm, cap only this diagnostic preview to avoid allocating
+        // a separate String for every byte of a large registry error body.
+        Value::String(text) => text
+            .encode_utf16()
+            .take(4096)
+            .enumerate()
+            .map(|(i, _)| i.to_string())
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -932,13 +1019,15 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             .filter(|(v, _)| before(v))
             .peekable();
         if entries.peek().is_none() {
-            // Object.entries also visits array indexes. These cannot be
-            // SemVer versions, but a visible one makes this a failed match
-            // rather than an empty release history.
-            let visible_index = |value: &Value| {
-                value
-                    .as_array()
-                    .is_some_and(|list| (0..list.len()).any(|i| before(&i.to_string())))
+            // Object.entries visits array and string indexes. Check the
+            // entire history independently of the diagnostic preview.
+            let visible_index = |value: &Value| match value {
+                Value::Array(list) => (0..list.len()).any(|i| before(&i.to_string())),
+                Value::String(text) => text
+                    .encode_utf16()
+                    .enumerate()
+                    .any(|(i, _)| before(&i.to_string())),
+                _ => false,
             };
             if visible_index(&pack["versions"])
                 || visible_index(&pack["policyRestrictions"]["versions"])

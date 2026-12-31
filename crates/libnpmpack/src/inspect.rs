@@ -69,7 +69,19 @@ pub(super) fn append_listing(contents: &mut Value, mut files: Vec<Value>) {
 // Git archives commonly begin with a global PAX comment. node-tar's
 // Pax.encodeBody also writes stat identifiers and a character set label.
 // Accept only metadata that cannot change paths, sizes, modes or links.
-fn read_global_metadata<R: Read>(entry: &mut tar::Entry<'_, R>) -> io::Result<()> {
+fn read_stat_metadata<R: Read>(entry: &mut tar::Entry<'_, R>) -> io::Result<()> {
+    // The legacy X flag also carries PAX records. Accept only a named,
+    // relative metadata header and the same inert fields as global PAX.
+    if entry.header().entry_type().as_byte() == b'X' {
+        let bytes = entry.path_bytes();
+        let path = std::str::from_utf8(&bytes).map_err(Error::other)?;
+        if path.contains(['\\', ':'])
+            || path.chars().any(char::is_control)
+            || path.split('/').any(|s| matches!(s, "" | "." | ".."))
+        {
+            return Err(Error::other("invalid old PAX metadata path"));
+        }
+    }
     if entry.size() > 1024 * 1024 || entry.header().as_bytes()[157] != 0 {
         return Err(Error::other("invalid global tar metadata"));
     }
@@ -128,7 +140,7 @@ fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Val
     let mut files = vec![];
     let mut unpacked = 0;
     for (index, entry) in tar::Archive::new(&mut decoder).entries()?.enumerate() {
-        // A global PAX record is omitted from getContents but still
+        // A PAX metadata record is omitted from getContents but still
         // consumes the same inspection budget as an ordinary member.
         if index >= max_entries {
             return Err(Error::other("invalid archive entry"));
@@ -138,8 +150,8 @@ fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Val
             entry => entry?,
         };
         let kind = entry.header().entry_type();
-        if kind.is_pax_global_extensions() {
-            read_global_metadata(&mut entry)?;
+        if kind.is_pax_global_extensions() || kind.as_byte() == b'X' {
+            read_stat_metadata(&mut entry)?;
             continue;
         }
         // A type-5 root directory need not end in a slash. It denotes
@@ -263,8 +275,9 @@ impl crate::Archive {
                 return Err(Error::other("invalid archive entry"));
             }
             let mut entry = entry?;
-            if entry.header().entry_type().is_pax_global_extensions() {
-                read_global_metadata(&mut entry)?;
+            let kind = entry.header().entry_type();
+            if kind.is_pax_global_extensions() || kind.as_byte() == b'X' {
+                read_stat_metadata(&mut entry)?;
                 continue;
             }
             if entry.path_bytes().as_ref() != wanted.as_bytes() {
@@ -441,10 +454,10 @@ fn sample_archive(flag: u8, with_target: bool) -> Vec<u8> {
 // metadata, leaving it out of lib/utils/tar.js getContents.
 #[test]
 fn global_pax_comments_are_not_pack_files() {
-    fn archive(path: &str, body: &str) -> Vec<u8> {
+    fn archive_with(flag: u8, path: &str, body: &str) -> Vec<u8> {
         let mut tar = tar::Builder::new(Vec::new());
         let mut header = tar::Header::new_ustar();
-        header.set_entry_type(tar::EntryType::new(b'g'));
+        header.set_entry_type(tar::EntryType::new(flag));
         header.set_mode(0o644);
         header.set_size(body.len() as u64);
         tar.append_data(&mut header, path, body.as_bytes()).unwrap();
@@ -453,10 +466,18 @@ fn global_pax_comments_are_not_pack_files() {
         data.extend(sample_archive(b'0', false));
         data
     }
+    let archive = |path: &str, body: &str| archive_with(b'g', path, body);
     let expected = inspect(&sample_archive(b'0', false)).unwrap();
     let comment = "52 comment=0123456789012345678901234567890123456789\n";
-    for path in ["pax_global_header", "package/README"] {
-        let data = archive(path, comment);
+    // npm/cli 7acc3775 node-tar parse.js EMITMETA also parses
+    // OldExtendedHeader without forwarding it to getContents.
+    for (flag, path) in [
+        (b'g', "pax_global_header"),
+        (b'g', "package/README"),
+        (b'X', "pax_metadata"),
+        (b'X', "package/README"),
+    ] {
+        let data = archive_with(flag, path, comment);
         assert!(inspect_with_limit(&data, 2).is_err());
         let (contents, manifest) = inspect_with_limit(&data, 3).unwrap();
         assert_eq!(contents["entryCount"], 2);
@@ -493,6 +514,7 @@ fn global_pax_comments_are_not_pack_files() {
         "17 SCHILY.size=9\n",
     ] {
         assert!(inspect(&archive("pax_global_header", body)).is_err());
+        assert!(inspect(&archive_with(b'X', "pax_metadata", body)).is_err());
     }
 }
 
