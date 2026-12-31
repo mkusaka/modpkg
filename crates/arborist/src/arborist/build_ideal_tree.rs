@@ -503,6 +503,12 @@ impl Arborist {
                     && accepts_provider
                     && (edge.to.is_some() || edge.peer())
                     && tree.edge_installable(&edge)
+                    && !(self.install_strategy == crate::InstallStrategy::Nested
+                        && lock.is_none()
+                        && update_names.is_empty()
+                        && !self.global_install
+                        && self.overlays.is_empty()
+                        && tree.inherits_bundled_sibling(&edge))
                 {
                     if let Some(to) = edge.to {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);

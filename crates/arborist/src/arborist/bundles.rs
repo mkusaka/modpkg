@@ -1,7 +1,7 @@
 //! Bundled archives from build-ideal-tree.js and reify.js. The parent tarball
 //! provides the bytes for its bundled descendants. Project-level bundle flags
 //! describe the next pack and still require materializing dependencies.
-use crate::{Error, Node, Tree};
+use crate::{Edge, Error, Node, Tree};
 use serde_json::Value;
 use std::{collections::HashSet, fs, path::Path};
 
@@ -282,6 +282,29 @@ impl Tree {
                         !parent.is_top() && names(&parent.package).is_ok_and(|n| !n.is_empty())
                     })
             })
+    }
+
+    // A fresh nested install cannot satisfy an ordinary registry consumer
+    // with a sibling owned by an archive. Leave that bundled payload intact
+    // and resolve the consumer's private copy through normal placement.
+    pub(super) fn inherits_bundled_sibling(&self, edge: &Edge) -> bool {
+        let Some(provider) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
+            return false;
+        };
+        if provider.package["inBundle"] != true || provider.target.is_some() {
+            return false;
+        }
+        let consumer = &self.inventory.nodes[&edge.from];
+        matches!(edge.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+            && consumer.target.is_none()
+            && consumer.package["inBundle"] != true
+            && !consumer.bundles(&edge.name)
+            && provider.package_name() == edge.name
+            && provider.in_node_modules().is_some_and(|parent| {
+                !parent.is_empty() && consumer.in_node_modules() == Some(parent)
+            })
+            && self.is_archive_member(provider)
+            && modpkg_node_semver::Range::parse(&edge.spec).is_ok()
     }
 
     pub(super) fn mark_project_bundle_members(&mut self) -> Result<(), Error> {

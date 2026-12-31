@@ -1,5 +1,8 @@
 //! npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js.
 //! Recreate testing-bundledeps-empty with a local extraction callback.
+#[path = "support/nested_bundled_sibling.rs"]
+mod nested_bundled_sibling;
+
 use modpkg_arborist::Arborist;
 use serde_json::json;
 use std::fs;
