@@ -642,13 +642,14 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                           ("bad-gzip-size", bytes(size)),
                           ("bad-final-member-crc", bytes(damaged)),
                           ("truncated-name", bytes([31, 139, 8, 8, 0, 0, 0, 0, 0, 255, 65])),
+                          ("truncated-zstd", b"\x28\xb5\x2f\xfd\x20"),
                           ("truncated-gzip", valid[:-4])]:
         if kind in ("not-tar", "bad-v7-checksum", "short-v7-header", "nul-padded-text",
                     "bad-ustar-checksum", "bad-ustar-checksum-gzip", "short-ustar-header",
                     "short-ustar-gzip", "nameless", "nameless-gzip", "not-tar-gzip",
                     "empty-gzip", "end-blocks-only"):
             report = ("TAR_BAD_ARCHIVE", "")
-        elif kind in ("partial-empty-table", "malformed-truncated", "truncated-name", "truncated-gzip", "truncated-stored",
+        elif kind in ("partial-empty-table", "malformed-truncated", "truncated-name", "truncated-gzip", "truncated-zstd", "truncated-stored",
                       "truncated-fixed", "truncated-counts", "truncated-distance", "truncated-alphabet"):
             report = ("Z_BUF_ERROR", "unexpected end of file")
         else:
