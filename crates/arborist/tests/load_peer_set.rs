@@ -231,3 +231,76 @@ fn install_prunes_new_nested_optional_provider_from_existing_lock() {
         .shift_remove("peerDependenciesMeta");
     assert_eq!(build(&lock, unavailable).unwrap_err().code, "EFETCH");
 }
+
+// A holder declares its provider as an npm alias. The plugin's bare semver
+// peer still resolves by install name at that holder, as in npm 12.2.3.
+#[test]
+fn required_peer_looks_through_a_pending_exact_sibling_alias() {
+    let root = json!({"name":"root","version":"1.0.0","dependencies":{"holder":"1","shared":"npm:dual@1.0.0"}});
+    let tree = Arborist::build_ideal_tree(root, |edge| {
+        Ok(match (edge.name.as_str(), edge.spec.as_str()) {
+            ("holder", _) => json!({"name":"holder","version":"1.0.0","dependencies":{"plugin":"1","shared":"npm:dual@2.0.0"}}),
+            ("plugin", _) => json!({"name":"plugin","version":"1.0.0","peerDependencies":{"shared":"2.0.0"}}),
+            ("shared", "npm:dual@1.0.0") => json!({"name":"dual","version":"1.0.0"}),
+            ("shared", "npm:dual@2.0.0") => json!({"name":"dual","version":"2.0.0"}),
+            _ => return Err(modpkg_arborist::Error::new("E404", &edge.name)),
+        })
+    }).unwrap();
+    let plugin = tree
+        .inventory
+        .get("node_modules/holder/node_modules/plugin")
+        .unwrap();
+    let shared = tree
+        .inventory
+        .get("node_modules/holder/node_modules/shared")
+        .unwrap();
+    assert_eq!(
+        plugin.edges_out["shared"].to.as_deref(),
+        Some(shared.location.as_str())
+    );
+    assert_eq!(
+        (shared.package_name(), shared.version.as_deref()),
+        ("dual", Some("2.0.0"))
+    );
+    assert_eq!(
+        tree.inventory
+            .get("node_modules/shared")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("1.0.0")
+    );
+}
+
+// Two peers request the same slot and the same version, but their parents
+// bind that slot to distinct registry packages. Virtual peer manifests may
+// not escape the branch that explicitly requested their identity.
+#[test]
+fn exact_sibling_aliases_remain_bound_to_the_requesting_branch() {
+    let root = json!({"name":"root","version":"1.0.0","dependencies":{
+        "shared":"npm:dual@2.0.0","holder-a":"1","holder-b":"1"}});
+    let tree = Arborist::build_ideal_tree(root, |edge| {
+        Ok(match (edge.name.as_str(), edge.spec.as_str()) {
+            ("holder-a", _) => json!({"name":"holder-a","version":"1.0.0","dependencies":{"plugin-a":"1","shared":"npm:first@1.0.0"}}),
+            ("holder-b", _) => json!({"name":"holder-b","version":"1.0.0","dependencies":{"plugin-b":"1","shared":"npm:second@1.0.0"}}),
+            ("plugin-a" | "plugin-b", _) => json!({"name":edge.name,"version":"1.0.0","peerDependencies":{"shared":"1.0.0"}}),
+            ("shared", "npm:dual@2.0.0") => json!({"name":"dual","version":"2.0.0"}),
+            ("shared", "npm:first@1.0.0") => json!({"name":"first","version":"1.0.0"}),
+            ("shared", "npm:second@1.0.0") => json!({"name":"second","version":"1.0.0"}),
+            _ => return Err(modpkg_arborist::Error::new("E404", &edge.name)),
+        })
+    }).unwrap();
+    for (suffix, identity) in [("a", "first"), ("b", "second")] {
+        let parent = format!("node_modules/holder-{suffix}/node_modules");
+        let plugin = tree
+            .inventory
+            .get(&format!("{parent}/plugin-{suffix}"))
+            .unwrap();
+        let shared = tree.inventory.get(&format!("{parent}/shared")).unwrap();
+        assert_eq!(
+            plugin.edges_out["shared"].to.as_deref(),
+            Some(shared.location.as_str())
+        );
+        assert_eq!(shared.package_name(), identity);
+    }
+}

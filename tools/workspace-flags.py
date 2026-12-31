@@ -60,12 +60,14 @@ EXPECTED = {
 NESTED = "packages/beta/node_modules/dual"
 
 
-def registry(origin):
+def registry(origin, packages=None):
+    if packages is None:
+        packages = {name: EXTRA.get(name, CYCLE.get(name, {})) for name in (*EXPECTED, *CYCLE)}
     files = {}
-    for name in (*EXPECTED, *CYCLE):
+    for name, fields in packages.items():
         versions = {}
         for version in ([VERSION, "2.0.0"] if name == "dual" else [VERSION]):
-            package = {"name": name, "version": version, **EXTRA.get(name, CYCLE.get(name, {}))}
+            package = {"name": name, "version": version, **fields}
             path = f"/{name}/-/{name}-{version}.tgz"
             stream = io.BytesIO()
             with tarfile.open(fileobj=stream, mode="w:gz") as archive:
@@ -88,6 +90,8 @@ class Registry(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         body = self.server.files.get(path)
         if body is None:
+            if hasattr(self.server, "missing_requests"):
+                self.server.missing_requests.append(path)
             self.send_error(404)
             return
         self.send_response(200)
@@ -276,12 +280,73 @@ def compare_nested_init(root, npm, binary, env):
     print("Matched nested workspace init manifests, links and both locks", flush=True)
 
 
+def compare_peer_aliases(root, npm, binary, env, common, server, origin):
+    # The root and the holder depend on the same install name but on two
+    # versions of its underlying registry identity. There is no registry
+    # package named "shared": a wrong fetch cannot silently succeed.
+    count = 0
+    for aliased, optional in itertools.product((False, True), repeat=2):
+        plugin = {"peerDependencies": {"shared": "npm:dual@2.0.0" if aliased else "2.0.0"}}
+        if optional:
+            plugin["peerDependenciesMeta"] = {"shared": {"optional": True}}
+        server.files = registry(origin, {
+            "dual": {}, "plugin": plugin,
+            "holder": {"dependencies": {"plugin": VERSION, "shared": "npm:dual@2.0.0"}},
+        })
+        for section, omit in itertools.product(("dependencies", "devDependencies",
+                                                "optionalDependencies"), (False, True)):
+            app = {"name": "root", "version": VERSION, "workspaces": ["ws"],
+                   "dependencies": {"shared": "npm:dual@1.0.0"}}
+            workspace = {"name": "ws", "version": VERSION, section: {"holder": VERSION}}
+            case = (aliased, optional, section, omit)
+            runs = []
+            for label, cmd in [("npm", npm), ("native", [binary])]:
+                with tempfile.TemporaryDirectory(dir=root) as temp:
+                    project = Path(temp) / "project"
+                    (project / "ws").mkdir(parents=True)
+                    app_bytes, ws_bytes = (json.dumps(obj).encode() for obj in (app, workspace))
+                    (project / "package.json").write_bytes(app_bytes)
+                    (project / "ws/package.json").write_bytes(ws_bytes)
+                    omission = ["--omit=dev", "--omit=peer", "--omit=optional"] if omit else []
+                    server.missing_requests = []
+                    proc = subprocess.run([*cmd, "install", *common, *omission, "--cache", Path(temp) / "cache"],
+                                          cwd=project, env=env, capture_output=True, timeout=45)
+                    if proc.returncode or server.missing_requests:
+                        raise AssertionError((label, case, proc.returncode, server.missing_requests, proc.stderr))
+                    assert (project / "package.json").read_bytes() == app_bytes
+                    assert (project / "ws/package.json").read_bytes() == ws_bytes
+                    pkgs = json.loads((project / "package-lock.json").read_bytes())["packages"]
+                    for prefix, version in [("", VERSION), ("node_modules/holder/", "2.0.0")]:
+                        node = pkgs[prefix + "node_modules/shared"]
+                        assert (node["name"], node["version"]) == ("dual", version), case
+                    expected = {"dependencies": (), "devDependencies": ("dev",),
+                                "optionalDependencies": ("optional",)}[section]
+                    plugins = [key for key in pkgs if key.endswith("/node_modules/plugin")
+                               or key == "node_modules/plugin"]
+                    assert len(plugins) == 1, case
+                    if not optional:
+                        assert plugins == ["node_modules/holder/node_modules/plugin"], case
+                    for name in ["node_modules/holder", plugins[0],
+                                 "node_modules/holder/node_modules/shared"]:
+                        assert tuple(key for key in FLAGS if pkgs[name].get(key)) == expected, case
+                        assert (project / name).is_dir() == (not omit or not expected), case
+                    runs.append(TREE["snapshot"](project))
+            if runs[0] != runs[1]:
+                changed = sorted(k for k in runs[0].keys() | runs[1].keys() if runs[0].get(k) != runs[1].get(k))
+                raise AssertionError((case, changed))
+            count += 1
+    print(f"Matched {count} fresh alias/peer workspace graph trees and both locks")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("oracle", type=Path)
-    parser.add_argument("--joint-optional", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--joint-optional", action="store_true",
                         help="only compare simultaneous optional platform and engine failures")
+    modes.add_argument("--peer-aliases", action="store_true",
+                       help="only compare nested alias providers and workspace peer flags")
     args = parser.parse_args()
     joint = args.joint_optional
     binary, oracle = (path.resolve(strict=True) for path in (args.binary, args.oracle))
@@ -300,7 +365,7 @@ def main():
                "npm_config_userconfig": str(root / "user.npmrc"),
                "npm_config_globalconfig": str(root / "global.npmrc")}
         common = ["--no-fund", "--no-audit", "--ignore-scripts"]
-        if not joint:
+        if not joint and not args.peer_aliases:
             compare_nested_init(root, npm, binary, env)
         seed = root / "seed"
         with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
@@ -310,6 +375,8 @@ def main():
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
+                if args.peer_aliases:
+                    return compare_peer_aliases(root, npm, binary, env, common, server, origin)
                 if not joint:
                     subprocess.run([*npm, "install", "--cache", seed, *common], cwd=source,
                                    env=env, check=True, timeout=45)

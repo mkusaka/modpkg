@@ -186,6 +186,9 @@ then stops it before running 206 offline comparisons. It checks full installed
 trees and the public and hidden lockfiles for hoisted and linked installs,
 omission policies, manifest edits and repeated installs. Run the same command
 with `--joint-optional` to check 64 additional offline `ci` cases separately.
+Use `--peer-aliases` for 24 fresh workspace installs with conflicting root and
+nested alias versions, optional and required peers, and omission controls.
+These use a loopback fixture registry and compare both lockfiles without normalization.
 Two optional packages fail independent OS and engine checks while sharing
 a dependency cycle. The cycle has no surviving consumer or is still needed
 through a production, development or peer dependency. Each layout runs with

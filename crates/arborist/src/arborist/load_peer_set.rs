@@ -60,13 +60,37 @@ impl PeerSet {
                                 .get(&node.name)
                                 .is_some_and(|edge| super::local::explicit_self_link(root, edge))
                 }) {
-                    let key = (peer.name.clone(), peer.spec.clone());
-                    let manifest = match self.manifests.entry(key) {
-                        std::collections::hash_map::Entry::Vacant(v) => v.insert(fetch(peer)?),
-                        std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
+                    let location = format!("node_modules/{}", peer.name);
+                    // A literal semver peer is matched against the provider in
+                    // its install slot, not necessarily the registry package
+                    // of that name. Before the owner's sorted dependency walk
+                    // reaches an exact sibling alias, look through the declared
+                    // registry request. Never share that manifest as a bare
+                    // peer candidate across branches.
+                    let alias = tree.inventory.nodes[source]
+                        .edges_out
+                        .get(&peer.name)
+                        .filter(|_| peer.from == entry.location)
+                        .and_then(|edge| exact_peer_alias(edge, peer).map(|target| (edge, target)));
+                    let declared = if let Some((edge, target)) = alias {
+                        let candidate = Node::new(&location, fetch(edge)?)?;
+                        (candidate.package_name() == target
+                            && candidate.dep_valid(&edge.spec)
+                            && request.satisfied_by(&candidate))
+                        .then_some(candidate)
+                    } else {
+                        None
                     };
-                    let candidate =
-                        Node::new(&format!("node_modules/{}", peer.name), manifest.clone())?;
+                    let candidate = if let Some(node) = declared {
+                        node
+                    } else {
+                        let key = (peer.name.clone(), peer.spec.clone());
+                        let manifest = match self.manifests.entry(key) {
+                            std::collections::hash_map::Entry::Vacant(v) => v.insert(fetch(peer)?),
+                            std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
+                        };
+                        Node::new(&location, manifest.clone())?
+                    };
                     queue.extend(PeerConstraint::for_node(&candidate));
                 }
             }
@@ -74,6 +98,25 @@ impl PeerSet {
         }
         Ok(peers)
     }
+}
+
+fn exact_peer_alias(declared: &Edge, peer: &Edge) -> Option<String> {
+    use modpkg_npm_package_arg::{resolve, Kind};
+    if declared.kind != crate::EdgeType::Prod || !declared.spec.starts_with("npm:") {
+        return None;
+    }
+    let target = resolve(
+        Some(&declared.name),
+        &declared.spec,
+        std::path::Path::new("."),
+    )
+    .ok()
+    .and_then(|spec| spec.sub_spec);
+    target
+        .filter(|pkg| {
+            pkg.kind == Kind::Version && modpkg_node_semver::satisfies(&pkg.raw_spec, &peer.spec)
+        })
+        .and_then(|pkg| pkg.name)
 }
 
 impl Tree {
