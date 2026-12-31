@@ -66,6 +66,27 @@ fn version_tags_require_a_complete_suffix_before_loose_parsing() {
     }
 }
 
+// npm/git v8.0.0 lib/lines-to-revs.js peelTags and shaList, extending
+// test/lines-to-revs.js "check the revs" with partial and reordered lists.
+#[test]
+fn only_remove_peeled_tag_records_when_their_base_exists() {
+    let commit = "a".repeat(40);
+    let object = "b".repeat(40);
+    let peel = format!("{commit}\trefs/tags/v2.0.0^{{}}");
+    let r = lines_to_revs(&format!("{peel}\n{commit}\tHEAD"));
+    assert!(r.versions.is_empty());
+    assert!(r.dist_tags.is_empty());
+    assert_eq!(
+        r.shas[commit.as_str()],
+        ["v2.0.0^{}", "refs/tags/v2.0.0^{}", "HEAD"]
+    );
+
+    let r = lines_to_revs(&format!("{peel}\n{object}\trefs/tags/v2.0.0"));
+    assert_eq!(r.versions["2.0.0"].sha, commit);
+    assert_eq!(r.shas.len(), 1);
+    assert_eq!(r.shas[commit.as_str()], ["v2.0.0", "refs/tags/v2.0.0"]);
+}
+
 #[test]
 fn check_revs() {
     let r = lines_to_revs(SECOND);

@@ -882,6 +882,11 @@ fn virtual_absolute_requests_use_the_loading_project_as_origin() {
         for (spec, resolved, valid) in [
             (absolute.clone(), relative.clone(), true),
             (url, relative.clone(), true),
+            (format!("file:/./{path}"), relative.clone(), true),
+            (format!("file://./{path}"), relative.clone(), true),
+            (format!("file:///./{path}"), relative.clone(), true),
+            #[cfg(unix)]
+            (format!("file:////./{path}"), relative.clone(), false),
             (format!("file:{base}/other/{path}"), relative.clone(), false),
             (format!("file:{base}-copy/{path}"), relative.clone(), false),
             (relative, absolute, true),
@@ -901,4 +906,161 @@ fn virtual_absolute_requests_use_the_loading_project_as_origin() {
         }
     }
     assert!(!project.exists());
+}
+
+// npm/cli@7acc3775 lib/arborist/load-virtual.js #assignBundles. A packages
+// table can appear under a header predating v2. npm 11.21.3 walks physical
+// records in insertion order and appends to a pre-existing bundle list.
+#[test]
+fn legacy_header_on_a_packages_table_infers_only_direct_active_bundle_roots() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = json!({"name":"root","dependencies":{"host":"1"}});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    let file = root.join("package-lock.json");
+    let slot = "node_modules/host";
+    for header in [None, Some(1), Some(2), Some(3)] {
+        for legacy_peers in [false, true] {
+            let mut data = json!({"requires":true,"packages":{
+                "":manifest,
+                "node_modules/host":{
+                    "version":"1.0.0",
+                    "dependencies":{"Foo":"1"},
+                    "optionalDependencies":{"bar":"2"},
+                    "peerDependencies":{"plugin":"1"},
+                    "peerDependenciesMeta":{"plugin":{"optional":true}},
+                    "devDependencies":{"unused":"1"},
+                    "bundleDependencies":["foo"]
+                },
+                "node_modules/host/node_modules/bar":{
+                    "version":"2.0.0","inBundle":true,"dependencies":{"inner":"1"}
+                },
+                "node_modules/host/node_modules/bar/node_modules/inner":{
+                    "version":"1.0.0","inBundle":true
+                },
+                "node_modules/host/node_modules/unused":{"version":"1.0.0","inBundle":true},
+                "node_modules/host/node_modules/plugin":{"version":"1.0.0","inBundle":true},
+                "node_modules/host/node_modules/extra":{"version":"1.0.0","inBundle":true},
+                "node_modules/host/node_modules/foo":{"version":"1.0.0","inBundle":true}
+            }});
+            if let Some(version) = header {
+                data["lockfileVersion"] = json!(version);
+            }
+            fs::write(&file, data.to_string()).unwrap();
+            let arb = Arborist::new(root).with_legacy_peer_deps(legacy_peers);
+            let lock = Shrinkwrap::load_for_inspection(root).unwrap();
+            assert_eq!(lock.packages[slot]["bundleDependencies"], json!(["foo"]));
+            let inspected = arb
+                .load_inspection_tree(lock, Some(manifest.clone()))
+                .unwrap();
+            let expected = match (header, legacy_peers) {
+                (Some(2..), _) => json!(["foo"]),
+                (_, true) => json!(["foo", "bar", "foo"]),
+                (_, false) => json!(["foo", "bar", "plugin", "foo"]),
+            };
+            for tree in [inspected, arb.load_virtual().unwrap()] {
+                let host = tree.inventory.get(slot).unwrap();
+                assert_eq!(host.package["bundleDependencies"], expected, "{header:?}");
+                let nested = "node_modules/host/node_modules/bar";
+                let bar = tree.inventory.get(nested).unwrap();
+                assert!(bar.package.get("bundleDependencies").is_none());
+            }
+            assert_eq!(fs::read_to_string(&file).unwrap(), data.to_string());
+            if header.is_none() {
+                assert!(Shrinkwrap::load(root).is_err());
+            }
+        }
+    }
+}
+
+// #resolveLinks updates the target after taking the first Link.package
+// snapshot. The subsequent bundle pass must inspect the live target edges.
+#[test]
+fn legacy_record_bundles_follow_refreshed_edges_and_link_snapshots() {
+    use serde_json::json;
+
+    for live in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let manifest = json!({"name":"root","dependencies":{"host":"file:lib"}});
+        fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        if live {
+            fs::create_dir(root.join("lib")).unwrap();
+            let current = json!({"name":"host","version":"1.0.0","dependencies":{"bar":"2"}});
+            fs::write(root.join("lib/package.json"), current.to_string()).unwrap();
+        }
+        let data = json!({"lockfileVersion":1,"requires":true,"packages":{
+            "":manifest,
+            "lib":{"name":"host","version":"1.0.0","dependencies":{"foo":"1"}},
+            "node_modules/host":{"link":true,"resolved":"lib"},
+            "lib/node_modules/bar":{"version":"2.0.0","inBundle":true},
+            "lib/node_modules/foo":{"version":"1.0.0","inBundle":true}
+        }});
+        fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
+        let tree = Arborist::new(root).load_virtual().unwrap();
+        let target = &tree.inventory.get("lib").unwrap().package;
+        let link = &tree.inventory.get("node_modules/host").unwrap().package;
+        let expected = if live { "bar" } else { "foo" };
+        assert_eq!(target["bundleDependencies"], json!([expected]));
+        if live {
+            assert!(link.get("bundleDependencies").is_none());
+        } else {
+            assert_eq!(link["bundleDependencies"], json!(["foo"]));
+        }
+    }
+}
+
+// npm/cli@7acc3775 lib/shrinkwrap.js #fixDependencies and load-virtual.js
+// #assignBundles. The root's live dev/peer declarations are not present
+// in a v1 requires table. The original header controls the bundle pass.
+#[test]
+fn migrated_root_bundles_follow_live_declarations_and_the_original_header() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for header in [None, Some(1), Some(2), Some(3)] {
+        let mut input = json!({"requires":true,"dependencies":{
+            "foo":{"version":"1.0.0","bundled":true},
+            "host":{"version":"1.0.0","requires":{"child":"1"},"dependencies":{
+                "child":{"version":"1.0.0","bundled":true}
+            }}
+        }});
+        if let Some(version) = header {
+            input["lockfileVersion"] = json!(version);
+        }
+        fs::write(root.join("package-lock.json"), input.to_string()).unwrap();
+        let infer = header.is_none_or(|v| v < 2);
+        for (field, name, declared) in [
+            ("dependencies", "foo", true),
+            ("dependencies", "Foo", false),
+            ("peerDependencies", "foo", false),
+            ("devDependencies", "foo", false),
+            ("dependencies", "other", false),
+        ] {
+            let mut pkg = json!({"name":"root",(field):{(name):"1"}});
+            if declared {
+                pkg["bundleDependencies"] = json!(["foo"]);
+            }
+            fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+            let arb = Arborist::new(root);
+            let lock = Shrinkwrap::load_for_inspection(root).unwrap();
+            let tree = arb.load_inspection_tree(lock, Some(pkg)).unwrap();
+            let owner = &tree.root().unwrap().package;
+            let expected = match (declared, infer && name != "other") {
+                (true, true) => json!(["foo", "foo"]),
+                (false, false) => json!(null),
+                _ => json!(["foo"]),
+            };
+            assert_eq!(owner["bundleDependencies"], expected, "{header:?} {field}");
+            let host = tree.inventory.get("node_modules/host").unwrap();
+            if infer {
+                assert_eq!(host.package["bundleDependencies"], json!(["child"]));
+            } else {
+                assert!(host.package.get("bundleDependencies").is_none());
+            }
+        }
+    }
 }

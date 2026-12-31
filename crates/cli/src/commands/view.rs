@@ -147,7 +147,8 @@ fn select(
         }
         let mut data = common.clone();
         for (k, v) in m.as_object().into_iter().flatten() {
-            if k != "readme" || !readme {
+            // #prettyView counts packu.versions, not a field supplied by a release.
+            if (k != "readme" || !readme) && (k != "versions" || !pretty) {
                 data.insert(k.clone(), v.clone());
             }
         }
@@ -158,8 +159,8 @@ fn select(
             for item in obj.values_mut() {
                 cleanup(item)?;
             }
-            super::pkg::normalize_projection(&mut result);
         }
+        super::pkg::normalize_projection(&mut result);
         // showFields keys each result by the manifest version, even
         // when its spelling differs from the packument lookup key.
         let version = interpolated(m.get("version"))?;
@@ -309,10 +310,11 @@ pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             .and_then(Path::parent)
             .ok_or("Missing project configuration path")?;
         let data = PackageJson::load(root)?;
-        let name = data.content["name"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or("Invalid package.json, no \"name\" field")?;
+        let name = &data.content["name"];
+        if !truthy(name) {
+            return Err("Invalid package.json, no \"name\" field".into());
+        }
+        let name = modpkg_package_json::field_label(name)?;
         pkg = format!("{name}{}", &pkg[1..]);
     } else {
         // View.execWorkspaces bypasses setWorkspaces for an explicit package.

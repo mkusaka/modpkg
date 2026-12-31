@@ -85,27 +85,24 @@ impl Node {
     // The graph can infer an install name and a download URL. Attribute
     // selectors see only the declarations, including explicit null values.
     pub(crate) fn query_manifest(&self, lock_only: bool) -> Cow<'_, Value> {
-        if self.manifest_name == super::ManifestName::Declared
-            && (lock_only || self.manifest_resolution == super::ManifestResolution::Declared)
-        {
+        let restore = !lock_only
+            && self.separate_pins
+            && (self.package.get("resolved").is_some() || self.package.get("integrity").is_some());
+        if self.manifest_name == super::ManifestName::Declared && !restore {
             return Cow::Borrowed(&self.package);
         }
         let mut data = self.package.clone();
         self.manifest_name.restore(&mut data);
         // Query attributes read the manifest. The command appends the
         // resolved URL separately after path and realpath in the result.
-        if !lock_only {
-            use super::ManifestResolution;
-            match self.manifest_resolution {
-                ManifestResolution::Declared => {}
-                ManifestResolution::Absent => {
-                    if let Some(map) = data.as_object_mut() {
-                        map.shift_remove("resolved");
-                    }
+        if restore {
+            let pins = self.sources.as_ref().and_then(|s| s.declared_pins.as_deref());
+            for key in ["resolved", "integrity"] {
+                if let Some(value) = pins.and_then(|p| p.get(key)) {
+                    data[key] = value.clone();
+                } else if let Some(map) = data.as_object_mut() {
+                    map.shift_remove(key);
                 }
-                ManifestResolution::Null => data["resolved"] = Value::Null,
-                ManifestResolution::False => data["resolved"] = Value::Bool(false),
-                ManifestResolution::Zero => data["resolved"] = json!(0),
             }
         }
         Cow::Owned(data)

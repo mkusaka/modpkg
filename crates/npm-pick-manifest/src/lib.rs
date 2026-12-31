@@ -85,8 +85,8 @@ fn publication_time(date: &str) -> Option<i64> {
     }
     let bytes = date.as_bytes();
     if (bytes.first().is_some_and(u8::is_ascii_alphabetic)
-        || bytes.get(1) == Some(&b' ')
-        || bytes.get(2) == Some(&b' '))
+        || matches!(bytes.get(1), Some(b' ' | b'-'))
+        || matches!(bytes.get(2), Some(b' ' | b'-')))
         && let Some(ms) = js_date_string(date)
     {
         return Some(ms);
@@ -163,16 +163,23 @@ fn legacy_day(date: &str) -> Option<String> {
         .bytes()
         .take(11)
         .position(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))?;
-    if !(8..=10).contains(&end) || date.starts_with("00") {
+    if !(8..=10).contains(&end) {
         return None;
     }
     let (day, tail) = date.split_at_checked(end)?;
-    if end == 10 && !day.contains('/') {
+    let (first, rest) = day.split_once(['/', '-'])?;
+    let (second, last) = rest.split_once(['/', '-'])?;
+    // V8 reads a short first field as a month when the year comes last.
+    // Keep already-normalized YYYY-MM-DD on the ISO path.
+    let (year, month, day) = if last.len() == 4 {
+        (last, first, second)
+    } else if end == 10 && !day.contains('/') {
         return None;
-    }
-    let (year, rest) = day.split_once(['/', '-'])?;
-    let (month, day) = rest.split_once(['/', '-'])?;
+    } else {
+        (first, second, last)
+    };
     if year.len() != 4
+        || year.starts_with("00")
         || !year.bytes().all(|b| b.is_ascii_digit())
         || !clock_field(month)
         || !clock_field(day)
@@ -200,8 +207,19 @@ fn js_date_string(date: &str) -> Option<i64> {
     let date = without_zone_label(date)?;
     let (weekday, rest) = date.split_once(' ')?;
     let name = weekday.strip_suffix(',').unwrap_or(weekday);
-    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    let date = if days.iter().any(|day| name.eq_ignore_ascii_case(day)) {
+    let days = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    let weekday_name = days
+        .iter()
+        .any(|day| name.eq_ignore_ascii_case(day) || name.eq_ignore_ascii_case(&day[..3]));
+    let date = if weekday_name {
         // Date.toUTCString can have a stale weekday in registry metadata.
         if weekday.ends_with(',')
             && let Ok(date) = DateTime::parse_from_rfc2822(rest)
@@ -215,8 +233,8 @@ fn js_date_string(date: &str) -> Option<i64> {
     };
     // V8 accepts either order around a named month, with or without a
     // weekday. Keep the explicit zone requirement for deterministic cutoffs.
-    let (first, rest) = date.trim_ascii_start().split_once(' ')?;
-    let (second, rest) = rest.trim_ascii_start().split_once(' ')?;
+    let (first, rest) = date.trim_ascii_start().split_once([' ', '-'])?;
+    let (second, rest) = rest.trim_ascii_start().split_once([' ', '-'])?;
     let (month, day) = if clock_field(first) {
         (second, first)
     } else {
@@ -274,6 +292,12 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "Jan 1, 2024 01:02:03Z (UTC)",
         "January 01 2024 02:02:03 +0100",
         "1 January 2024 01:02:03 UTC",
+        "01-Jan-2024 01:02:03 GMT",
+        "1-January-2024 10:02:03 +0900",
+        "Tue, 01-Jan-2024 01:02:03 GMT",
+        "Saturday, 01-Jan-2024 01:02:03 GMT",
+        "Friday, 01 Jan 2024 01:02:03 GMT",
+        "Jan-01-2024 01:02:03 UTC",
         "01 Jan 2024 10:02:03 GMT+0900 (Japan Standard Time)",
         "31 December 2023 17:02:03 PST",
         "Mon 1 Jan 2024 01:02:03Z",
@@ -460,6 +484,10 @@ fn legacy_slash_dates_keep_the_explicit_zone() {
         ("2026/02/28 13:04 UTC", "2026-02-28T13:04:00Z"),
         ("2024-2/3Z", "2024-02-03"),
         ("2024/2/3 UTC", "2024-02-03"),
+        ("2/3/2024 UTC", "2024-02-03"),
+        ("02-03-2024Z", "2024-02-03"),
+        ("2/29/2024 1:02 PM UTC", "2024-02-29T13:02:00Z"),
+        ("02/31/2024Z", "2024-03-02"),
         ("2024/02-03Z", "2024-02-03"),
         ("2026/2/8 13:04 UTC", "2026-02-08T13:04:00Z"),
         ("2026/02/8 13:04 UTC", "2026-02-08T13:04:00Z"),
@@ -479,6 +507,8 @@ fn legacy_slash_dates_keep_the_explicit_zone() {
         assert_eq!(publication_time(legacy), timestamp(iso), "{legacy}");
     }
     assert_eq!(publication_time("2026/02/28T13:04Z"), None);
+    assert_eq!(publication_time("31/12/2024 UTC"), None);
+    assert_eq!(publication_time("1/2/2024T01:02Z"), None);
     for date in ["2026/2/08T13:04Z", "2026-2-08T13:04Z"] {
         assert_eq!(publication_time(date), None, "{date}");
     }

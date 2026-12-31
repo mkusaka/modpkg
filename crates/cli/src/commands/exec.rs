@@ -446,9 +446,22 @@ pub fn exec(
         };
         // libnpmexec getManifest marks explicit packages as root requests.
         // Check policy before probing caches or running a companion --call.
-        for raw in specs.iter().take(count) {
-            match modpkg_npm_package_arg::npa(raw, &path) {
-                Ok(spec) => super::install::check_root_source(&cfg, &spec)?,
+        let mut resolved = Cow::Borrowed(specs);
+        for (i, raw) in specs.iter().take(count).enumerate() {
+            match modpkg_npm_package_arg::npa(raw, run_path) {
+                Ok(spec) => {
+                    super::install::check_root_source(&cfg, &spec)?;
+                    // npa(pkg) uses process.cwd(), not the selected workspace
+                    // or localPrefix. Preserve the user's directory across
+                    // changes to bin lookup and child working directories.
+                    if path != run_path
+                        && spec.kind == modpkg_npm_package_arg::Kind::Directory
+                        && spec.raw_spec != "file:"
+                        && let Some(source) = spec.fetch_spec
+                    {
+                        resolved.to_mut()[i] = source;
+                    }
+                }
                 Err(error) => {
                     // Local bin names can contain characters forbidden in a
                     // registry tag. Explicit --package values cannot.
@@ -461,7 +474,7 @@ pub fn exec(
             }
         }
         let resolve_tags = yes.is_some() || cfg.offline();
-        let local_specs = local_requests(&cfg, &path, specs, count, resolve_tags)?;
+        let local_specs = local_requests(&cfg, &path, &resolved, count, resolve_tags)?;
         let (local_packages, local_args) = if packages.is_empty() {
             (&packages[..], &local_specs[..])
         } else {

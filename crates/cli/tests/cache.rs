@@ -148,3 +148,29 @@ fn cache_checks_engines_before_inspection_and_keeps_clean_opt_in_explicit() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("rerun this command with --force"));
     assert_eq!(fs::read_to_string(marker).unwrap(), "keep");
 }
+
+// npm/cli 7acc3775 test/lib/commands/cache.js "cache ls pkgs" and
+// "cache add single pkg": npa and pacote both propagate package argument codes.
+#[test]
+fn malformed_cache_requests_keep_their_package_argument_codes() {
+    let tmp = tempfile::tempdir().unwrap();
+    for action in ["ls", "add"] {
+        for (spec, code) in [
+            ("demo@bad tag", "EINVALIDTAGNAME"),
+            ("bad?@1", "EINVALIDPACKAGENAME"),
+            ("demo@unknown://pkg", "EUNSUPPORTEDPROTOCOL"),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(tmp.path())
+                .env("HOME", tmp.path())
+                .env("USERPROFILE", tmp.path())
+                .env("npm_config_cache", tmp.path().join("cache"))
+                .args(["cache", action, "--offline", "--json", "--silent", spec])
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{action} {spec}: {out:?}");
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["error"]["code"], code, "{action} {spec}: {report}");
+        }
+    }
+}

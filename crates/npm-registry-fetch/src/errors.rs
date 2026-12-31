@@ -63,19 +63,49 @@ fn package(url: &Url) -> Option<String> {
     }
     let mut segments = path.split('/');
     let raw = if segments.any(|s| s == "_rewrite") {
-        segments.next()?
+        // decodeURIComponent(undefined) yields the string "undefined".
+        segments.next().unwrap_or("undefined")
     } else {
         path.rsplit('/').next()?
     };
-    // Package scopes are URL-escaped. Do not reinterpret a literal plus as space.
-    let query = format!("name={}", raw.replace('+', "%2B").replace('&', "%26"));
-    Some(
-        url::form_urlencoded::parse(query.as_bytes())
-            .next()?
-            .1
-            .into_owned(),
-    )
+    // packageName uses decodeURIComponent, not form decoding. Reject
+    // malformed escapes and UTF-8 instead of inventing a package id.
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some((plain, escaped)) = rest.split_once('%') {
+        let (pair, tail) = escaped.split_at_checked(2)?;
+        if !pair.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        bytes.extend_from_slice(plain.as_bytes());
+        bytes.push(u8::from_str_radix(pair, 16).ok()?);
+        rest = tail;
+    }
+    bytes.extend_from_slice(rest.as_bytes());
+    String::from_utf8(bytes).ok()
 }
+
+// npm/npm-registry-fetch v20.0.1 test/errors.js "pkgid _rewrite",
+// "pkgid tie fighter" and lib/errors.js packageName decoding.
+#[test]
+fn package_ids_require_complete_escapes_and_valid_utf8() {
+    for (path, expected) in [
+        ("-/search", None),
+        ("x/_rewrite/@scope%2fpkg/latest", Some("@scope/pkg")),
+        ("x/_rewrite", Some("undefined")),
+        ("x/_rewrite/", Some("")),
+        ("a%2Bb+c%26d", Some("a+b+c&d")),
+        ("%e6%97%a5", Some("日")),
+        ("%EF%BF%BD", Some("\u{fffd}")),
+        ("@abc%FF", None),
+        ("demo%2", None),
+        ("demo%+2", None),
+    ] {
+        let url = Url::parse(&format!("https://example.test/{path}")).unwrap();
+        assert_eq!(package(&url).as_deref(), expected, "{path}");
+    }
+}
+
 pub(super) fn response(
     method: &'static str,
     url: &Url,
@@ -118,7 +148,10 @@ pub(super) fn response(
         status,
         method,
         code,
-        package: spec.map(str::to_owned).or_else(|| package(url)),
+        package: spec
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| package(url)),
         body,
         headers: std::mem::take(res.headers_mut()),
         uri: uri.into(),

@@ -180,3 +180,73 @@ fn path_commands_accept_inspection_options_without_changing_the_path() {
         assert!(silent.stderr.is_empty(), "{silent:?}");
     }
 }
+
+// npm/cli 7acc3775 lib/commands/link.js linkInstall and rebuild.js exec
+// call npa before choosing packages. Preserve its errors through CLI aliases.
+#[test]
+fn link_and_rebuild_keep_package_argument_errors_before_editing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    std::fs::write(&manifest, "{}").unwrap();
+    let prefix = root.join("global");
+    std::fs::create_dir(&prefix).unwrap();
+    for command in ["link", "rb"] {
+        for (spec, code) in [
+            ("demo@bad tag", "EINVALIDTAGNAME"),
+            ("bad?@1", "EINVALIDPACKAGENAME"),
+            ("demo@unknown://pkg", "EUNSUPPORTEDPROTOCOL"),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("npm_config_prefix", &prefix)
+                .env("npm_config_cache", root.join("cache"))
+                .args([command, "--offline", "--silent", "--json", spec])
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{command} {spec}: {out:?}");
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["error"]["code"], code, "{command} {spec}: {report}");
+            assert!(!root.join("node_modules").exists());
+            assert_eq!(std::fs::read_to_string(&manifest).unwrap(), "{}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/ls.js "with filter arg" and
+// workspaces/arborist/lib/node.js satisfies() pass filter errors through npa.
+#[test]
+fn ls_filters_preserve_the_difference_between_alias_and_tag_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dep = root.join("node_modules/demo");
+    std::fs::create_dir_all(&dep).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","dependencies":{"demo":"1.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dep.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let error = |spec: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["ls", "--offline", "--silent", "--json", spec])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        report["error"].clone()
+    };
+    let alias = error("other@npm:inner@npm:demo");
+    assert_eq!(alias["summary"], "nested aliases not supported");
+    assert!(alias.get("code").is_none());
+    assert_eq!(error("demo@bad tag")["code"], "EINVALIDTAGNAME");
+}

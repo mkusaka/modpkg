@@ -479,3 +479,161 @@ bar@2.x:
     assert_eq!(bar["resolved"], "new resolved");
     assert!(bar["integrity"].is_null());
 }
+
+// npm/cli@7acc3775 lib/shrinkwrap.js addEdge, verified with npm 11.21.3
+// loadActual and forceActual. A public pin can be partial. A hidden cache
+// hit bypasses the public and Yarn locks altogether.
+#[test]
+fn displayed_yarn_pins_complement_public_metadata_without_changing_install_inputs() {
+    let url = "https://registry.npmjs.org/lib/-/lib-1.0.0.tgz";
+    let other = "https://example.org/public.tgz";
+    for (mode, expected) in [
+        ("none", Some(url)),
+        ("shrink", Some(url)),
+        ("empty", Some(url)),
+        ("matching", Some(url)),
+        ("conflicting", None),
+        ("resolved", Some(other)),
+        ("invalid", Some(url)),
+        ("version", None),
+        ("range", None),
+        ("hidden", Some(url)),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let slot = "node_modules/lib";
+        let child = root.join(slot);
+        fs::create_dir_all(&child).unwrap();
+        let project = json!({"name":"root","dependencies":{"lib":"^1"}});
+        fs::write(root.join("package.json"), project.to_string()).unwrap();
+        let version = if mode == "range" { "2.0.0" } else { "1.0.0" };
+        let pkg = json!({"name":"lib","version":version});
+        fs::write(child.join("package.json"), pkg.to_string()).unwrap();
+        let pin = if mode == "version" { "1.1.0" } else { version };
+        let yarn = format!(
+            r#""lib@^1":
+  version "{pin}"
+  resolved "https://registry.yarnpkg.com/lib/-/lib-1.0.0.tgz"
+  integrity sha512-YWJj
+"#
+        );
+        fs::write(root.join("yarn.lock"), yarn).unwrap();
+        let mut meta = json!({"version":version});
+        match mode {
+            "matching" => meta["integrity"] = json!("sha512-YWJj"),
+            "conflicting" => meta["integrity"] = json!("sha512-d3Jvbmc="),
+            "resolved" => meta["resolved"] = json!(other),
+            _ => {}
+        }
+        let mut lock = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":project,"node_modules/lib":meta
+        }});
+        match mode {
+            "none" | "version" | "range" => {}
+            "hidden" => {
+                lock["packages"].as_object_mut().unwrap().shift_remove("");
+                let path = root.join("node_modules/.package-lock.json");
+                fs::write(&path, lock.to_string()).unwrap();
+                let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+                fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_modified(later)
+                    .unwrap();
+            }
+            "invalid" => fs::write(root.join("package-lock.json"), "{").unwrap(),
+            "shrink" => fs::write(root.join("npm-shrinkwrap.json"), lock.to_string()).unwrap(),
+            _ => fs::write(root.join("package-lock.json"), lock.to_string()).unwrap(),
+        }
+        let arb = Arborist::new(root);
+        let query = arb.load_actual_for_query().unwrap();
+        let provider = query.inventory.get(slot).unwrap();
+        assert_eq!(provider.package["resolved"].as_str(), expected, "{mode}");
+        let manifest = provider.inspection_manifest(root, false).unwrap();
+        assert!(manifest.get("integrity").is_none());
+        assert!(manifest.get("resolved").is_none());
+        let (ls, _) = arb.load_actual_with_cache_status().unwrap();
+        let listed = &ls.inventory.get(slot).unwrap().package;
+        let cached = if mode == "hidden" { None } else { expected };
+        assert_eq!(listed["resolved"].as_str(), cached, "{mode}");
+        if mode == "matching" || mode == "shrink" {
+            let install = arb.load_actual().unwrap();
+            let installed = &install.inventory.get(slot).unwrap().package;
+            assert!(installed["resolved"].is_null());
+        }
+    }
+}
+
+// npm/cli@7acc3775 lib/shrinkwrap.js addEdge compares entry.resolved
+// before translating a Yarn registry URL into an npm registry URL.
+#[test]
+fn yarn_digests_require_the_recorded_host_on_a_public_pin() {
+    let npm = "https://registry.npmjs.org/lib/-/lib-1.0.0.tgz";
+    let yarn = "https://registry.yarnpkg.com/lib/-/lib-1.0.0.tgz";
+    for (spec, url, matches) in [
+        ("^1", npm, false),
+        ("^1", yarn, true),
+        ("^1", "https://example.org/public.tgz", false),
+        (yarn, yarn, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let slot = "node_modules/lib";
+        let child = root.join(slot);
+        fs::create_dir_all(&child).unwrap();
+        let project = json!({"name":"root","dependencies":{"lib":spec}});
+        fs::write(root.join("package.json"), project.to_string()).unwrap();
+        let pkg = json!({"name":"lib","version":"1.0.0"});
+        fs::write(child.join("package.json"), pkg.to_string()).unwrap();
+        let lock = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":project,"node_modules/lib":{"version":"1.0.0","resolved":url}
+        }});
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        let entry = format!(
+            r#""lib@{spec}":
+  version "1.0.0"
+  resolved "{yarn}"
+  integrity sha512-YWJj
+"#
+        );
+        fs::write(root.join("yarn.lock"), entry).unwrap();
+        let (tree, _) = Arborist::new(root).load_actual_with_cache_status().unwrap();
+        let installed = &tree.inventory.get(slot).unwrap().package;
+        assert_eq!(installed["resolved"], url);
+        assert_eq!(installed["integrity"] == "sha512-YWJj", matches, "{spec}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn yarn_cannot_replace_the_resolution_of_a_local_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let slot = "node_modules/lib";
+    fs::create_dir(root.join("node_modules")).unwrap();
+    fs::create_dir(root.join("dir")).unwrap();
+    std::os::unix::fs::symlink("../dir", root.join(slot)).unwrap();
+    let project = json!({"name":"root","dependencies":{"lib":"file:dir"}});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    let pkg = json!({"name":"lib","version":"1.0.0"});
+    fs::write(root.join("dir/package.json"), pkg.to_string()).unwrap();
+    let entry = r#""lib@file:dir":
+  version "1.0.0"
+  resolved "https://registry.yarnpkg.com/lib/-/lib-1.0.0.tgz"
+  integrity sha512-YWJj
+"#;
+    fs::write(root.join("yarn.lock"), entry).unwrap();
+    let arb = Arborist::new(root);
+    let (display, _) = arb.load_actual_with_cache_status().unwrap();
+    for tree in [display, arb.load_actual_for_query().unwrap()] {
+        assert!(tree.edge_valid(&tree.root().unwrap().edges_out["lib"]));
+        let link = tree.inventory.get(slot).unwrap();
+        assert_eq!(link.target.as_deref(), Some("dir"));
+        assert!(link.package["integrity"].is_null());
+        assert_ne!(
+            link.package["resolved"],
+            "https://registry.npmjs.org/lib/-/lib-1.0.0.tgz"
+        );
+    }
+}

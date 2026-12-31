@@ -164,6 +164,35 @@ fn funding_versions_are_strings_only_for_duplicate_detection() {
     assert_eq!(count, json!({"length":2}));
 }
 
+// npm/cli 7acc3775 workspaces/libnpmfund/test/index.js "duplicate items
+// along the tree": tracked uses String(name) + String(version).
+#[test]
+fn funding_deduplication_uses_the_first_concatenated_key() {
+    let child = |name: &str, version: &str| {
+        json!({"to":{"package":{
+            "name":name,"version":version,"funding":"https://example.test/demo"
+        }}})
+    };
+    for (first, second) in [
+        (("lib2", "3.0.0"), ("lib", "23.0.0")),
+        (("lib", "23.0.0"), ("lib2", "3.0.0")),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":{}}})).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let input = json!({
+            "package":{"name":"root"},
+            "edgesOut":{"a":child(first.0, first.1),"b":child(second.0, second.1)}
+        });
+        insert_fixture(&mut tree, "", &input);
+        let info = read_tree(&tree).unwrap();
+        assert_eq!(info["length"], 1);
+        assert_eq!(info["dependencies"][first.0]["version"], first.1);
+        assert!(info["dependencies"].get(second.0).is_none());
+        let count = modpkg_libnpmfund::read_tree_with_options(&tree, None, true, None).unwrap();
+        assert_eq!(count, json!({"length":1}));
+    }
+}
+
 // npm/cli 7acc3775 workspaces/libnpmfund/lib/index.js uses
 // res[node.package.name] even when the install directory has a name.
 #[test]

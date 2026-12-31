@@ -1,5 +1,6 @@
 //! Read-only loadVirtual.#resolveLinks for ls and query.
 use super::{RootSource, VirtualLoad};
+use crate::shrinkwrap::BundleInference;
 use crate::{Arborist, Error, Node, Shrinkwrap, Tree};
 use indexmap::IndexMap;
 use modpkg_package_json::PackageJson;
@@ -88,7 +89,9 @@ impl Arborist {
         // lock location or resolved value to the project path.
         let lock = std::sync::Arc::new(lock);
         let Some(pkg) = manifest.as_ref() else {
-            return self.read_virtual_nodes(lock, None, mode, folder, RootSource::Lock);
+            let mut tree = self.read_virtual_nodes(lock, None, mode, folder, RootSource::Lock)?;
+            tree.assign_record_bundles(HashSet::new());
+            return Ok(tree);
         };
         // A newly added workspace has no link or package in the lock
         // yet. Its missing root request still makes the flags suspect.
@@ -181,6 +184,7 @@ impl Arborist {
             updates.insert(loc, node);
         }
         if updates.is_empty() {
+            tree.assign_record_bundles(HashSet::new());
             return Ok(tree);
         }
         // #resolveLinks constructs each link before refreshing its
@@ -203,11 +207,91 @@ impl Arborist {
                 }
             }
         }
+        let infer = tree
+            .original
+            .as_ref()
+            .is_some_and(|s| s.bundle_inference == BundleInference::All);
+        let refreshed = if infer {
+            updates.keys().cloned().collect()
+        } else {
+            HashSet::new()
+        };
         for node in updates.into_values().chain(aliases) {
             tree.inventory.add(node);
         }
         tree.reload_edges()?;
+        tree.assign_record_bundles(refreshed);
         Ok(tree)
+    }
+}
+
+impl Tree {
+    // load-virtual.js #assignBundles runs *after* links and live workspaces.
+    // A migrated lock still needs the live root's active requests.
+    pub(super) fn assign_record_bundles(&mut self, mut refreshed: HashSet<String>) {
+        use crate::case_insensitive_map::normalize;
+        use crate::node::truthy;
+
+        let Some(lock) = self.original.as_ref() else {
+            return;
+        };
+        if lock.bundle_inference == BundleInference::None {
+            return;
+        }
+        let mut inferred: IndexMap<String, Vec<String>> = IndexMap::new();
+        let mut spellings = std::collections::HashMap::new();
+        for (location, node) in self.inventory.iter() {
+            if !truthy(&node.package["inBundle"])
+                || node.target.as_deref() == Some("")
+                || !lock.packages.contains_key(location)
+            {
+                continue;
+            }
+            let Some(owner) = node.in_node_modules().and_then(|p| self.inventory.get(p)) else {
+                continue;
+            };
+            let migrated = lock.bundle_inference == BundleInference::Project;
+            if (migrated && !owner.location.is_empty()) || truthy(&owner.package["inBundle"]) {
+                continue;
+            }
+            // Allocate a folded index only when the exact lookup fails.
+            let matches = owner.edges_out.contains_key(&node.name) || {
+                let keys = spellings.entry(owner.location.as_str()).or_insert_with(|| {
+                    owner
+                        .edges_out
+                        .keys()
+                        .map(|key| normalize(key))
+                        .collect::<HashSet<_>>()
+                });
+                keys.contains(&normalize(&node.name))
+            };
+            if matches {
+                inferred
+                    .entry(owner.location.clone())
+                    .or_default()
+                    .push(node.name.clone());
+            }
+        }
+        if inferred.is_empty() {
+            return;
+        }
+        for node in self.inventory.nodes.values_mut() {
+            // The first alias kept the package object from before refresh.
+            // Later links share the live target's amended bundle list.
+            let owner = node.target.as_ref().unwrap_or(&node.location);
+            if node.target.is_some() && refreshed.remove(owner) {
+                continue;
+            }
+            let Some(names) = inferred.get(owner) else {
+                continue;
+            };
+            let bundles = &mut node.package["bundleDependencies"];
+            if let Some(list) = bundles.as_array_mut() {
+                list.extend(names.iter().cloned().map(Value::String));
+            } else {
+                *bundles = serde_json::json!(names);
+            }
+        }
     }
 }
 

@@ -204,7 +204,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     let base = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
     let mut specs = Vec::with_capacity(requests.len());
     for arg in requests {
-        let spec = npa(arg, base).map_err(|e| e.to_string())?;
+        let spec = npa(arg, base).map_err(super::install::argument_error)?;
         if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Directory)
             && spec.raw_spec != "*"
         {

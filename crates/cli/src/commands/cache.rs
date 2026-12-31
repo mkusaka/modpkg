@@ -224,7 +224,7 @@ fn list(cfg: &Config, specs: &[String]) -> Result<(), String> {
         results.extend(entries.keys().cloned());
     }
     for raw in specs {
-        let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
+        let arg = npa(raw, Path::new(".")).map_err(super::install::argument_error)?;
         if arg.kind == Kind::Tag && !arg.raw_spec.is_empty() {
             return Err(usage("Cannot list cache keys for a tagged package."));
         }
@@ -329,7 +329,7 @@ fn add_archive(cfg: &Config, spec: &modpkg_npm_package_arg::PackageSpec) -> Resu
 
 fn add(cfg: &Config, specs: &[String]) -> Result<(), String> {
     for raw in specs {
-        let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
+        let arg = npa(raw, Path::new(".")).map_err(super::install::argument_error)?;
         // Like pacote, use the alias target for registry selection and cache keys.
         let arg = arg.sub_spec.as_deref().unwrap_or(&arg);
         if arg.kind == Kind::Directory {

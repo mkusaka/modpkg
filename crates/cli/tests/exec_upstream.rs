@@ -1625,3 +1625,100 @@ fn exec_no_refuses_only_missing_explicit_directory_links() {
     assert!(root.join("marker").is_file());
     assert_eq!(fs::read_to_string(lib.join("package.json")).unwrap(), pkg);
 }
+
+// npm/cli 7acc3775 test/lib/commands/exec.js "runs in workspace path".
+// libnpmexec resolves directory packages with npa(pkg) before changing
+// the child's runPath. A second lib under the workspace must not win.
+#[test]
+fn exec_resolves_directory_requests_at_invocation_before_workspace_dispatch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let pkg = r#"{"name":"owner","version":"1.0.0","workspaces":["app"]}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    fs::create_dir(&app).unwrap();
+    let pkg = r#"{"name":"app","version":"1.0.0"}"#;
+    fs::write(app.join("package.json"), pkg).unwrap();
+    for (dir, label) in [(root, "owner"), (app.as_path(), "workspace")] {
+        let lib = dir.join("lib");
+        fs::create_dir(&lib).unwrap();
+        let pkg = json!({"name":"tool","version":"1.0.0","bin":{"tool":"tool.js"}});
+        fs::write(lib.join("package.json"), pkg.to_string()).unwrap();
+        let script = format!(
+            "#!/usr/bin/env node\nrequire('fs').writeFileSync('seen','{label}:' + process.argv[2])"
+        );
+        fs::write(lib.join("tool.js"), script).unwrap();
+    }
+    for tail in [
+        &["--", "./lib", "./lib"][..],
+        &["--package=./lib", "--", "tool", "./lib"],
+    ] {
+        let mut args = vec!["exec", "-w", "app", "--yes", "--ignore-scripts"];
+        args.extend_from_slice(tail);
+        run(root, &args, true);
+        let marker = app.join("seen");
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "owner:./lib");
+        fs::remove_file(marker).unwrap();
+        assert!(!root.join("seen").exists());
+    }
+    let args = [
+        "exec",
+        "--prefix",
+        "app",
+        "--yes",
+        "--ignore-scripts",
+        "--",
+        "./lib",
+        "prefix",
+    ];
+    run(root, &args, true);
+    assert_eq!(fs::read_to_string(root.join("seen")).unwrap(), "owner:prefix");
+    assert!(!app.join("seen").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/exec.js "finds workspace bin first",
+// extended to the hasPkgBin branch with Arborist binLinks disabled.
+#[test]
+fn no_bin_links_skips_project_sources_but_keeps_installed_shims() {
+    let tmp = fixture("demo");
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"host", "version":"1.0.0", "bin":{"npx-test":"index.js"},
+        "dependencies":{"demo":"1.0.0"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        root.join("index.js"),
+        "#!/usr/bin/env node\nrequire('fs').writeFileSync('project-ran','yes')",
+    )
+    .unwrap();
+    let args = ["exec", "--no-bin-links", "--", "npx-test"];
+    let out = run(root, &args, false);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Missing installed executable"));
+    assert!(!root.join("project-ran").exists());
+
+    run(
+        root,
+        &["install", "--offline", "--ignore-scripts", "--no-audit"],
+        true,
+    );
+    fs::copy(root.join("index.js"), root.join("source/index.js")).unwrap();
+    let explicit = [
+        "exec",
+        "--no-bin-links",
+        "--package=./source",
+        "--",
+        "npx-test",
+    ];
+    for command in [
+        &args[..],
+        &["exec", "--no-bin-links", "--", "./source"],
+        &explicit,
+    ] {
+        run(root, command, true);
+        fs::remove_file(root.join("npm-exec-test-success")).unwrap();
+        assert!(!root.join("project-ran").exists());
+    }
+    run(root, &["exec", "--", "npx-test"], true);
+    assert!(root.join("project-ran").is_file());
+}

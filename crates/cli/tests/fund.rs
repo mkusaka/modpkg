@@ -128,3 +128,64 @@ fn funding_counts_only_reachable_peer_dependencies() {
     check(&["--no-legacy-peer-deps"], 1);
     check(&["--legacy-peer-deps", "false"], 1);
 }
+
+// npm/cli 7acc3775 test/lib/commands/fund.js "fund using pkg name while
+// having conflicting versions", extended to ties and invalid argument codes.
+#[test]
+fn fund_uses_the_first_inventory_match_among_equal_versions() {
+    use serde_json::{Value, json};
+    use std::{fs, process::Command};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (path, pkg) in [
+        (
+            "",
+            json!({"name":"app","dependencies":{"lib":"1.0.0","z":"1.0.0"}}),
+        ),
+        (
+            "node_modules/z",
+            json!({"name":"z","version":"1.0.0","dependencies":{"lib":"1.0.0"}}),
+        ),
+        (
+            "node_modules/lib",
+            json!({"name":"lib","version":"1.0.0","funding":[
+                {"type":"公益","url":"https://example.invalid/direct"},
+                {"type":3,"url":"https://example.invalid/other"}
+            ]}),
+        ),
+        (
+            "node_modules/z/node_modules/lib",
+            json!({"name":"lib","version":"1.0.0","funding":[
+                "https://example.invalid/indirect","https://example.invalid/other"
+            ]}),
+        ),
+    ] {
+        let dir = root.join(path);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let run = |spec: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true")
+            .args(["fund", spec, "--json"])
+            .output()
+            .unwrap()
+    };
+    let out = run("lib");
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    // fund.js "fund a package with type and multiple sources".
+    assert!(text.starts_with("1: 公益 funding available"), "{text}");
+    assert!(text.contains("https://example.invalid/direct"), "{text}");
+    assert!(text.contains("2: 3 funding available"), "{text}");
+    assert!(!text.contains("https://example.invalid/indirect"), "{text}");
+
+    let out = run("lib@bad tag");
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "EINVALIDTAGNAME");
+}

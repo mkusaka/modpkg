@@ -918,7 +918,7 @@ pub(crate) fn inspected_directory(spec: &str) -> bool {
 // lib/from-path.js and dep-valid.js linkValid. This is only a comparison
 // of inventory identities. Never return a path that could authorize I/O.
 pub(crate) fn inspected_directory_matches(
-    project: Option<&Path>,
+    project: &Path,
     source: &Node,
     edge: &crate::Edge,
     request: &str,
@@ -929,43 +929,42 @@ pub(crate) fn inspected_directory_matches(
     })
 }
 
+// A loadActual scan canonicalizes the project, which adds a verbatim
+// drive prefix on Windows. A file URL for the same drive omits it.
+#[cfg(windows)]
+pub(super) fn drive_path(path: &Path) -> &Path {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    text.strip_prefix(r"\\?\")
+        .or_else(|| text.strip_prefix("//?/"))
+        .map(Path::new)
+        .filter(|p| p.is_absolute())
+        .unwrap_or(path)
+}
+
 // npm-package-arg resolves dot components lexically. This helper is
-// confined to comparisons on virtual trees. Physical paths still go
+// confined to read-only comparisons. Physical paths still go
 // through relative_request, which rejects cancellation across symlinks.
-fn inspected_location(project: Option<&Path>, base: &Path, raw: &str) -> Option<String> {
-    let relative = raw.strip_prefix("file:").unwrap_or(raw);
+fn inspected_location(project: &Path, base: &Path, raw: &str) -> Option<String> {
+    use modpkg_npm_package_arg::{resolve, Kind};
+
+    // In particular file:///./ and file://../ resolve from the requestor,
+    // even though the text following the scheme starts with a separator.
     #[cfg(windows)]
-    let relative = relative.strip_prefix("///").unwrap_or(relative);
-    let input = Path::new(relative);
-    // fromPath ignores the requesting package for an absolute request.
-    if input.is_absolute() {
-        // Match the lock's relative keys even when the target is a sibling.
-        // relpath resolves dot components lexically, without opening a file.
-        return Some(crate::relpath::relpath(project?, input));
-    }
-    if relative.contains([':', '\\']) {
+    let project = drive_path(project);
+    let spec = resolve(None, raw, &project.join(base)).ok()?;
+    if !matches!(spec.kind, Kind::File | Kind::Directory) {
         return None;
     }
-    // A sibling is a legitimate virtual identity. Preserve unmatched
-    // parent components instead of dropping them or treating them as a
-    // grant to inspect the referenced directory.
-    let mut path = PathBuf::new();
-    for component in base.components().chain(input.components()) {
-        match component {
-            Component::CurDir => (),
-            Component::ParentDir if path.file_name().is_some() => {
-                path.pop();
-            }
-            Component::ParentDir => path.push(".."),
-            Component::Normal(name) => path.push(name),
-            _ => return None,
-        }
-    }
-    Some(path.to_str()?.replace('\\', "/"))
+    let input = Path::new(spec.fetch_spec.as_deref()?);
+    #[cfg(windows)]
+    let input = drive_path(input);
+    Some(crate::relpath::relpath(project, input))
 }
 
 fn inspected_request(
-    project: Option<&Path>,
+    project: &Path,
     source: &Node,
     edge: &crate::Edge,
     request: &str,
@@ -995,7 +994,7 @@ fn inspected_request(
 // is still relative to the declaring package. Compare their declarations
 // without producing a filename that can be used to open the archive.
 pub(crate) fn inspected_tarball_matches(
-    project: Option<&Path>,
+    project: &Path,
     source: &Node,
     edge: &crate::Edge,
     request: &str,

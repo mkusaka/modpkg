@@ -647,7 +647,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             let source = if is_path {
                 PathBuf::from(arg.strip_prefix("file:").unwrap_or(arg))
             } else {
-                let spec = npa(arg, project).map_err(|e| e.to_string())?;
+                let spec = npa(arg, project).map_err(super::install::argument_error)?;
                 let name = registry_name(&spec)?.to_owned();
                 if let Some(slot) = requests.get_mut(&name) {
                     // Existing globals satisfy all requests by name.

@@ -128,9 +128,9 @@ pub struct Inventory {
     pub(crate) global_root: Option<Arc<PathBuf>>,
     /// A virtual inspection has no filesystem scan to synthesize missing store parents.
     pub(crate) virtual_inspection: bool,
-    /// Lexical origin of absolute file requests in a virtual graph.
+    /// Origin for lexical file comparisons in read-only inspection graphs.
     /// Never use this path for filesystem access or install validation.
-    pub(crate) virtual_base: Option<Arc<std::path::Path>>,
+    pub(crate) inspection_base: Option<Arc<std::path::Path>>,
     /// A supplied virtual tree mixes existing nodes with newly loaded
     /// records. Each node has applied its own peer mode at construction.
     pub(crate) hydrated_root: bool,
@@ -498,7 +498,7 @@ impl Inventory {
             owner: self.owner.clone(),
             global_root: self.global_root.clone(),
             virtual_inspection: self.virtual_inspection,
-            virtual_base: self.virtual_base.clone(),
+            inspection_base: self.inspection_base.clone(),
             hydrated_root: self.hydrated_root,
             scanned_packages: self.scanned_packages,
             actual_root_in_store: self.actual_root_in_store,

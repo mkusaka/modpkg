@@ -16,6 +16,43 @@ fn version(p: &Value, w: &str, o: &Options) -> String {
         .into()
 }
 
+// npm-pick-manifest 32e5062c lib/index.js passes the original name
+// to npm-package-arg e63b9418 Result before inspecting versions.
+#[test]
+fn invalid_names_fail_before_selection_and_falsy_names_label_errors() {
+    let opts = Options::default();
+    let mut p = versions(&["1.0.0"]);
+    for (name, label) in [
+        (json!(42), "42"),
+        (json!(true), "true"),
+        (json!([]), ""),
+        (json!(["a", "b"]), "a,b"),
+        (json!({}), "[object Object]"),
+    ] {
+        p["name"] = name;
+        let err = pick_manifest(&p, "", &opts).unwrap_err();
+        assert_eq!(err.code, "EINVALIDPACKAGENAME");
+        let raw = format!("{label}@latest");
+        assert_eq!(
+            err.message,
+            format!(r#"Invalid package name "{label}" of package "{raw}": name must be a string."#)
+        );
+    }
+    for (name, label) in [
+        (json!(null), "null"),
+        (json!(0), "0"),
+        (json!(false), "false"),
+    ] {
+        p["name"] = name;
+        assert_eq!(version(&p, "*", &opts), "1.0.0");
+        let err = pick_manifest(&p, "missing", &opts).unwrap_err();
+        assert_eq!(
+            err.message,
+            format!("No matching version found for {label}@missing.")
+        );
+    }
+}
+
 // npm-pick-manifest 32e5062c lib/index.js ETARGET and E403 enumerate
 // Object.keys(packument.versions) including non-version index keys.
 #[test]

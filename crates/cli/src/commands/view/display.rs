@@ -137,16 +137,30 @@ pub(super) fn summary(
                 .join(", ")
         ));
     }
-    if let Some(bin) = row["bin"].as_object().filter(|m| !m.is_empty()) {
-        emit(format!(
-            "\nbin: {}",
-            cyan(
-                &bin.keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        ));
+    // Object.keys() also exposes the indices of arrays and string shorthands.
+    let indices = |length: usize| {
+        use std::fmt::Write;
+
+        let mut keys = String::new();
+        for i in 0..length {
+            if i != 0 {
+                keys.push_str(", ");
+            }
+            write!(keys, "{i}").unwrap();
+        }
+        keys
+    };
+    let bins = match &row["bin"] {
+        Value::Object(map) if !map.is_empty() => {
+            let keys = map.keys().map(String::as_str).collect::<Vec<_>>();
+            Some(keys.join(", "))
+        }
+        Value::Array(items) if !items.is_empty() => Some(indices(items.len())),
+        Value::String(path) if !path.is_empty() => Some(indices(path.encode_utf16().count())),
+        _ => None,
+    };
+    if let Some(bins) = bins {
+        emit(format!("\nbin: {}", cyan(&bins)));
     }
     if let Some(dist) = row["dist"].as_object() {
         emit("\ndist".to_string());

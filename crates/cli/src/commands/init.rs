@@ -522,13 +522,8 @@ pub fn init(
             *raw = parsed.into();
         }
     }
-    let explicit_prefix = values.contains_key("prefix");
-    let cfg = if initializer.is_empty() || !workspaces.is_empty() || explicit_prefix {
-        Config::discover_with_cli(&cwd, &values)
-    } else {
-        Config::load_with_cli(&cwd, &values)
-    }
-    .map_err(|e| e.to_string())?;
+    // Creators need the same owner and implicit workspace as templates.
+    let cfg = Config::discover_with_cli(&cwd, &values).map_err(|e| e.to_string())?;
     super::install::validate_save_types(&cfg, save_flag)?;
     // Errors after config resolution use the same effective display
     // settings as the template and initializer, including npmrc defaults.

@@ -64,6 +64,17 @@ pub fn compile_glob(
     Ok(glob.compile_matcher())
 }
 
+/// A single brace outside a class is literal in minimatch even next
+/// to a comma. Skip patterns with escapes or additional braces.
+pub fn lone_brace(source: &str) -> bool {
+    source.find(['{', '}']).is_some_and(|i| {
+        let start = source[..i].rfind(']').map_or(0, |j| j + 1);
+        !source.contains('\\')
+            && !source[i + 1..].contains(['{', '}'])
+            && !source[start..i].contains('[')
+    })
+}
+
 /// Minimatch parseClass discards descending pairs, not the entire class.
 /// A class with no members never matches, even when negated. Use NUL,
 /// which cannot occur in a file name. Leave escapes and nested classes alone.
@@ -582,9 +593,10 @@ impl Pattern {
         let source = one_of_segments(source);
         // Without a comma or sequence, braces are literal in minimatch.
         // Avoid interpreting a single alternative as the unbraced sibling.
-        let translated = if source.contains(['{', '}'])
-            && !source.contains([',', '[', ']'])
-            && !source.contains("..")
+        let translated = if lone_brace(&source)
+            || source.contains(['{', '}'])
+                && !source.contains([',', '[', ']'])
+                && !source.contains("..")
         {
             Some(source.replace('{', "[{]").replace('}', "[}]"))
         } else {
@@ -866,20 +878,60 @@ struct Patterns {
     negated: Vec<Pattern>,
 }
 
-fn append_negated_patterns(items: &[Value]) -> Result<Patterns, Error> {
+// virtual() passes patterns directly to minimatch. Only disk discovery
+// sets windowsPathsNoEscape and treats a backslash as a path separator.
+fn virtual_pattern(source: &str) -> String {
+    if !source.contains('\\') {
+        return workspace_pattern(source);
+    }
+    let mut result = String::with_capacity(source.len());
+    let mut chars = source.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                // Do not turn a quoted operator or opening parenthesis
+                // into an extglob when one_of_segments runs later.
+                Some('@') if chars.as_str().starts_with('(') => result.push_str("[@]"),
+                Some('(') if result.ends_with(['@', '?']) => result.push_str("[(]"),
+                Some('*') => result.push_str("[*]"),
+                Some('?') => result.push_str("[?]"),
+                Some('#') => result.push_str("[#]"),
+                Some('[') => result.push_str("[[]"),
+                Some('{') => result.push_str("[{]"),
+                Some('}') => result.push_str("[}]"),
+                Some('/') => result.push_str("\\/"),
+                Some(other) => result.push(other),
+                None => result.push('\\'),
+            }
+        } else if c != '/' || !result.ends_with('/') {
+            result.push(c);
+        }
+    }
+    result
+}
+
+fn append_negated_patterns(
+    items: &[Value],
+    normalize: fn(&str) -> String,
+) -> Result<Patterns, Error> {
     let mut negated = Vec::<Pattern>::new();
     let mut positive = Vec::new();
     for item in items {
-        let input = item
-            .as_str()
-            .ok_or_else(|| error("EWORKSPACESCONFIG", "workspace pattern must be a string"))?;
+        let input = item.as_str().ok_or_else(|| {
+            let reason = if item.is_null() {
+                "Cannot read properties of null (reading 'match')"
+            } else {
+                "pattern.match is not a function"
+            };
+            error("EWORKSPACESCONFIG", reason)
+        })?;
         let pattern = input.trim_start_matches('!');
         let negate = (input.len() - pattern.len()) % 2 == 1;
         let pattern = pattern
             .strip_prefix("./")
             .unwrap_or(pattern)
             .trim_start_matches('/');
-        let pattern = workspace_pattern(pattern);
+        let pattern = normalize(pattern);
         if negate {
             negated.push(Pattern::workspace(&pattern)?);
         } else {
@@ -904,16 +956,26 @@ fn append_negated_patterns(items: &[Value]) -> Result<Patterns, Error> {
     })
 }
 
-fn get_patterns(pkg: &Value) -> Result<Patterns, Error> {
+fn workspace_items(pkg: &Value) -> Result<&[Value], Error> {
     let Some(workspaces) = pkg.get("workspaces") else {
-        return Ok(Patterns::default());
+        return Ok(&[]);
     };
-    let items = workspaces
+    if workspaces.is_null() {
+        return Err(error(
+            "EWORKSPACESCONFIG",
+            "Cannot read properties of null (reading 'packages')",
+        ));
+    }
+    workspaces
         .get("packages")
         .and_then(Value::as_array)
         .or_else(|| workspaces.as_array())
-        .ok_or_else(|| error("EWORKSPACESCONFIG", "workspaces config expects an Array"))?;
-    append_negated_patterns(items)
+        .map(Vec::as_slice)
+        .ok_or_else(|| error("EWORKSPACESCONFIG", "workspaces config expects an Array"))
+}
+
+fn get_patterns(pkg: &Value) -> Result<Patterns, Error> {
+    append_negated_patterns(workspace_items(pkg)?, workspace_pattern)
 }
 
 fn get_package_name(pkg: &Value, path: &Path) -> String {
@@ -962,7 +1024,7 @@ pub fn map_virtual_entries<'a>(
     entries: impl Iterator<Item = (&'a str, &'a Value)>,
     cwd: &Path,
 ) -> Result<Workspaces, Error> {
-    let patterns = get_patterns(root)?;
+    let patterns = append_negated_patterns(workspace_items(root)?, virtual_pattern)?;
     if patterns.patterns.is_empty() {
         return Ok(Workspaces::new());
     }
@@ -1122,12 +1184,20 @@ fn map_with_reader(
     pkg: &Value,
     cwd: &Path,
     ignore: &[&str],
-    mut read: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
+    read: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<Workspaces, Error> {
     if missing(pkg) {
         return Err(error("EMAPWORKSPACESPKG", "mapWorkspaces missing pkg info"));
     }
-    let mut patterns = get_patterns(pkg)?;
+    map_patterns_with_reader(get_patterns(pkg)?, cwd, ignore, read)
+}
+
+fn map_patterns_with_reader(
+    mut patterns: Patterns,
+    cwd: &Path,
+    ignore: &[&str],
+    mut read: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<Workspaces, Error> {
     if patterns.patterns.is_empty() {
         return Ok(Workspaces::new());
     }
@@ -1249,9 +1319,13 @@ fn map_with_reader(
 // Keep the JS options envelope separate from the typed entry points above.
 // A missing pkg or lockfile is distinct from an empty package object.
 fn options_cwd(options: &Value) -> Result<PathBuf, Error> {
-    match options["cwd"].as_str().filter(|s| !s.is_empty()) {
-        Some(cwd) => Ok(PathBuf::from(cwd)),
-        None => std::env::current_dir().map_err(|e| error("EIO", e.to_string())),
+    match &options["cwd"] {
+        v if missing(v) => std::env::current_dir().map_err(|e| error("EIO", e.to_string())),
+        Value::String(cwd) => Ok(PathBuf::from(cwd)),
+        _ => Err(error(
+            "EWORKSPACESCONFIG",
+            "opts.cwd.startsWith is not a function",
+        )),
     }
 }
 
@@ -1265,6 +1339,12 @@ pub fn map_workspaces_with_options(options: &Value) -> Result<Workspaces, Error>
     if missing(pkg) {
         return Err(error("EMAPWORKSPACESPKG", "mapWorkspaces missing pkg info"));
     }
+    // mapWorkspaces returns before getGlobOpts when there is no work.
+    // Parse the declaration first, so invalid patterns win over bad ignores.
+    let patterns = get_patterns(pkg)?;
+    if patterns.patterns.is_empty() && patterns.negated.is_empty() {
+        return Ok(Workspaces::new());
+    }
     let ignore = match &options["ignore"] {
         value if missing(value) => vec![],
         // getGlobOpts spreads opts.ignore into a fresh array. JS strings
@@ -1277,12 +1357,18 @@ pub fn map_workspaces_with_options(options: &Value) -> Result<Workspaces, Error>
             .iter()
             .map(|v| {
                 v.as_str()
-                    .ok_or_else(|| error("EWORKSPACESCONFIG", "ignore patterns must be strings"))
+                    .ok_or_else(|| error("EWORKSPACESCONFIG", "invalid pattern"))
             })
             .collect::<Result<_, _>>()?,
-        _ => return Err(error("EWORKSPACESCONFIG", "invalid ignore patterns")),
+        _ => {
+            return Err(error(
+                "EWORKSPACESCONFIG",
+                "(opts.ignore || []) is not iterable",
+            ));
+        }
     };
-    map_workspaces(pkg, &options_cwd(options)?, &ignore)
+    let cwd = options_cwd(options)?;
+    map_patterns_with_reader(patterns, &cwd, &ignore, |path| fs::read(path))
 }
 
 pub fn map_virtual_with_options(options: &Value) -> Result<Workspaces, Error> {
@@ -1293,6 +1379,29 @@ pub fn map_virtual_with_options(options: &Value) -> Result<Workspaces, Error> {
             "mapWorkspaces.virtual missing lockfile info",
         ));
     }
+    // In virtual() path.join first reads cwd when a pattern matches.
+    // Do not substitute the current directory for an invalid argument.
+    let cwd = &options["cwd"];
+    if !missing(cwd) && !cwd.is_string() {
+        let matches = map_virtual(lock, Path::new("."))?;
+        if matches.is_empty() {
+            return Ok(matches);
+        }
+        let received = match cwd {
+            Value::Array(_) => "an instance of Array".to_owned(),
+            Value::Object(_) => "an instance of Object".to_owned(),
+            Value::Bool(b) => format!("type boolean ({b})"),
+            _ => {
+                let label = modpkg_package_json::field_label(cwd)
+                    .map_err(|e| error("ERR_INVALID_ARG_TYPE", e))?;
+                format!("type number ({label})")
+            }
+        };
+        return Err(error(
+            "ERR_INVALID_ARG_TYPE",
+            format!(r#"The "path" argument must be of type string. Received {received}"#),
+        ));
+    }
     map_virtual(lock, &options_cwd(options)?)
 }
 
@@ -1300,6 +1409,49 @@ pub fn map_virtual_with_options(options: &Value) -> Result<Workspaces, Error> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses minimatch
+    // without windowsPathsNoEscape for virtual lockfile patterns.
+    #[test]
+    fn lockfile_backslashes_quote_characters_instead_of_separating_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["packages/a", "packagesa"]);
+        lock["packages"][""]["workspaces"] = json!([r"packages\a"]);
+        let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+        assert_eq!(disk.into_keys().collect::<Vec<_>>(), ["packages/a"]);
+        let names = |lock: &Value| {
+            let result = map_virtual(lock, root).unwrap();
+            result.into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(names(&lock), ["packagesa"]);
+        lock["packages"]["packages*"] = json!({"name": "literal"});
+        lock["packages"][""]["workspaces"] = json!([r"packages\*"]);
+        assert_eq!(names(&lock), ["literal"]);
+        lock["packages"][""]["workspaces"] = json!(["packages?", r"!packages\*"]);
+        assert_eq!(names(&lock), ["packagesa"]);
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces virtual() and minimatch
+    // AST.fromGlob: a quoted parenthesis does not start an extglob.
+    #[test]
+    fn quoted_lockfile_groups_preserve_other_wildcards() {
+        let mut lock = json!({"packages":{"":{}}});
+        for name in ["a", "b", "@(a|b)", "?(a|b)", "x(a|b)"] {
+            lock["packages"][format!("p/{name}")] = json!({"name":name});
+        }
+        for (pattern, expected) in [
+            ("p/@(a|b)", vec!["a", "b"]),
+            (r"p/\@(a|b)", vec!["@(a|b)"]),
+            (r"p/@\(a|b)", vec!["@(a|b)"]),
+            (r"p/\?(a|b)", vec!["?(a|b)"]),
+            (r"p/?\(a|b)", vec!["@(a|b)", "?(a|b)", "x(a|b)"]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let result = map_virtual(&lock, Path::new(".")).unwrap();
+            assert_eq!(result.into_keys().collect::<Vec<_>>(), expected, "{pattern}");
+        }
+    }
 
     fn workspace_fixture(root: &Path, names: &[&str]) -> Value {
         let mut lock = json!({"packages":{"":{}}});
@@ -1743,6 +1895,31 @@ mod tests {
             (json!(["pkg-[!z-a]"]), vec![]),
             (json!(["pkg-[z-ab]"]), vec!["pkg-b"]),
             (json!(["pkg-*", "!pkg-[bz-a]"]), vec!["pkg-a", "pkg-z"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                let mut keys = result.into_keys().collect::<Vec<_>>();
+                keys.sort_unstable();
+                assert_eq!(keys, expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 minimatch braceExpand leaves unmatched braces
+    // literal. Commas and complete classes still have their usual meaning.
+    #[test]
+    fn unmatched_workspace_braces_keep_neighboring_globs_active() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["p{a", "p{b", "p{a,x", "p}b,x", "pa"];
+        let mut lock = workspace_fixture(root, &names);
+        for (patterns, expected) in [
+            (json!(["p{[ab]"]), vec!["p{a", "p{b"]),
+            (json!(["p{*,x"]), vec!["p{a,x"]),
+            (json!(["p}[ab],x"]), vec!["p}b,x"]),
+            (json!(["p{*", "!p{*,x"]), vec!["p{a", "p{b"]),
         ] {
             lock["packages"][""]["workspaces"] = patterns;
             let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();

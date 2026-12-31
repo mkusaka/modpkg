@@ -237,6 +237,13 @@ fn installed_workspace_initializer() {
 if (process.argv[2]==='fail') process.exit(7)
 const e = process.env
 const args = process.argv.slice(2)
+if (args[0] === 'where') {
+  const path = require('path')
+  const cwd = path.relative(e.npm_config_local_prefix, process.cwd()).split(path.sep).join('/')
+  const row = [e.npm_package_name, e.npm_config_init_license, path.basename(e.INIT_CWD), cwd]
+  require('fs').writeFileSync('where.json', JSON.stringify(row))
+  process.exit(0)
+}
 const values = args[0] === 'template'
   ? [e.npm_config_init_license, e.npm_config_init_type, e.npm_config_init_version, ...args.slice(1)]
   : args[0] === 'display'
@@ -339,6 +346,19 @@ require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
         .find(|s| s.starts_with("mod error command ") && s.contains("init-create"))
         .unwrap_or_else(|| panic!("{err}"));
     assert!(command.contains("fail"), "{command}");
+
+    // npm/cli 7acc3775 "init pkg - installed workspace package" and
+    // init.js execCreate distinguish localPrefix, runPath and INIT_CWD.
+    fs::write(root.join(".npmrc"), "init-license=MIT\n").unwrap();
+    for (start, target) in [("nested", "nested"), ("tools/a/sub", "tools/a")] {
+        let cwd = root.join(start);
+        fs::create_dir_all(&cwd).unwrap();
+        invoke(&cwd, &["@npmcli", "--", "where"], true);
+        let leaf = cwd.file_name().unwrap().to_str().unwrap();
+        let observed = read(&root.join(target), "where.json");
+        assert_eq!(observed, json!(["host", "MIT", leaf, target]));
+        assert!(!cwd.join("package.json").exists());
+    }
 }
 
 // A declined template leaves no manifest, like the no-op mock in the JS test.

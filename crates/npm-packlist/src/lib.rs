@@ -141,7 +141,10 @@ fn files_matcher(entry: &str) -> Option<FilesMatcher> {
     }
     // A literal brace without alternatives is not a one-item
     // selection. Keep existing character classes and ranges intact.
-    if pattern.contains(['{', '}']) && !pattern.contains([',', '[', ']']) && !pattern.contains("..")
+    if modpkg_map_workspaces::lone_brace(&pattern)
+        || pattern.contains(['{', '}'])
+            && !pattern.contains([',', '[', ']'])
+            && !pattern.contains("..")
     {
         pattern = pattern.replace('{', "[{]").replace('}', "[}]");
     }
@@ -667,7 +670,11 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
         let ranged;
         let translated;
         if !line.contains('\\') {
-            ranged = brace_range(line);
+            ranged = if modpkg_map_workspaces::lone_brace(line) {
+                Some(line.replace('{', "[{]").replace('}', "[}]"))
+            } else {
+                brace_range(line)
+            };
             line = ranged.as_deref().unwrap_or(line);
             let pattern = line.strip_prefix('!').unwrap_or(line);
             if !pattern.contains("?(") && !pattern.contains(['!', '#']) {

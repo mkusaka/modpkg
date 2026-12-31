@@ -173,6 +173,7 @@ impl YarnLock {
     }
 
     pub fn decorate(&self, root: &Path, tree: &mut Tree) {
+        let display = tree.inventory.scanned_packages && tree.inventory.inspection_base.is_some();
         let mut updates = Vec::new();
         for (_, parent) in tree.inventory.iter() {
             for edge in parent.edges_out.values() {
@@ -189,8 +190,13 @@ impl YarnLock {
             let Some(node) = tree.inventory.nodes.get_mut(&to) else {
                 continue;
             };
+            // Link.resolved is the link's own file: destination, not a
+            // missing archive URL to be filled from the target's manifest.
+            if display && node.target.is_some() {
+                continue;
+            }
             let data = &entry.fields;
-            let pkg = &mut node.package;
+            let pkg = &node.package;
             let mismatch = |key: &str| {
                 pkg.get(key)
                     .and_then(Value::as_str)
@@ -200,21 +206,25 @@ impl YarnLock {
             if mismatch("version") || mismatch("integrity") {
                 continue;
             }
-            let resolved = consistent_resolve(data.get("resolved"), root, None, false)
-                .map(|s| registry_url(&s));
-            if pkg["resolved"]
-                .as_str()
-                .zip(resolved.as_deref())
-                .is_some_and(|(a, b)| a != b)
-            {
-                continue;
+            // addEdge compares the original registry host before rewriting
+            // a new resolution. File pins still need equivalent path forms.
+            let source = consistent_resolve(data.get("resolved"), root, None, false);
+            if let Some((live, pin)) = pkg["resolved"].as_str().zip(source.as_deref()) {
+                let matches = if display {
+                    live == pin
+                } else {
+                    live == registry_url(pin)
+                };
+                if !matches {
+                    continue;
+                }
             }
-            if let Some(s) = resolved.filter(|_| pkg["resolved"].is_null()) {
-                pkg["resolved"] = s.into();
+            if let Some(pin) = source.filter(|_| pkg["resolved"].is_null()) {
+                node.package["resolved"] = registry_url(&pin).into();
             }
-            if let Some(value) = data.get("integrity").filter(|v| v.is_string()) {
-                if pkg["integrity"].is_null() {
-                    pkg["integrity"] = value.clone();
+            if node.package["integrity"].is_null() {
+                if let Some(value) = data.get("integrity").filter(|v| v.is_string()) {
+                    node.package["integrity"] = value.clone();
                 }
             }
         }

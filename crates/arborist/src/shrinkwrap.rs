@@ -10,10 +10,21 @@ use std::{fs, io::ErrorKind, path::Path};
 
 const MAX_LOCKFILE_VERSION: u64 = 4;
 
+// #assignBundles needs the original header as well as the table shape.
+// A migrated dependency tree has already inferred non-root bundles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum BundleInference {
+    #[default]
+    None,
+    Project,
+    All,
+}
+
 #[derive(Debug, Clone)]
 pub struct Shrinkwrap {
     pub version: u64,
     pub(crate) ancient: bool,
+    pub(crate) bundle_inference: BundleInference,
     pub(crate) extra: Map<String, Value>,
     pub(crate) header: [Option<String>; 2],
     pub packages: Map<String, Value>,
@@ -346,6 +357,11 @@ impl Shrinkwrap {
                 format!("Unsupported lockfileVersion {version}"),
             ));
         }
+        let bundle_inference = match version {
+            1 if data["packages"].is_object() => BundleInference::All,
+            1 => BundleInference::Project,
+            _ => BundleInference::None,
+        };
         let packages = if version == 1 && data["packages"].is_null() {
             legacy::migrate(data)?
         } else if let Some(Value::Object(map)) = data
@@ -380,6 +396,7 @@ impl Shrinkwrap {
         Ok(Self {
             version,
             ancient: version == 1 && data["requires"] != true,
+            bundle_inference,
             header,
             packages,
             extra,
@@ -1304,6 +1321,7 @@ mod file_records {
         let mut lock = Shrinkwrap {
             version: 3,
             ancient: false,
+            bundle_inference: Default::default(),
             extra: Map::new(),
             header: [None, None],
             packages: Map::from_iter([

@@ -1587,6 +1587,7 @@ impl Arborist {
     fn check_ideal(&self, tree: &Tree, options: ReifyOptions, preview: bool) -> Result<(), Error> {
         let lock = Shrinkwrap {
             ancient: false,
+            bundle_inference: Default::default(),
             header: Default::default(),
             extra: Default::default(),
             version: 3,

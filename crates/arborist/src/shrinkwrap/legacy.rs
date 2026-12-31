@@ -1,5 +1,5 @@
 //! v1 loadAll/fixDependencies and v2 buildLegacyLockfile from lib/shrinkwrap.js.
-use super::{PackageTable, MAX_LOCKFILE_VERSION};
+use super::{BundleInference, PackageTable, MAX_LOCKFILE_VERSION};
 use crate::arborist::local::{archive_request, is_tarball};
 use crate::{can_place_dep::child_location, Error, Tree};
 use modpkg_npm_package_arg::{resolve, Kind};
@@ -41,16 +41,53 @@ fn archive_version_parts<'a>(slot: &str, source: &'a str) -> Option<(String, &'a
     Some((slot.to_owned(), version))
 }
 
+// Shrinkwrap.load compares the original header numerically. Accept
+// decimal spellings of supported integers in this read-only copy.
+// A falsy header selects a default version but predates the v2 format.
+fn inspection_header(raw: &Value) -> Result<Option<u64>, Error> {
+    if !crate::node::truthy(raw) {
+        return Ok(None);
+    }
+    let number = raw.as_f64().or_else(|| {
+        raw.as_str()?
+            .trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace() && c != '\u{85}')
+            .parse::<f64>()
+            .ok()
+    });
+    if let Some(version) = number {
+        if version > MAX_LOCKFILE_VERSION as f64 {
+            let text = raw.as_str().map_or_else(|| version.to_string(), String::from);
+            return Err(Error::new(
+                "ELOCKFILEVERSION",
+                format!("Unsupported lockfileVersion {text}. This npm only supports up to {MAX_LOCKFILE_VERSION}. Please upgrade npm."),
+            ));
+        }
+        if version >= 1.0 && version.fract() == 0.0 {
+            return Ok(Some(version as u64));
+        }
+    }
+    Err(Error::new("ELOCKFILEVERSION", "Invalid lockfileVersion"))
+}
+
 impl super::Shrinkwrap {
     // Keep the strict disk parser for load_virtual(), including malformed
     // JSON diagnostics. Only a migrated root lacks the dev declaration.
     pub(crate) fn load_virtual_metadata(root: &Path) -> Result<Self, Error> {
-        let document = Self::read_document(root)?;
+        let mut document = Self::read_document(root)?;
         let legacy = document["packages"].is_null() && document["dependencies"].is_object();
-        let (mut lock, fields) = Self::from_document(root, document)?;
-        lock.ancient = lock.version < 2 && !crate::node::truthy(&fields["requires"]);
+        let headerless = document["packages"].is_object() && document["lockfileVersion"].is_null();
+        if headerless {
+            document["lockfileVersion"] = json!(3);
+        }
+        let mut lock = Self::take_packages(&mut document)?;
+        if headerless {
+            lock.bundle_inference = BundleInference::All;
+        }
+        let requires = crate::node::truthy(&document["requires"]);
+        lock.ancient = (headerless || lock.version < 2) && !requires;
         if legacy {
-            lock.project_legacy_root(&fields);
+            lock.hydrate_legacy_root(root)?;
+            lock.project_legacy_root(&document);
         }
         Ok(lock)
     }
@@ -72,41 +109,36 @@ impl super::Shrinkwrap {
         let missing_packages = !crate::node::truthy(&document["packages"]);
         let legacy = missing_packages
             && (document["dependencies"].is_object() || document["dependencies"].is_array());
-        let header = document["lockfileVersion"].as_u64();
-        if let Some(version) = header.filter(|&v| v > MAX_LOCKFILE_VERSION) {
-            return Err(Error::new(
-                "ELOCKFILEVERSION",
-                format!("Unsupported lockfileVersion {version}. This npm only supports up to {MAX_LOCKFILE_VERSION}. Please upgrade npm."),
-            ));
-        }
-        if legacy && matches!(header, Some(2..=MAX_LOCKFILE_VERSION)) {
-            if root.join("package-lock.json").is_symlink() || root.join("package.json").is_symlink()
+        let header = inspection_header(&document["lockfileVersion"])?;
+        if legacy {
+            if header.is_some_and(|v| v >= 2)
+                && (root.join("package-lock.json").is_symlink()
+                    || root.join("package.json").is_symlink())
             {
                 return Err(Error::new("EINVALIDLOCATION", "symlinked project metadata"));
             }
+            // Only adapt the read-only copy, before the strict v1 reader.
             document["lockfileVersion"] = json!(1);
-        }
-        // A readable empty document still builds a virtual root. The
-        // manifest's missing edges are surfaced in ls and query as usual.
-        if !legacy && document.is_object() {
+            document["packages"] = Value::Null;
+            normalize_inspected_legacy(root, &mut document);
+        } else if document.is_object() {
+            // A readable empty document still builds a virtual root. The
+            // manifest's missing edges are surfaced in ls and query as usual.
             if missing_packages || document["packages"].as_array().is_some_and(Vec::is_empty) {
                 document["packages"] = json!({});
             }
-            if document["lockfileVersion"].is_null() {
-                document["lockfileVersion"] = json!(3);
-            }
-        }
-        if legacy {
-            // #loadAll treats false, 0 and "" as a missing package table.
-            // Only adapt the read-only copy, before the strict v1 reader.
-            document["packages"] = Value::Null;
-            normalize_inspected_legacy(root, &mut document);
+            document["lockfileVersion"] = json!(header.unwrap_or(3));
         }
         let mut lock = Self::take_packages(&mut document)?;
         // Shrinkwrap.load checks the original header before migration.
         // A synthetic v1 header must not suppress flag recalculation.
-        let original = header.unwrap_or(lock.version);
-        lock.ancient = original < 2 && !crate::node::truthy(&document["requires"]);
+        if header.is_some_and(|v| v >= 2) {
+            lock.bundle_inference = BundleInference::None;
+        } else if !legacy && !missing_packages {
+            lock.bundle_inference = BundleInference::All;
+        }
+        let requires = crate::node::truthy(&document["requires"]);
+        lock.ancient = header.is_none_or(|v| v < 2) && !requires;
         if legacy {
             let mut pending = vec![(String::new(), &document)];
             let mut targets = HashMap::new();
@@ -152,8 +184,8 @@ impl super::Shrinkwrap {
         }
         // A manifest-authorized live package still supersedes any
         // synthetic lock metadata, just as it does for load().
-        lock.hydrate_legacy_root(root)?;
         if legacy {
+            lock.hydrate_legacy_root(root)?;
             lock.project_legacy_root(&document);
         }
         Ok(lock)
@@ -2458,6 +2490,84 @@ mod tests {
             assert_eq!(host["bundleDependencies"].is_array(), version == 1);
             assert_eq!(child["inBundle"], true);
             assert_eq!(fs::read_to_string(&path).unwrap(), input.to_string());
+        }
+    }
+
+    // npm/cli@7acc3775 test/shrinkwrap.js "errors on a lockfileVersion
+    // newer than supported" and load-virtual.js #assignBundles. The original
+    // header is compared numerically before legacy migration changes it.
+    #[test]
+    fn inspection_accepts_decimal_header_spellings_without_relaxing_installs() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+        use std::fs;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = root.join("package-lock.json");
+        for (header, expected) in [
+            (json!("1"), 1),
+            (json!("2.0"), 2),
+            (json!(" 03 "), 3),
+            (json!("\u{feff}3"), 3),
+            (json!("4e0"), 4),
+            (json!(3.0), 3),
+        ] {
+            for legacy in [false, true] {
+                let mut doc = json!({"lockfileVersion":header});
+                if legacy {
+                    doc["dependencies"] = json!({"a":{"version":"1.0.0"}});
+                } else {
+                    doc["packages"] = json!({"node_modules/a":{"version":"1.0.0"}});
+                }
+                fs::write(&path, doc.to_string()).unwrap();
+                let lock = Shrinkwrap::load_for_inspection(root).unwrap();
+                assert_eq!(lock.ancient, expected == 1);
+                assert_eq!(lock.packages["node_modules/a"]["version"], "1.0.0");
+                if !legacy {
+                    assert_eq!(lock.version, expected);
+                }
+                let err = Shrinkwrap::load(root).unwrap_err();
+                assert_eq!(err.code, "ELOCKFILEVERSION");
+                assert_eq!(fs::read_to_string(&path).unwrap(), doc.to_string());
+            }
+        }
+        for header in [json!("5"), json!("1e1"), json!(4.5)] {
+            let doc = json!({"lockfileVersion":header,"dependencies":{}});
+            fs::write(&path, doc.to_string()).unwrap();
+            let error = Shrinkwrap::load_for_inspection(root).unwrap_err();
+            assert_eq!(error.code, "ELOCKFILEVERSION");
+            assert!(error.to_string().contains("only supports up to 4"));
+        }
+    }
+
+    // npm/cli@7acc3775 Shrinkwrap.load keeps originalLockfileVersion
+    // separately from its chosen output version and the v1 migration.
+    #[test]
+    fn inspection_keeps_falsy_original_headers_distinct_from_the_default_version() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+        use std::fs;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = root.join("package-lock.json");
+        for header in [json!(null), json!(false), json!(0), json!("")] {
+            for legacy in [false, true] {
+                let mut doc = json!({"lockfileVersion":header});
+                if legacy {
+                    doc["dependencies"] = json!({"a":{"version":"1.0.0"}});
+                } else {
+                    doc["packages"] = json!({"node_modules/a":{"version":"1.0.0"}});
+                }
+                fs::write(&path, doc.to_string()).unwrap();
+                let lock = Shrinkwrap::load_for_inspection(root).unwrap();
+                assert!(lock.ancient);
+                assert_eq!(lock.version, if legacy { 1 } else { 3 });
+                assert_eq!(lock.packages["node_modules/a"]["version"], "1.0.0");
+                assert_eq!(Shrinkwrap::load(root).unwrap_err().code, "ELOCKFILEVERSION");
+                assert_eq!(fs::read_to_string(&path).unwrap(), doc.to_string());
+            }
         }
     }
 

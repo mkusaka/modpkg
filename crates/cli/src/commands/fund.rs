@@ -72,7 +72,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     if let Some(spec) = fields.first().filter(|spec| !spec.is_empty()) {
         // openFundingUrl searches the complete installed inventory. Only
         // the funding summary below is filtered by workspace membership.
-        let arg = npa(spec, root).map_err(|e| e.to_string())?;
+        let arg = npa(spec, root).map_err(super::install::argument_error)?;
         let node = if arg.kind == Kind::Directory {
             arg.fetch_spec.as_deref().and_then(|path| {
                 tree.inventory.iter().find_map(|(location, node)| {
@@ -84,7 +84,9 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
                 tree.inventory
                     .query("name", Some(name))
                     .filter_map(|node| Some((SemVer::parse(node.version.as_deref()?).ok()?, node)))
-                    .max_by(|a, b| a.0.cmp(&b.0))
+                    // Stable sort(semver.rcompare) selects the first inventory
+                    // entry on ties. Iterator::max_by would return the last.
+                    .min_by(|a, b| b.0.cmp(&a.0))
                     .map(|(_, node)| node)
             })
         };
@@ -122,11 +124,20 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
             if selected.is_some_and(|i| i != index + 1) {
                 continue;
             }
-            let prefix = source["type"]
-                .as_str()
-                .filter(|t| !t.is_empty())
-                .map(|t| format!("{} funding", t.escape_default()))
-                .unwrap_or_else(|| "Funding".into());
+            // fund.js urlMessage interpolates any truthy type. Preserve
+            // printable Unicode while still escaping terminal controls.
+            let typed = match &source["type"] {
+                Value::Null | Value::Bool(false) => false,
+                Value::Number(n) => n.as_f64() != Some(0.0),
+                Value::String(text) => !text.is_empty(),
+                _ => true,
+            };
+            let prefix = if typed {
+                let label = modpkg_package_json::field_label(&source["type"])?;
+                format!("{} funding", label.escape_debug())
+            } else {
+                "Funding".into()
+            };
             let title = format!("{prefix} available at the following URL");
             let url = source["url"].as_str().unwrap();
             if selected.is_none() {

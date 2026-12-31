@@ -1,5 +1,5 @@
 //! Port of @npmcli/git/lib/lines-to-revs.js.
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use modpkg_node_semver::{Options, SemVer};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,13 +101,19 @@ pub fn lines_to_revs(lines: &str) -> Revs {
     let mut result = Revs::default();
     let mut tags = IndexMap::new();
     let mut peeled = Vec::new();
+    let mut pending = IndexSet::new();
     for doc in lines.lines().filter_map(line_to_rev_doc) {
         if doc.kind == "tag" {
             if let Some(raw) = doc.raw_ref.strip_suffix("^{}") {
-                peeled.push((raw.to_owned(), doc.sha));
-                continue;
-            }
-            if let Some(v) = version(&doc.reference) {
+                if result.refs.contains_key(raw) {
+                    peeled.push((raw.to_owned(), doc.sha));
+                    continue;
+                }
+                // A filtered listing may have only the peeled record.
+                // Preserve both keys in place unless its base arrives later.
+                pending.insert(raw.to_owned());
+                peeled.push((raw.to_owned(), doc.sha.clone()));
+            } else if let Some(v) = version(&doc.reference) {
                 tags.insert(v, doc.raw_ref.clone());
             }
         }
@@ -124,6 +130,14 @@ pub fn lines_to_revs(lines: &str) -> Revs {
                 alias.sha = sha;
             }
         }
+    }
+    pending.retain(|raw| result.refs.contains_key(raw));
+    if !pending.is_empty() {
+        result.refs.retain(|_, doc| {
+            doc.raw_ref
+                .strip_suffix("^{}")
+                .is_none_or(|raw| !pending.contains(raw))
+        });
     }
     // shaList enumerates Object.keys(refs). Short branch and tag names
     // can be array indices, while their refs/ aliases stay in input order.

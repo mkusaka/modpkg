@@ -133,6 +133,8 @@ struct Sources {
     // Only display trees retain the indexed form of a string-valued
     // acceptDependencies field. Never populate it from install inputs.
     indexed_accept: Option<Arc<Value>>,
+    // Preserve resolved and integrity attributes independently of graph pins.
+    declared_pins: Option<Arc<Value>>,
     // A workspace reassignment must replay the same inspected fields.
     indexed_declarations: bool,
     // Diagnostics only. These refs do not authorize a download or a path.
@@ -172,17 +174,6 @@ impl ManifestName {
     }
 }
 
-// loadActual can supply a lock URL without making it a manifest
-// attribute. Keep missing and falsy JSON states in a single discriminant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ManifestResolution {
-    Declared,
-    Absent,
-    Null,
-    False,
-    Zero,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub errors: Vec<Error>,
@@ -205,7 +196,8 @@ pub struct Node {
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,
     pub(crate) manifest_name: ManifestName,
-    pub(crate) manifest_resolution: ManifestResolution,
+    // Keep live package attributes separate from displayed lock provenance.
+    separate_pins: bool,
     pub edges_in: Vec<(String, String)>,
 }
 
@@ -246,7 +238,7 @@ impl Node {
         if grant.is_none()
             && self.workspace_source().is_none()
             && self.workspace_map().is_none()
-            && !self.has_indexed_fields()
+            && !self.has_inspection_fields()
             && !self.locked_git
         {
             self.sources = None;
@@ -269,7 +261,7 @@ impl Node {
         if request.is_none()
             && self.directories().is_none()
             && self.workspace_map().is_none()
-            && !self.has_indexed_fields()
+            && !self.has_inspection_fields()
             && !self.locked_git
         {
             self.sources = None;
@@ -427,7 +419,7 @@ impl Node {
             override_context: None,
             unnamed_local: false,
             manifest_name: ManifestName::Declared,
-            manifest_resolution: ManifestResolution::Declared,
+            separate_pins: false,
             edges_in: Vec::new(),
         }
     }
@@ -518,10 +510,26 @@ impl Node {
         Ok(())
     }
 
-    fn has_indexed_fields(&self) -> bool {
-        self.sources
-            .as_ref()
-            .is_some_and(|s| s.indexed_declarations || s.indexed_accept.is_some())
+    fn has_inspection_fields(&self) -> bool {
+        self.sources.as_ref().is_some_and(|s| {
+            s.indexed_declarations || s.indexed_accept.is_some() || s.declared_pins.is_some()
+        })
+    }
+
+    // Snapshots for query and ls --long need the original attributes.
+    // Almost all packages lack both, so avoid allocating a map for them.
+    pub(crate) fn remember_manifest_pins(&mut self) {
+        self.separate_pins = true;
+        let mut pins = Value::Null;
+        for key in ["resolved", "integrity"] {
+            if let Some(value) = self.package.get(key) {
+                pins[key] = value.clone();
+            }
+        }
+        if !pins.is_null() {
+            let sources = self.sources.get_or_insert_with(Default::default);
+            sources.declared_pins = Some(Arc::new(pins));
+        }
     }
 
     pub(crate) fn indexed_accept(&self) -> Option<&Value> {

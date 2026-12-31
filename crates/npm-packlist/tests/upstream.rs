@@ -1059,6 +1059,36 @@ fn files_keep_class_members_beside_descending_ranges() {
     }
 }
 
+// npm/npm-packlist v11.3.0 processPackage and npm/cli 7acc3775
+// ignore-walk both preserve lone braces before minimatch expansion.
+#[test]
+fn unmatched_braces_in_files_and_ignores_keep_adjacent_classes_and_commas() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let names = ["p{a.js", "p{b.js", "p{a,x.js", "p}b,x.js", "pa.js"];
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for name in names {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    for (pattern, expected) in [
+        ("p{[ab].js", vec!["p{a.js", "p{b.js"]),
+        ("p{*,x.js", vec!["p{a,x.js"]),
+        ("p}[ab],x.js", vec!["p}b,x.js"]),
+    ] {
+        let pkg = serde_json::json!({"files":[pattern]});
+        let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths.pop().as_deref(), Some("package.json"));
+        paths.sort_unstable();
+        assert_eq!(paths, expected);
+    }
+
+    let rules = "p{[ab].js\np{*,x.js\np}[ab],x.js";
+    fs::write(root.join(".npmignore"), rules).unwrap();
+    let pkg = serde_json::json!({});
+    let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(paths, ["pa.js", "package.json"]);
+}
+
 // npm/npm-packlist v11.3.0 processPackage expands both signs with
 // globSync, where an unclosed bracket matches the literal character.
 #[test]

@@ -1375,3 +1375,60 @@ fn view_accepts_integer_transport_options_in_javascript_numeric_notation() {
     assert_eq!(out.stdout, b"2.0.0\n");
     worker.join().unwrap();
 }
+
+// npm/cli 7acc3775 test/lib/commands/view.js "throw error if package.json has no name"
+// and View.exec's template interpolation for truthy names before appending the version.
+#[test]
+fn local_view_checks_name_truthiness_before_interpolating_the_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    for name in [json!(false), json!(0), json!(""), Value::Null] {
+        fs::write(d.join("package.json"), json!({"name":name}).to_string()).unwrap();
+        let out = invoke(d, &["view", ".@1", "version", "--offline"]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Invalid package.json, no \"name\""));
+    }
+
+    fs::write(d.join("package.json"), r#"{"name":["mint"]}"#).unwrap();
+    let server = local_registry(
+        d,
+        "GET /prefix/mint ",
+        json!({
+            "_id":"mint", "name":"mint", "dist-tags":{"latest":"2.0.0"},
+            "versions":{"1.0.0":{"version":"1.0.0"},"2.0.0":{"version":"2.0.0"}}
+        }),
+    );
+    let out = invoke(d, &["view", ".@1", "version"]);
+    assert!(out.status.success(), "{out:?}");
+    server.join().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1.0.0");
+}
+
+// npm/cli 7acc3775 test/lib/commands/view.js green fixture and #prettyView:
+// Object.keys(manifest.bin), but packu.versions.length even with a release override.
+#[test]
+fn pretty_view_lists_bin_keys_and_counts_packument_versions() {
+    for (bin, keys) in [
+        (json!("🍒x"), "0, 1, 2"),
+        (json!(["a", "b"]), "0, 1"),
+        (json!({"20":"a","5":"b","mint":"c"}), "5, 20, mint"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let worker = local_registry(
+            d,
+            "GET /prefix/mint ",
+            json!({
+                "name":"mint","dist-tags":{"latest":"1.0.0"},
+                "versions":{"1.0.0":{
+                    "name":"mint","version":"1.0.0","versions":[],"bin":bin,"dist":{}
+                }}
+            }),
+        );
+        let out = invoke(d, &["view", "mint", "--no-color"]);
+        assert!(out.status.success(), "{out:?}");
+        worker.join().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains(&format!("versions: 1\n\nbin: {keys}\n")), "{text}");
+    }
+}

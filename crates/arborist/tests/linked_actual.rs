@@ -1654,3 +1654,256 @@ fn hidden_self_link_must_be_reached_independently_of_the_root() {
         assert_eq!(hits.len(), usize::from(!declared));
     }
 }
+
+// npm/cli@7acc3775 lib/shrinkwrap.js add and lib/dep-valid.js tarballValid.
+// loadActual decorates a public-lock hit with an absolute resolution. The
+// requester still uses its own directory, not the process working directory.
+#[test]
+fn displayed_local_tarballs_use_the_project_directory() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let arb = Arborist::new(root);
+    let slot = "node_modules/lib";
+    package(root, slot, json!({"name":"lib","version":"1.0.0"}));
+    for (spec, accept, valid) in [
+        ("file:files/lib.tgz", false, true),
+        ("file:./files/lib.tgz", false, true),
+        ("file:other/lib.tgz", false, false),
+        ("2", true, true),
+    ] {
+        let mut pkg = json!({"name":"root","dependencies":{"lib":spec}});
+        if accept {
+            pkg["acceptDependencies"] = json!({"lib":"file:files/lib.tgz"});
+        }
+        package(root, "", pkg.clone());
+        let meta = json!({"version":"1.0.0","resolved":"file:files/lib.tgz"});
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":pkg,"node_modules/lib":meta
+        }});
+        fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
+        let (display, _) = arb.load_actual_with_cache_status().unwrap();
+        for tree in [display, arb.load_actual_for_query().unwrap()] {
+            let edge = &tree.root().unwrap().edges_out["lib"];
+            assert_eq!(tree.edge_valid(edge), valid, "{spec}");
+        }
+    }
+    assert!(!root.join("files").exists());
+}
+
+// npm/cli@7acc3775 lib/dep-valid.js linkValid and the alternate accept
+// request are both evaluated against the installed link's real target.
+#[cfg(unix)]
+#[test]
+fn displayed_link_requests_accept_absolute_paths_and_alternate_ranges() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let arb = Arborist::new(&root);
+    let target = root.join("files/lib");
+    package(&root, "files/lib", json!({"name":"lib","version":"1.0.0"}));
+    fs::create_dir(root.join("node_modules")).unwrap();
+    std::os::unix::fs::symlink(&target, root.join("node_modules/lib")).unwrap();
+    let absolute = format!("file:{}", target.display());
+    let url = format!("file://{}", target.display());
+    for (spec, accept, valid) in [
+        (absolute.as_str(), None, true),
+        (url.as_str(), None, true),
+        ("file:other/lib", None, false),
+        ("file:other/lib", Some("1"), true),
+        ("2", Some(absolute.as_str()), true),
+    ] {
+        let mut pkg = json!({"name":"root","dependencies":{"lib":spec}});
+        if let Some(alt) = accept {
+            pkg["acceptDependencies"] = json!({"lib":alt});
+        }
+        package(&root, "", pkg);
+        let (display, _) = arb.load_actual_with_cache_status().unwrap();
+        for tree in [display, arb.load_actual_for_query().unwrap()] {
+            let edge = &tree.root().unwrap().edges_out["lib"];
+            assert_eq!(tree.edge_valid(edge), valid, "{spec} {accept:?}");
+        }
+    }
+}
+
+// npm/cli@7acc3775 lib/shrinkwrap.js add(node), public lock decoration.
+// npm 11.21.3 loadActual and forceActual both accept an absent version
+// or an alternate package name, and both reject two conflicting versions.
+#[test]
+fn public_display_pins_check_version_conflicts_without_authorizing_installs() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let arb = Arborist::new(root);
+    let manifest = json!({"name":"root","dependencies":{"lib":"latest"}});
+    package(root, "", manifest.clone());
+    let slot = "node_modules/lib";
+    let url = "https://example.org/lib.tgz";
+    for (pkg, mut pin, valid) in [
+        (json!({"name":"lib"}), json!({}), true),
+        (json!({"name":"lib"}), json!({"version":"1.0.0"}), true),
+        (json!({"name":"lib","version":"1.0.0"}), json!({}), true),
+        (
+            json!({"name":"other","version":"1.0.0"}),
+            json!({"version":"1.0.0"}),
+            true,
+        ),
+        (
+            json!({"name":"lib","version":"1.0.0"}),
+            json!({"name":"other","version":"1.0.0"}),
+            true,
+        ),
+        (
+            json!({"name":"lib","version":"1.0.0"}),
+            json!({"version":"2.0.0"}),
+            false,
+        ),
+    ] {
+        package(root, slot, pkg.clone());
+        pin["resolved"] = json!(url);
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":manifest,"node_modules/lib":pin
+        }});
+        fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
+        let (display, _) = arb.load_actual_with_cache_status().unwrap();
+        for tree in [display, arb.load_actual_for_query().unwrap()] {
+            let node = tree.inventory.get(slot).unwrap();
+            assert_eq!(node.package["resolved"] == url, valid, "{pkg} {pin}");
+            assert_eq!(tree.edge_valid(&tree.root().unwrap().edges_out["lib"]), valid);
+        }
+        for tree in [arb.load_actual().unwrap(), arb.load_actual_force().unwrap()] {
+            assert!(tree.inventory.get(slot).unwrap().package["resolved"].is_null());
+        }
+    }
+}
+
+// npm/cli@7acc3775 lib/shrinkwrap.js add and lib/query-selector-all.js.
+// The lock URL belongs to the graph; selectors see the original field.
+#[test]
+fn query_keeps_declared_values_separate_from_public_lock_provenance() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let arb = Arborist::new(root);
+    let project = json!({"name":"root","dependencies":{"lib":"latest"}});
+    let slot = "node_modules/lib";
+    let url = "https://example.org/lib.tgz";
+    package(root, "", project.clone());
+    let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+        "":project,
+        "node_modules/lib":{"version":"1.0.0","resolved":url,"integrity":"sha512-YWJj"}
+    }});
+    fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
+    for original in [
+        json!("manual"),
+        json!(""),
+        json!(false),
+        json!(null),
+        json!(true),
+        json!(42),
+        json!(["a"]),
+        json!({"live":true}),
+    ] {
+        let pkg = json!({
+            "name":"lib","version":"1.0.0","resolved":original,"integrity":"different"
+        });
+        package(root, slot, pkg);
+        let tree = arb.load_actual_for_query().unwrap();
+        let node = tree.inventory.get(slot).unwrap();
+        assert_eq!(node.package["resolved"], url);
+        let manifest = node.inspection_manifest(root, false).unwrap();
+        assert_eq!(manifest["resolved"], original);
+        assert_eq!(manifest["integrity"], "different");
+        let matches = tree.query_selector_all("[resolved=manual]", "").unwrap();
+        assert_eq!(matches.len(), usize::from(original == "manual"));
+        let strict = arb.load_actual_force().unwrap();
+        assert_eq!(strict.inventory.get(slot).unwrap().package["resolved"], original);
+    }
+}
+
+// npm/cli@7acc3775 lib/node.js constructor and lib/shrinkwrap.js addEdge.
+// npm 11.21.3 ls, ls --long, query #lib and query [resolved=custom] agree
+// on the difference between the displayed graph URL and package fields.
+#[test]
+fn authored_fields_do_not_substitute_for_installed_resolution_and_integrity() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let slot = "node_modules/lib";
+    let project = json!({"name":"root","dependencies":{"lib":"^1"}});
+    package(root, "", project.clone());
+    let pkg = json!({"name":"lib","version":"1.0.0","resolved":"custom","integrity":"wrong"});
+    package(root, slot, pkg);
+    let arb = Arborist::new(root);
+    let yarn = "https://registry.npmjs.org/lib/-/lib-1.0.0.tgz";
+    let public = "https://example.org/lib.tgz";
+    for url in [None, Some(yarn), Some(public)] {
+        if url == Some(yarn) {
+            let entry = r#""lib@^1":
+  version "1.0.0"
+  resolved "https://registry.yarnpkg.com/lib/-/lib-1.0.0.tgz"
+  integrity sha512-YWJj
+"#;
+            fs::write(root.join("yarn.lock"), entry).unwrap();
+        } else if url == Some(public) {
+            let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+                "":project,
+                "node_modules/lib":{"version":"1.0.0","resolved":public,"integrity":"sha512-YWJj"}
+            }});
+            fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
+        }
+        let (display, _) = arb.load_actual_with_cache_status().unwrap();
+        for tree in [display, arb.load_actual_for_query().unwrap()] {
+            let node = tree.inventory.get(slot).unwrap();
+            assert_eq!(node.package["resolved"].as_str(), url);
+            let digest = url.map(|_| "sha512-YWJj");
+            assert_eq!(node.package["integrity"].as_str(), digest);
+            let manifest = node.inspection_manifest(root, false).unwrap();
+            assert_eq!(manifest["resolved"], "custom");
+            assert_eq!(manifest["integrity"], "wrong");
+            for selector in ["[resolved=custom]", "[integrity=wrong]"] {
+                assert_eq!(tree.query_selector_all(selector, "").unwrap().len(), 1);
+            }
+        }
+    }
+}
+
+// npm/cli@7acc3775 lib/shrinkwrap.js add uses path.resolve, unlike
+// lib/arborist/load-virtual.js #loadNode's consistentResolve. Neither
+// operation should require the package archive to be present.
+#[test]
+fn actual_file_pins_normalize_the_lock_path_before_edge_validation() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let root = Path::new(root.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let slot = "node_modules/lib";
+    let project = json!({"name":"root","dependencies":{"lib":"file:art/lib.tgz"}});
+    package(root, "", project.clone());
+    package(root, slot, json!({"name":"lib","version":"1.0.0"}));
+    let arb = Arborist::new(root);
+    for (pin, target, actual_valid, virtual_valid) in [
+        ("file:art/lib.tgz", "art/lib.tgz", true, true),
+        ("file:art/../lib.tgz", "lib.tgz", false, false),
+        ("file:./art/./lib.tgz", "art/lib.tgz", true, true),
+        #[cfg(unix)]
+        ("file:/./art/lib.tgz", "/art/lib.tgz", false, true),
+        #[cfg(unix)]
+        ("file://./art/lib.tgz", "/art/lib.tgz", false, true),
+        #[cfg(unix)]
+        ("file:///./art/lib.tgz", "/art/lib.tgz", false, true),
+    ] {
+        let data = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":project,"node_modules/lib":{"version":"1.0.0","resolved":pin}
+        }});
+        fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
+        let (display, _) = arb.load_actual_with_cache_status().unwrap();
+        let path = root.join(target).components().collect::<std::path::PathBuf>();
+        let expected = format!("file:{}", path.display());
+        for tree in [display, arb.load_actual_for_query().unwrap()] {
+            let node = tree.inventory.get(slot).unwrap();
+            assert_eq!(node.package["resolved"], expected, "{pin}");
+            let edge = &tree.root().unwrap().edges_out["lib"];
+            assert_eq!(tree.edge_valid(edge), actual_valid, "{pin}");
+        }
+        let lock = modpkg_arborist::Shrinkwrap::from_json(data).unwrap();
+        let tree = arb.load_inspection_tree(lock, None).unwrap();
+        let edge = &tree.root().unwrap().edges_out["lib"];
+        assert_eq!(tree.edge_valid(edge), virtual_valid, "{pin}");
+    }
+    assert!(!root.join("art").exists());
+}

@@ -238,6 +238,7 @@ impl Arborist {
             None,
             RootSource::Supplied(package, &root.inventory),
         )?;
+        hydrated.assign_record_bundles(Default::default());
         hydrated.retain_supplied_flags(root);
         *root = hydrated;
         root.supplied_virtual_root = supplied_virtual_root;
@@ -548,7 +549,7 @@ impl Arborist {
         inventory.virtual_inspection = mode.reads_disk();
         inventory.hydrated_root = supplied;
         if inventory.uses_virtual_metadata() {
-            inventory.virtual_base = std::path::absolute(&self.path).ok().map(Into::into);
+            inventory.inspection_base = std::path::absolute(&self.path).ok().map(Into::into);
         }
         let mut tree = Tree::from_inventory(inventory, self.legacy_peer_deps);
         tree.original = Some(lock);

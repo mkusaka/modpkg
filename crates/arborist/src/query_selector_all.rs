@@ -206,10 +206,9 @@ impl Tree {
             tree: self,
             warn: &|_| {},
             flags,
-            // Only pre-v2 loadVirtual uses #assignBundles. Neither a
-            // modern lock marker nor a live package's inBundle field
-            // can substitute for the parent's bundle declaration.
-            bundled: self.bundle_members(self.original.as_ref().is_some_and(|s| s.version < 2)),
+            // loadVirtual has already inferred pre-v2 declarations from active
+            // edges. A raw inBundle marker cannot establish membership by itself.
+            bundled: self.bundle_members(false),
         })
     }
 }
@@ -1395,5 +1394,62 @@ fn missing_path_filters_read_null_only_for_selected_items() {
     }
     for (selector, count) in [(":missing:path()", 1), (":missing#absent:path(.)", 0)] {
         assert_eq!(tree.query_selector_all(selector, "").unwrap().len(), count);
+    }
+}
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #assignBundles and
+// lib/node.js getBundler. npm 11.21.3 includes both nested and hoisted
+// children only when the marked package has an active owner declaration.
+#[cfg(test)]
+#[test]
+fn virtual_bundle_queries_use_the_original_header_and_active_edges() {
+    use crate::{Arborist, Shrinkwrap};
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = json!({"name":"root","dependencies":{"host":"1"}});
+    fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    let lib = "node_modules/host/node_modules/lib";
+    let leaf = "node_modules/host/node_modules/lib/node_modules/leaf";
+    let shared = "node_modules/host/node_modules/shared";
+    for active in [false, true] {
+        let mut deps = json!({});
+        if active {
+            deps["lib"] = json!("1");
+        }
+        let children = json!({"leaf":"1","shared":"1"});
+        let packages = json!({
+            "":root,
+            "node_modules/host":{"version":"1.0.0","dependencies":deps},
+            (lib):{"version":"1.0.0","inBundle":true,"dependencies":children},
+            (leaf):{"version":"1.0.0"},
+            (shared):{"version":"1.0.0"}
+        });
+        let dependencies = json!({"host":{
+            "version":"1.0.0","requires":deps,"dependencies":{
+                "lib":{"version":"1.0.0","bundled":true,"requires":children,
+                    "dependencies":{"leaf":{"version":"1.0.0"}}},
+                "shared":{"version":"1.0.0"}
+            }
+        }});
+        for version in [1, 2, 3] {
+            for (field, records) in [("packages", &packages), ("dependencies", &dependencies)] {
+                let input = json!({"lockfileVersion":version,"requires":true,(field):records});
+                fs::write(dir.join("package-lock.json"), input.to_string()).unwrap();
+                let lock = Shrinkwrap::load_for_inspection(dir).unwrap();
+                let tree = Arborist::new(dir)
+                    .load_inspection_tree(lock, Some(root.clone()))
+                    .unwrap();
+                let hits = tree.query_selector_all(".bundled", "").unwrap();
+                let paths: Vec<_> = hits.iter().map(|r| r.node.location.as_str()).collect();
+                if active && version == 1 {
+                    assert_eq!(paths, [lib, leaf, shared], "{field}");
+                } else {
+                    assert!(paths.is_empty(), "{field} v{version} active={active}");
+                }
+                assert_eq!(tree.inventory.get(lib).unwrap().package["inBundle"], true);
+            }
+        }
     }
 }

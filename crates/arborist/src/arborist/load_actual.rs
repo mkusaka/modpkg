@@ -222,17 +222,18 @@ fn decorate_actual(
 fn decorate_packages(root: &Path, tree: &mut Tree, force_actual: bool, lock: &crate::Shrinkwrap) {
     // Omitted packages can dominate a production lock. Shrinkwrap.add only
     // decorates existing nodes, so probe from the smaller side of the join.
+    let display = tree.inventory.inspection_base.is_some();
     let nodes = &mut tree.inventory.nodes;
     if nodes.len() < lock.packages.len() {
         for (location, node) in nodes {
             if let Some(meta) = lock.packages.get(location) {
-                decorate_node(root, node, force_actual, meta, lock);
+                decorate_node(root, node, force_actual, display, meta, lock);
             }
         }
     } else {
         for (location, meta) in &lock.packages {
             if let Some(node) = nodes.get_mut(location) {
-                decorate_node(root, node, force_actual, meta, lock);
+                decorate_node(root, node, force_actual, display, meta, lock);
             }
         }
     }
@@ -242,29 +243,53 @@ fn decorate_node(
     root: &Path,
     node: &mut Node,
     force_actual: bool,
+    display: bool,
     meta: &Value,
     lock: &crate::Shrinkwrap,
 ) {
     if node.is_top() || node.target.is_some() || !node.errors.is_empty() || meta["link"] == true {
         return;
     }
-    // Alias entries carry the underlying package name in the lock.
-    // Require a positive identity match before copying provenance.
-    let expected = meta
-        .get("name")
-        .map_or(Some(node.name.as_str()), Value::as_str);
-    if expected.is_none()
-        || node.package["name"].as_str() != expected
-        || node
-            .version
-            .as_deref()
-            .is_none_or(|v| v.is_empty() || meta["version"].as_str() != Some(v))
-    {
-        return;
+    if display {
+        // Shrinkwrap.add joins by location, including aliases. A missing
+        // version on either side is not a conflict for display purposes.
+        let locked = &meta["version"];
+        let live = &node.package["version"];
+        if crate::node::truthy(locked) && crate::node::truthy(live) && locked != live {
+            return;
+        }
+    } else {
+        // Require positive identity before copying provenance for mutation.
+        let expected = meta
+            .get("name")
+            .map_or(Some(node.name.as_str()), Value::as_str);
+        if expected.is_none()
+            || node.package["name"].as_str() != expected
+            || node
+                .version
+                .as_deref()
+                .is_none_or(|v| v.is_empty() || meta["version"].as_str() != Some(v))
+        {
+            return;
+        }
     }
     let mut resolved = meta["resolved"].as_str().map(str::to_owned);
     if let Some(path) = resolved.as_deref().and_then(|s| s.strip_prefix("file:")) {
-        resolved = Some(format!("file:{}", root.join(path).display()));
+        // Shrinkwrap.add uses path.resolve directly, unlike loadVirtual's
+        // npm-package-arg normalization of file:///./ requests.
+        let joined = root.join(path);
+        let absolute = if display {
+            modpkg_npm_package_arg::node_resolve(&joined).unwrap_or(joined)
+        } else {
+            joined
+        };
+        #[cfg(windows)]
+        let absolute = if display {
+            super::local::drive_path(&absolute)
+        } else {
+            absolute.as_path()
+        };
+        resolved = Some(format!("file:{}", absolute.display()));
     }
     let integrity = meta["integrity"].as_str();
     let installed = node.package["resolved"]
@@ -280,20 +305,13 @@ fn decorate_node(
         return;
     }
     if let Some(url) = resolved {
-        let url = if force_actual && url.starts_with("file:") {
+        let url = if force_actual && !display && url.starts_with("file:") {
             consistent_resolve(meta.get("resolved"), root, None, false).unwrap_or(url)
         } else {
             url
         };
-        if force_actual {
-            use crate::node::ManifestResolution;
-            node.manifest_resolution = match node.package.get("resolved") {
-                None => ManifestResolution::Absent,
-                Some(Value::Null) => ManifestResolution::Null,
-                Some(Value::Bool(false)) => ManifestResolution::False,
-                Some(value) if value.as_f64() == Some(0.0) => ManifestResolution::Zero,
-                Some(_) => ManifestResolution::Declared,
-            };
+        if force_actual && !display {
+            node.remember_manifest_pins();
         }
         // Keep only the incoming declarations needed for named Git ref
         // comparisons. A public lock is not a hidden cache snapshot.
@@ -302,9 +320,8 @@ fn decorate_node(
         }
         node.package["resolved"] = url.into();
     }
-    // Query's forceActual path reports the installed manifest plus a
-    // resolved URL. Lock-only integrity is not an enumerable manifest field.
-    if let Some(value) = integrity.filter(|_| !force_actual) {
+    // Display trees keep provenance separate from the live manifest.
+    if let Some(value) = integrity.filter(|_| !force_actual || display) {
         node.package["integrity"] = value.into();
     }
 }
@@ -511,6 +528,17 @@ impl AncestorPackages {
     }
 }
 
+// Reading live manifests with forceActual is also used to plan changes.
+// Only ls and query should apply permissive inspection rules to public pins.
+#[derive(Clone, Copy)]
+enum ActualRead {
+    Install,
+    Diff,
+    Force,
+    List,
+    Query,
+}
+
 impl Arborist {
     /// Inspect the project subtree. External symlink targets are unsupported.
     pub fn load_actual(&self) -> Result<Tree, Error> {
@@ -523,7 +551,7 @@ impl Arborist {
         &self,
         reference: Option<&InstallReference<'_>>,
     ) -> Result<Tree, Error> {
-        self.read_actual(false, false, reference, LinkPolicy::Local)
+        self.read_actual(ActualRead::Install, reference)
             .map(|(tree, _)| tree)
     }
 
@@ -531,29 +559,46 @@ impl Arborist {
     /// tree. Display commands can handle legacy formats without a second
     /// read of every valid or stale lock.
     pub fn load_actual_with_cache_status(&self) -> Result<(Tree, Option<Error>), Error> {
-        self.read_actual(false, false, None, LinkPolicy::Display)
+        self.read_actual(ActualRead::List, None)
     }
 
     /// Include non-directory entries that a clean install would remove.
     pub fn load_actual_for_diff(&self) -> Result<Tree, Error> {
-        self.read_actual(true, false, None, LinkPolicy::Local)
+        self.read_actual(ActualRead::Diff, None)
             .map(|(tree, _)| tree)
     }
+
     /// Ignore the hidden cache and inspect the installed manifests.
     pub fn load_actual_force(&self) -> Result<Tree, Error> {
-        self.read_actual(false, true, None, LinkPolicy::Display)
+        self.read_actual(ActualRead::Force, None)
+            .map(|(tree, _)| tree)
+    }
+
+    /// Query uses forceActual but displays lock metadata with npm's
+    /// version comparison, independently of installation identity checks.
+    pub fn load_actual_for_query(&self) -> Result<Tree, Error> {
+        self.read_actual(ActualRead::Query, None)
             .map(|(tree, _)| tree)
     }
 
     fn read_actual(
         &self,
-        files: bool,
-        force_actual: bool,
+        mode: ActualRead,
         reference: Option<&InstallReference<'_>>,
-        links: LinkPolicy<'_>,
     ) -> Result<(Tree, Option<Error>), Error> {
+        let files = matches!(mode, ActualRead::Diff);
+        let force_actual = matches!(mode, ActualRead::Force | ActualRead::Query);
+        let display = matches!(mode, ActualRead::List | ActualRead::Query);
+        let links = if display || force_actual {
+            LinkPolicy::Display
+        } else {
+            LinkPolicy::Local
+        };
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut tree = self.scan_with_bundles(&root, files, None, links, None, None)?;
+        if display {
+            tree.inventory.inspection_base = Some(root.as_path().into());
+        }
         let mut rejection = None;
         let hidden = if force_actual {
             None
@@ -587,8 +632,25 @@ impl Arborist {
             tree.supplied_virtual_root = true;
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
+            if display {
+                // Node.resolved and Node.integrity are independent of the
+                // package's enumerable fields. Leave placeholders so that
+                // selectors and --long can restore the original key order.
+                for node in tree.inventory.nodes.values_mut() {
+                    node.remember_manifest_pins();
+                    for key in ["resolved", "integrity"] {
+                        if let Some(value) = node.package.get_mut(key) {
+                            *value = Value::Null;
+                        }
+                    }
+                }
+            }
             decorate_actual(&root, &mut tree, force_actual, reference);
-            if !force_actual && self.yarn_hints && crate::Shrinkwrap::no_npm_lock(&root) {
+            // Only display modes combine public and Yarn metadata.
+            // Install pins still require the absence of an npm lock.
+            if self.yarn_hints
+                && (display || !force_actual && crate::Shrinkwrap::no_npm_lock(&root))
+            {
                 if let Some(yarn) = crate::Shrinkwrap::load_yarn(&root) {
                     yarn.decorate(&root, &mut tree);
                 }

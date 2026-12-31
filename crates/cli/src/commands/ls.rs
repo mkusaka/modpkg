@@ -852,7 +852,7 @@ pub fn ls(
                     if i == parsed_filters.len() {
                         parsed_filters.push(
                             modpkg_npm_package_arg::npa(operand, &cwd)
-                                .map_err(|e| format!("{}: {}", e.code, e.message))?,
+                                .map_err(super::install::argument_error)?,
                         );
                     }
                     if matches_operand(n, &parsed_filters[i], &cwd) {

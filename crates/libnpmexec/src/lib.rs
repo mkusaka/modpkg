@@ -332,10 +332,22 @@ pub fn exec_local_with_options(
         (None, [command, tail @ ..]) => {
             opts.args = tail.to_vec();
             let mut name = command.to_owned();
+            // libnpmexec exposes both project and explicit source bins through
+            // directory installs. With bin links disabled, only an existing
+            // shim on the local search path may supply the requested command.
+            let source_command = |bin: &str, source: &Path, opts: &mut RunOptions| {
+                if no_bins {
+                    let (shim, _) = resolve_bin(root, bin, false)
+                        .map_err(|_| "Missing installed executable".to_owned())?;
+                    run_script::command(&shim, false, opts)
+                } else {
+                    run_script::command(source, true, opts)
+                }
+            };
             let script = if packages.is_empty()
                 && let Some(local) = self_bin(root, &pkg, command)?
             {
-                run_script::command(&local, true, &mut opts)?
+                source_command(command, &local, &mut opts)?
             } else if packages.is_empty()
                 && let Some(dir) = local::path(root, command)
             {
@@ -353,20 +365,17 @@ pub fn exec_local_with_options(
                         return Err("ECOMPROMISED".into());
                     }
                 }
-                if no_bins || local.omitted {
+                if local.omitted {
                     return Err("Missing installed executable".into());
                 }
                 name = bin;
-                run_script::command(&path, true, &mut opts)?
+                source_command(&name, &path, &mut opts)?
             } else if let Some(cmd) = directories
                 .iter()
                 .filter(|local| !local.omitted)
                 .find_map(|local| local.command(command).transpose())
             {
-                if no_bins {
-                    return Err("Missing installed executable".into());
-                }
-                run_script::command(&cmd?, true, &mut opts)?
+                source_command(command, &cmd?, &mut opts)?
             } else {
                 let (path, bin) = resolve_bin(root, command, packages.is_empty())?;
                 name = bin;

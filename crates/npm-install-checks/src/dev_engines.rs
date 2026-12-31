@@ -116,6 +116,12 @@ pub fn check_dev_engines(
         ) {
             return Err(format!("Invalid property \"devEngines.{engine}\""));
         }
+        // JavaScript reads current[engine] before skipping an empty
+        // requirement array. The default object only applies to undefined.
+        if current.is_null() {
+            let reason = format!("Cannot read properties of null (reading '{engine}')");
+            return Err(reason);
+        }
         let deps = required
             .as_array()
             .map_or(std::slice::from_ref(required), Vec::as_slice);
@@ -139,6 +145,26 @@ pub fn check_dev_engines(
         }
     }
     Ok(issues)
+}
+
+// npm/npm-install-checks 510a6fff test/check-dev-engines.js "empty
+// devEngines" and "current is not given", with explicit null.
+#[test]
+fn null_current_is_read_only_for_recognized_engines() {
+    use serde_json::json;
+
+    let check = |wanted: Value| check_dev_engines(&wanted, &Value::Null, Options::default());
+    assert!(check(json!({})).unwrap().is_empty());
+    assert_eq!(
+        check(json!({"wrong":[]})).unwrap_err(),
+        "Invalid property \"devEngines.wrong\""
+    );
+    for wanted in [json!({"cpu":[]}), json!({"cpu":null})] {
+        assert_eq!(
+            check(wanted).unwrap_err(),
+            "Cannot read properties of null (reading 'cpu')"
+        );
+    }
 }
 
 // npm/npm-install-checks 510a6fff test/check-dev-engines.js "semver

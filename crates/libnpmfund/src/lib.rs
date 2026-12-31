@@ -59,7 +59,7 @@ fn attach_version(record: &mut Value, package: &Value) {
 
 #[derive(Default)]
 struct Visit<'a> {
-    seen: HashSet<(Cow<'a, str>, Cow<'a, str>)>,
+    seen: HashSet<String>,
     count: usize,
     count_only: bool,
     selected: Option<&'a HashSet<&'a str>>,
@@ -99,7 +99,12 @@ impl<'a> Visit<'a> {
                 Some(value) => field_label(value)?,
             };
             let version = PackageJson::version_key(&node.package)?;
-            if self.seen.insert((name.clone(), version)) {
+            // tracked() concatenates without a delimiter, so lib2@3.0.0
+            // and lib@23.0.0 share the first entry in traversal order.
+            let mut key = String::with_capacity(name.len() + version.len());
+            key.push_str(&name);
+            key.push_str(&version);
+            if self.seen.insert(key) {
                 direct.push((node, name));
             }
         }

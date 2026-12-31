@@ -187,8 +187,19 @@ fn spaced_clock(date: &str, time: &str) -> Option<i64> {
 fn date_string(s: &str) -> Option<i64> {
     let (weekday, rest) = s.split_once(' ')?;
     let name = weekday.strip_suffix(',').unwrap_or(weekday);
-    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    let date = if days.iter().any(|day| name.eq_ignore_ascii_case(day)) {
+    let days = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    let weekday_name = days
+        .iter()
+        .any(|day| name.eq_ignore_ascii_case(day) || name.eq_ignore_ascii_case(&day[..3]));
+    let date = if weekday_name {
         // Date.toUTCString can have a stale weekday in registry metadata.
         if weekday.ends_with(',')
             && let Ok(date) = DateTime::parse_from_rfc2822(rest)
@@ -202,8 +213,8 @@ fn date_string(s: &str) -> Option<i64> {
     };
     // V8 accepts either order around a named month, with or without a
     // weekday. Keep the explicit zone requirement for deterministic cutoffs.
-    let (first, rest) = date.trim_ascii_start().split_once(' ')?;
-    let (second, rest) = rest.trim_ascii_start().split_once(' ')?;
+    let (first, rest) = date.trim_ascii_start().split_once([' ', '-'])?;
+    let (second, rest) = rest.trim_ascii_start().split_once([' ', '-'])?;
     let (month, day) = if clock_field(first) {
         (second, first)
     } else {
@@ -236,16 +247,23 @@ fn legacy_day(date: &str) -> Option<String> {
         .bytes()
         .take(11)
         .position(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))?;
-    if !(8..=10).contains(&end) || date.starts_with("00") {
+    if !(8..=10).contains(&end) {
         return None;
     }
     let (day, tail) = date.split_at_checked(end)?;
-    if end == 10 && !day.contains('/') {
+    let (first, rest) = day.split_once(['/', '-'])?;
+    let (second, last) = rest.split_once(['/', '-'])?;
+    // V8 reads a short first field as a month when the year comes last.
+    // Keep already-normalized YYYY-MM-DD on the ISO path.
+    let (year, month, day) = if last.len() == 4 {
+        (last, first, second)
+    } else if end == 10 && !day.contains('/') {
         return None;
-    }
-    let (year, rest) = day.split_once(['/', '-'])?;
-    let (month, day) = rest.split_once(['/', '-'])?;
+    } else {
+        (first, second, last)
+    };
     if year.len() != 4
+        || year.starts_with("00")
         || !year.bytes().all(|b| b.is_ascii_digit())
         || !clock_field(month)
         || !clock_field(day)
@@ -276,8 +294,8 @@ pub fn timestamp(s: &str) -> Option<i64> {
     }
     let bytes = s.as_bytes();
     if (bytes.first().is_some_and(u8::is_ascii_alphabetic)
-        || bytes.get(1) == Some(&b' ')
-        || bytes.get(2) == Some(&b' '))
+        || matches!(bytes.get(1), Some(b' ' | b'-'))
+        || matches!(bytes.get(2), Some(b' ' | b'-')))
         && let Some(ms) = date_string(s)
     {
         return Some(ms);
@@ -437,6 +455,10 @@ fn before_accepts_spaced_clocks_with_explicit_zones() {
         (" 2024-2-3Z ", "2024-02-03"),
         ("2024-2/3Z", "2024-02-03"),
         ("2024/2/3 UTC", "2024-02-03"),
+        ("2/3/2024 UTC", "2024-02-03"),
+        ("02-03-2024Z", "2024-02-03"),
+        ("2/29/2024 1:02 PM UTC", "2024-02-29T13:02:00Z"),
+        ("02/31/2024Z", "2024-03-02"),
         ("2024/02-03Z", "2024-02-03"),
         (" 2024/05/01Z ", "2024-05-01"),
         (" 2024/05/01 01:02 UTC ", "2024-05-01T01:02Z"),
@@ -464,6 +486,8 @@ fn before_accepts_spaced_clocks_with_explicit_zones() {
         "2024/05/01T01:02:03Z",
         "2024/05/01 +0400",
         "2024/13/01 UTC",
+        "31/12/2024 UTC",
+        "1/2/2024T01:02Z",
         "2024-2-3T01:02Z",
         "2024/2/3T01:02Z",
         "2024/2/32Z",
@@ -495,6 +519,12 @@ fn before_reads_the_numeric_offset_from_date_strings() {
         "Jan 1, 2024 01:02:03Z (UTC)",
         "January 01 2024 02:02:03 +0100",
         "1 January 2024 01:02:03 UTC",
+        "01-Jan-2024 01:02:03 GMT",
+        "1-January-2024 10:02:03 +0900",
+        "Tue, 01-Jan-2024 01:02:03 GMT",
+        "Saturday, 01-Jan-2024 01:02:03 GMT",
+        "Friday, 01 Jan 2024 01:02:03 GMT",
+        "Jan-01-2024 01:02:03 UTC",
         "01 Jan 2024 10:02:03 GMT+0900 (Japan Standard Time)",
         "31 December 2023 17:02:03 PST",
         "Mon 1 Jan 2024 01:02:03Z",

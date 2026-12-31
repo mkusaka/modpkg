@@ -160,6 +160,64 @@ fn invalid_options() {
     }
 }
 
+// npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js evaluates
+// getPatterns before spreading opts.ignore in getGlobOpts.
+#[test]
+fn workspace_declarations_are_checked_before_ignore_patterns() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = "Cannot read properties of null (reading 'packages')";
+    let pattern = "Cannot read properties of null (reading 'match')";
+    for (workspaces, reason) in [
+        (json!(null), missing),
+        (json!([null]), pattern),
+        (json!([{}]), "pattern.match is not a function"),
+    ] {
+        let pkg = json!({"workspaces":workspaces});
+        let lock = json!({"packages":{"":pkg}});
+        let options = json!({"cwd":root.path(),"pkg":pkg,"ignore":true});
+        let err = map_workspaces_with_options(&options).unwrap_err();
+        assert_eq!(err.message, reason);
+        let err = map_virtual(&lock, root.path()).unwrap_err();
+        assert_eq!(err.message, reason);
+    }
+    for (ignore, reason) in [
+        (json!(true), "(opts.ignore || []) is not iterable"),
+        (json!([null]), "invalid pattern"),
+    ] {
+        let mut options = json!({"cwd":root.path(),"pkg":{},"ignore":ignore});
+        let empty = map_workspaces_with_options(&options).unwrap();
+        assert!(empty.is_empty());
+        options["pkg"]["workspaces"] = json!(["packages/*"]);
+        let err = map_workspaces_with_options(&options).unwrap_err();
+        assert_eq!(err.message, reason);
+    }
+}
+
+// npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js passes cwd to
+// glob for disk discovery and path.join only for matched virtual entries.
+#[test]
+fn invalid_cwd_is_checked_at_the_point_of_use() {
+    for (cwd, kind) in [
+        (json!(true), "type boolean (true)"),
+        (json!(42), "type number (42)"),
+        (json!(1e21), "type number (1e+21)"),
+        (json!({}), "an instance of Object"),
+        (json!([]), "an instance of Array"),
+    ] {
+        let mut opts = json!({"cwd":cwd, "pkg":{}, "lockfile":{"packages":{"a":{}}}});
+        assert!(map_workspaces_with_options(&opts).unwrap().is_empty());
+        opts["pkg"]["workspaces"] = json!(["b"]);
+        let err = map_workspaces_with_options(&opts).unwrap_err();
+        assert_eq!(err.message, "opts.cwd.startsWith is not a function");
+        opts["lockfile"]["packages"][""] = json!({"workspaces":["b"]});
+        assert!(map_virtual_with_options(&opts).unwrap().is_empty());
+        opts["lockfile"]["packages"][""] = json!({"workspaces":["a"]});
+        let err = map_virtual_with_options(&opts).unwrap_err();
+        assert_eq!(err.code, "ERR_INVALID_ARG_TYPE");
+        assert!(err.message.ends_with(kind), "{err}");
+    }
+}
+
 #[test]
 fn duplicate_names_and_overlapping_globstars() {
     for (path, patterns) in [
