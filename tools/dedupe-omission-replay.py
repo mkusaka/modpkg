@@ -1,4 +1,4 @@
-"""Compare lock-backed hoisted dedupe actual trees, both locks and JSON actions."""
+"""Compare lock-backed hoisted dedupe or prune trees, both locks and JSON actions."""
 import argparse
 from http.server import ThreadingHTTPServer
 import json
@@ -19,8 +19,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("oracle", type=Path)
+    parser.add_argument("--prune", action="store_true", help="compare prune instead of dedupe")
     parser.add_argument("--lock-only", action="store_true", help="also exercise hidden-only rewrites")
     args = parser.parse_args()
+    verb = "prune" if args.prune else "dedupe"
     native, npm = [args.binary.resolve(strict=True)], ["node", args.oracle.resolve(strict=True)]
     pin = json.loads((npm[1].parent.parent / "package.json").read_bytes())
     assert (pin["name"], pin["version"]) == ("npm", "12.2.3")
@@ -62,7 +64,7 @@ def main():
                         project, cache = root / "replay", root / "replay-cache"
                         shutil.copytree(seed, project, symlinks=True)
                         shutil.copytree(seedcache, cache, symlinks=True)
-                        result = subprocess.run([*cmd, "dedupe", "--json", "--offline", *opts,
+                        result = subprocess.run([*cmd, verb, "--json", "--offline", *opts,
                                                  "--cache", cache, *common], cwd=project, env=env,
                                                 capture_output=True, timeout=45)
                         parsed = json.loads(result.stdout) if result.returncode == 0 else result.stderr
@@ -79,7 +81,7 @@ def main():
         finally:
             srv.shutdown()
             thread.join()
-    print(f"Matched {count - len(failures)}/{count} dedupe trees, public and hidden locks, JSON results")
+    print(f"Matched {count - len(failures)}/{count} {verb} trees, public and hidden locks, JSON results")
     if failures:
         raise SystemExit(1)
 

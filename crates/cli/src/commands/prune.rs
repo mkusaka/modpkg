@@ -1,4 +1,5 @@
 //! Prune extraneous packages from the local installation.
+mod omission;
 use crate::utils::reify_output;
 use crate::utils::reify_output::diff::{Details, Package};
 use crate::utils::resolve_allow_scripts::project;
@@ -36,6 +37,32 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let fund = cfg.get("fund") != Some("false");
     let show = json || dry_run || long;
     let options = super::ci::options(&cfg, false);
+    let hoisted_project = enabled
+        && cfg.get("global") != Some("true")
+        && selection.workspace_prefix.is_none()
+        && super::ci::strategy(&cfg)? == modpkg_arborist::InstallStrategy::Hoisted
+        && cfg.get("package-lock-only") != Some("true")
+        && cfg.get("package-lock") != Some("false");
+    if hoisted_project
+        && options.ignore_scripts
+        && let Some(ideal) = omission::restorable(&arb, options, |names, url| {
+            super::ci::registry_tarball(&cfg, names, url)
+        })
+    {
+        // npm prune rebuilds an ideal tree before reify. This narrow path can
+        // restore packages excluded by an earlier --omit without touching the
+        // public lock or authorizing an unseen package or lifecycle script.
+        return super::ci::reify_selected(
+            &cfg,
+            Some(ideal),
+            super::ci::RootScripts::Disabled,
+            false,
+            "prune",
+            None,
+            None,
+        )
+        .map(drop);
+    }
     let (removed, tree) = if selection.workspace_prefix.is_some() {
         // npm passes the selected member names to Arborist. Including the
         // root seeds its dependencies separately, never the root as a member.
@@ -87,7 +114,21 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         funding = info["length"].as_u64().unwrap_or(0);
     }
     if json {
-        println!("{}", details.report(funding));
+        let mut report = details.report(funding);
+        if hoisted_project
+            && options.omit != modpkg_arborist::Flags::default()
+            && removed.iter().any(|loc| loc.contains("/node_modules/"))
+        {
+            let flags = tree.calc_dep_flags(modpkg_arborist::Flags::default());
+            if removed.iter().all(|loc| {
+                flags
+                    .get(loc)
+                    .is_some_and(|f| !f.extraneous && f.should_omit(options.omit))
+            }) {
+                super::dedupe::actions::order(&mut report, root, &tree, &tree);
+            }
+        }
+        println!("{report}");
     } else {
         for line in details.lines() {
             println!("{line}");

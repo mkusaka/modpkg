@@ -1410,7 +1410,7 @@ pub(super) fn reify_selected(
     };
     if json {
         let mut result = reify_output::json_summary(add, remove, change, audited, funding, audit);
-        if command == "dedupe"
+        if matches!(command, "dedupe" | "prune")
             && scope.is_none()
             && install_strategy == modpkg_arborist::InstallStrategy::Hoisted
             && let Some(existing) = actual.as_ref()
@@ -1502,7 +1502,7 @@ fn shared_registry<'a>(cfg: &'a modpkg_config::Config, names: &[String]) -> Resu
     Ok(registry)
 }
 
-fn registry_tarball(cfg: &modpkg_config::Config, names: &[String], url: &str) -> bool {
+pub(super) fn registry_tarball(cfg: &modpkg_config::Config, names: &[String], url: &str) -> bool {
     let Ok(registry) = shared_registry(cfg, names) else {
         return false;
     };
