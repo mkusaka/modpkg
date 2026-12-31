@@ -142,6 +142,7 @@ struct Pattern {
     full: GlobMatcher,
     parent: Option<GlobMatcher>,
     directory_only: bool,
+    virtual_root: bool,
     parts: Vec<Segment>,
 }
 
@@ -189,7 +190,7 @@ fn one_of_arms(rest: &str) -> Option<(Vec<&str>, &str)> {
 // extglob within one segment. Multiple arms keep surrounding wildcards
 // separate so adjacent stars cannot turn into a globstar.
 fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
-    if !source.contains("@(") {
+    if !source.contains("@(") && !source.contains("?(") {
         return source.into();
     }
     let mut result = String::with_capacity(source.len());
@@ -197,10 +198,20 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
         if index > 0 {
             result.push('/');
         }
+        // ?(a|b) is the same segment language as @(|a|b). Only apply
+        // a lowered pattern if the complete segment parses: a failed or
+        // class-contained optional operator must retain its original text.
+        let optional;
+        let pattern = if segment.contains("?(") && !segment.contains(['[', ']', '{', '}', '\\']) {
+            optional = segment.replace("?(", "@(|");
+            optional.as_str()
+        } else {
+            segment
+        };
         let checkpoint = result.len();
-        if !append_one_of(segment, &mut result) {
+        if !append_one_of(pattern, &mut result) {
             result.truncate(checkpoint);
-            if !append_nested_literals(segment, &mut result) {
+            if !append_nested_literals(pattern, &mut result) {
                 result.truncate(checkpoint);
                 result.push_str(segment);
             }
@@ -283,9 +294,44 @@ fn append_nested_literals(segment: &str, result: &mut String) -> bool {
     depth == 0
 }
 
+// On the empty lock key minimatch distinguishes one @() group (which
+// must consume a component) from one ?() group or adjacent nullable
+// groups. Disk traversal never enumerates the workspace root itself.
+fn virtual_root_match(input: &str, full: &GlobMatcher, translated: bool) -> bool {
+    if full.glob().glob() == "**" {
+        return true;
+    }
+    if !translated || input.contains('/') || !full.is_match("") {
+        return false;
+    }
+    if input.starts_with("@(") || input.starts_with("?(") {
+        let mut depth = 0;
+        let mut can_consume = false;
+        let mut chars = input.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '@' | '?' if chars.next_if_eq(&'(').is_some() => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if chars.peek().is_none() {
+                            return input.starts_with('?') && can_consume;
+                        }
+                        break;
+                    }
+                }
+                '|' => {}
+                _ => can_consume = true,
+            }
+        }
+    }
+    true
+}
+
 impl Pattern {
     fn new(source: &str) -> Result<Self, Error> {
-        let source = one_of_segments(source);
+        let input = source;
+        let source = one_of_segments(input);
         let mut pattern = source.trim_end_matches('/');
         // Consecutive terminal globstars have only one parent boundary.
         while let Some(prefix) = pattern.strip_suffix("/**") {
@@ -307,9 +353,11 @@ impl Pattern {
             .map(Segment::new)
             .collect::<Result<Vec<_>, _>>()
             .unwrap_or_default();
+        let virtual_root = virtual_root_match(input, &full, source.as_ref() != input);
         Ok(Self {
             full,
             parent,
+            virtual_root,
             directory_only: source.ends_with('/'),
             parts,
         })
@@ -317,7 +365,7 @@ impl Pattern {
 
     fn lock_match(&self, key: &str) -> bool {
         if key.is_empty() {
-            return self.full.glob().glob() == "**";
+            return self.virtual_root;
         }
         !self.directory_only && self.full.is_match(key) && self.visible(key, true)
     }

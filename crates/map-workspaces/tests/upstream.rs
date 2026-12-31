@@ -334,7 +334,7 @@ fn one_of_extglobs_match_the_same_workspace_segments_on_disk_and_in_locks() {
 fn nested_workspace_unions_and_empty_arms_match_disk_and_virtual_paths() {
     let tmp = tempfile::tempdir().unwrap();
     let cwd = tmp.path();
-    let mut lock = json!({"packages":{"":{}}});
+    let mut lock = json!({"packages":{"":{"name":"root"}}});
     for name in [
         ".dot",
         ".skip",
@@ -347,7 +347,9 @@ fn nested_workspace_unions_and_empty_arms_match_disk_and_virtual_paths() {
         "packages",
         "pkg",
         "pkg-core",
+        "pkg-core-v2",
         "pkg-extra",
+        "pkg-v2",
         "tools",
         "x",
         "x.dot",
@@ -383,12 +385,30 @@ fn nested_workspace_unions_and_empty_arms_match_disk_and_virtual_paths() {
             &["app-core", "app-ui", "lib-core", "lib-ui"],
         ),
         ("@(|x)@(.dot|x)", &[".dot", "x", "x.dot", "xx"]),
+        ("pkg?(-core|-extra)", &["pkg", "pkg-core", "pkg-extra"]),
+        ("?(apps|tools)", &["apps", "tools"]),
+        (
+            "pkg?(-core)?(-v2)",
+            &["pkg", "pkg-core", "pkg-core-v2", "pkg-v2"],
+        ),
+        ("?(.dot|apps)", &[".dot", "apps"]),
+        ("pkg@(-core|?(-extra))", &["pkg", "pkg-core", "pkg-extra"]),
+        ("?(apps)?(tools)", &["apps", "tools"]),
+        ("@(apps|)@(tools|)", &["apps", "tools"]),
+        ("?()", &[]),
         ("pkg@(|-core|-extra)", &["pkg", "pkg-core", "pkg-extra"]),
         ("pkg@(-core|-extra|)", &["pkg", "pkg-core", "pkg-extra"]),
         ("@(|x).dot", &[".dot", "x.dot"]),
         ("@(apps|@(tools|))", &["apps", "tools"]),
     ] {
         lock["packages"][""]["workspaces"] = json!([pattern]);
+        let mut virtual_expected = expected.to_vec();
+        if matches!(
+            pattern,
+            "?(apps|tools)" | "?(.dot|apps)" | "?(apps)?(tools)" | "@(apps|)@(tools|)"
+        ) {
+            virtual_expected.insert(0, "root");
+        }
         if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
             let out = std::process::Command::new("node").arg("-e").arg(r#"
                 const map = require('node:module').createRequire(process.argv[1])('@npmcli/map-workspaces')
@@ -401,11 +421,11 @@ fn nested_workspace_unions_and_empty_arms_match_disk_and_virtual_paths() {
                 .current_dir(cwd).output().unwrap();
             assert!(out.status.success(), "{out:?}");
             let rows: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(rows, json!([expected, expected]), "{pattern}");
+            assert_eq!(rows, json!([expected, virtual_expected]), "{pattern}");
         }
         let disk = map_workspaces(&lock["packages"][""], cwd, &[]).unwrap();
         let cached = map_virtual(&lock, cwd).unwrap();
-        for result in [disk, cached] {
+        for (result, expected) in [(disk, expected), (cached, virtual_expected.as_slice())] {
             assert_eq!(
                 result.keys().map(String::as_str).collect::<Vec<_>>(),
                 expected,

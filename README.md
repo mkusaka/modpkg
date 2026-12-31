@@ -104,7 +104,8 @@ remain unsupported in this layout.
 
 Workspace discovery supports one-of patterns such as `@(apps|packages)/*`,
 nested unions such as `@(apps|@(packages|tools))`, empty alternatives
-such as `pkg@(-core|)`, and adjacent groups such as `@(app|lib)-@(core|ui)`.
+such as `pkg@(-core|)`, optional groups such as `pkg?(-core|-extra)`,
+and adjacent groups such as `@(app|lib)-@(core|ui)`.
 Nested combinations of ASCII letters, digits, hyphens and underscores are
 supported. Mixed nested operators and wildcard/dot arms in nested
 concatenations are not covered by this support. There
