@@ -74,6 +74,15 @@ fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
     Error::new(code, message)
 }
 
+fn directory_argument_error(arb: &Arborist, spec: &str, error: Error) -> String {
+    if error.code == "EINVALIDLOCATION"
+        && let Some(path) = arb.missing_local_manifest(spec)
+    {
+        return crate::utils::error_message::missing_manifest(&path);
+    }
+    error.to_string()
+}
+
 pub(super) fn argument_error(error: modpkg_npm_package_arg::Error) -> String {
     // npm-package-arg assigns codes to invalid names, tags and protocols.
     // Alias errors are ordinary JS errors and have no code in JSON output.
@@ -1204,11 +1213,13 @@ pub(super) fn install_with_config(
                 }
                 let spec = if location.is_empty() && arg.raw_spec.starts_with("file:") {
                     arb.authorize_directory(&arg.raw_spec)
-                        .map_err(|e| e.to_string())?
+                        .map_err(|e| directory_argument_error(&arb, &arg.raw_spec, e))?
                 } else {
                     arg.raw_spec.clone()
                 };
-                let (target, manifest) = arb.local_package(&spec).map_err(|e| e.to_string())?;
+                let (target, manifest) = arb
+                    .local_package(&spec)
+                    .map_err(|e| directory_argument_error(&arb, &spec, e))?;
                 let package_name = manifest
                     .get("name")
                     .map_or(arg.name.as_deref(), Value::as_str)

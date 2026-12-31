@@ -129,12 +129,26 @@ pub fn separate_code(code: &str) -> bool {
     )
 }
 
+pub fn non_directory_file(message: &str) -> Option<(&str, &str, &str)> {
+    let detail = message.strip_prefix("ENOTDIR: ")?;
+    if let Some(path) = detail.strip_prefix(
+        "Could not read package.json: Error: ENOTDIR: not a directory, open '",
+    ) {
+        return Some(("open", path.strip_suffix('\'')?, detail));
+    }
+    let (syscall, path) = detail.strip_prefix("not a directory, ")?.split_once(" '")?;
+    matches!(syscall, "open" | "lstat").then_some((syscall, path.strip_suffix('\'')?, message))
+}
+
 pub fn describe(message: &str) -> (&str, String) {
     if let Some((signal, command)) = message
         .strip_prefix("command failed\nsignal ")
         .and_then(|rest| rest.split_once("\ncommand "))
     {
         return ("command failed", format!("{signal}\n{command}"));
+    }
+    if let Some((_, _, summary)) = non_directory_file(message) {
+        return (summary, String::new());
     }
     if let Some((_, _, summary)) = missing_file(message) {
         return (

@@ -1407,6 +1407,7 @@ fn omitted_links_still_register_globally_and_save_the_public_edge() {
         ("peer", true, &["--omit", "peer"]),
         ("dev", false, &["--omit", "dev"]),
         ("dev", true, &["--production", "--no-progress", "-p"]),
+        ("dev", true, &["--only", "prod"]),
         ("optional", true, &["--no-optional", "--no-unicode"]),
     ];
     for (index, &(class, versioned, flags)) in cases.iter().enumerate() {
@@ -1458,7 +1459,12 @@ fn omitted_links_still_register_globally_and_save_the_public_edge() {
         } else {
             assert!(lock["packages"].get("node_modules/lib").is_none());
         }
-        let out = link.arg(format!("--include={class}")).output().unwrap();
+        if flags.contains(&"--only") {
+            link.arg("--also=development");
+        } else {
+            link.arg(format!("--include={class}"));
+        }
+        let out = link.output().unwrap();
         assert!(out.status.success(), "{class} {out:?}");
         let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(report["added"], 1);

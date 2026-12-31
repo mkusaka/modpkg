@@ -1,7 +1,7 @@
 //! npm/cli workspaces/config/lib/index.js #checkDeprecated and log prefixes.
 //! Only keys and upstream descriptions are logged, never config values.
 use modpkg_config::{Config, Source};
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{collections::BTreeMap, io::IsTerminal, sync::LazyLock};
 
 static MESSAGES: LazyLock<BTreeMap<String, String>> =
     LazyLock::new(|| serde_json::from_str(include_str!("deprecated.json")).unwrap());
@@ -43,14 +43,16 @@ pub(super) fn report(cfg: &Config, order: &[String]) {
             if cfg.get_all_at(source, key).is_empty() {
                 return;
             }
+            let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+            let prefix = modpkg_cli::display::log_prefix("mod", "warn", "config", color);
             let message = message.trim().replacen("\n      ", "\n", 1);
             let mut lines = message.lines();
-            eprintln!("mod warn config {key} {}", lines.next().unwrap_or_default());
+            eprintln!("{prefix} {key} {}", lines.next().unwrap_or_default());
             for line in lines {
                 if line.is_empty() {
-                    eprintln!("mod warn config");
+                    eprintln!("{prefix}");
                 } else {
-                    eprintln!("mod warn config {line}");
+                    eprintln!("{prefix} {line}");
                 }
             }
         });

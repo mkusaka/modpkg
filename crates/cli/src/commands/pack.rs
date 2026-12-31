@@ -39,13 +39,23 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             registry_args.push(format!("--loglevel={level}"));
             continue;
         }
+        let flag = if flag == "-f" { "--force" } else { flag };
         let key = flag
             .strip_prefix("--no-")
             .or_else(|| flag.strip_prefix("--"));
         if let Some(name) = key
             && matches!(
                 name,
-                "unicode" | "offline" | "prefer-offline" | "prefer-online" | "strict-npmrc"
+                "unicode"
+                    | "offline"
+                    | "prefer-offline"
+                    | "prefer-online"
+                    | "strict-npmrc"
+                    | "force"
+                    | "fund"
+                    | "audit"
+                    | "progress"
+                    | "update-notifier"
             )
         {
             let value =
@@ -159,6 +169,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         foreground,
         script_shell,
     )?;
+    crate::base_cmd::warn_force(&config);
     if let Some(path) = destination.or_else(|| config.get("pack-destination"))
         && !path.is_empty()
     {
@@ -199,11 +210,8 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
                 packages.push(Source::Directory(package));
             }
         }
-    } else if super::workspaces::requested(args, &config)? && !suppress_warnings {
-        eprintln!(
-            "{} Ignoring workspaces for specified package(s)",
-            prefix("warn", "")
-        );
+    } else if super::workspaces::requested(args, &config)? {
+        super::workspaces::report_ignored_packages(&config);
     }
     // --prefix selects config and workspace paths. npm still resolves
     // positional specs, relative output paths and INIT_CWD from the caller.

@@ -2,7 +2,6 @@
 use crate::utils::resolve_allow_scripts::{Mode, policy};
 use modpkg_arborist::{Arborist, install_scripts::get_install_scripts};
 use modpkg_config::Config;
-use modpkg_package_json::PackageJson;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -65,7 +64,7 @@ impl Review {
         let rules = arb.script_policy().unwrap_or(&Value::Null);
         let blocked = || "ESTRICTALLOWSCRIPTS: link requires script review".to_string();
         if !self.owners.contains(&owner) {
-            let manifest = PackageJson::load(&owner)?.content;
+            let manifest = super::directory_manifest(&owner)?.content;
             let scripts = get_install_scripts(&manifest, None, Some(false), false, Some(&owner));
             let key = format!("file:{}", owner.to_string_lossy().replace('\\', "/"));
             if !scripts.is_empty() && rules.get(&key).and_then(Value::as_bool).is_none() {

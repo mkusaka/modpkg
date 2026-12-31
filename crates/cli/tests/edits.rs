@@ -3658,3 +3658,87 @@ fn global_uninstall_normalizes_the_inferred_source_before_reifying() {
     assert_eq!(body["error"]["code"], "ERR_INVALID_ARG_TYPE");
     assert_eq!(read(&installed, "package.json"), pkg);
 }
+
+// npm/cli 7acc3775 test/lib/commands/install.js, "allow-directory=root
+// permits top-level directory dependency", extended to missing manifests.
+#[test]
+fn explicit_missing_directory_reports_enoent_without_saving_earlier_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"owner","version":"1.0.0"}));
+    manifest(&root.join("ok"), json!({"name":"ok","version":"1.0.0"}));
+    fs::create_dir(root.join("empty")).unwrap();
+    let original = fs::read(root.join("package.json")).unwrap();
+    for (spec, name) in [("./missing", "missing"), ("file:empty", "empty")] {
+        let args = ["install", "--ignore-scripts", "--json", "./ok", spec];
+        let out = run(root, &args, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOENT", "{report}");
+        let summary = report["error"]["summary"].as_str().unwrap();
+        let suffix = format!("/{name}/package.json'");
+        assert!(summary.replace('\\', "/").ends_with(&suffix), "{summary}");
+        assert_eq!(fs::read(root.join("package.json")).unwrap(), original);
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+    let args = ["install", "--allow-directory=none", "--json", "./missing"];
+    let out = run(root, &args, false);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "EALLOWDIRECTORY");
+    assert!(!root.join("missing").exists());
+}
+
+// npm/pacote 453a0ad test/fetcher.js "file not found", surfaced by
+// npm/cli 7acc3775 install.js in local and global manifest preflight.
+#[test]
+fn missing_install_archive_has_an_open_error_for_the_original_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    fs::create_dir(&prefix).unwrap();
+    manifest(root, json!({"name":"app","version":"1.0.0"}));
+    let file = root.join("package.json");
+    let original = fs::read(&file).unwrap();
+    for global in [false, true] {
+        let mut args = vec!["install", "--json", "--ignore-scripts", "--loglevel=error"];
+        if global {
+            args.extend(["--global", "--prefix", prefix.to_str().unwrap()]);
+        }
+        args.push("./missing.tgz");
+        let out = run(root, &args, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert_eq!(report["error"]["code"], "ENOENT", "{report}");
+        assert!(summary.starts_with("ENOENT: no such file or directory, open '"));
+        assert!(summary.replace('\\', "/").ends_with("/missing.tgz'"));
+        assert!(!summary.contains("os error"));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("syscall open"), "{err}");
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 install.js with a local archive beneath a regular
+// file. On Unix open(2) reports ENOTDIR rather than a missing archive.
+#[cfg(unix)]
+#[test]
+fn archive_under_a_regular_file_keeps_the_open_errno() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"app","version":"1.0.0"}));
+    fs::write(root.join("file"), "original").unwrap();
+    let out = run(root, &["install", "--json", "./file/test.tgz"], false);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let summary = report["error"]["summary"].as_str().unwrap();
+    assert_eq!(report["error"]["code"], "ENOTDIR");
+    assert!(summary.starts_with("ENOTDIR: not a directory, open '"));
+    assert!(summary.ends_with("/file/test.tgz'"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("syscall open"), "{err}");
+    assert!(err.contains("errno -20"), "{err}");
+    assert_eq!(fs::read(root.join("file")).unwrap(), b"original");
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+}

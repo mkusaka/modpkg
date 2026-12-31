@@ -2066,3 +2066,21 @@ fn config_reads_use_javascript_numbers_and_escape_list_controls() {
         assert!(json.contains(&field), "{field}");
     }
 }
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js #checkDeprecated and
+// lib/utils/display.js repeat the entire warning prefix on each line.
+#[test]
+fn multiline_deprecations_style_even_the_blank_separator() {
+    let tmp = tempfile::tempdir().unwrap();
+    let args = ["get", "optional", "--no-optional", "--color=always"];
+    let out = invoke(tmp.path(), &args);
+    assert!(out.status.success(), "{out:?}");
+    let prefix = "\x1b[1mmod\x1b[22m \x1b[33mwarn\x1b[39m \x1b[94mconfig\x1b[39m";
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let lines: Vec<_> = stderr.lines().collect();
+    assert_eq!(lines.len(), 4, "{stderr}");
+    assert!(lines.iter().all(|line| line.starts_with(prefix)));
+    assert_eq!(lines[2], prefix);
+    assert!(lines[0].contains("optional Use `--omit=optional`"));
+    assert!(lines[3].contains("Default value does install optional deps"));
+}

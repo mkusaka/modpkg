@@ -247,7 +247,7 @@ impl Arborist {
         )
     }
 
-    pub(super) fn local_path(&self, spec: &str) -> Result<(String, PathBuf), Error> {
+    fn local_relative(spec: &str) -> Result<PathBuf, Error> {
         let raw = spec.strip_prefix("file:").unwrap_or(spec);
         let invalid = || Error::new("EINVALIDLOCATION", spec);
         if raw.is_empty() || raw.contains(['\\', ':', '\0']) || raw.starts_with('/') {
@@ -273,6 +273,32 @@ impl Arborist {
         if relative.as_os_str().is_empty() {
             return Err(invalid());
         }
+        Ok(relative)
+    }
+
+    /// Diagnose only a missing in-project manifest for an explicit directory
+    /// request. Never follow an alias, or treat a denied target as missing.
+    pub fn missing_local_manifest(&self, spec: &str) -> Option<PathBuf> {
+        let relative = Self::local_relative(spec).ok()?;
+        let mut current = self.path.canonicalize().ok()?;
+        let manifest = current.join(&relative).join("package.json");
+        for part in relative.components() {
+            current.push(part);
+            match current.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(manifest),
+                _ => return None,
+            }
+        }
+        match manifest.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(manifest),
+            _ => None,
+        }
+    }
+
+    pub(super) fn local_path(&self, spec: &str) -> Result<(String, PathBuf), Error> {
+        let relative = Self::local_relative(spec)?;
+        let invalid = || Error::new("EINVALIDLOCATION", spec);
         let root = self
             .path
             .canonicalize()
@@ -1063,5 +1089,25 @@ fn optional_peer_slot(root: &Node, lock: &crate::Shrinkwrap, name: &str, loc: &s
                     .is_some_and(|v| modpkg_node_semver::satisfies(v, &edge.spec))
         }
         _ => false,
+    }
+}
+
+#[test]
+fn directory_diagnostics_preserve_location_errors_for_disallowed_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let arb = Arborist::new(&root);
+    let missing = root.join("lib/package.json");
+    assert_eq!(arb.missing_local_manifest("./lib"), Some(missing));
+    for spec in ["file:../lib", "./node_modules/a", "./.hidden", "./a/../b"] {
+        assert!(arb.missing_local_manifest(spec).is_none(), "{spec}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("absent"), root.join("alias")).unwrap();
+        assert!(arb.missing_local_manifest("./alias/child").is_none());
+        fs::create_dir(root.join("lib")).unwrap();
+        std::os::unix::fs::symlink(root.join("absent"), root.join("lib/package.json")).unwrap();
+        assert!(arb.missing_local_manifest("./lib").is_none());
     }
 }

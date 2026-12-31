@@ -16,6 +16,12 @@ impl Error {
             {
                 Self::new("ETAR", detail)
             }
+            Some(("ENOENT", detail)) if detail.starts_with("no such file or directory, open ") => {
+                Self::new("ENOENT", detail)
+            }
+            Some(("ENOTDIR", detail)) if detail.starts_with("not a directory, open ") => {
+                Self::new("ENOTDIR", detail)
+            }
             Some(("Z_DATA_ERROR", detail)) => Self::new("Z_DATA_ERROR", detail),
             Some(("Z_BUF_ERROR", detail)) => Self::new("Z_BUF_ERROR", detail),
             _ => Self::new("EFETCH", message),

@@ -89,8 +89,21 @@ enum Request<'a> {
 }
 
 fn read_manifest(root: &Path, raw: &str, request: Request<'_>) -> Result<Value, String> {
-    let (path, resolved) = local_path(root, raw).map_err(|e| e.to_string())?;
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    // npm reports the requested archive, never a scratch extraction path.
+    // Keep invalid inputs and errors inside the archive on their own paths.
+    let file_error = |error: io::Error| {
+        let message = match error.kind() {
+            ErrorKind::NotFound => "ENOENT: no such file or directory",
+            ErrorKind::NotADirectory => "ENOTDIR: not a directory",
+            _ => return error.to_string(),
+        };
+        match std::path::absolute(root.join(local_input(raw))) {
+            Ok(file) => format!("{message}, open '{}'", file.display()),
+            Err(_) => error.to_string(),
+        }
+    };
+    let (path, resolved) = local_path(root, raw).map_err(file_error)?;
+    let bytes = fs::read(path).map_err(file_error)?;
     local_manifest(root, &bytes, &resolved, request)
 }
 

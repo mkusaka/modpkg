@@ -450,3 +450,80 @@ fn dry_run_resolves_the_registry_before_reporting_a_missing_global_manifest() {
     absent(&prefix.join("node_modules"));
     absent(&prefix.join("lib/node_modules"));
 }
+
+// npm/cli 7acc3775 lib/commands/link.js linkPkg and linkInstall resolve
+// directory manifests before reporting successful registrations.
+#[test]
+fn missing_directory_manifests_identify_the_requested_file_before_registration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let prefix = root.join("store");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(root.join("empty")).unwrap();
+    for (args, name) in [
+        (&[][..], "app"),
+        (&["../empty"], "empty"),
+        (&["file:../missing"], "missing"),
+        (&["--strict-allow-scripts", "../missing"], "missing"),
+    ] {
+        if !args.is_empty() {
+            manifest(&app, r#"{"name":"app"}"#);
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .env("npm_config_cache", root.join("cache"))
+            .args(["link", "--offline", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOENT");
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert!(summary.contains("Could not read package.json:"), "{summary}");
+        let suffix = format!("/{name}/package.json'");
+        assert!(summary.replace('\\', "/").ends_with(&suffix), "{summary}");
+        absent(&app.join("node_modules"));
+        absent(&root.join("missing"));
+        absent(&prefix.join("node_modules"));
+        absent(&prefix.join("lib/node_modules"));
+    }
+}
+
+// Link.linkInstall resolves a directory's package.json before publishing
+// links. npm/cli lib/utils/error-message.js retains the read-package prefix.
+#[cfg(unix)]
+#[test]
+fn linking_an_ordinary_file_reports_the_manifest_open_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    manifest(&app, r#"{"name":"app"}"#);
+    fs::write(app.join("file"), "original").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&app)
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", root.join("store"))
+        .env("npm_config_cache", root.join("cache"))
+        .args(["link", "--json", "--offline", "./file"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "ENOTDIR");
+    let summary = report["error"]["summary"].as_str().unwrap();
+    assert!(summary.starts_with("Could not read package.json: Error: ENOTDIR:"));
+    assert!(summary.ends_with("/file/package.json'"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("syscall open"), "{err}");
+    assert!(err.contains("errno -20"), "{err}");
+    assert!(err.contains(summary), "{err}");
+    assert_eq!(fs::read(app.join("file")).unwrap(), b"original");
+    absent(&app.join("node_modules"));
+    absent(&root.join("store/lib/node_modules"));
+}

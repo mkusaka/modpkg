@@ -335,14 +335,8 @@ pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
         pkg = format!("{name}{}", &pkg[1..]);
     } else {
         // View.execWorkspaces bypasses setWorkspaces for an explicit package.
-        if super::workspaces::requested(args, &cfg)?
-            && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
-        {
-            let color = cfg.color_for_tty(std::io::stderr().is_terminal());
-            eprintln!(
-                "{} Ignoring workspaces for specified package(s)",
-                modpkg_cli::display::log_prefix("mod", "warn", "", color)
-            );
+        if super::workspaces::requested(args, &cfg)? {
+            super::workspaces::report_ignored_packages(&cfg);
         }
         if let Some(cwd) = crate::utils::cmd_list::invocation_directory() {
             std::env::set_current_dir(cwd).map_err(|e| e.to_string())?;

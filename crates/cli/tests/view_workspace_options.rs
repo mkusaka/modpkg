@@ -71,6 +71,10 @@ fn invoke(mut cmd: Command, cwd: &str, args: &[&str], name: &str) -> String {
     );
     let warning = stderr.contains("Ignoring workspaces for specified package(s)");
     assert_eq!(warning, name == "demo", "{out:?}");
+    if args.contains(&"--color=always") {
+        let title = "\x1b[94mIgnoring workspaces for specified package(s)\x1b[39m";
+        assert!(stderr.contains(title), "{stderr}");
+    }
     String::from_utf8(out.stdout).unwrap()
 }
 
@@ -92,6 +96,12 @@ fn explicit_package_skips_invalid_filter_lookup() {
         "demo",
         json!(["1.1.0"]),
     );
+}
+
+#[test]
+fn explicit_package_warning_uses_the_entire_message_as_its_title() {
+    let args = ["--workspace=missing", "--color=always", "demo", "version"];
+    compare("", &args, "demo", json!(["1.1.0"]));
 }
 
 #[test]

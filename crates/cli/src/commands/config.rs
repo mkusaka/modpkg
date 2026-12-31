@@ -635,8 +635,10 @@ fn parse_with_loader(
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
         let name = key.strip_prefix("no-").unwrap_or(key);
-        if matches!(name, "update-notifier" | "fund" | "audit" | "force")
-            || (validate && name == "legacy-peer-deps")
+        if matches!(
+            name,
+            "update-notifier" | "fund" | "audit" | "force" | "progress"
+        ) || (validate && name == "legacy-peer-deps")
         {
             let enabled = boolean_operand(value, &mut iter)? == (key == name);
             cli.insert(name.into(), enabled.to_string());
@@ -1573,10 +1575,7 @@ pub fn config(caller: &str, args: &[String], ordinary_command: Option<&str>) -> 
         validate_dependency_lists(&cfg)?;
     }
     report_deprecated(&cfg, &order);
-    if cfg.get("force") == Some("true") && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
-    {
-        eprintln!("mod warn using --force Recommended protections disabled.");
-    }
+    crate::base_cmd::warn_force(&cfg);
     if cfg
         .get("location")
         .is_some_and(|v| !matches!(v, "user" | "global" | "project"))

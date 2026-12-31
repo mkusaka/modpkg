@@ -3,6 +3,7 @@ mod dispatch;
 use modpkg_config::typed_field::js_space;
 use modpkg_map_workspaces::{WorkspaceParent, Workspaces, map_workspaces};
 use modpkg_package_json::PackageJson;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 pub struct Selection {
@@ -461,12 +462,25 @@ pub struct Scope {
     enabled: bool,
 }
 
+// Pack.execWorkspaces and View.execWorkspaces pass a single argument
+// to log.warn, so the whole message is the title in npm's log display.
+pub(super) fn report_ignored_packages(cfg: &modpkg_config::Config) {
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+        let title = "Ignoring workspaces for specified package(s)";
+        let prefix = modpkg_cli::display::log_prefix("mod", "warn", title, color);
+        eprintln!("{prefix}");
+    }
+}
+
 pub(super) fn report_ignored_config(cfg: &modpkg_config::Config, message: Option<String>) {
     if !matches!(cfg.get("loglevel"), Some("silent" | "error"))
         && let Some(message) = message
     {
         let safe = crate::utils::error_message::terminal(&message);
-        eprintln!("mod warn config {safe}");
+        let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+        let prefix = modpkg_cli::display::log_prefix("mod", "warn", "config", color);
+        eprintln!("{prefix} {safe}");
     }
 }
 

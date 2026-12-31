@@ -121,6 +121,20 @@ fn missing_bins(
     Ok(Some(serde_json::json!({"bin":missing})))
 }
 
+fn directory_manifest(dir: &Path) -> Result<PackageJson, String> {
+    super::pkg::load_manifest(dir, false).map_err(|error| {
+        if error.starts_with("Could not read package.json:") && dir.is_file() {
+            let file = dir.join("package.json");
+            format!(
+                "ENOTDIR: Could not read package.json: Error: ENOTDIR: not a directory, open '{}'",
+                file.display()
+            )
+        } else {
+            error
+        }
+    })
+}
+
 fn place_tracked(
     source: &Path,
     modules: &Path,
@@ -130,7 +144,7 @@ fn place_tracked(
     changes: &mut batch::Changes,
 ) -> Result<(String, Placement), String> {
     let source = source.canonicalize().map_err(|e| e.to_string())?;
-    let mut manifest = PackageJson::load(&source)?.content;
+    let mut manifest = directory_manifest(&source)?.content;
     let name = manifest["name"]
         .as_str()
         .ok_or("Missing name in local package")?
@@ -274,7 +288,7 @@ fn saved_funding(project: &Path, sources: &[LinkInput], cfg: &Config) -> Option<
 // Link and its target in each ideal tree. A strict error stops at the
 // first entry, while a warning is reported for each inventory node.
 fn check_link_requirements(dir: &Path, cfg: &Config) -> Result<(), String> {
-    check_directory(&PackageJson::load(dir)?.content, cfg)
+    check_directory(&directory_manifest(dir)?.content, cfg)
 }
 
 pub(super) fn check_directory(pkg: &serde_json::Value, cfg: &Config) -> Result<(), String> {
@@ -450,6 +464,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 | "--loglevel"
                 | "--omit"
                 | "--include"
+                | "--only"
+                | "--also"
         );
         match arg.as_str() {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
@@ -464,7 +480,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
             _ if takes_value => flags.push(arg.clone()),
             "--no-audit" | "--no-audit=true" | "--audit=false" => flags.push("--no-audit".into()),
-            "-s" | "--silent" | "--no-script-shell" => flags.push(arg.clone()),
+            "-s" | "--silent" | "--no-script-shell" | "--no-only" | "--no-also" => {
+                flags.push(arg.clone());
+            }
             "-q" | "--quiet" => flags.push("--loglevel=warn".into()),
             "--global" | "-g" | "--global=true" => return Err(global_error()),
             "--global=false" | "--location=user" | "--location=project" => flags.push(arg.clone()),
@@ -728,14 +746,30 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 requests.insert(name, None);
                 path
             };
-            if is_path {
+            let canonical = if is_path {
+                // npm reports the package.json read even if the directory
+                // itself is absent. Validate before registering any links.
+                let target = source.canonicalize().map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        let dir = if arg.starts_with("file:") {
+                            source.clone()
+                        } else {
+                            super::workspaces::resolved_filter(caller, arg)
+                        };
+                        crate::utils::error_message::missing_manifest(&dir.join("package.json"))
+                    } else {
+                        e.to_string()
+                    }
+                })?;
                 review.check(&source, true)?;
-            }
+                Some(target)
+            } else {
+                None
+            };
             review.check(&source, false)?;
             let name = place(&source, &local, false, bins, true)?;
-            if is_path {
+            if let Some(canonical) = canonical {
                 place(&source, &global, true, bins, true)?;
-                let canonical = source.canonicalize().map_err(|e| e.to_string())?;
                 if directories
                     .insert(name.clone(), canonical.clone())
                     .is_some_and(|old| old != canonical)

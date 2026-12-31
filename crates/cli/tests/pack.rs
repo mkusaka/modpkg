@@ -508,6 +508,20 @@ fn explicit_workspace_root() {
         "workspaces-test-1.0.0.tgz"
     );
     assert!(!cwd.join("child-1.0.0.tgz").exists());
+
+    // Pack.execWorkspaces warns with one argument when the user names
+    // a package instead of asking for the selected workspace set.
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(cwd)
+        .args(["pack", "--workspaces", "--dry-run", "--ignore-scripts"])
+        .args(["--color=always", "--loglevel=warn", "./child"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let title = "\x1b[94mIgnoring workspaces for specified package(s)\x1b[39m";
+    assert!(err.contains(title), "{err}");
+    assert!(!cwd.join("child-1.0.0.tgz").exists());
 }
 
 // npm/cli test/lib/utils/tar.js
@@ -850,5 +864,40 @@ fn pack_shell_resets_override_the_project_before_prepack() {
         let lines = text.lines().collect::<Vec<_>>();
         assert_eq!(lines, [r#"[""]"#, "app-1.0.0.tgz"], "{flag}");
         assert!(!root.join("app-1.0.0.tgz").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/pack.js "dry run", combined with
+// the shared force warning and common non-interactive CLI preferences.
+#[test]
+fn pack_dry_run_reports_only_the_effective_force_setting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for (args, warn) in [
+        (&["--force"][..], true),
+        (&["-f", "--no-force"], false),
+        (&["-f", "--loglevel=error"], false),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["pack", "--dry-run", "--ignore-scripts", "--json"])
+            .args(["--offline", "--no-fund", "--no-audit", "--no-progress"])
+            .arg("--no-update-notifier")
+            .args(["--loglevel=warn", "--color=always"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["demo"]["filename"], "demo-1.0.0.tgz");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let title = "\x1b[94musing --force\x1b[39m Recommended protections disabled.";
+        assert_eq!(err.contains(title), warn, "{err}");
+        assert!(!root.join("demo-1.0.0.tgz").exists());
     }
 }
