@@ -138,7 +138,20 @@ impl Node {
             ("peerDependencies", omit.peer),
         ]
         .iter()
-        .any(|(field, skip)| !*skip && dependency_metadata(&self.package[*field], name).is_some())
+        .any(|(field, skip)| {
+            if *skip {
+                return false;
+            }
+            let value = &self.package[*field];
+            // Both #linkActualWorkspaces and #rootDeclaredDeps collect
+            // Object.keys(Object.assign(...)). Strings contribute their
+            // UTF-16 indices even when _loadDeps ignores a peer string.
+            if let Some(text) = value.as_str() {
+                return modpkg_run_script::array_index(name)
+                    .is_some_and(|index| text.encode_utf16().nth(index as usize).is_some());
+            }
+            dependency_metadata(value, name).is_some()
+        })
     }
 }
 
@@ -683,6 +696,23 @@ impl Tree {
                 let Some(to) = edge.to.as_deref() else {
                     continue;
                 };
+                // #assignCommonProperties and #createBundledTree test
+                // edge.to.name, preserving the installed child's spelling
+                // after a case-insensitive lookup.
+                let in_bundle = !bundled.is_empty()
+                    && self
+                        .inventory
+                        .get(to)
+                        .is_some_and(|child| bundled.contains(&child.name));
+                // #createBundledTree collects physical children independently
+                // of the proxy links omitted by #assignCommonProperties.
+                // Explicitly inert locations are still filtered below.
+                if in_bundle {
+                    if node.is_top() {
+                        bundles.push_back(to);
+                    }
+                    continue;
+                }
                 if owner
                     && (edge.kind == EdgeType::Dev && omit.dev
                         || edge.optional() && omit.optional
@@ -691,7 +721,7 @@ impl Tree {
                     // An optional and a peer edge can both be omitted while
                     // their shared provider is neither optional nor a peer.
                     // Keep its store package without creating either link.
-                    if inert.contains(to) || excluded(to) || bundled.contains(&edge.name) {
+                    if inert.contains(to) || excluded(to) {
                         continue;
                     }
                     if let Some(dep) = self.inventory.get(to).filter(|dep| {
@@ -727,12 +757,6 @@ impl Tree {
                     }
                     continue;
                 }
-                if bundled.contains(&edge.name) {
-                    if node.is_top() {
-                        bundles.push_back(to);
-                    }
-                    continue;
-                }
                 add(to, edge.optional(), None)?;
                 if self.legacy_peer_deps {
                     names.insert(edge.name.as_str());
@@ -746,7 +770,18 @@ impl Tree {
                 // integer keys first. The first path to a shared dependency
                 // is part of the store key, even after the records are sorted.
                 let meta = field == "peerDependenciesMeta";
-                for (key, entry) in dependency_entries(&node.package[field]) {
+                // Legacy lookup needs only the property names, including
+                // UTF-16 positions in a string. Avoid building a list of
+                // values: the loop resolves providers already in the tree.
+                let value = &node.package[field];
+                let indices = value
+                    .as_str()
+                    .filter(|_| !meta)
+                    .into_iter()
+                    .flat_map(str::encode_utf16)
+                    .enumerate()
+                    .map(|(i, _)| (std::borrow::Cow::Owned(i.to_string()), value));
+                for (key, entry) in dependency_entries(value).chain(indices) {
                     let name = key.as_ref();
                     if meta && !optional_peer(entry) || !meta && names.contains(name) {
                         continue;

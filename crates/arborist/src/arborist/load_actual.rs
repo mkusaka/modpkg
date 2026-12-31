@@ -460,7 +460,16 @@ fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>,
 pub(super) fn display_parent(location: &str) -> Option<&str> {
     if let Some(rest) = location.strip_prefix("node_modules/") {
         if !rest.starts_with(".store/") && !rest.starts_with(".pnpm/") {
-            return None;
+            // A link can lead inside a package, e.g. host/packages/lib.
+            // Only skip the ancestor walk for an unbroken chain of
+            // package slots already visited by the normal recursive scan.
+            let mut top = location;
+            while let Some(parent) = crate::node::package_parent(top) {
+                if parent.is_empty() {
+                    return None;
+                }
+                top = parent;
+            }
         }
     }
     crate::node::package_parent(location)

@@ -126,7 +126,7 @@ impl VirtualLoad {
 }
 
 // #checkRootEdges partitions peers before removing optional names
-// from production. String index and length properties cannot be deleted.
+// from production. String indices and string/array lengths cannot be deleted.
 // Check the original lock without mutating either declaration table.
 fn check_root_declarations(root: &Value) -> Result<(), Error> {
     use crate::node::{dependency_entries, indexed_string, optional_peer};
@@ -136,7 +136,8 @@ fn check_root_declarations(root: &Value) -> Result<(), Error> {
         ("dependencies", "optionalDependencies", false),
     ] {
         let text = root[field].as_str().filter(|s| !s.is_empty());
-        if !peer && text.is_none() {
+        let list = root[field].is_array();
+        if !peer && text.is_none() && !list {
             continue;
         }
         let len = text.map(|s| s.encode_utf16().count());
@@ -152,6 +153,12 @@ fn check_root_declarations(root: &Value) -> Result<(), Error> {
                 if !optional_peer(value) {
                     continue;
                 }
+            }
+            if list && key == "length" {
+                return Err(Error::new(
+                    "EINVALIDPACKAGEDATA",
+                    "Cannot delete property 'length' of [object Array]",
+                ));
             }
             let Some(length) = len else {
                 continue;

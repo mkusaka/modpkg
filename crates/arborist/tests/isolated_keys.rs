@@ -1213,3 +1213,92 @@ fn optional_local_diff_defers_child_links_until_the_workspace_pass() {
         }
     }
 }
+
+// npm/cli 7acc3775 isolated-reifier.js #assignCommonProperties. npm
+// 11.21.3 reify with --legacy-peer-deps uses for-in on the declaration
+// even when Node._loadDeps would ignore the string in normal mode.
+#[test]
+fn isolated_legacy_peers_replay_numeric_names_from_strings() {
+    for legacy in [false, true] {
+        for peers in [json!("f"), json!({}), json!({"0":"1"})] {
+            let packages = json!({
+                "":{"name":"root","workspaces":["zero","consumer"],
+                    "dependencies":{"0":"1","consumer":"1"}},
+                "node_modules/0":{"link":true,"resolved":"zero"},
+                "zero":{"name":"0","version":"1.0.0"},
+                "node_modules/consumer":{"link":true,"resolved":"consumer"},
+                "consumer":{"name":"consumer","version":"1.0.0","peerDependencies":peers}
+            });
+            let data = json!({"lockfileVersion":3,"packages":packages});
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            let tree = Arborist::new(".")
+                .with_legacy_peer_deps(legacy)
+                .load_inspection_tree(lock, None)
+                .unwrap();
+            let plan = tree
+                .isolated_tree(Flags::default(), &Default::default())
+                .unwrap();
+            let linked = peers.get("0").is_some() || legacy && peers.is_string();
+            assert_eq!(
+                plan.links.get("consumer/node_modules/0").map(String::as_str),
+                linked.then_some("zero"),
+                "legacy={legacy}, peers={peers}"
+            );
+        }
+    }
+}
+
+// npm/cli 7acc3775 isolated-reifier.js #assignCommonProperties and
+// #createBundledTree. npm 11.21.3 createIsolatedTree checks the resolved
+// child's name even if a request with another spelling found that slot.
+#[test]
+fn linked_bundles_follow_the_resolved_install_name() {
+    for request in ["a", "A"] {
+        for bundled in ["a", "A"] {
+            let tree = load(json!({
+                "":{"name":"root","version":"1.0.0","dependencies":{(request):"1"},
+                    "bundleDependencies":[bundled]},
+                "node_modules/a":reg("a", json!({}))
+            }));
+            let plan = tree
+                .isolated_tree(Flags::default(), &Default::default())
+                .unwrap();
+            let slot = "node_modules/a";
+            assert_eq!(plan.packages.len(), 1);
+            assert_eq!(plan.packages.contains_key(slot), bundled == "a");
+            assert_eq!(plan.links.contains_key(slot), bundled == "A");
+            if bundled == "A" {
+                let store = "node_modules/.store/a@1.0.0-Lb9padLE6bthtMzxOdH8AQ/node_modules/a";
+                assert_eq!(plan.links[slot], store);
+                assert_eq!(plan.packages[store], slot);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 isolated-reifier.js #createBundledTree. npm 11.21.3
+// retains a bundled archive at its physical location even when the root
+// dependency would otherwise lose its store link to --omit.
+#[test]
+fn linked_bundle_projection_obeys_explicit_failures_before_link_omissions() {
+    let omit = Flags {
+        dev: true,
+        optional: true,
+        ..Default::default()
+    };
+    let slot = "node_modules/a";
+    for field in ["devDependencies", "optionalDependencies", "dependencies"] {
+        let tree = load(json!({
+            "":{"name":"root",(field):{"a":"1"},"bundleDependencies":["a"]},
+            "node_modules/a":reg("a", json!({}))
+        }));
+        let plan = tree.isolated_tree(omit, &Default::default()).unwrap();
+        assert_eq!(plan.packages[slot], slot);
+        assert!(plan.links.is_empty());
+
+        let inert = [slot.to_owned()].into_iter().collect();
+        let failed = tree.isolated_tree(omit, &inert).unwrap();
+        assert!(failed.packages.is_empty());
+        assert!(failed.links.is_empty());
+    }
+}

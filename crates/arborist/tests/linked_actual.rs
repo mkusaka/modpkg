@@ -1907,3 +1907,157 @@ fn actual_file_pins_normalize_the_lock_path_before_edge_validation() {
     }
     assert!(!root.join("art").exists());
 }
+
+// npm/cli 7acc3775 load-actual.js #findMissingEdges. npm 11.21.3
+// finds a physical link target's dependencies beneath another package
+// through a dummy parent, even with an incompatible root provider.
+#[cfg(unix)]
+#[test]
+fn display_resolves_link_targets_inside_an_installed_package() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let target = "node_modules/host/packages/lib";
+    let x = "node_modules/host/packages/node_modules/x";
+    let y = "node_modules/host/packages/node_modules/y";
+    let other = "node_modules/host/packages/node_modules/junk";
+    package(
+        root,
+        "",
+        json!({"name":"root","dependencies":{"host":"1","lib":format!("file:{target}")}}),
+    );
+    package(
+        root,
+        "node_modules/host",
+        json!({"name":"host","version":"1.0.0"}),
+    );
+    package(
+        root,
+        "node_modules/x",
+        json!({"name":"x","version":"2.0.0"}),
+    );
+    package(
+        root,
+        target,
+        json!({"name":"lib","version":"2.0.0","optionalDependencies":{"x":"1"}}),
+    );
+    package(
+        root,
+        x,
+        json!({"name":"x","version":"1.0.0","dependencies":{"y":"1"}}),
+    );
+    package(root, y, json!({"name":"y","version":"1.0.0"}));
+    package(root, other, json!({"name":"junk","version":"1.0.0"}));
+    std::os::unix::fs::symlink("host/packages/lib", root.join("node_modules/lib")).unwrap();
+
+    let arb = Arborist::new(root);
+    let tree = arb.load_actual_for_query().unwrap();
+    let owner = tree.inventory.get(target).unwrap();
+    assert_eq!(owner.edges_out["x"].to.as_deref(), Some(x));
+    let child = tree.inventory.get(x).unwrap();
+    assert_eq!(child.edges_out["y"].to.as_deref(), Some(y));
+    assert!(tree.inventory.get(other).is_none());
+    let flags = tree.calc_dep_flags(Default::default());
+    assert!(flags[x].optional && flags[y].optional);
+    assert!(!flags[x].extraneous && !flags[y].extraneous);
+    assert!(flags["node_modules/x"].extraneous);
+    let diff = arb.load_actual_for_diff().unwrap();
+    assert!(diff.inventory.get(x).is_none());
+    assert!(diff.inventory.get(y).is_none());
+}
+
+// npm/cli 7acc3775 test/edge.js "peer dep below top level, nesting
+// disallowed" and load-actual.js #findMissingEdges. npm 11.21.3
+// reports PEER LOCAL beneath a workspace's dummy ancestor.
+#[test]
+fn display_peer_local_includes_consumers_with_a_dummy_parent() {
+    for field in ["peerDependencies", "dependencies"] {
+        for optional in [false, true] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            package(
+                root,
+                "",
+                json!({"name":"root","workspaces":["packages/member"]}),
+            );
+            package(
+                root,
+                "packages/member",
+                json!({"name":"member","version":"1.0.0","dependencies":{"x":"1"}}),
+            );
+            let consumer = "packages/node_modules/x";
+            let provider = "packages/node_modules/x/node_modules/y";
+            package(
+                root,
+                consumer,
+                json!({
+                    "name":"x","version":"1.0.0",(field):{"y":"1"},
+                    "peerDependenciesMeta":{"y":{"optional":optional}}
+                }),
+            );
+            package(root, provider, json!({"name":"y","version":"1.0.0"}));
+
+            let arb = Arborist::new(root);
+            let tree = arb.load_actual_for_query().unwrap();
+            let node = tree.inventory.get(consumer).unwrap();
+            let edge = &node.edges_out["y"];
+            let peer = field == "peerDependencies";
+            assert_eq!(edge.to.as_deref(), Some(provider));
+            assert_eq!(tree.edge_error(edge), peer.then_some("PEER LOCAL"));
+            assert_eq!(tree.edge_valid(edge), !peer);
+            assert!(tree.inventory.get("packages").is_none());
+        }
+    }
+}
+
+// npm/cli 7acc3775 load-actual.js #linkActualWorkspaces and
+// isolated-reifier.js #rootDeclaredDeps. npm 11.21.3 reserves "0" and
+// "1" even when the declaration is a two-unit peer string.
+#[test]
+fn linked_workspace_synthesis_reserves_string_indices() {
+    use modpkg_arborist::Flags;
+
+    for field in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let text = if field == "peerDependencies" {
+            "💬"
+        } else {
+            "23"
+        };
+        package(
+            root,
+            "",
+            json!({"name":"root","workspaces":["members/*"],(field):text}),
+        );
+        for name in ["0", "1", "2", "01"] {
+            package(
+                root,
+                &format!("members/{name}"),
+                json!({"name":name,"version":"1.0.0"}),
+            );
+        }
+        let mut tree = Arborist::new(root).load_actual_for_query().unwrap();
+        tree.synthesize_workspace_links().unwrap();
+        let project = tree.root().unwrap();
+        let omit = Flags {
+            optional: true,
+            dev: true,
+            peer: true,
+            ..Default::default()
+        };
+        for name in ["0", "1", "2", "01"] {
+            let declared = matches!(name, "0" | "1");
+            let slot = format!("node_modules/{name}");
+            assert_eq!(tree.inventory.get(&slot).is_none(), declared, "{field}");
+            assert_eq!(
+                project.declares_isolated_dependency(name, omit),
+                declared && field == "dependencies"
+            );
+        }
+    }
+}

@@ -15,11 +15,17 @@ impl Tree {
     pub(crate) fn is_top_for_peers(&self, node: &Node) -> bool {
         // An orphaned package slot in a partial lock can have an fsParent
         // but no package parent. Node.isTop allows peers nested there.
-        let Some(parent) = node
-            .in_node_modules()
-            .and_then(|loc| self.inventory.get(loc))
-        else {
+        let Some(slot) = node.in_node_modules() else {
             return true;
+        };
+        let Some(parent) = self.inventory.get(slot) else {
+            // loadActual #findMissingEdges attaches a requested sibling
+            // to a dummy parent, even though the installation inventory
+            // deliberately contains no package at that location.
+            let dummy = self.inventory.scanned_packages
+                && !node.edges_in.is_empty()
+                && (self.inventory.display_ancestors || node.sibling_slot() == Some(slot));
+            return !dummy;
         };
         self.inventory.global_root.is_some() && self.is_project_root(parent)
     }

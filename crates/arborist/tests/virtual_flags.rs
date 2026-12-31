@@ -1064,3 +1064,40 @@ fn migrated_root_bundles_follow_live_declarations_and_the_original_header() {
         }
     }
 }
+
+// npm/cli 7acc3775 load-virtual.js #checkRootEdges. npm 11.21.3 can
+// delete an array index but not its non-configurable length, even
+// when the lock contains no requests and the live manifest is empty.
+#[test]
+fn virtual_array_shadowing_rejects_length_but_not_numeric_slots() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let arb = Arborist::new(dir);
+    fs::write(dir.join("package.json"), "{}").unwrap();
+    for list in [json!([]), json!(["1"])] {
+        for name in ["0", "length"] {
+            for root in [
+                json!({"dependencies":list,"optionalDependencies":{(name):"1"}}),
+                json!({
+                    "peerDependencies":list,"peerDependenciesMeta":{(name):{"optional":true}}
+                }),
+            ] {
+                let data = json!({"lockfileVersion":3,"requires":true,"packages":{"":root}});
+                fs::write(dir.join("package-lock.json"), data.to_string()).unwrap();
+                let result = arb.load_virtual();
+                if name == "length" {
+                    let error = result.unwrap_err();
+                    assert_eq!(error.code, "EINVALIDPACKAGEDATA");
+                    assert_eq!(
+                        error.message,
+                        "Cannot delete property 'length' of [object Array]"
+                    );
+                } else {
+                    result.unwrap();
+                }
+            }
+        }
+    }
+}
