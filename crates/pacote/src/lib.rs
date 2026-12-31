@@ -12,6 +12,7 @@ pub mod registry;
 pub mod remote;
 mod replace;
 pub mod signatures;
+pub mod zstd;
 
 pub use dir::DirFetcher;
 pub use fetcher::Fetcher;
@@ -269,10 +270,12 @@ pub fn archive_error_code(error: &io::Error) -> &'static str {
 
 /// Read the tar payload for inspection using the same format checks as
 /// package extraction. Bound decoded bytes and read to EOF to check every
-/// gzip trailer. This reader does not interpret or extract archive paths.
+/// compressed frame. This reader does not interpret or extract archive paths.
 pub fn tar_reader(data: &[u8]) -> io::Result<Box<dyn io::Read + '_>> {
     if data.len() >= 4 && data.starts_with(&[0x1f, 0x8b]) {
         Ok(Box::new(gzip_reader(data)?))
+    } else if data.starts_with(&zstd::MAGIC) {
+        Ok(Box::new(zstd::reader(data)?))
     } else if plain_tar(data, false) {
         Ok(Box::new(data))
     } else {
@@ -428,6 +431,8 @@ fn unpack_stream(
             }
         }
         result
+    } else if prefix.starts_with(&zstd::MAGIC) {
+        visit_entries(zstd::reader(reader)?, dest, mode, &mut saw_entry)
     } else if plain_tar(prefix, checkout) {
         visit_entries(reader, dest, mode, &mut saw_entry)
     } else {
@@ -736,9 +741,15 @@ pub fn tar_mode(header: &tar::Header) -> io::Result<Option<u32>> {
     if matches!(field[0], b'0'..=b'7') {
         return header.mode().map(|mode| Some(mode & 0o7777));
     }
-    if field[..4] == [0x80, 0, 0, 0] {
-        let binary = u32::from_be_bytes(field[4..].try_into().unwrap());
-        return Ok(Some(binary & 0o7777));
+    if field[0] == 0x80 {
+        // node-tar large-numbers.js accepts seven positive payload
+        // bytes within Number.MAX_SAFE_INTEGER. ReadEntry then keeps
+        // only the low twelve bits, including for modes wider than u32.
+        if field[1] >= 0x20 {
+            return Err(Error::new(ErrorKind::InvalidData, "oversized tar mode"));
+        }
+        let low = u16::from_be_bytes([field[6], field[7]]);
+        return Ok(Some(u32::from(low & 0o7777)));
     }
     // Ignore padding after NUL. Only ASCII fields with no possible octal
     // prefix can fall back to the package default. parseInt accepts one
@@ -1377,6 +1388,7 @@ mod tests {
     #[test]
     fn short_initial_chunks_replay_the_complete_archive_prefix() {
         use flate2::{Compression, write::GzEncoder};
+        use ruzstd::encoding::{CompressionLevel, compress_to_vec};
         use std::io::{BufReader, Write};
 
         for mut header in [tar::Header::new_old(), tar::Header::new_ustar()] {
@@ -1389,7 +1401,10 @@ mod tests {
             let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
             encoder.write_all(&plain).unwrap();
             let gzip = encoder.finish().unwrap();
-            for bytes in [&plain, &gzip] {
+            // npm/cli 7acc3775 node-tar parse.js detects Zstandard by
+            // its four magic bytes, independent of the package suffix.
+            let zstd = compress_to_vec(plain.as_slice(), CompressionLevel::Fastest);
+            for bytes in [&plain, &gzip, &zstd] {
                 for capacity in [1, 2, 261, 511, 512] {
                     let reader = BufReader::with_capacity(capacity, bytes.as_slice());
                     let dir = tempfile::tempdir().unwrap();

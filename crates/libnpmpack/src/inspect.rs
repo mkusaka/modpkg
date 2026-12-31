@@ -103,6 +103,7 @@ fn read_stat_metadata<R: Read>(entry: &mut tar::Entry<'_, R>) -> io::Result<()> 
                     | "mtime"
                     | "atime"
                     | "ctime"
+                    | "LIBARCHIVE.creationtime"
                     | "uid"
                     | "gid"
                     | "uname"
@@ -190,7 +191,8 @@ fn inspect_archive(data: &[u8], max_entries: usize, local: bool) -> io::Result<(
         // A type-5 root directory need not end in a slash. It denotes
         // the same member as package/ for duplicate detection, but
         // getContents strips only the literal package/ prefix.
-        if kind.is_dir() && entry.path_bytes().as_ref() == b"package" {
+        let dump_dir = kind.as_byte() == b'D' && entry.header().as_bytes()[157] == 0;
+        if (kind.is_dir() || dump_dir) && entry.path_bytes().as_ref() == b"package" {
             if entry.size() != 0
                 || entry.header().as_bytes()[157] != 0
                 || !names.insert(String::new())
@@ -211,7 +213,7 @@ fn inspect_archive(data: &[u8], max_entries: usize, local: bool) -> io::Result<(
         let file = data_file(entry.header());
         let empty_file = file && kind.is_file() && entry.size() == 0;
         let legacy_dir = empty_file && (path.is_empty() || path.ends_with('/'));
-        let directory = kind.is_dir() || legacy_dir;
+        let directory = kind.is_dir() || dump_dir || legacy_dir;
         let component_path = if directory {
             path.strip_suffix('/').unwrap_or(&path)
         } else {
@@ -243,9 +245,9 @@ fn inspect_archive(data: &[u8], max_entries: usize, local: bool) -> io::Result<(
             }
             manifest = Some(bytes);
         }
-        // node-tar reports a logical size of zero for directory headers.
-        // tar-rs still consumes any physical body under the decoder limit.
-        let size = if directory { 0 } else { entry.size() };
+        // node-tar clears Directory sizes but reports GNUDumpDir's
+        // incremental directory data. Never interpret that data as files.
+        let size = if kind.is_dir() { 0 } else { entry.size() };
         unpacked += size;
         let mode = tar_mode(entry.header())?;
         files.push(listing_entry(path, size, mode));
@@ -424,6 +426,9 @@ fn directory_bodies_do_not_inflate_downloaded_file_sizes() {
         ("package/package.json", Regular, pkg),
         ("package/docs/", Directory, "junk"),
         ("package/docs/a", Regular, "abc"),
+        // npm/cli 7acc3775 node-tar read-entry.js emits GNUDumpDir as
+        // a listing entry. header.js clears only type 5's physical size.
+        ("package/src/", tar::EntryType::new(b'D'), "Ya\0\0"),
     ] {
         let mut header = tar::Header::new_ustar();
         header.as_mut_bytes()[..path.len()].copy_from_slice(path.as_bytes());
@@ -434,11 +439,12 @@ fn directory_bodies_do_not_inflate_downloaded_file_sizes() {
         tar.append(&header, body.as_bytes()).unwrap();
     }
     let contents = inspect(&tar.into_inner().unwrap()).unwrap();
-    assert_eq!(contents["entryCount"], 3);
-    assert_eq!(contents["unpackedSize"], pkg.len() + 3);
+    assert_eq!(contents["entryCount"], 4);
+    assert_eq!(contents["unpackedSize"], pkg.len() + 3 + 4);
     let files = contents["files"].as_array().unwrap();
     assert!(files.contains(&json!({"path":"docs/","size":0,"mode":0o755})));
     assert!(files.contains(&json!({"path":"docs/a","size":3,"mode":0o755})));
+    assert!(files.contains(&json!({"path":"src/","size":4,"mode":0o755})));
 }
 
 // npm/cli 7acc3775 node-tar header.js and lib/utils/tar.js getContents
@@ -512,7 +518,13 @@ fn global_pax_comments_are_not_pack_files() {
     }
     let archive = |path: &str, body: &str| archive_with(b'g', path, body);
     let expected = inspect(&sample_archive(b'0', false)).unwrap();
-    let comment = "52 comment=0123456789012345678901234567890123456789\n";
+    // libarchive 3.8.1 archive_write_set_format_pax.c stores this
+    // timestamp when birth time precedes mtime. node-tar pax.js
+    // ignores it, so no file property or extraction path changes.
+    let comment = concat!(
+        "52 comment=0123456789012345678901234567890123456789\n",
+        "48 LIBARCHIVE.creationtime=1672531200.123456789\n",
+    );
     // npm/cli 7acc3775 node-tar parse.js EMITMETA also parses
     // OldExtendedHeader without forwarding it to getContents.
     for (flag, path) in [
@@ -556,6 +568,8 @@ fn global_pax_comments_are_not_pack_files() {
         "15 path=README\n",
         "19 linkpath=README\n",
         "17 SCHILY.size=9\n",
+        "24 LIBARCHIVE.path=evil\n",
+        "28 LIBARCHIVE.creationtime=0\n",
     ] {
         assert!(inspect(&archive("pax_global_header", body)).is_err());
         assert!(inspect(&archive_with(b'X', "pax_metadata", body)).is_err());
@@ -628,6 +642,36 @@ fn inspection_and_packed_text_read_all_gzip_members() {
         let err = inspect(&packed.data[..crc + 7]).unwrap_err();
         assert_eq!(modpkg_pacote::archive_error_code(&err), "Z_BUF_ERROR");
     }
+}
+
+// npm/cli 7acc3775 lib/utils/tar.js delegates compressed input
+// detection to node-tar. Split the metadata body across two frames.
+#[test]
+fn inspection_keeps_zstd_wire_sizes_and_reads_packed_documentation() {
+    let plain = sample_archive(b'0', false);
+    let expected = inspect(&plain).unwrap();
+    let mut data = Vec::new();
+    for chunk in [&plain[..520], &plain[520..]] {
+        let size = u32::try_from(chunk.len()).unwrap();
+        data.extend(modpkg_pacote::zstd::MAGIC);
+        data.push(0xa0);
+        data.extend(size.to_le_bytes());
+        data.extend_from_slice(&((size << 3) | 1).to_le_bytes()[..3]);
+        data.extend_from_slice(chunk);
+    }
+    let (contents, manifest) = inspect_manifest(&data).unwrap();
+    assert_eq!(contents["files"], expected["files"]);
+    assert_eq!(contents["unpackedSize"], expected["unpackedSize"]);
+    assert_eq!(contents["size"], data.len());
+    assert_eq!(manifest["name"], "demo");
+    assert!(inspect(&data[..data.len() - 1]).is_err());
+    let packed = crate::Archive {
+        contents,
+        manifest,
+        data,
+    };
+    let readme = packed.packed_text("README").unwrap();
+    assert_eq!(readme.as_deref(), Some("docs"));
 }
 
 // npm/cli 7acc3775 pacote/lib/fetcher.js accepts /File$/ including
@@ -729,6 +773,8 @@ fn listings_distinguish_blank_zero_and_binary_modes() {
         (*b"abcdefgh", None),
         (*b"0000000\0", Some(0)),
         ([0x80, 0, 0, 0, 0, 0, 1, 0xed], Some(0o755)),
+        ([0x80, 0, 0, 1, 0, 0, 1, 0xed], Some(0o755)),
+        ([0x80, 0x1f, 0, 0, 0, 0, 0xf, 0xff], Some(0o7777)),
     ] {
         let mut tar = tar::Builder::new(Vec::new());
         let pkg = r#"{"name":"demo","version":"1.0.0"}"#;

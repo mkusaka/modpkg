@@ -985,6 +985,8 @@ fn absent_and_binary_modes_use_pacote_file_defaults() {
         (*b"-\0\xff     ", false),
         ([0x80, 0, 0, 0, 0, 0, 1, 0xed], true),
         ([0x80, 0, 0, 0, 0, 0, 1, 0xa4], false),
+        ([0x80, 0, 0, 1, 0, 0, 1, 0xed], true),
+        ([0x80, 0x1f, 0xff, 0xff, 0xff, 0xff, 1, 0xa4], false),
     ] {
         let mut tar = Builder::new(Vec::new());
         let mut header = Header::new_ustar();
@@ -1001,6 +1003,19 @@ fn absent_and_binary_modes_use_pacote_file_defaults() {
         assert_eq!(mode & 0o7000, 0);
         assert_eq!(fs::read(path).unwrap(), b"data");
     }
+}
+
+// npm/cli 7acc3775 node-tar large-numbers.js and read-entry.js.
+#[test]
+fn binary_modes_are_bounded_before_masking() {
+    let mut header = Header::new_ustar();
+    let mut mode = [0xff; 8];
+    mode[..2].copy_from_slice(&[0x80, 0x1f]);
+    header.as_mut_bytes()[100..108].copy_from_slice(&mode);
+    assert_eq!(modpkg_pacote::tar_mode(&header).unwrap(), Some(0o7777));
+    let over = [0x80, 0x20, 0, 0, 0, 0, 1, 0xed];
+    header.as_mut_bytes()[100..108].copy_from_slice(&over);
+    assert!(modpkg_pacote::tar_mode(&header).is_err());
 }
 
 // Intentional difference from npm/cli 7acc3775 node-tar header.js:

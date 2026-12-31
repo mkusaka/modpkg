@@ -109,7 +109,16 @@ pub fn read_with(
         // The package/ arm of {package/,} collapses a following slash.
         // Keep the original spelling for folderMatch and the bare arm.
         let glob = PathPattern::new(pattern.trim_start_matches('/')).map_err(|e| e.to_string())?;
-        filters.push((pattern, glob));
+        // A parent segment can cancel the package/ arm itself, as in
+        // {package/,}../package/lib/*.js. Compile that arm in full only
+        // for parent patterns. No filesystem path is resolved here.
+        let prefixed = pattern
+            .split('/')
+            .any(|part| part == "..")
+            .then(|| PathPattern::new(&format!("package/{pattern}")))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        filters.push((pattern, glob, prefixed));
     }
     let include = |raw: &str| {
         // untar.js compares the original path against {package/,}pattern
@@ -117,7 +126,14 @@ pub fn read_with(
         let path = strip_dot(raw);
         let package = path.strip_prefix("package/");
         filters.is_empty()
-            || filters.iter().any(|(pattern, glob)| {
+            || filters.iter().any(|(pattern, glob, prefixed)| {
+                let match_base = pattern.starts_with('*');
+                if let Some(arm) = prefixed
+                    && !pattern.ends_with('/')
+                    && (arm.is_match(path) || match_base && arm.matches_basename(path))
+                {
+                    return true;
+                }
                 // A trailing slash requires a directory in minimatch.
                 // Literal folders still select descendants via folderMatch.
                 let matches = |s: &str| {
@@ -128,7 +144,7 @@ pub fn read_with(
                 }
                 matches(path)
                     || package.is_some_and(matches)
-                    || pattern.starts_with('*') && glob.matches_basename(path)
+                    || match_base && glob.matches_basename(path)
             })
     };
     // Trust only an explicitly named registry spec. This is the Rust

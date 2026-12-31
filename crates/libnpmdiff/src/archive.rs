@@ -55,8 +55,11 @@ fn unrecognized() -> io::Error {
 }
 
 fn read_stream(mut file: impl BufRead, include: impl Fn(&str) -> bool) -> io::Result<Archive> {
-    if file.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
+    let prefix = file.fill_buf()?;
+    if prefix.starts_with(&[0x1f, 0x8b]) {
         unpack(modpkg_pacote::gzip_reader(file)?, include, true)
+    } else if prefix.starts_with(&modpkg_pacote::zstd::MAGIC) {
+        unpack(modpkg_pacote::zstd::reader(file)?, include, true)
     } else {
         unpack(file, include, false)
     }

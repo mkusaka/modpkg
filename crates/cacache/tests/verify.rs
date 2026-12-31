@@ -3,7 +3,7 @@
 use modpkg_cacache::{
     IndexStats, VerifyStats,
     entry_index::{self as index, EntryOptions},
-    last_run, put, remove_all, verify_indexed,
+    last_run, last_run_date, put, remove_all, verify_indexed,
 };
 use serde_json::json;
 use std::{
@@ -116,6 +116,70 @@ fn preserve_size_time_and_filter() {
     entries.remove(KEY);
     assert_eq!(index::ls(root).unwrap(), entries);
 }
+// npm/cacache v21.0.1 test/verify.js "accepts function for custom user
+// filtering of index entries", extended to formatEntry's derived path.
+#[test]
+fn verification_filter_sees_the_public_path_without_persisting_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (_, path) = mock(root);
+    let info = index::info(root, KEY).unwrap().unwrap();
+    let stats = verify_indexed(root, |entry| {
+        assert_eq!(entry, &info);
+        entry["path"].as_str() == path.to_str()
+    })
+    .unwrap();
+    assert_eq!(stats.total_entries, 1);
+    assert_eq!(stats.content.verified_content, 1);
+    assert_eq!(fs::read(path).unwrap(), DATA);
+    let stored = index::find(root, KEY).unwrap().unwrap();
+    assert!(stored.get("path").is_none());
+    assert_eq!(stored["metadata"], json!({"foo":"bar"}));
+}
+
+// npm/cacache v21.0.1 lib/verify.js garbageCollect and rebuildIndex
+// make separate filter decisions. Only the rebuild contributes rejections.
+#[test]
+fn verify_filters_content_and_index_in_separate_passes() {
+    for keep_content in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (_, path) = mock(root);
+        let calls = std::cell::Cell::new(0);
+        let stats = verify_indexed(root, |entry| {
+            assert_eq!(entry["path"].as_str(), path.to_str());
+            let pass = calls.get();
+            calls.set(pass + 1);
+            [keep_content, !keep_content][pass]
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 2);
+        assert_eq!(path.exists(), keep_content);
+        assert_eq!(stats.total_entries, 0);
+        assert_eq!(stats.rejected_entries, 1);
+        assert_eq!(stats.missing_content, u64::from(!keep_content));
+        assert!(index::find(root, KEY).unwrap().is_none());
+    }
+}
+
+// npm/cacache v21.0.1 lib/entry-index.js formatEntry hides a
+// falsy digest from both verify.js scans, shadowing the earlier record.
+#[test]
+fn empty_digest_tombstones_do_not_count_as_missing_content() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (_, path) = mock(root);
+    let deleted = index::insert(root, KEY, Some(""), EntryOptions::default()).unwrap();
+    assert!(deleted.is_none());
+    assert!(index::ls(root).unwrap().is_empty());
+    let stats = verify_indexed(root, |_| panic!("unexpected live record")).unwrap();
+    assert_eq!(stats.reclaimed_count, 1);
+    assert_eq!(stats.missing_content, 0);
+    assert_eq!(stats.rejected_entries, 0);
+    assert_eq!(stats.total_entries, 0);
+    assert!(!path.exists());
+}
+
 #[test]
 fn bad_or_missing() {
     for corrupt in [true, false] {
@@ -210,6 +274,31 @@ fn verification_marker_uses_javascript_date_coercion() {
         let error = last_run(root).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     }
+}
+
+// npm/cacache v21.0.1 lib/verify.js constructs new Date(+data).
+// The Invalid Date result differs from a missing marker on disk.
+#[test]
+fn verification_dates_distinguish_invalid_markers_from_failed_reads() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let missing = last_run_date(root).unwrap_err();
+    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    let marker = root.join("_lastverified");
+    for (text, expected) in [
+        ("-1.9", Some(-1)),
+        ("-8640000000000000", Some(-8_640_000_000_000_000)),
+        ("8640000000000000", Some(8_640_000_000_000_000)),
+        ("-8640000000000001", None),
+        ("NaN", None),
+        ("Infinity", None),
+    ] {
+        fs::write(&marker, text).unwrap();
+        assert_eq!(last_run_date(root).unwrap(), expected, "{text}");
+    }
+    fs::write(&marker, [0xff]).unwrap();
+    assert_eq!(last_run_date(root).unwrap(), None);
+    assert!(last_run(root).is_err());
 }
 
 #[test]

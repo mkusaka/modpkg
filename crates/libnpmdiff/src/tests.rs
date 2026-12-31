@@ -425,6 +425,7 @@ fn archive_filters_see_the_prefix_and_respect_minimatch_dot_rules() {
     check_files(root, &["package/lib/*.js"], &["lib/config.js"]);
     check_files(root, &["lib/**/!(config|test).*"], &["lib/utils/x.js"]);
     check_files(root, &["lib/**/!(x|test).js*"], &["lib/config.js"]);
+    check_files(root, &["lib/**/!(x).@(js|ts)"], &["lib/config.js"]);
     // npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js constructs
     // {package/,} before minimatch coalesces slashes. folderMatch does not.
     for filter in ["/lib/*.js", "//lib/config.js", r"\lib\*.js"] {
@@ -447,6 +448,13 @@ fn archive_filters_see_the_prefix_and_respect_minimatch_dot_rules() {
         check_files(root, &[filter], &[]);
     }
     check_files(root, &["missing/../lib"], &[]);
+    // npm/cli 7acc3775 libnpmdiff/lib/untar.js expands {package/,}
+    // before minimatch levelOneOptimize cancels parent components.
+    check_files(root, &["../package/lib/*.js"], &["lib/config.js"]);
+    check_files(root, &["gone/../../package/lib/**"], &scripts);
+    check_files(root, &["*/../../*.js"], &scripts);
+    check_files(root, &["../../package/lib/*.js"], &[]);
+    check_files(root, &["../package/lib"], &[]);
     // minimatch checks matchBase after expanding the brace alternatives.
     check_files(root, &["*{.js,/x.js}"], &scripts);
     // npm/cli 7acc3775 libnpmdiff/lib/untar.js matchBase applies
@@ -728,6 +736,23 @@ fn archive_with_flags(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
     tar.into_inner().unwrap()
 }
 
+// npm/cli 7acc3775 libnpmdiff untar.js calls node-tar with automatic
+// compression detection. One raw Zstandard block contains the tar.
+#[test]
+fn diff_reads_zstd_tarballs_even_with_a_split_signature() {
+    let body = br#"{"version":"1.2.3"}"#;
+    let tar = archive_with_flags(&[("package/package.json", b'0', body)]);
+    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];
+    let size = u32::try_from(tar.len()).unwrap();
+    frame.extend(size.to_le_bytes());
+    frame.extend_from_slice(&((size << 3) | 1).to_le_bytes()[..3]);
+    frame.extend(tar);
+    let reader = std::io::BufReader::with_capacity(1, frame.as_slice());
+    let source = crate::archive::read_from(reader, |_| true).unwrap();
+    assert_eq!(source.version, "1.2.3");
+    assert_eq!(source.refs["package.json"].data, body);
+}
+
 // npm/cli 7acc3775 node-tar header.js maps regular names ending in
 // slash to Directory, so untar.js never includes their declared bodies.
 #[test]
@@ -876,16 +901,18 @@ fn legacy_metadata_applies_to_one_diff_member_and_preserves_path_checks() {
 #[test]
 fn diff_formats_binary_modes_after_removing_file_type_bits() {
     for (mode, expected) in [
-        (0_u32, "1000"),
+        (0_u64, "1000"),
         (0o755, "100755"),
         (0o100755, "100755"),
         (0o4755, "1004755"),
+        ((1 << 32) | 0o755, "100755"),
+        ((1 << 53) - 1, "1007777"),
     ] {
         let mut tar = tar::Builder::new(Vec::new());
         let mut header = tar::Header::new_ustar();
         let field = &mut header.as_mut_bytes()[100..108];
+        field.copy_from_slice(&mode.to_be_bytes());
         field[0] = 0x80;
-        field[4..].copy_from_slice(&mode.to_be_bytes());
         header.set_size(2);
         tar.append_data(&mut header, "package/package.json", &b"{}"[..])
             .unwrap();

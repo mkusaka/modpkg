@@ -6,7 +6,6 @@ use std::{
     fs,
     io::{Error, ErrorKind, Result, Write},
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Default)]
@@ -96,16 +95,26 @@ pub fn insert(
     integrity: Option<&str>,
     options: EntryOptions,
 ) -> Result<Option<Value>> {
-    let time = options.time.filter(|n| *n > 0).unwrap_or_else(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64
-    });
+    let time = options
+        .time
+        .filter(|n| *n > 0)
+        .unwrap_or_else(super::now_millis);
     let mut entry = json!({"key":key,"integrity":integrity,"time":time});
+    normalize_integrity(&mut entry);
+    if let Some(size) = options.size {
+        entry["size"] = size.into();
+    }
+    if let Some(meta) = options.metadata {
+        entry["metadata"] = meta;
+    }
+    let result = append(cache, key, &entry);
+    inserted(cache, entry, result)
+}
+
+pub(crate) fn normalize_integrity(entry: &mut Value) {
     // npm serializes multi-hash input through ssri.stringify. Retain the
     // original if the metadata parser would discard any token.
-    if let Some(sri) = integrity
+    if let Some(sri) = entry["integrity"].as_str()
         && sri.is_ascii()
         && sri.bytes().any(|b| b.is_ascii_whitespace())
         && let Some(meta) = modpkg_ssri::metadata::Metadata::parse(sri, false)
@@ -115,14 +124,6 @@ pub fn insert(
             entry["integrity"] = text.into();
         }
     }
-    if let Some(size) = options.size {
-        entry["size"] = size.into();
-    }
-    if let Some(meta) = options.metadata {
-        entry["metadata"] = meta;
-    }
-    let result = append(cache, key, &entry);
-    inserted(cache, entry, result)
 }
 
 fn inserted(cache: &Path, entry: Value, result: Result<()>) -> Result<Option<Value>> {

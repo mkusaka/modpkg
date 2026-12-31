@@ -112,11 +112,25 @@ fn negative_basename(pattern: &str) -> Option<(String, String)> {
     if !literal(stem)
         || !directories.split('/').all(|dir| dir == "**" || literal(dir))
         || suffix.starts_with('*') && !arms.split('|').all(literal)
-        || !simple(suffix)
         || !arms.split('|').all(|arm| !arm.is_empty() && simple(arm))
     {
         return None;
     }
+    // Minimatch appends a following extension group to both the
+    // positive match and every excluded arm. Keep the alternatives
+    // grouped, so !(dev).@(js|mjs) still accepts dev.min.js.
+    let expanded;
+    let suffix = if simple(suffix) {
+        suffix
+    } else {
+        let extensions = suffix.strip_prefix(".@(")?.strip_suffix(')')?;
+        let valid = |ext: &str| !ext.is_empty() && literal(ext);
+        if !extensions.split('|').all(valid) {
+            return None;
+        }
+        expanded = file_extglobs(suffix)?;
+        &expanded
+    };
     let exclude = if arms.contains('|') {
         format!("{prefix}{{{}}}{suffix}", arms.replace('|', ","))
     } else {

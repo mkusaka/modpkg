@@ -935,6 +935,16 @@ fn negative_basename_groups_are_independent_of_the_files_rule_sign() {
         "package.json",
     ];
     assert_eq!(list(&["lib/!(test|spec).js"]), expected);
+    assert_eq!(list(&["lib/!(test|spec).@(js|mjs)"]), expected);
+    assert_eq!(
+        list(&["lib/*.@(js|mjs)", "!lib/!(test|spec).@(js|mjs)"]),
+        [
+            "lib/spec.js",
+            "lib/spec.mjs",
+            "lib/test.js",
+            "package.json",
+        ]
+    );
     // Minimatch appends the wildcard suffix to each negative arm.
     let production = ["lib/.hidden.js", "lib/.js", "lib/base.js", "package.json"];
     assert_eq!(list(&["lib/!(test|spec)*.js"]), production);

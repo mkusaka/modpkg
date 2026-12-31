@@ -9,7 +9,6 @@ use std::{
     fs,
     io::{self, Error, ErrorKind, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -47,16 +46,23 @@ pub fn remove_all(cache: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Read the nonnegative epoch milliseconds exposed by verify.lastRun.
+/// Strict, unsigned view for callers that require a modern cache marker.
 pub fn last_run(cache: &Path) -> io::Result<u64> {
-    let raw = fs::read_to_string(cache.join("_lastverified"))?;
-    verification_millis(&raw)
+    last_run_date(cache)?
+        .and_then(|millis| u64::try_from(millis).ok())
         .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid verification timestamp"))
+}
+
+/// Match verify.lastRun's Date result. Valid timestamps are signed epoch
+/// milliseconds. An invalid date is None, while a read failure is an error.
+pub fn last_run_date(cache: &Path) -> io::Result<Option<i64>> {
+    let raw = fs::read(cache.join("_lastverified"))?;
+    Ok(verification_millis(&String::from_utf8_lossy(&raw)))
 }
 
 // npm constructs new Date(+data). Apply Number's whitespace, radix
 // prefixes and fractional notation before Date clips the millisecond value.
-fn verification_millis(raw: &str) -> Option<u64> {
+fn verification_millis(raw: &str) -> Option<i64> {
     let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
     let raw = raw.trim_matches(space);
     if raw.is_empty() {
@@ -77,9 +83,7 @@ fn verification_millis(raw: &str) -> Option<u64> {
     } else {
         raw.parse::<f64>().ok()?.trunc()
     };
-    (0.0..=8_640_000_000_000_000.0)
-        .contains(&millis)
-        .then_some(millis as u64)
+    (millis.abs() <= 8_640_000_000_000_000.0).then_some(millis as i64)
 }
 
 fn buckets(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -154,7 +158,9 @@ fn rewrite(
 
 /// Compact index-v5, verify referenced objects, collect unreferenced content,
 /// and prune tmp. Only run on a quiescent, exclusively owned npm cache.
-/// This operation intentionally discards digest-only objects.
+/// This operation intentionally discards digest-only objects. As in npm,
+/// the filter runs once to mark live content and again to rebuild the index.
+/// Rebuilt buckets contain only npm index fields, including user metadata.
 pub fn verify_indexed(cache: &Path, filter: impl Fn(&Value) -> bool) -> io::Result<IndexStats> {
     let mut stats = IndexStats::default();
     if !directory(cache)? {
@@ -182,7 +188,7 @@ pub fn verify_indexed(cache: &Path, filter: impl Fn(&Value) -> bool) -> io::Resu
         let mut latest = BTreeMap::new();
         for entry in entry_index::bucket_entries(&path)? {
             let key = entry["key"].as_str().unwrap();
-            if entry["integrity"].is_string() {
+            if entry_index::has_integrity(&entry) {
                 latest.insert(key.to_owned(), entry);
             } else {
                 latest.remove(key);
@@ -190,12 +196,14 @@ pub fn verify_indexed(cache: &Path, filter: impl Fn(&Value) -> bool) -> io::Resu
         }
         let mut items = Vec::new();
         for entry in latest.into_values() {
+            // npm calls the filter with index.lsStream's public entry.
+            // Keep the projected path out of the bucket and derive the
+            // actual verification candidates independently from integrity.
+            let entry = entry_index::format_entry(cache, entry);
             if filter(&entry) {
                 live.extend(paths(cache, &entry));
-                items.push(entry);
-            } else {
-                stats.rejected_entries += 1;
             }
+            items.push(entry);
         }
         pending.push((path, items));
     }
@@ -216,7 +224,25 @@ pub fn verify_indexed(cache: &Path, filter: impl Fn(&Value) -> bool) -> io::Resu
         Ok(())
     })?;
     stats.reclaimed_count += stats.content.bad_content_count;
-    for (path, items) in pending {
+    // The cache is quiescent. Reuse the public records instead of
+    // rereading all buckets as index.ls does after garbage collection.
+    for (path, mut items) in pending {
+        let previous = items.len();
+        items.retain(|entry| filter(entry));
+        stats.rejected_entries += (previous - items.len()) as u64;
+        for entry in &mut items {
+            // rebuildBucket calls index.insert with only these fields.
+            entry_index::normalize_integrity(entry);
+            let time = &entry["time"];
+            if matches!(time, Value::Null | Value::Bool(false))
+                || time.as_str() == Some("")
+                || time.as_f64() == Some(0.0)
+            {
+                entry["time"] = entry_index::now_millis().into();
+            }
+            let keys = ["key", "integrity", "time", "size", "metadata"];
+            *entry = entry_index::public_fields(entry.take(), keys);
+        }
         rewrite(
             &path,
             &items,
@@ -230,14 +256,7 @@ pub fn verify_indexed(cache: &Path, filter: impl Fn(&Value) -> bool) -> io::Resu
         fs::remove_dir_all(tmp)?;
     }
     let mut stamp = tempfile::NamedTempFile::new_in(cache)?;
-    write!(
-        stamp,
-        "{}",
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-    )?;
+    write!(stamp, "{}", entry_index::now_millis())?;
     stamp
         .into_temp_path()
         .persist(cache.join("_lastverified"))?;
@@ -247,6 +266,81 @@ pub fn verify_indexed(cache: &Path, filter: impl Fn(&Value) -> bool) -> io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/cacache v21.0.1 lib/entry-index.js formatEntry and
+    // lib/verify.js rebuildBucket use public fields and nested metadata.
+    #[test]
+    fn rebuild_preserves_user_metadata_without_copying_derived_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let hash = crate::put(cache, "entry", b"data", Default::default()).unwrap();
+        let path = crate::content_path(cache, hash.preferred());
+        let bucket = entry_index::bucket_path(cache, "entry").unwrap();
+        let mut item = entry_index::find(cache, "entry").unwrap().unwrap();
+        let metadata = serde_json::json!({"path":"logical", "extra":42});
+        item["metadata"] = metadata.clone();
+        item["path"] = Value::from("obsolete");
+        item["extra"] = Value::from(123);
+        fs::write(&bucket, entry_index::line(&item).unwrap()).unwrap();
+
+        let stats = verify_indexed(cache, |record| {
+            assert_eq!(record["path"].as_str(), path.to_str());
+            assert!(record.get("extra").is_none());
+            record["metadata"] == metadata
+        })
+        .unwrap();
+        assert_eq!(stats.total_entries, 1);
+        let saved = entry_index::find(cache, "entry").unwrap().unwrap();
+        assert_eq!(saved["metadata"], metadata);
+        assert!(saved.get("path").is_none());
+        assert!(saved.get("extra").is_none());
+    }
+
+    // npm/cacache v21.0.1 lib/verify.js rebuildBucket forwards time
+    // to entry-index.js insert, which defaults a falsy value to Date.now().
+    #[test]
+    fn rebuild_defaults_missing_and_falsy_timestamps() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        crate::put(cache, "entry", b"data", Default::default()).unwrap();
+        let bucket = entry_index::bucket_path(cache, "entry").unwrap();
+        let mut item = entry_index::find(cache, "entry").unwrap().unwrap();
+        item.as_object_mut().unwrap().shift_remove("time");
+        for time in [None, Some(0), Some(42)] {
+            if let Some(time) = time {
+                item["time"] = Value::from(time);
+            }
+            fs::write(&bucket, entry_index::line(&item).unwrap()).unwrap();
+            verify_indexed(cache, |_| true).unwrap();
+            let saved = entry_index::find(cache, "entry").unwrap().unwrap();
+            let actual = saved["time"].as_u64().unwrap();
+            if time == Some(42) {
+                assert_eq!(actual, 42);
+            } else {
+                assert!(actual > 42);
+            }
+        }
+    }
+
+    // npm/cacache v21.0.1 lib/verify.js rebuildBucket invokes insert,
+    // so an imported record takes the same serialization path as a put.
+    #[test]
+    fn rebuild_normalizes_the_stored_integrity_after_filtering() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let hash = crate::put(cache, "entry", b"data", Default::default()).unwrap();
+        let bucket = entry_index::bucket_path(cache, "entry").unwrap();
+        let mut item = entry_index::find(cache, "entry").unwrap().unwrap();
+        let raw = format!(" \t{hash}\n");
+        item["integrity"] = Value::from(raw.clone());
+        fs::write(&bucket, entry_index::line(&item).unwrap()).unwrap();
+
+        let stats = verify_indexed(cache, |entry| entry["integrity"] == raw).unwrap();
+        assert_eq!(stats.total_entries, 1);
+        let saved = entry_index::find(cache, "entry").unwrap().unwrap();
+        assert_eq!(saved["integrity"], hash.to_string());
+    }
+
     #[test]
     fn rebuild_stat_error() {
         let d = tempfile::tempdir().unwrap();

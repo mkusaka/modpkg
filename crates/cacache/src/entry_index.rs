@@ -8,10 +8,18 @@ use std::{
     fs,
     io::{self, Error, ErrorKind, Read, Result, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
-pub(crate) use write::line;
+pub(crate) use write::{line, normalize_integrity};
 pub use write::{EntryOptions, compact, delete, insert, seed};
 pub const HTTP_KEY: &str = "make-fetch-happen:request-cache:";
+
+pub(super) fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
 
 fn bucket(cache: &Path, index: &str, key: &str) -> Result<PathBuf> {
     let hex = from_data(key.as_bytes(), "sha256")?.hex_digest();
@@ -154,7 +162,7 @@ fn latest_record(data: &[u8], key: &str) -> Result<Option<Value>> {
 
 // cacache formatEntry hides both null and empty integrity strings.
 // Compaction separately treats only a literal null as a deletion barrier.
-fn has_integrity(entry: &Value) -> bool {
+pub(super) fn has_integrity(entry: &Value) -> bool {
     entry["integrity"].as_str().is_some_and(|s| !s.is_empty())
 }
 
@@ -315,7 +323,7 @@ pub fn record(cache: &Path, url: &str, integrity: &Integrity, size: usize) -> Re
 
 /// Project a display path from npm's index metadata. Never trust this field
 /// for I/O: read_entry independently validates the SRI and derives its path.
-fn format_entry(cache: &Path, mut entry: Value) -> Value {
+pub(super) fn format_entry(cache: &Path, mut entry: Value) -> Value {
     use modpkg_ssri::metadata::Entry;
     // Never return a path supplied by the index. Derive it from integrity.
     entry.as_object_mut().unwrap().swap_remove("path");
@@ -353,7 +361,7 @@ fn format_entry(cache: &Path, mut entry: Value) -> Value {
     public_fields(entry, keys)
 }
 
-fn public_fields<const N: usize>(mut entry: Value, keys: [&str; N]) -> Value {
+pub(super) fn public_fields<const N: usize>(mut entry: Value, keys: [&str; N]) -> Value {
     let fields = entry.as_object_mut().unwrap();
     // At most six known fields. Move them through a fixed-size array,
     // then reuse the index object's storage for the public view.

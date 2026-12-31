@@ -669,18 +669,19 @@ pub fn fold_parents(source: &str) -> Option<String> {
         return None;
     }
     let mut parts = Vec::new();
+    let mut changed = false;
     for part in source.split('/') {
-        if part == ".." {
-            let previous = parts.last().copied().unwrap_or("");
-            if matches!(previous, "" | "." | ".." | "**") {
-                return None;
-            }
+        let previous = parts.last().copied().unwrap_or("");
+        if part == ".." && !matches!(previous, "" | "." | ".." | "**") {
             parts.pop();
+            changed = true;
         } else {
+            // An unpaired parent is literal. Later ordinary pairs are
+            // still reducible, even when the pattern begins outside cwd.
             parts.push(part);
         }
     }
-    Some(parts.join("/"))
+    changed.then(|| parts.join("/"))
 }
 
 impl Pattern {
@@ -921,11 +922,16 @@ impl PathPattern {
                 let simple = suffix
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.*?".contains(&b));
-                if simple
+                let extensions = suffix
+                    .strip_prefix(".@(")
+                    .and_then(|tail| tail.strip_suffix(')'))
+                    .is_some_and(|list| list.split('|').all(|s| !s.is_empty() && literal(s)));
+                if (simple || extensions)
                     && prefix.ends_with('!')
                     && !suffix.contains("**")
                     && suffix.len().saturating_mul(body.split('|').count()) <= 65_536
                 {
+                    let suffix = one_of_segments(suffix);
                     let required = Box::new(compile(&format!("*{suffix}"))?);
                     let denied = body
                         .split('|')
@@ -2987,6 +2993,24 @@ mod tests {
         assert!(pruned.contains(&root.join("packages/b")));
     }
 
+    // npm/cli 7acc3775 minimatch levelOneOptimize keeps reducing after
+    // leading parents and globstars. Only compare inventory strings.
+    #[test]
+    fn unpaired_parents_do_not_disable_later_pattern_reductions() {
+        for (source, expected) in [
+            ("../tmp/../packages/*", "../packages/*"),
+            ("../../tmp/../a", "../../a"),
+            ("**/../tmp/../a", "**/../a"),
+            ("temp/../../a", "../a"),
+        ] {
+            assert_eq!(super::fold_parents(source).as_deref(), Some(expected));
+        }
+        let pattern = super::PathPattern::new("../tmp/../packages/*").unwrap();
+        assert!(pattern.is_match("../packages/a"));
+        assert!(!pattern.is_match("packages/a"));
+        assert!(!pattern.is_match("../../packages/a"));
+    }
+
     #[test]
     fn inventory_path_patterns_apply_dot_rules_to_each_extglob_arm() {
         let pattern = super::PathPattern::new("packages/@(lib|.tools|*)").unwrap();
@@ -3083,6 +3107,16 @@ mod tests {
         let prefix = super::PathPattern::new("x/pkg-!(dev|test).*").unwrap();
         assert!(prefix.is_match("x/pkg-.js"));
         assert!(!prefix.is_match("x/pkg-dev.min.js"));
+
+        // minimatch 10.2.5 includes the complete extension group
+        // in every forbidden arm, including its end-of-segment anchor.
+        let js = super::PathPattern::new("x/!(dev|test).@(js|ts)").unwrap();
+        assert!(js.is_match("x/dev.min.js"));
+        assert!(js.is_match("x/other.ts"));
+        assert!(!js.is_match("x/test.js"));
+        assert!(!js.is_match("x/dev.ts"));
+        assert!(!js.is_match("x/other.txt"));
+        assert!(!js.is_match("x/.js"));
     }
 
     // npm/cli 7acc3775 workspaces/arborist/lib/query-selector-all.js

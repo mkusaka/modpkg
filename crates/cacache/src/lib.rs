@@ -19,7 +19,7 @@ mod verified;
 mod verify;
 pub use content::read::{copy, has_content, probe, read, read_with_size, remove_content};
 pub use content::write::{write_stream, write_with_stream};
-pub use maintenance::{IndexStats, last_run, remove_all, verify_indexed};
+pub use maintenance::{IndexStats, last_run, last_run_date, remove_all, verify_indexed};
 use modpkg_ssri::{Hash, Integrity};
 use std::{
     fs,
