@@ -135,3 +135,34 @@ fn class_build_order() {
     assert_eq!(build1.compare_build(&build0), Greater);
     assert_eq!(build10.compare_build(&build1), Greater);
 }
+
+// node-semver 10745038: classes/semver.js compareBuild vs functions/compare-build.js.
+// The upstream class fixtures use a single release; cover conflicting precedence.
+#[test]
+fn class_build_order_is_independent_of_version_precedence() {
+    for (lower, higher, metadata_order) in [
+        ("1.0.0+9", "2.0.0+1", Greater),
+        ("2.0.0-rc.1+z", "2.0.0+a", Greater),
+        ("1.0.0+same", "2.0.0+same", Equal),
+        ("1.0.0", "2.0.0", Equal),
+    ] {
+        let a = SemVer::parse(lower).unwrap();
+        let b = SemVer::parse(higher).unwrap();
+        assert_eq!(a.compare_build(&b), metadata_order);
+        assert_eq!(b.compare_build(&a), metadata_order.reverse());
+        assert_eq!(compare_build(lower, higher).unwrap(), Less);
+        assert_eq!(compare_build(higher, lower).unwrap(), Greater);
+        assert_eq!(sort(&[higher, lower]).unwrap(), [lower, higher]);
+        assert_eq!(rsort(&[lower, higher]).unwrap(), [higher, lower]);
+    }
+}
+
+// Extend npm/node-semver 10745038 functions/compare-build.js with loose inputs.
+#[test]
+fn compare_build_applies_parser_options_to_both_operands() {
+    let a = "01.00.00+9";
+    let b = "01.00.00+10";
+    assert!(compare_build(a, b).is_err());
+    assert_eq!(compare_build_with(a, b, loose()).unwrap(), Less);
+    assert_eq!(compare_build_with(b, a, loose()).unwrap(), Greater);
+}

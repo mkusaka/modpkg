@@ -25,8 +25,19 @@ pub fn compare_loose(a: &str, b: &str) -> Result<Ordering, Error> {
     };
     Ok(SemVer::parse_with(a, o)?.cmp(&SemVer::parse_with(b, o)?))
 }
+// npm/node-semver functions/compare-build.js compares version precedence first;
+// the SemVer class method itself only compares the build identifiers.
+fn compare_versions_with_build(a: &SemVer, b: &SemVer) -> Ordering {
+    a.cmp(b).then_with(|| a.compare_build(b))
+}
 pub fn compare_build(a: &str, b: &str) -> Result<Ordering, Error> {
-    Ok(SemVer::parse(a)?.compare_build(&SemVer::parse(b)?))
+    compare_build_with(a, b, Options::default())
+}
+pub fn compare_build_with(a: &str, b: &str, options: Options) -> Result<Ordering, Error> {
+    Ok(compare_versions_with_build(
+        &SemVer::parse_with(a, options)?,
+        &SemVer::parse_with(b, options)?,
+    ))
 }
 pub fn rcompare(a: &str, b: &str) -> Result<Ordering, Error> {
     compare(b, a)
@@ -42,9 +53,9 @@ fn sorted<'a>(list: &[&'a str], reverse: bool, options: Options) -> Result<Vec<&
         .collect::<Result<Vec<_>, _>>()?;
     pairs.sort_by(|a, b| {
         if reverse {
-            b.0.compare_build(&a.0)
+            compare_versions_with_build(&b.0, &a.0)
         } else {
-            a.0.compare_build(&b.0)
+            compare_versions_with_build(&a.0, &b.0)
         }
     });
     Ok(pairs.into_iter().map(|(_, s)| s).collect())

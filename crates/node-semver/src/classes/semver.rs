@@ -113,8 +113,7 @@ impl SemVer {
         a.is_empty().cmp(&b.is_empty()).then_with(|| cmp_ids(a, b))
     }
     pub fn compare_build(&self, other: &Self) -> Ordering {
-        self.cmp(other)
-            .then_with(|| cmp_ids(&self.build, &other.build))
+        cmp_ids(&self.build, &other.build)
     }
 }
 impl fmt::Display for SemVer {
