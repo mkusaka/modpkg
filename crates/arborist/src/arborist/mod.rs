@@ -22,6 +22,7 @@ mod load_virtual;
 pub(crate) mod local;
 mod lockfile_string;
 mod prune;
+pub use prune::PruneSnapshot;
 mod reify;
 mod save_ideal_tree;
 

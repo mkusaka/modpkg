@@ -497,6 +497,16 @@ fn disabled_members_are_unlinked_with_their_private_dependencies() {
     assert!(root.join(nested).is_dir());
     options.omit.dev = true;
     let expected = ["node_modules/hoist", link, "node_modules/tool", nested];
+    let snapshot = arb
+        .prune_with_report_snapshot(options, true, false)
+        .unwrap();
+    assert_eq!(snapshot.removed, expected);
+    assert_eq!(
+        snapshot.filtered_removals,
+        Some(vec!["node_modules/tool".to_owned()])
+    );
+    assert!(root.join(link).is_symlink());
+    assert!(root.join(nested).is_dir());
     assert_eq!(
         arb.prune_with_workspaces(options, false, false).unwrap(),
         expected

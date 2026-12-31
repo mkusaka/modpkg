@@ -27,7 +27,7 @@ pub mod tracker;
 pub mod unreviewed_scripts;
 pub mod yarn_lock;
 
-pub use arborist::{Arborist, InstallStrategy, RebuildReport, ReifyOptions, Tree};
+pub use arborist::{Arborist, InstallStrategy, PruneSnapshot, RebuildReport, ReifyOptions, Tree};
 pub use diff::{DiffAction, DiffBranch, FilteredDiff};
 pub use edge::{Edge, EdgeType};
 pub use inventory::Inventory;

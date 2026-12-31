@@ -266,6 +266,10 @@ fn prune_workspaces() {
     let opts = ReifyOptions::default();
     let preview = arb.prune_with_workspaces(opts, true, false).unwrap();
     assert_eq!(preview.len(), 4);
+    let snapshot = arb.prune_with_report_snapshot(opts, true, false).unwrap();
+    assert_eq!(snapshot.removed, preview);
+    assert_eq!(snapshot.filtered_removals, Some(vec![]));
+    assert!(snapshot.tree.inventory.get("node_modules/a").is_some());
     assert!(modules.join("once").exists());
     let removed = arb.prune_with_workspaces(opts, false, false).unwrap();
     assert_eq!(removed, preview);

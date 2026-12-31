@@ -2500,6 +2500,54 @@ matched 12/12 after normalizing elapsed time only, and
 default cases, 64 joint-optional cases and 24 peer-alias cases. These are
 scoped comparisons, not a complete cross-platform release qualification.
 
+### Scoped qualification after f7db9a84
+
+The following are incremental Linux qualifications on the linked source
+revisions (pinned npm 12.2.3). The Rust counts are distinct executed
+affected Nextest cases, with zero failures or skips; they are not a sum of
+independent whole-workspace runs. Each listed local revision also passed
+the pinned Ohm/stable workspace builds, formatting, all-target Clippy and
+workspace doctests.
+
+| Revision | Affected Rust cases | Actual scoped comparison |
+| --- | ---: | --- |
+| [92c86539](https://github.com/mkusaka/modpkg/commit/92c86539459df42c5f8e0c140092b89c2cd6f544a68a1694f36492465c82080b) | 435 | Clean lowdb omission kept all 749 existing unrelated files; the dirty README control differed, and a missing retired archive safely fell back to full materialization without retaining those identities. |
+| [51296b9d](https://github.com/mkusaka/modpkg/commit/51296b9dd278e44df61193e7127fcc0771a0a2e289ee1f3eb3f5936a3af9e292) | 461 | Original legacy scope 50/50, SBOM variable-option scope 54/54, real project SBOM 24/24; seven broader legacy differences remained. |
+| [3205e186](https://github.com/mkusaka/modpkg/commit/3205e1862c13b017ffc31f940a69b8c8bd63a4a7260c882754eb2a88d2f8ceb5) | 18 | The 54 shared-option SBOM cases passed; malformed and unknown option refusals remain separate. |
+| [c2458d88](https://github.com/mkusaka/modpkg/commit/c2458d88b400a3a5af72262082ed0204c0f0a9def3f56b929d9b37ffaebe84ba) | 322 | Eight metadata replays, 16 request-scope observations and 36 archive controls; offline exec consumers made no requests. The lowdb clean retention case and the offline error output matched; the dirty control still differed. |
+| [7b3ffc6e](https://github.com/mkusaka/modpkg/commit/7b3ffc6eeeada47db567fda71fa3488557416e33a78de708b00dbcf65c901c5c) | 442 | Git display 14/18 versus 7/18 before; four stale-pin refusals remain. Physical queries 55/56 versus 43/56; one full-response order difference remains. |
+| [2f959c7c](https://github.com/mkusaka/modpkg/commit/2f959c7c4a3e683b9224a1ac6c5b644287a6a3cf18156557f3ec0e4188f9a08d) | 540 | Six cutoff comparisons, eight ordinary optional cases, two public scoped cases and three cache restoration generations; ten separate fail-closed native guards are not npm-equivalence cases. |
+| [5b656858](https://github.com/mkusaka/modpkg/commit/5b6568587649fba7a46352a5acae8bdacbcd5a55a8fa48bc93cd134a02fe432e) | 398 | Genuine nested bundle provider comparisons improved from 8/12 to 12/12 for the full physical tree, both locks and action multiset; strict raw reports remained 4/12 because of order. |
+| [022e4d59](https://github.com/mkusaka/modpkg/commit/022e4d59661c29e99e3b3f30d38d4dffa8a45b402563e35890b964484b958818) | 410 | Bundle flag comparisons improved from 21/30 to 27/30; three prior bundle/omission differences remained. The 12 genuine bundle layouts retained their previous raw report-order limitations. A separate 17-entry Eleventy Navigation install matched both locks. |
+| [c7c8f643](https://github.com/mkusaka/modpkg/commit/c7c8f643cb6d36a5869bf083ca3179a7bdb22a5042942a70aa5ae60e0f892169) | 138 | Four matching frozen omitted-bundle cases improved from 0/4 to 4/4 without fetching or extracting payload; eight separate guards retained their previous refusal behavior. |
+| [d1deb3d1](https://github.com/mkusaka/modpkg/commit/d1deb3d19fb8c5035c3bedd9b4c68ffd76112bf4d12e308fafc503dfbb358b10) | 455 | Real lowdb long JSON matched in all three cache states: natural, controlled valid and known stale. The 819 installed entries, both raw locks and live metadata were unchanged. |
+| [9b256d14](https://github.com/mkusaka/modpkg/commit/9b256d1473da181c84379c117eff06e63532751a6bb7c8c4524909ea85ea32e4) | 431 | Fourteen enabled/omitted carrier cases and six typed failure cases passed their scoped checks, but only 7/20 matched the complete raw npm result. Five pack/dedupe actions, six trees, four boolean forms per client and three native guards passed; prior optional/scope/restore controls also passed. |
+| [a384d4c8](https://github.com/mkusaka/modpkg/commit/a384d4c86acd52aaa089552496cb81436b92fbff9909794170bb0711cbf54bb2) | 34 | Test-only selected prune coverage: all four lock-only routes preserved live packages and links; four dry, two ordinary and two invalid controls passed their source-safety checks. Strict raw comparisons remained 6/12 (lock metadata/order differences); one repeated npm action order also varied. |
+
+The complete [Linux hosted workspace run](https://github.com/mkusaka/modpkg/actions/runs/53010288438/job/164138127254)
+on c7c8f643 passed all 6,135 independently enumerated test names in 654
+declared binaries (645 nonempty and nine expected empty), with zero
+failures or skips. The separately enabled local graph comparisons on the
+same source exercised 371, 349, 472 and 143 nodes and 26 CycloneDX plus
+16 SPDX schema snapshots with required-field negative controls. Four
+same-revision authored project checks executed 285 tests per client
+(checkout 128, lowdb 27, labeler 130); Homebridge separately matched
+lint/build and 12 dist file digests. This does not qualify every upstream
+case or every later revision.
+
+For PERF-015, the d1deb3d1 comparison above is correctness evidence from
+a development binary, not optimized timing. Repeated warm startup with
+the same three cache states and exact release provenance remains open;
+no parsed state is claimed to survive processes. The earlier
+[022e4d59 release profile](https://github.com/mkusaka/modpkg/actions/runs/53008122105)
+matched 12 real workload/platform/cache conditions across 72 measured
+samples. The initial goals of at least 2x cold and 5x warm were met in
+4/6 cold and 2/6 warm conditions respectively. Windows process write
+bytes remained higher despite lower elapsed time; they are not physical
+volume writes. PERF-008, PERF-015 and PERF-021 remain restricted, and
+the final exact release and wider manager/OS measurements are still
+required. No phase gate is closed by these scoped results.
+
 ## CLI backlog
 
 The seven auth callback tests cover one interactive retry, unchanged

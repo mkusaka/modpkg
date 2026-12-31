@@ -35,6 +35,27 @@ fn installed_metadata(node: &crate::Node) -> crate::Node {
     clean
 }
 
+/// A prune transaction and its pre-prune graph, with an optional filtered report.
+///
+/// The physical removal list is the existing Arborist API result. When a
+/// whole-root prune disables workspaces, npm's reported filtered reify actions
+/// exclude the separate workspace-only cleanup performed by the transaction.
+pub struct PruneSnapshot {
+    pub removed: Vec<String>,
+    pub tree: Tree,
+    pub filtered_removals: Option<Vec<String>>,
+}
+
+impl PruneSnapshot {
+    fn new((removed, tree): (Vec<String>, Tree), filtered_removals: Option<Vec<String>>) -> Self {
+        Self {
+            removed,
+            tree,
+            filtered_removals,
+        }
+    }
+}
+
 enum CachePolicy {
     Full,
     Selected(Option<serde_json::Value>),
@@ -146,6 +167,19 @@ impl Arborist {
         dry_run: bool,
         enabled: bool,
     ) -> Result<(Vec<String>, Tree), Error> {
+        self.prune_with_report_snapshot(options, dry_run, enabled)
+            .map(|snapshot| (snapshot.removed, snapshot.tree))
+    }
+
+    /// Like `prune_with_snapshot`, additionally retain the filtered reporting
+    /// view when a whole-root prune disables workspaces. This view never
+    /// participates in the physical removal or metadata transaction.
+    pub fn prune_with_report_snapshot(
+        &self,
+        options: ReifyOptions,
+        dry_run: bool,
+        enabled: bool,
+    ) -> Result<PruneSnapshot, Error> {
         let mut tree = self.load_actual()?;
         let root = self.path.canonicalize().map_err(io_error)?;
         if let Some(workspaces) = tree
@@ -154,12 +188,17 @@ impl Arborist {
             .filter(|paths| !paths.is_empty())
         {
             selected::check_modules(&root)?;
-            let (removals, cache) = if enabled {
-                selected::prepare(&root, &mut tree, None, true, options.omit, dry_run)?
+            let (removals, cache, filtered) = if enabled {
+                let (removals, cache) =
+                    selected::prepare(&root, &mut tree, None, true, options.omit, dry_run)?;
+                (removals, cache, None)
             } else {
-                selected::disabled(&root, &tree, &workspaces, options.omit, dry_run)?
+                let plan = selected::disabled(&root, &tree, &workspaces, options.omit, dry_run)?;
+                (plan.removals, plan.cache, Some(plan.filtered))
             };
-            return self.finish_prune(tree, root, removals, dry_run, CachePolicy::Selected(cache));
+            return self
+                .finish_prune(tree, root, removals, dry_run, CachePolicy::Selected(cache))
+                .map(|transaction| PruneSnapshot::new(transaction, filtered));
         }
         let retained = (!enabled).then(|| tree.non_workspace_closure());
         let flags = tree.calc_dep_flags(Flags::default());
@@ -187,6 +226,7 @@ impl Arborist {
             removals.push(loc.to_owned());
         }
         self.finish_prune(tree, root, removals, dry_run, CachePolicy::Full)
+            .map(|transaction| PruneSnapshot::new(transaction, None))
     }
 
     /// Restrict the removal transaction to named workspace members. Return

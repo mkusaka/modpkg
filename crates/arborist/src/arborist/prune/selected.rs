@@ -161,6 +161,12 @@ fn check_removal(
     Ok(())
 }
 
+pub(super) struct DisabledPlan {
+    pub(super) removals: Vec<String>,
+    pub(super) cache: Option<Value>,
+    pub(super) filtered: Vec<String>,
+}
+
 // build-ideal-tree.js prune() schedules workspace-only packages separately
 // from the filtered reify diff. Only the latter changes filtered lock entries.
 pub(super) fn disabled(
@@ -169,15 +175,18 @@ pub(super) fn disabled(
     workspaces: &BTreeSet<String>,
     omit: Flags,
     dry_run: bool,
-) -> Result<(Vec<String>, Option<Value>), Error> {
+) -> Result<DisabledPlan, Error> {
     workspace_modules::check(root, workspaces)?;
-    let filtered = plan(root, tree, workspaces, Some(&HashSet::new()), true, omit)?;
+    let mut filtered = plan(root, tree, workspaces, Some(&HashSet::new()), true, omit)?;
     let cache = if dry_run {
         None
     } else {
         hidden(root, tree, &filtered)?
     };
-    let mut removals: BTreeSet<_> = filtered.into_iter().collect();
+    // Retain the filtered diff for reporting, but do not change the physical
+    // removal plan, cache input, or any subsequent ownership checks.
+    filtered.sort();
+    let mut removals: BTreeSet<_> = filtered.iter().cloned().collect();
     let retained = tree.exclude_workspaces_dependency_set();
     let flags = tree.calc_dep_flags(Flags::default());
     for (loc, node) in tree.inventory.iter() {
@@ -202,7 +211,11 @@ pub(super) fn disabled(
     check_subtrees(tree, &removals, |loc| {
         retained.contains(loc) && !tree.should_omit_at(loc, flags[loc], omit)
     })?;
-    Ok((removals, cache))
+    Ok(DisabledPlan {
+        removals,
+        cache,
+        filtered,
+    })
 }
 
 fn plan(

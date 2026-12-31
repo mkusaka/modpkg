@@ -65,7 +65,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         )
         .map(drop);
     }
-    let (mut removed, tree) = if selection.workspace_prefix.is_some() {
+    let (mut removed, tree, mut filtered) = if selection.workspace_prefix.is_some() {
         // npm passes the selected member names to Arborist. Including the
         // root seeds its dependencies separately, never the root as a member.
         let mut names = Vec::new();
@@ -81,8 +81,10 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
             return Err("No workspaces found!".into());
         }
         arb.prune_selected(options, plan_only, &names, include_root)
+            .map(|(removed, tree)| (removed, tree, None))
     } else {
-        arb.prune_with_snapshot(options, plan_only, enabled)
+        arb.prune_with_report_snapshot(options, plan_only, enabled)
+            .map(|snapshot| (snapshot.removed, snapshot.tree, snapshot.filtered_removals))
     }
     .map_err(|e| e.to_string())?;
     if lock_only {
@@ -93,14 +95,19 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
         }
         removed.clear();
+        filtered = None;
     }
+    // In the disabled-workspaces route, the filtered reify diff is the npm
+    // action report, while the separate cleanup remains a physical removal.
+    // Keep `removed` for funding and all physical graph computations.
+    let reported = filtered.as_deref().unwrap_or(&removed);
     if silent {
         return Ok(());
     }
     let mut details = Details::new(dry_run, long, json);
     let mut funding = 0;
     if show {
-        for loc in &removed {
+        for loc in reported {
             let node = tree.inventory.get(loc);
             let mut path = root.to_path_buf();
             path.extend(loc.split('/'));
@@ -146,7 +153,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         }
         println!(
             "{}",
-            reify_output::summary(0, removed.len(), 0, 0, started.elapsed().as_millis())
+            reify_output::summary(0, reported.len(), 0, 0, started.elapsed().as_millis())
         );
         if let Some(message) = reify_output::funding(funding, false) {
             println!("{message}");

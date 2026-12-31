@@ -117,3 +117,146 @@ fn silent_suppresses_output_without_changing_the_plan() {
     assert_eq!(prune(root, &["--silent", "--json"]), "");
     assert!(!unused.exists());
 }
+
+fn disabled_workspace_report(links: bool) {
+    for omit in [None, Some("dev"), Some("optional")] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let package = |location: &str, value: Value| {
+            let path = root.join(location);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("package.json"), value.to_string()).unwrap();
+        };
+        let mut host = json!({
+            "name":"host","version":"1.0.0","workspaces":["packages/a","packages/b"],
+            "dependencies":{"keep":"1"}
+        });
+        if let Some(kind) = omit {
+            host[if kind == "dev" {
+                "devDependencies"
+            } else {
+                "optionalDependencies"
+            }] = json!({"roottool":"1"});
+            package(
+                "node_modules/roottool",
+                json!({"name":"roottool","version":"1.0.0"}),
+            );
+        }
+        package("", host);
+        for name in ["a", "b"] {
+            let value = if name == "a" {
+                json!({"name":name,"version":"1.2.3","dependencies":{"hoist":"1"}})
+            } else {
+                json!({"name":name,"version":"1.2.3"})
+            };
+            package(&format!("packages/{name}"), value.clone());
+            if links {
+                #[cfg(unix)]
+                {
+                    fs::create_dir_all(root.join("node_modules")).unwrap();
+                    std::os::unix::fs::symlink(
+                        format!("../packages/{name}"),
+                        root.join(format!("node_modules/{name}")),
+                    )
+                    .unwrap();
+                }
+                #[cfg(not(unix))]
+                unreachable!("links fixture is Unix-only");
+            } else {
+                package(&format!("node_modules/{name}"), value);
+            }
+        }
+        for name in ["keep", "hoist", "spare"] {
+            package(
+                &format!("node_modules/{name}"),
+                json!({"name":name,"version":"1.0.0"}),
+            );
+        }
+        let mut flags = vec![
+            "--workspaces=false",
+            "--ignore-scripts",
+            "--no-fund",
+            "--json",
+        ];
+        let omission = omit.map(|kind| format!("--omit={kind}"));
+        if let Some(arg) = &omission {
+            flags.push(arg);
+        }
+        let physical = ["node_modules/a", "node_modules/b", "node_modules/hoist"];
+        flags.push("--dry-run");
+        let preview: Value = serde_json::from_str(&prune(&root, &flags)).unwrap();
+        let expected_remove = if omit.is_some() {
+            let path = Path::new(preview["remove"][0]["path"].as_str().unwrap());
+            assert!(path.is_absolute());
+            assert_eq!(
+                path.canonicalize().unwrap(),
+                root.join("node_modules/roottool").canonicalize().unwrap()
+            );
+            json!([{"name":"roottool","version":"1.0.0","path":path}])
+        } else {
+            json!([])
+        };
+        let expected_count = if omit.is_some() { 1 } else { 0 };
+        let expected = json!({
+            "add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":0,
+            "remove":expected_remove,"removed":expected_count
+        });
+        assert_eq!(preview, expected);
+        for loc in physical {
+            assert!(root.join(loc).join("package.json").is_file(), "{loc}");
+        }
+        if omit.is_some() {
+            assert!(root.join("node_modules/roottool/package.json").is_file());
+        }
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules/.package-lock.json").exists());
+        let text_flags: Vec<_> = flags
+            .iter()
+            .copied()
+            .filter(|arg| *arg != "--json")
+            .collect();
+        let text = prune(&root, &text_flags);
+        if omit.is_some() {
+            assert!(
+                text.starts_with("remove roottool 1.0.0\n\nremoved 1 package in "),
+                "{text}"
+            );
+        } else {
+            assert!(text.starts_with("\nup to date in "), "{text}");
+        }
+        assert!(
+            !text.contains("remove a ")
+                && !text.contains("remove b ")
+                && !text.contains("remove hoist "),
+            "{text}"
+        );
+        flags.pop();
+        assert_eq!(
+            serde_json::from_str::<Value>(&prune(&root, &flags)).unwrap(),
+            expected
+        );
+        for loc in physical {
+            assert!(root.join(loc).symlink_metadata().is_err(), "{loc}");
+        }
+        assert!(!root.join("node_modules/roottool").exists());
+        for loc in [
+            "packages/a",
+            "packages/b",
+            "node_modules/keep",
+            "node_modules/spare",
+        ] {
+            assert!(root.join(loc).join("package.json").is_file(), "{loc}");
+        }
+    }
+}
+
+#[test]
+fn disabled_workspace_copies_report_only_filtered_actions() {
+    disabled_workspace_report(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn disabled_workspace_links_report_only_filtered_actions() {
+    disabled_workspace_report(true);
+}
