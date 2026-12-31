@@ -1,9 +1,9 @@
 //! A simple removal leaves unrelated verified package files in place.
 #![cfg(target_os = "linux")]
 use modpkg_arborist::{Arborist, Node, ReifyOptions};
-use modpkg_pacote::extracted::{VerifiedContent, extract_verified};
-use modpkg_ssri::{Integrity, from_data};
-use serde_json::{Value, json};
+use modpkg_pacote::extracted::{extract_verified, VerifiedContent};
+use modpkg_ssri::{from_data, Integrity};
+use serde_json::{json, Value};
 use std::{
     fs,
     os::unix::fs::MetadataExt,

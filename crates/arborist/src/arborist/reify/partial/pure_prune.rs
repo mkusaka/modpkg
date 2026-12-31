@@ -417,10 +417,14 @@ mod retired_identity {
                 Some(vec![name.to_owned()])
             );
             assert!(prior_direct_identity(&tree, REGISTRY, &location, name, "*").is_none());
-            assert!(
-                prior_direct_identity(&tree, "https://mirror.invalid/", &location, name, "^1.0.0")
-                    .is_none()
-            );
+            assert!(prior_direct_identity(
+                &tree,
+                "https://mirror.invalid/",
+                &location,
+                name,
+                "^1.0.0"
+            )
+            .is_none());
         }
     }
 
