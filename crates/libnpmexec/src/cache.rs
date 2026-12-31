@@ -191,13 +191,24 @@ impl RegistryCache<'_> {
         let mut root = json!({"private":true,"dependencies":{},"_npx":{"packages":packages}});
         let mut names = Vec::new();
         let mut refresh_range = false;
-        for raw in packages {
+        for (index, raw) in packages.iter().enumerate() {
             let spec = npa(raw, cache).map_err(|e| e.to_string())?;
             let name = spec
                 .name
                 .filter(|_| matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag))
                 .ok_or("Expected a registry package")?;
-            if names.contains(&name) || raw.chars().any(char::is_control) {
+            if raw.chars().any(char::is_control) {
+                return Err("Invalid registry package request".into());
+            }
+            if names.contains(&name) {
+                // An explicitly approved, identical pin is one dependency.
+                // Keep the original list for the cache key and _npx.packages.
+                if self.prompt.yes == Some(true)
+                    && spec.kind == Kind::Version
+                    && packages[..index].contains(raw)
+                {
+                    continue;
+                }
                 return Err("Invalid registry package request".into());
             }
             refresh_range |= spec.kind == Kind::Range && spec.raw_spec != "*";

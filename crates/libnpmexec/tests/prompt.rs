@@ -380,3 +380,78 @@ fn shallow_global_versions() {
             .ends_with("global/node_modules/@npmcli/A/bin-file.js")
     );
 }
+
+#[test]
+fn identical_approved_pins_keep_their_request_list_but_install_each_name_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = RegistryCache {
+        path: Some(temp.path()),
+        prompt: Prompt {
+            yes: Some(true),
+            ..Default::default()
+        },
+        policy: Policy::default(),
+        reify: Default::default(),
+    };
+    let packages = [
+        "desk-fixture@1.0.0",
+        "ink-fixture@1.0.0",
+        "desk-fixture@1.0.0",
+    ]
+    .map(str::to_string);
+    let dir = cache
+        .prepare(
+            &packages,
+            manifest,
+            extract,
+            |_, _| unreachable!(),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+    // npm 12.2.3 includes the repeated request in the cache directory key.
+    assert_eq!(dir, temp.path().join("b75ff32989c6d064"));
+    let saved: Value =
+        serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        json!({"dependencies":{"desk-fixture":"^1.0.0","ink-fixture":"^1.0.0"},"_npx":{"packages":packages}})
+    );
+    for name in ["desk-fixture", "ink-fixture"] {
+        assert!(
+            dir.join("node_modules")
+                .join(name)
+                .join("package.json")
+                .is_file()
+        );
+    }
+}
+
+#[test]
+fn ambiguous_or_unapproved_repeat_requests_never_enter_resolution() {
+    for (first, second, yes) in [
+        ("desk-fixture@1.0.0", "desk-fixture@2.0.0", Some(true)),
+        ("desk-fixture@^1", "desk-fixture@^1", Some(true)),
+        ("desk-fixture@1.0.0", "desk-fixture@1.0.0", Some(false)),
+        ("desk-fixture@1.0.0", "desk-fixture@1.0.0", None),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = RegistryCache {
+            path: Some(temp.path()),
+            prompt: Prompt {
+                yes,
+                ..Default::default()
+            },
+            policy: Policy::default(),
+            reify: Default::default(),
+        };
+        let out = cache.prepare(
+            &[first.into(), second.into()],
+            |_| unreachable!(),
+            |_, _| unreachable!(),
+            |_, _| unreachable!(),
+            |_, _| unreachable!(),
+        );
+        assert_eq!(out.unwrap_err(), "Invalid registry package request");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+}
