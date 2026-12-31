@@ -458,3 +458,31 @@ fn printable_uses_the_scoped_base_and_clamps_external_paths_at_the_root() {
     let relative = Printable::new(&tree, Path::new("../pkg"));
     assert_eq!(relative.render("../../../lib")["path"], "../../../lib");
 }
+
+// npm/cli 7acc3775 lib/printable.js ArboristNode uses tree.resolved
+// after lib/arborist/load-virtual.js #loadNode normalizes the source.
+#[test]
+fn printable_uses_the_lock_directory_for_virtual_resolutions() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = Path::new(base.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let manifest = json!({"name":"app","dependencies":{"a":"1","b":"1"}});
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":manifest,
+        "node_modules/a":{"version":"1.0.0","resolved":"./vendor/a.tgz"},
+        "node_modules/b":{"version":"1.0.0","resolved":"github:a/b#main"}
+    }});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let tree = Arborist::new(root).load_virtual().unwrap();
+    let view = tree.printable(Path::new(ROOT));
+    let archive = format!("file:{}", root.join("vendor").join("a.tgz").display());
+    assert_eq!(view["children"]["a"]["resolved"], archive);
+    assert_eq!(
+        view["children"]["b"]["resolved"],
+        "git+ssh://git@github.com/a/b.git#main"
+    );
+    assert!(!root.join("vendor").exists());
+}

@@ -67,11 +67,6 @@ fn same_diff_source(actual: &crate::Node, ideal: &crate::Node, dir: &Path) -> bo
     }
 }
 
-fn patch_integrity(package: &Value) -> Option<&Value> {
-    let hash = &package["patched"]["integrity"];
-    crate::node::truthy(hash).then_some(hash)
-}
-
 impl Arborist {
     // npm's dependencies lifecycle is driven by Diff.children. A staged
     // replacement alone is not a change (e.g. unchanged directory links).

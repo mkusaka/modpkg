@@ -376,6 +376,13 @@ impl<'a> Printable<'a> {
         if let Some((realpath, rel)) = link {
             out["realpath"] = realpath.into();
             out["resolved"] = format!("file:{rel}").into();
+        } else if self.tree.inventory.virtual_inspection {
+            // #loadNode resolves against the lock directory, which can
+            // differ from the display base supplied to Printable.
+            let root = self.tree.inventory.known_root_path().unwrap_or(self.base);
+            if let Some(resolved) = node.virtual_resolution(root) {
+                out["resolved"] = resolved.into();
+            }
         } else if let Some(resolved) = node.package["resolved"].as_str() {
             out["resolved"] = resolved.into();
         }

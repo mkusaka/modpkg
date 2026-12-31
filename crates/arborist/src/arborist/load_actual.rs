@@ -433,7 +433,11 @@ impl Node {
     }
 }
 
-fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>, Error> {
+fn module_children(root: &Path, dir: &Path, mode: ActualRead) -> Result<Vec<PathBuf>, Error> {
+    // readdirScoped lists plain files as package candidates and attempts
+    // to expand every @ entry. Only inspection adopts both behaviors.
+    let display = matches!(mode, ActualRead::List | ActualRead::Query);
+    let files = display || matches!(mode, ActualRead::Diff);
     let mut packages = children(root, dir, files)?;
     let scoped = |path: &Path| {
         path.file_name()
@@ -445,7 +449,7 @@ fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>,
     // Keep the sorted prefix and expand scopes in place, in the same
     // lexical order as an ordinary package at that position.
     for entry in packages.split_off(first) {
-        if scoped(&entry) && !entry.is_file() {
+        if scoped(&entry) && (display || !entry.is_file()) {
             packages.extend(children(root, &entry, files)?);
         } else {
             packages.push(entry);
@@ -491,6 +495,7 @@ impl AncestorPackages {
         owner: &Node,
         children: &[PathBuf],
         queue: &mut Vec<PathBuf>,
+        mode: ActualRead,
     ) -> Result<(), Error> {
         use crate::case_insensitive_map::normalize;
         let modules = root.join(&owner.location).join("node_modules");
@@ -515,7 +520,7 @@ impl AncestorPackages {
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     let dir = root.join(ancestor).join("node_modules");
                     let mut names = HashMap::new();
-                    for child in module_children(root, &dir, false)? {
+                    for child in mode.packages(root, &dir)? {
                         names.insert(relative(&dir, &child)?, child);
                     }
                     entry.insert(names)
@@ -546,6 +551,23 @@ enum ActualRead {
     Force,
     List,
     Query,
+}
+
+impl ActualRead {
+    fn packages(self, root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
+        match module_children(root, dir, self) {
+            // #loadFSChildren treats an unreadable module listing as
+            // empty. Only ignore missing or non-directory paths for
+            // read-only commands, preserving errors at link boundaries.
+            Err(error)
+                if matches!(self, Self::List | Self::Query)
+                    && matches!(error.code, "ENOTDIR" | "ENOENT") =>
+            {
+                Ok(Vec::new())
+            }
+            result => result,
+        }
+    }
 }
 
 impl Arborist {
@@ -595,7 +617,6 @@ impl Arborist {
         mode: ActualRead,
         reference: Option<&InstallReference<'_>>,
     ) -> Result<(Tree, Option<Error>), Error> {
-        let files = matches!(mode, ActualRead::Diff);
         let force_actual = matches!(mode, ActualRead::Force | ActualRead::Query);
         let display = matches!(mode, ActualRead::List | ActualRead::Query);
         let links = if display || force_actual {
@@ -604,7 +625,7 @@ impl Arborist {
             LinkPolicy::Local
         };
         let root = self.path.canonicalize().map_err(io_error)?;
-        let mut tree = self.scan_with_bundles(&root, files, None, links, None, None)?;
+        let mut tree = self.scan_with_bundles(&root, mode, None, links, None, None)?;
         if display {
             tree.inventory.inspection_base = Some(root.as_path().into());
         }
@@ -677,7 +698,12 @@ impl Arborist {
         files: bool,
         bin_dirs: Option<&mut HashSet<PathBuf>>,
     ) -> Result<Tree, Error> {
-        self.scan_with_bundles(root, files, bin_dirs, LinkPolicy::Local, None, None)
+        let mode = if files {
+            ActualRead::Diff
+        } else {
+            ActualRead::Install
+        };
+        self.scan_with_bundles(root, mode, bin_dirs, LinkPolicy::Local, None, None)
     }
 
     /// PackWalker may include an explicitly bundled sibling via its logical
@@ -687,14 +713,28 @@ impl Arborist {
             return self.load_actual();
         }
         let root = self.path.canonicalize().map_err(io_error)?;
-        self.scan_with_bundles(&root, false, None, LinkPolicy::Pack(links), None, None)
+        self.scan_with_bundles(
+            &root,
+            ActualRead::Install,
+            None,
+            LinkPolicy::Pack(links),
+            None,
+            None,
+        )
     }
 
     /// A global prefix is a container, not a project. Read neither its
     /// manifest nor its locks. Filter only direct children before descent.
     pub fn load_global_actual(&self, include: impl Fn(&str) -> bool) -> Result<Tree, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
-        self.scan_with_bundles(&root, false, None, LinkPolicy::Local, Some(&include), None)
+        self.scan_with_bundles(
+            &root,
+            ActualRead::Install,
+            None,
+            LinkPolicy::Local,
+            Some(&include),
+            None,
+        )
     }
 
     /// Recompute transform provenance from the installed manifests without
@@ -705,13 +745,20 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         extension.check_root(&root)?;
-        self.scan_with_bundles(&root, false, None, LinkPolicy::Local, None, Some(extension))
+        self.scan_with_bundles(
+            &root,
+            ActualRead::Install,
+            None,
+            LinkPolicy::Local,
+            None,
+            Some(extension),
+        )
     }
 
     fn scan_with_bundles(
         &self,
         root: &Path,
-        files: bool,
+        mode: ActualRead,
         mut bin_dirs: Option<&mut HashSet<PathBuf>>,
         links: LinkPolicy<'_>,
         global: Option<&dyn Fn(&str) -> bool>,
@@ -798,7 +845,7 @@ impl Arborist {
             if target.is_empty() {
                 if let Some(include) = global {
                     let modules = root.join("node_modules");
-                    for child in module_children(root, &modules, false)? {
+                    for child in module_children(root, &modules, ActualRead::Install)? {
                         if include(&relative(&modules, &child)?) {
                             queue.push(child);
                         }
@@ -889,7 +936,7 @@ impl Arborist {
             if let Some(slot) = slot.filter(|_| !node.edges_out.is_empty()) {
                 let start = queue.len();
                 let dir = root.join(slot).join("node_modules");
-                for entry in module_children(root, &dir, false)? {
+                for entry in module_children(root, &dir, ActualRead::Install)? {
                     let key = relative(&dir, &entry)?;
                     if node.edges_out.contains_key(&key) {
                         queue.push(entry);
@@ -905,7 +952,7 @@ impl Arborist {
                 && !node.edges_out.is_empty()
                 && display_parent(&target).is_some();
             inventory.add(node);
-            if files && actual.is_file() {
+            if matches!(mode, ActualRead::Diff) && actual.is_file() {
                 continue;
             }
             let modules = actual.join("node_modules");
@@ -960,11 +1007,11 @@ impl Arborist {
                 _ => None,
             };
             let boundary = shared.as_deref().unwrap_or(root);
-            let mut packages = module_children(boundary, &modules, files)?;
+            let mut packages = mode.packages(boundary, &modules)?;
             if inspect {
                 let start = queue.len();
                 let owner = &inventory.nodes[&target];
-                ancestors.lookup(root, &inventory, owner, &packages, &mut queue)?;
+                ancestors.lookup(root, &inventory, owner, &packages, &mut queue, mode)?;
                 inventory.display_ancestors |= queue.len() > start;
             }
             // #findMissingEdges skips a direct installed child even if its
@@ -1142,6 +1189,93 @@ impl Tree {
 #[cfg(test)]
 mod manifest_reads {
     use super::*;
+
+    // npm/cli 7acc3775 #loadFSChildren and @npmcli/fs/lib/readdir-scoped.js.
+    #[test]
+    fn display_loads_plain_files_as_broken_packages_and_filters_dot_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = json!({"name":"root","dependencies":{"plain":"1","@scope/bad":"1"}});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let modules = root.join("node_modules");
+        fs::create_dir_all(modules.join("@scope")).unwrap();
+        for name in ["plain", "@scope/bad", ".hidden", "@scope/.hidden"] {
+            fs::write(modules.join(name), "not a directory").unwrap();
+        }
+        let arb = Arborist::new(root);
+        let listed = arb.load_actual_with_cache_status().unwrap().0;
+        for tree in [listed, arb.load_actual_for_query().unwrap()] {
+            for name in ["plain", "@scope/bad"] {
+                let loc = format!("node_modules/{name}");
+                let node = tree.inventory.get(&loc).unwrap();
+                assert!(!node.errors.is_empty());
+                let edge = &tree.root().unwrap().edges_out[name];
+                assert_eq!(edge.to.as_deref(), Some(loc.as_str()));
+            }
+            assert!(tree.inventory.get("node_modules/.hidden").is_none());
+            assert!(tree.inventory.get("node_modules/@scope/.hidden").is_none());
+        }
+        for tree in [arb.load_actual().unwrap(), arb.load_actual_force().unwrap()] {
+            assert!(tree.inventory.get("node_modules/plain").is_none());
+            assert!(tree.inventory.get("node_modules/@scope/bad").is_none());
+        }
+    }
+
+    #[test]
+    fn display_discards_the_listing_when_a_scope_is_not_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let modules = root.join("node_modules");
+        fs::create_dir_all(modules.join("other")).unwrap();
+        fs::write(modules.join("other/package.json"), "{}").unwrap();
+        fs::write(modules.join("@broken"), "not a directory").unwrap();
+        let arb = Arborist::new(root);
+        let listed = arb.load_actual_with_cache_status().unwrap().0;
+        for tree in [listed, arb.load_actual_for_query().unwrap()] {
+            assert!(tree.inventory.get("node_modules/other").is_none());
+        }
+        let install = arb.load_actual().unwrap();
+        assert!(install.inventory.get("node_modules/other").is_some());
+    }
+
+    // npm/cli 7acc3775 lib/arborist/load-actual.js #loadFSChildren.
+    // A file in place of node_modules cannot supply installed children.
+    #[test]
+    fn display_skips_non_directory_module_listings_but_install_stays_strict() {
+        for nested in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let pkg = json!({"name":"project","dependencies":{"parent":"1"}});
+            fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+            let owner = if nested {
+                let parent = root.join("node_modules/parent");
+                fs::create_dir_all(&parent).unwrap();
+                let manifest = json!({"name":"parent","version":"1.0.0","dependencies":{"x":"1"}});
+                fs::write(parent.join("package.json"), manifest.to_string()).unwrap();
+                parent
+            } else {
+                root.to_owned()
+            };
+            let file = owner.join("node_modules");
+            fs::write(&file, "preserve").unwrap();
+            let arb = Arborist::new(root);
+            let listed = arb.load_actual_with_cache_status().unwrap().0;
+            for tree in [listed, arb.load_actual_for_query().unwrap()] {
+                let (loc, name) = if nested {
+                    ("node_modules/parent", "x")
+                } else {
+                    ("", "parent")
+                };
+                let node = tree.inventory.get(loc).unwrap();
+                assert!(node.edges_out[name].missing());
+            }
+            assert!(arb.load_actual().is_err());
+            assert!(arb.load_actual_force().is_err());
+            assert!(arb.load_actual_for_diff().is_err());
+            assert_eq!(fs::read_to_string(file).unwrap(), "preserve");
+        }
+    }
 
     // A supplied root also marks dependency flags suspect in loadVirtual.
     // That does not make its original public lock a hidden installation

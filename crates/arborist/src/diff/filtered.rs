@@ -13,6 +13,19 @@ pub struct FilteredDiff {
     pub unchanged: Vec<String>,
 }
 
+// npm's diffNode reads the flags already assigned to each Node.
+// loadVirtual keeps the lock's flags unless #checkRootEdges rejected
+// them. Fresh install graphs derive their own flags from reachability.
+fn diff_flags(tree: &Tree) -> Result<indexmap::IndexMap<&str, Flags>, Error> {
+    if tree.inventory.virtual_inspection
+        || tree.inventory.scanned_packages && tree.supplied_virtual_root
+    {
+        tree.virtual_flags()
+    } else {
+        Ok(tree.calc_dep_flags(Flags::default()))
+    }
+}
+
 // Membership is by node identity. A detached node with the same path and
 // metadata must not be accepted as a filter from either tree.
 fn selected<'a>(
@@ -83,15 +96,22 @@ fn selected<'a>(
     }
 
     // Include direct extraneous children without following their dependencies.
-    // Most children of a visited package are already selected by an
-    // edge. Compute flags only for an unmarked, unselected candidate.
+    // An inspected virtual graph keeps the lock's extraneous bit unless
+    // #checkRootEdges invalidated it. Keep physical prune selection separate.
+    let recorded = (actual.inventory.virtual_inspection && !actual.inventory.scanned_packages)
+        .then(|| actual.virtual_flags())
+        .transpose()?;
     let mut flags = None;
     for (loc, node) in actual.inventory.iter() {
         let candidate = node.in_node_modules().is_some_and(|p| visited.contains(p));
         if !candidate || locations.contains(loc) {
             continue;
         }
-        if node.package["extraneous"] != true {
+        if let Some(all) = &recorded {
+            if !all[loc].extraneous {
+                continue;
+            }
+        } else if node.package["extraneous"] != true {
             let all = flags.get_or_insert_with(|| actual.calc_dep_flags(Flags::default()));
             if !all[loc].extraneous {
                 continue;
@@ -156,12 +176,13 @@ pub(super) fn changed(
     }
     let old = actual.link(&a.location).map_or(a, |link| link.target());
     let new = ideal.link(&b.location).map_or(b, |link| link.target());
-    let old_patch = super::patch_integrity(actual.diff_metadata(a));
+    let previous = actual.diff_metadata(a);
     let desired = ideal.diff_metadata(b);
-    let new_patch = super::patch_integrity(desired);
-    if old.version() != new.version()
+    let old_patch = previous["patched"].get("integrity");
+    let new_patch = desired["patched"].get("integrity");
+    if !crate::node::same_node_value(old.package.get("version"), new.package.get("version"))
         || a.target != b.target
-        || old_patch != new_patch
+        || !crate::node::same_node_value(old_patch, new_patch)
         || desired["patchRemoved"] == true
         || (b.target.is_none() && !super::same_diff_source(a, b, dir))
     {
@@ -363,7 +384,8 @@ impl FilteredDiff {
         omit: Flags,
     ) -> Result<Self, Error> {
         let flags = (omit.dev || omit.peer || omit.optional)
-            .then(|| ideal.calc_dep_flags(Flags::default()));
+            .then(|| diff_flags(ideal))
+            .transpose()?;
         let omitted = |node: &Node| {
             flags.as_ref().is_some_and(|all| {
                 ideal.should_omit_at(&node.location, all[node.location.as_str()], omit)
@@ -430,11 +452,12 @@ impl FilteredDiff {
                     // diffNode transfers the actual child before applying
                     // shouldOmit. An omitted transferred node no longer has
                     // an actual counterpart to remove, nor children to visit.
-                    let skip = flags.is_some() && {
-                        let all = actual_flags
-                            .get_or_insert_with(|| actual.calc_dep_flags(Flags::default()));
-                        actual.should_omit_at(loc, all[loc], omit)
-                    };
+                    if flags.is_some() && actual_flags.is_none() {
+                        actual_flags = Some(diff_flags(actual)?);
+                    }
+                    let skip = actual_flags
+                        .as_ref()
+                        .is_some_and(|all| actual.should_omit_at(loc, all[loc], omit));
                     if node.inert() || skip {
                         omitted_transfers.insert(loc);
                         continue;

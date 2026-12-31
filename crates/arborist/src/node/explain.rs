@@ -17,6 +17,19 @@ pub fn actual_scan_depth(location: &str) -> usize {
     location.matches("/node_modules/").count()
 }
 
+// Node's fs.open errors expose libuv numbers (deps/uv/include/uv/errno.h).
+fn open_errno(code: &str) -> Option<i32> {
+    match (code, cfg!(windows)) {
+        ("ENOENT", false) => Some(-2),
+        ("ENOENT", true) => Some(-4058),
+        ("EACCES", false) => Some(-13),
+        ("EACCES", true) => Some(-4092),
+        ("ENOTDIR", false) => Some(-20),
+        ("ENOTDIR", true) => Some(-4052),
+        _ => None,
+    }
+}
+
 impl Node {
     // A project without a name still has an installation identity. It is not
     // an enumerable manifest field in npm query or the short JSON listing.
@@ -359,15 +372,17 @@ impl<'a> Explainer<'a> {
             // JSON.stringify keeps the order of errors. A plain Error's
             // message is non-enumerable, so it contributes an empty object.
             let mut path = self.base.to_owned();
-            path.extend(node.location.split('/'));
+            // #loadFSNode calls PackageJson.normalize(real) even when
+            // the explanation belongs to the logical link slot.
+            let real = node.target.as_deref().unwrap_or(&node.location);
+            path.extend(real.split('/'));
             path.push("package.json");
             let mut errors = Vec::new();
             for error in &node.errors {
                 let item = if let Some(position) = error.json_position {
                     json!({"position":position,"code":"EJSONPARSE","systemError":{},"path":path})
-                } else if error.code == "ENOENT" {
-                    let errno = if cfg!(windows) { -4058 } else { -2 };
-                    json!({"errno":errno,"code":"ENOENT","syscall":"open","path":path})
+                } else if let Some(errno) = open_errno(error.code) {
+                    json!({"errno":errno,"code":error.code,"syscall":"open","path":path})
                 } else {
                     json!({})
                 };

@@ -421,3 +421,69 @@ fn diff_compares_virtual_resolutions_from_the_project_directory() {
         assert_eq!(diff.unchanged.is_empty(), changed);
     }
 }
+
+// npm/cli 7acc3775 test/diff.js "check versions (even if all other
+// metadata is missing)" and "a removed patch forces a CHANGE".
+#[test]
+fn diff_uses_node_getters_for_version_and_patch_identity() {
+    let make = |pkg: Value| {
+        let mut tree = tree(json!({"":{"dependencies":{"foo":""}}}));
+        tree.inventory
+            .add(Node::new("node_modules/foo", pkg).unwrap());
+        tree.reload_edges().unwrap();
+        tree
+    };
+    for (left, right, changed) in [
+        (json!({"version":1}), json!({"version":2}), true),
+        (json!({"version":1}), json!({"version":1.0}), false),
+        (json!({"version":false}), json!({}), false),
+        (json!({"version":["1"]}), json!({"version":["1"]}), true),
+        (
+            json!({"patched":{"integrity":["x"]}}),
+            json!({"patched":{"integrity":["x"]}}),
+            true,
+        ),
+    ] {
+        let actual = make(left);
+        let ideal = make(right);
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], Path::new(".")).unwrap();
+        assert_eq!(!diff.changed.is_empty(), changed);
+        assert_eq!(diff.unchanged.is_empty(), changed);
+    }
+}
+
+// npm/cli 7acc3775 test/diff.js "filtered diff" and load-virtual.js
+// #checkRootEdges. Only extraneous direct children join a filtered branch.
+#[test]
+fn filtered_virtual_children_follow_the_hydrated_extraneous_bit() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/extra";
+    let mut packages = json!({
+        "":{"name":"app","dependencies":{"host":"1"}},
+        (host):{"version":"1.0.0"}
+    });
+    let ideal = tree(packages.clone());
+    for marked in [false, true] {
+        packages[child] = json!({"version":"1.0.0","extraneous":marked});
+        let lock = json!({"lockfileVersion":3,"packages":packages});
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        for edited in [false, true] {
+            let range = if edited { "^1" } else { "1" };
+            let manifest = json!({"name":"app","dependencies":{"host":range}});
+            fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+            let actual = Arborist::new(root).load_virtual().unwrap();
+            let selected = actual.inventory.get(host).unwrap();
+            let diff = FilteredDiff::calculate(&actual, &ideal, &[selected], root).unwrap();
+            assert_eq!(diff.unchanged, [host]);
+            if marked || edited {
+                assert_eq!(diff.removed, [child]);
+            } else {
+                assert!(diff.removed.is_empty());
+            }
+        }
+    }
+}

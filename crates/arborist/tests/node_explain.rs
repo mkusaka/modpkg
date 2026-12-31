@@ -469,6 +469,8 @@ fn command_preserves_error_order_without_exposing_plain_messages() {
     let mut node = Node::new("node_modules/demo", json!({"name":"demo"})).unwrap();
     node.errors.push(Error::new("EINVALID", "bad node"));
     node.errors.push(Error::new("ENOENT", "missing"));
+    node.errors.push(Error::new("ENOTDIR", "not a directory"));
+    node.errors.push(Error::new("EACCES", "permission denied"));
     tree.inventory.add(node);
     let base = Path::new("/project");
     let explain = Explainer::new(&tree, base);
@@ -478,4 +480,43 @@ fn command_preserves_error_order_without_exposing_plain_messages() {
     assert_eq!(missing["code"], "ENOENT");
     let path = base.join("node_modules").join("demo").join("package.json");
     assert_eq!(missing["path"], json!(path));
+    let codes = if cfg!(windows) {
+        [-4058, -4052, -4092]
+    } else {
+        [-2, -20, -13]
+    };
+    for (i, code) in ["ENOENT", "ENOTDIR", "EACCES"].iter().enumerate() {
+        assert_eq!(
+            why["errors"][i + 1],
+            json!({"errno":codes[i],"code":code,"syscall":"open","path":path})
+        );
+    }
+}
+
+// npm/cli 7acc3775 lib/arborist/load-actual.js #loadFSNode and Node._explain.
+#[cfg(unix)]
+#[test]
+fn broken_link_manifests_report_the_target_path_for_both_nodes() {
+    use std::{fs, os::unix::fs::symlink};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::create_dir(root.join("lib")).unwrap();
+    fs::create_dir(root.join("node_modules")).unwrap();
+    symlink("../lib", root.join("node_modules/alias")).unwrap();
+    let manifest = root.join("lib/package.json");
+    for code in ["ENOENT", "EJSONPARSE"] {
+        if code == "EJSONPARSE" {
+            fs::write(&manifest, "{").unwrap();
+        }
+        let tree = Arborist::new(root).load_actual_for_query().unwrap();
+        let explain = Explainer::new(&tree, root);
+        for loc in ["lib", "node_modules/alias"] {
+            let why = explain.command_node(loc).unwrap();
+            assert_eq!(why["location"], loc);
+            assert_eq!(why["errors"][0]["code"], code);
+            assert_eq!(why["errors"][0]["path"], json!(manifest));
+        }
+    }
 }

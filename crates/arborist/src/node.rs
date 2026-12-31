@@ -224,6 +224,19 @@ pub(crate) fn optional_peer(meta: &Value) -> bool {
     truthy(&meta["optional"])
 }
 
+// Node getters compare values after applying the same falsy fallback on
+// both sides. JavaScript uses numeric equality for numbers and reference
+// equality for objects, including arrays.
+pub(crate) fn same_node_value(left: Option<&Value>, right: Option<&Value>) -> bool {
+    let left = left.filter(|v| truthy(v));
+    let right = right.filter(|v| truthy(v));
+    match (left, right) {
+        (Some(a), Some(b)) if a.is_array() || a.is_object() => std::ptr::eq(a, b),
+        (Some(a), Some(b)) if a.is_number() => a.as_f64() == b.as_f64(),
+        _ => left == right,
+    }
+}
+
 pub(crate) fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,

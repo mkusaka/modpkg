@@ -542,3 +542,46 @@ fn workspace_containers_do_not_transfer_missing_bundled_children() {
     assert_eq!(diff.removed, [child]);
     assert_eq!(diff.unchanged, [host]);
 }
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #checkRootEdges and
+// lib/diff.js diffNode call Node.shouldOmit with the hydrated flags.
+#[test]
+fn virtual_diff_uses_recorded_omit_flags_until_the_manifest_changes() {
+    use modpkg_arborist::Flags;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let slot = "node_modules/tool";
+    let omit = Flags {
+        dev: true,
+        ..Flags::default()
+    };
+    for dev in [false, true] {
+        let field = if dev {
+            "devDependencies"
+        } else {
+            "dependencies"
+        };
+        let mut manifest = json!({"name":"app",(field):{"tool":"1"}});
+        let lock = json!({"lockfileVersion":3,"packages":{
+            "":manifest,(slot):{"version":"1.0.0","dev":!dev}
+        }});
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        for edited in [false, true] {
+            if edited {
+                manifest[field]["tool"] = json!("^1");
+            }
+            fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+            let tree = Arborist::new(root).load_virtual().unwrap();
+            let diff = FilteredDiff::calculate_with_omit(&tree, &tree, &[], root, omit).unwrap();
+            if dev == edited {
+                assert_eq!(diff.removed, [slot]);
+                assert!(diff.unchanged.is_empty());
+            } else {
+                assert_eq!(diff.unchanged, [slot]);
+                assert!(diff.removed.is_empty());
+            }
+        }
+    }
+}

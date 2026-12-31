@@ -7,13 +7,7 @@ impl Node {
     // Node.packageName is package.name || null. Keep truthy non-string
     // values distinct from missing names and compare objects by identity.
     fn same_replacement_name(&self, other: &Self) -> bool {
-        let left = self.manifest_name_value().filter(|v| super::truthy(v));
-        let right = other.manifest_name_value().filter(|v| super::truthy(v));
-        match (left, right) {
-            (Some(a), Some(b)) if a.is_array() || a.is_object() => std::ptr::eq(a, b),
-            (Some(a), Some(b)) if a.is_number() => a.as_f64() == b.as_f64(),
-            _ => left == right,
-        }
+        super::same_node_value(self.manifest_name_value(), other.manifest_name_value())
     }
 
     // npm/cli #8688. Peer groups may arrive through different override
