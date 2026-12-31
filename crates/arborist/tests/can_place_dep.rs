@@ -496,3 +496,41 @@ fn candidate_manifest_edits_affect_satisfaction_and_replacement_together() {
         assert_eq!(policy.check(&tree, root, edge, &dep), expected);
     }
 }
+
+// npm/cli 7acc3775 test/can-place-dep.js "invalid shadowing".
+// The old provider's reverse index is not authoritative after the
+// only objecting consumer is detached or replaced without its request.
+#[test]
+fn detached_consumers_no_longer_block_shadowing() {
+    let graph = |packages| {
+        let data = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    };
+    let owner = "node_modules/x/node_modules/b";
+    let mut tree = graph(json!({
+        "":{"dependencies":{"x":"1"}},
+        "node_modules/x":{"version":"1.0.0","dependencies":{"a":"1","b":"1"}},
+        "node_modules/x/node_modules/a":{"version":"1.0.0","dependencies":{"b":"2"}},
+        "node_modules/x/node_modules/a/node_modules/b":{"version":"2.0.0","dependencies":{"c":"2"}},
+        (owner):{"version":"1.0.0","dependencies":{"c":"1"}},
+        "node_modules/c":{"version":"1.0.0"}
+    }));
+    let group = graph(json!({"":{},"node_modules/c":{"version":"2.0.0"}}));
+    let dep = group.inventory.get("node_modules/c").unwrap();
+    let check = |tree: &modpkg_arborist::Tree, expected| {
+        let policy = CanPlaceDep::default();
+        let target = tree.inventory.get("node_modules/x").unwrap();
+        let requester = "node_modules/x/node_modules/a/node_modules/b";
+        let edge = &tree.inventory.get(requester).unwrap().edges_out["c"];
+        assert_eq!(policy.check(tree, target, edge, dep), expected);
+        let report = policy.check_group(tree, target, edge, &group, |_| false);
+        assert_eq!(report.unwrap().placement, expected);
+    };
+    check(&tree, Placement::Conflict);
+    tree.inventory.delete(owner).unwrap();
+    check(&tree, Placement::Ok);
+    let replacement = Node::new(owner, json!({"version":"1.0.0"})).unwrap();
+    tree.inventory.add(replacement);
+    check(&tree, Placement::Ok);
+}

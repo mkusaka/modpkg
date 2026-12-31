@@ -74,3 +74,38 @@ fn shared_cycle_keeps_each_valid_entry_in_order() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/peer-entry-sets.js tests both edge.valid and
+// edge.to. A missing peerOptional is valid after the provider detaches,
+// but no longer closes the cycle from test/peer-entry-sets.js.
+#[test]
+fn detached_optional_provider_and_consumers_leave_the_live_entry() {
+    let provider = "node_modules/helper";
+    let plugin = "node_modules/plugin";
+    let owner = "node_modules/owner";
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"dependencies":{"plugin":"1","owner":"1"}},
+        (owner):{"version":"1.0.0","dependencies":{"plugin":"1"}},
+        (plugin):{
+            "version":"1.0.0","peerDependencies":{"helper":"1"},
+            "peerDependenciesMeta":{"helper":{"optional":true}}
+        },
+        (provider):{"version":"1.0.0","peerDependencies":{"plugin":"1"}}
+    }}))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    assert_eq!(tree.peer_entry_sets(plugin).len(), 2);
+    tree.inventory.delete(provider).unwrap();
+    let peer = &tree.inventory.get(plugin).unwrap().edges_out["helper"];
+    assert!(tree.edge_valid(peer));
+    let entries = tree.peer_entry_sets(plugin);
+    assert_eq!(entries.len(), 2);
+    for (_, group) in entries {
+        assert!(group.into_iter().eq([plugin]));
+    }
+    tree.inventory.delete(owner).unwrap();
+    let entries = tree.peer_entry_sets(plugin);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].0.from, "");
+    assert!(entries[0].1.iter().copied().eq([plugin]));
+}

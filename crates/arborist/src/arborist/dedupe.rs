@@ -42,7 +42,9 @@ impl Tree {
         } else {
             return false;
         };
-        if node.edges_in.is_empty() {
+        // Unlinked consumers no longer vote, even before resolve_edges
+        // compacts the reverse index. Keep mutation guards separate.
+        if self.live_incoming(node).next().is_none() {
             return true;
         }
         let Some(other) = self.resolve(ancestor, &node.name) else {
@@ -709,4 +711,31 @@ fn dedupe_compares_current_package_versions() {
         assert_eq!(tree.can_dedupe(nested, false, false), expected);
         assert!(tree.can_dedupe(nested, true, false));
     }
+}
+
+// npm/cli 7acc3775 test/node.js "canDedupe()" and Node.canDedupe's
+// no-consumer branch. Only a live incoming edge requires an ancestor.
+#[cfg(test)]
+#[test]
+fn a_detached_consumer_cannot_pin_a_private_copy() {
+    use crate::{Arborist, Node, Shrinkwrap};
+    use serde_json::json;
+
+    let owner = "node_modules/a/node_modules/owner";
+    let slot = "node_modules/a/node_modules/y";
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"dependencies":{"a":"1"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"owner":"1"}},
+        (owner):{"version":"1.0.0","dependencies":{"y":"1"}},
+        (slot):{"version":"1.0.0"}
+    }}))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    assert!(!tree.can_dedupe(slot, false, false));
+    tree.inventory.delete(owner).unwrap();
+    assert!(tree.can_dedupe(slot, false, false));
+    let replacement = Node::new(owner, json!({"version":"2.0.0"})).unwrap();
+    tree.inventory.add(replacement);
+    assert!(tree.can_dedupe(slot, false, false));
+    assert!(!tree.can_dedupe("node_modules/a", true, true));
 }

@@ -356,3 +356,25 @@ fn truthy_requests_without_a_string_type_report_unsupported() {
         assert_eq!(errors[0]["requested"], raw);
     }
 }
+
+// npm/cli 7acc3775 test/dep-valid.js "basic" (links must point at
+// intended target). linkValid uses relative(realpath, fetchSpec), so
+// equivalent spellings work for both raw and pre-parsed requests.
+#[test]
+fn diagnostic_directory_requests_compare_the_reparsed_target() {
+    let mut link = Node::new("node_modules/kid", json!({"name":"kid"})).unwrap();
+    link.target = Some("lib/kid".into());
+    let copy = Node::new("node_modules/kid", json!({"name":"kid"})).unwrap();
+    let mut errors = Vec::new();
+    for request in ["./lib/kid", "file:./lib/kid/", "./lib/old/../kid"] {
+        let parsed = json!({"type":"directory","rawSpec":request,"fetchSpec":"wrong"});
+        for raw in [json!(request), parsed] {
+            assert!(link.dep_valid_request(&raw, None, &mut errors));
+            assert!(!copy.dep_valid_request(&raw, None, &mut errors));
+        }
+        assert!(link.dep_valid_request(&json!("2"), Some(request), &mut errors));
+    }
+    let other = json!({"type":"directory","rawSpec":"./other","fetchSpec":"lib/kid"});
+    assert!(!link.dep_valid_request(&other, None, &mut errors));
+    assert!(errors.is_empty());
+}

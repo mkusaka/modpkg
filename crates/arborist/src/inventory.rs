@@ -145,6 +145,8 @@ pub struct Inventory {
     /// Optional peer edges rebound after #fixDepFlags pruned their
     /// private provider. These fallback edges are for diagnostics only.
     pub(crate) pruned_peer_fallbacks: HashMap<String, Vec<String>>,
+    /// Boundary of a pruned peerOptional subtree with a retained path.
+    pub(crate) pruned_optional_paths: Vec<String>,
 }
 
 impl Inventory {
@@ -300,6 +302,7 @@ impl Inventory {
         if self.has(&node) {
             return;
         }
+        self.pruned_optional_paths.clear();
         if self.delete(&node.location).is_some() && node.target.is_none() {
             self.refresh_link_versions(&node);
         }
@@ -358,6 +361,7 @@ impl Inventory {
 
     pub fn delete(&mut self, location: &str) -> Option<Node> {
         let node = self.nodes.shift_remove(location)?;
+        self.pruned_optional_paths.clear();
         if location.is_empty() {
             self.supplied_flags.clear();
         } else {
@@ -505,6 +509,16 @@ impl Inventory {
             display_ancestors: self.display_ancestors,
             ..Self::default()
         }
+    }
+
+    /// Lexical project identity for Node.matches. An anonymous inventory
+    /// has only locations, even after allocating its ownership token.
+    pub(crate) fn known_root_path(&self) -> Option<&std::path::Path> {
+        self.inspection_base
+            .as_deref()
+            .or_else(|| self.global_root.as_deref().map(PathBuf::as_path))
+            .or_else(|| self.owner.get().map(|path| path.as_path()))
+            .filter(|path| !path.as_os_str().is_empty())
     }
 
     fn owner(&self) -> &Arc<PathBuf> {

@@ -149,3 +149,198 @@ fn legacy_lookup_keeps_both_tables_in_memory() {
     assert!(saved.get("dependencies").is_none());
     assert_eq!(editor.data()["dependencies"], legacy["dependencies"]);
 }
+
+// npm/cli 7acc3775 test/shrinkwrap.js "shrinkwrap where root is a
+// link node". Changing the target after attaching the link affects
+// the header even when its originally indexed version has not changed.
+#[test]
+fn linked_root_versions_follow_the_current_target_and_folder() {
+    let link = "some/link/path";
+    let target = "actual/project/path";
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{},
+        (link):{"link":true,"resolved":target},
+        (target):{"name":"path","version":"1.0.0"}
+    }}))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = LockfileEditor::reset(&tmp.path().join(target), false).unwrap();
+    for (name, value, expected) in [
+        ("path", json!("2.0.0"), json!("2.0.0")),
+        ("path", json!(true), json!(true)),
+        ("path", json!(false), json!(null)),
+        ("real", json!(1), json!("npm:real@1")),
+        ("real", json!("1.0.0"), json!("npm:real@1.0.0")),
+    ] {
+        let mut node = tree.inventory.delete(target).unwrap();
+        node.package["name"] = name.into();
+        node.package["version"] = value;
+        tree.inventory.add(node);
+        editor.add_link_root(&tree, link).unwrap();
+        let output = editor.commit(None).unwrap();
+        assert_eq!(output["name"], name);
+        assert_eq!(output["version"], expected);
+        assert_eq!(output["packages"][""].get("name").is_some(), name != "path");
+    }
+}
+
+// npm/cli 7acc3775 test/shrinkwrap.js "shrinkwrap where root is a
+// link node" with Node.inBundle computed before rebasing package paths.
+// npm 11.21.3 marks both the direct member and its hoisted dependency.
+#[test]
+fn linked_root_recomputes_bundle_members_before_rebasing() {
+    let link = "some/link/path";
+    let target = "actual/project/path";
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{},
+        (link):{"link":true,"resolved":target},
+        (target):{"version":"1.0.0","bundleDependencies":["kid"],"dependencies":{"kid":"1"}},
+        "actual/project/path/node_modules/kid":{"version":"1.0.0","dependencies":{"leaf":"1"}},
+        "actual/project/path/node_modules/leaf":{"version":"1.0.0"},
+        "actual/project/path/node_modules/other":{"version":"1.0.0","inBundle":true}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = LockfileEditor::reset(&tmp.path().join(target), false).unwrap();
+    editor.add_link_root(&tree, link).unwrap();
+    let packages = &editor.commit(None).unwrap()["packages"];
+    assert_eq!(packages["node_modules/kid"]["inBundle"], true);
+    assert_eq!(packages["node_modules/leaf"]["inBundle"], true);
+    assert_eq!(packages["node_modules/other"]["version"], "1.0.0");
+    assert!(packages["node_modules/other"].get("inBundle").is_none());
+}
+
+// npm/cli 7acc3775 Shrinkwrap.commit, hiddenLockfile branch with the
+// link-root fixture from test/shrinkwrap.js. Checked on npm 11.21.3.
+#[test]
+fn hidden_link_root_skips_legacy_header() {
+    let link = "some/link/path";
+    let target = "actual/project/path";
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{},
+        (link):{"link":true,"resolved":target},
+        (target):{"name":"path","version":"1.0.0","dependencies":{"kid":"1"}},
+        "actual/project/path/node_modules/kid":{"version":"1.0.0"}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = LockfileEditor::reset(&tmp.path().join(target), true).unwrap();
+    editor.add_link_root(&tree, link).unwrap();
+    assert_eq!(
+        editor.commit(None).unwrap(),
+        json!({
+            "lockfileVersion":3,
+            "requires":true,
+            "packages":{"node_modules/kid":{"version":"1.0.0","extraneous":true}}
+        })
+    );
+}
+
+// npm/cli 7acc3775 Shrinkwrap.metaFromNode calls consistentResolve
+// relative to the lock path, including test/shrinkwrap.js's linked root.
+// npm 11.21.3 rebases both archives inside the target and shared files.
+#[test]
+fn linked_root_rebases_file_resolutions_for_public_and_hidden_locks() {
+    let link = "some/link/path";
+    let target = "actual/project/path";
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join(target);
+    let absolute = format!("file:{}", root.join("local.tgz").display());
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{},
+        (link):{"link":true,"resolved":target},
+        (target):{"version":"1.0.0"},
+        "actual/project/path/node_modules/kid":{"resolved":"file:actual/project/path/foo.tgz"},
+        "actual/project/path/node_modules/shared":{"resolved":"file:shared/foo.tgz"},
+        "actual/project/path/node_modules/local":{"resolved":absolute}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for hidden in [true, false] {
+        let mut editor = LockfileEditor::reset(&root, hidden).unwrap();
+        editor.add_link_root(&tree, link).unwrap();
+        let packages = &editor.commit(None).unwrap()["packages"];
+        assert_eq!(packages["node_modules/kid"]["resolved"], "file:foo.tgz");
+        assert_eq!(
+            packages["node_modules/shared"]["resolved"],
+            "file:../../../shared/foo.tgz"
+        );
+        assert_eq!(packages["node_modules/local"]["resolved"], "file:local.tgz");
+    }
+}
+
+// npm/cli 7acc3775 Shrinkwrap.#buildLegacyLockfile with the linked root
+// from test/shrinkwrap.js. npm 11.21.3 walks the target's children in
+// both v1 and v2, including hoisted bundle members and their requests.
+#[test]
+fn linked_legacy_locks_walk_only_the_target_children() {
+    let link = "some/link/path";
+    let target = "actual/project/path";
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{},
+        (link):{"link":true,"resolved":target},
+        (target):{"version":"1.0.0","bundleDependencies":["kid"],"dependencies":{"kid":"1"}},
+        "actual/project/path/node_modules/kid":{"version":"1.0.0","dependencies":{"leaf":"1"}},
+        "actual/project/path/node_modules/leaf":{"version":"1.0.0"},
+        "actual/project/path/node_modules/other":{"version":"1.0.0"},
+        "actual/project/path-other":{"version":"2.0.0"},
+        "actual/project/path-other/node_modules/unrelated":{"version":"2.0.0"},
+        "node_modules/unrelated":{"version":"3.0.0"}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = LockfileEditor::reset(&tmp.path().join(target), false).unwrap();
+    editor.add_link_root(&tree, link).unwrap();
+    for version in [1, 2] {
+        let output = editor.commit(Some(version)).unwrap();
+        assert_eq!(
+            output["dependencies"],
+            json!({
+                "kid":{"version":"1.0.0","bundled":true,"extraneous":true,"requires":{"leaf":"1"}},
+                "leaf":{"version":"1.0.0","bundled":true,"extraneous":true},
+                "other":{"version":"1.0.0","extraneous":true}
+            })
+        );
+        assert_eq!(output.get("packages").is_some(), version == 2);
+    }
+    assert!(editor.commit(None).unwrap().get("dependencies").is_none());
+}
+
+// npm/cli 7acc3775 #buildLegacyLockfile checks only the current path.
+// npm 11.21.3 serializes each alias and stops before following its
+// back-edge to the linked project. The modern table still has that link.
+#[test]
+fn linked_root_preserves_aliases_and_limits_legacy_cycles_to_the_descent_path() {
+    let link = "some/link/path";
+    let target = "actual/project/path";
+    let lib = "actual/project/path/lib";
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{},
+        (link):{"link":true,"resolved":target},
+        (target):{"name":"path","version":"1.0.0"},
+        (lib):{"name":"lib","version":"1.0.0","dependencies":{"kid":"1"}},
+        "actual/project/path/node_modules/lib":{"link":true,"resolved":lib},
+        "actual/project/path/node_modules/other":{"link":true,"resolved":lib},
+        "actual/project/path/lib/node_modules/top":{"link":true,"resolved":target},
+        "actual/project/path/lib/node_modules/kid":{"version":"1.0.0"}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut editor = LockfileEditor::reset(&tmp.path().join(target), false).unwrap();
+    editor.add_link_root(&tree, link).unwrap();
+    let output = editor.commit(Some(2)).unwrap();
+    let entry = json!({
+        "version":"file:lib","extraneous":true,"requires":{"kid":"1"},
+        "dependencies":{"kid":{"version":"1.0.0","extraneous":true}}
+    });
+    assert_eq!(output["dependencies"], json!({"lib":entry,"other":entry}));
+    assert_eq!(
+        output["packages"]["lib/node_modules/top"],
+        json!({"resolved":"","link":true})
+    );
+}

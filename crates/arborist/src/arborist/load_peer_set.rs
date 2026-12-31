@@ -1576,8 +1576,8 @@ impl Tree {
             })
         };
         // An independent root consumer can also keep a shared provider.
-        // A stale subtree needs a production path all the way to the root.
-        let other_consumer = |dep: &Node, production: bool| {
+        // prune_stale_except preserves its optional overlap with a dev pin.
+        let other_consumer = |dep: &Node| {
             dep.edges_in.iter().any(|(from, name)| {
                 if from == &slot || !top(from) {
                     return false;
@@ -1592,11 +1592,9 @@ impl Tree {
                     && !root.bundles(&source.name)
                     && !source.bundles(name)
                     && matches!(request.kind, Prod | Optional | Peer)
-                    && (!production || request.kind == Prod)
                     && self.edge_valid(request)
                     && root.edges_out.get(&source.name).is_some_and(|pin| {
                         direct_peer_owner(pin)
-                            && (!production || pin.kind == Prod)
                             && pin.to.as_ref() == Some(from)
                             && self.edge_valid(pin)
                     })
@@ -1655,16 +1653,12 @@ impl Tree {
                         && !dep.requested_optional_peer
                         && dep.edges_in.len() == 1
                         && !root.bundles(&dep.name);
-                    // Pruning ends at a valid production pin. Its own
+                    // Pruning ends at a retained project pin. Its own
                     // subtree must pass the usual placement checks.
                     if pruning && root.bundles(&dep.name) {
                         return false;
                     }
-                    let pruning = pruning
-                        && !root.edges_out.get(&edge.name).is_some_and(|pin| {
-                            pin.kind == Prod && pin.to == edge.to && self.edge_valid(pin)
-                        })
-                        && !other_consumer(dep, true);
+                    let pruning = pruning && !root_provider(edge) && !other_consumer(dep);
                     if pruning && (dep.edges_in.len() != 1 || dep.requested_optional_peer) {
                         return false;
                     }
@@ -1672,7 +1666,7 @@ impl Tree {
                         && (!edge.optional()
                             || stale_peer
                             || root_provider(edge)
-                            || other_consumer(dep, false));
+                            || other_consumer(dep));
                     let private = owner.location != node.location
                         && dep.in_node_modules() == Some(owner.location.as_str());
                     if !(top(&dep.location) || private && !edge.peer())

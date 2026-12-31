@@ -13,19 +13,20 @@ impl Tree {
         while cursor < set.len() {
             let node = &self.inventory.nodes[set[cursor]];
             for edge in node.edges_out.values() {
-                if let Some(to) = edge
-                    .to
-                    .as_deref()
-                    .filter(|_| edge.peer() && self.edge_valid(edge))
+                // A missing peerOptional edge is valid, but cannot
+                // contribute a member to the peer group.
+                if edge.peer()
+                    && let Some(to) = edge.to.as_deref()
+                    && self.inventory.get(to).is_some()
+                    && self.edge_valid(edge)
                 {
                     set.insert(to);
                 }
             }
             if incoming {
-                for (from, name) in &node.edges_in {
-                    let edge = &self.inventory.nodes[from].edges_out[name];
+                for (source, edge) in self.live_incoming(node) {
                     if edge.peer() && self.edge_valid(edge) {
-                        set.insert(from);
+                        set.insert(source.location.as_str());
                     }
                 }
             }
@@ -40,10 +41,8 @@ impl Tree {
         };
         let mut entries = Vec::new();
         for peer in self.peer_closure(&node.location, true) {
-            let incoming = &self.inventory.nodes[peer].edges_in;
-            let mut roots = incoming.iter().filter_map(|(from, name)| {
-                let source = &self.inventory.nodes[from];
-                let edge = &source.edges_out[name];
+            let member = &self.inventory.nodes[peer];
+            let mut roots = self.live_incoming(member).filter_map(|(source, edge)| {
                 ((!edge.peer() || self.is_top_for_peers(source)) && self.edge_valid(edge))
                     .then_some(edge)
             });

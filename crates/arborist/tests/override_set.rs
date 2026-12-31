@@ -507,3 +507,36 @@ fn virtual_override_references_index_string_declarations() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/override-set.js getEdgeRule and
+// test/dep-valid.js "invalid tag name". Only a matching, qualified
+// rule needs to parse the request. Later rules cannot mask the error.
+#[test]
+fn qualified_override_reports_an_invalid_raw_request_before_matching_later_rules() {
+    use modpkg_arborist::{Node, Shrinkwrap};
+
+    for (rules, invalid) in [
+        (json!({"a@^1":"1","a":"2"}), true),
+        (json!({"a":"2","a@^1":"1"}), false),
+        (json!({"other@^1":"1"}), false),
+    ] {
+        let project = json!({"dependencies":{"a":"bad tag"},"overrides":rules});
+        let mut root = Node::new("", project).unwrap();
+        let detached = root.load_root_overrides();
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+            "":{"dependencies":{"host":"1"},"overrides":rules},
+            "node_modules/host":{"version":"1.0.0","dependencies":{"a":"bad tag"}}
+        }}))
+        .unwrap();
+        let attached = Arborist::load_from_shrinkwrap(lock, None).map(|_| ());
+        for result in [detached, attached] {
+            if invalid {
+                let error = result.unwrap_err();
+                assert_eq!(error.code, "EINVALIDTAGNAME");
+                assert!(error.message.contains("a@bad tag"));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}

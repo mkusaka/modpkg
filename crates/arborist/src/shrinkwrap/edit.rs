@@ -3,7 +3,7 @@
 //! existing legacy tree independently of the package table, as in npm's
 //! commit without an attached Arborist tree.
 use super::{legacy, Shrinkwrap};
-use crate::{Error, Flags, Node};
+use crate::{node::detached::folder_name, Error, Flags, Node};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -314,6 +314,15 @@ impl LockfileEditor {
         Ok(meta)
     }
 
+    fn project_root(&self) -> Option<&Path> {
+        let dir = self.filename.parent()?;
+        Some(if self.hidden {
+            dir.parent().unwrap_or(dir)
+        } else {
+            dir
+        })
+    }
+
     /// Rebase metadata on the actual target of a linked project. A detached
     /// target keeps its existing graph flags when the link becomes the root.
     pub fn add_link_root(&mut self, tree: &crate::Tree, location: &str) -> Result<(), Error> {
@@ -323,29 +332,81 @@ impl LockfileEditor {
         let target = link.target();
         let base = target.location.as_str();
         let flags = tree.calc_dep_flags(Flags::default());
+        let bundled = tree.inspected_bundle_members();
         let mut packages = serde_json::Map::new();
         for (path, node) in tree.inventory.iter() {
-            let relative = if path == base {
-                ""
-            } else if base.is_empty() {
-                path
-            } else if let Some(suffix) = path.strip_prefix(base).and_then(|p| p.strip_prefix('/')) {
-                suffix
-            } else {
+            let Some(relative) = legacy::package_key(path, base) else {
                 continue;
             };
+            let failed = node.inert() && !crate::node::truthy(&node.package["version"]);
+            if failed && !relative.is_empty() {
+                continue;
+            }
             let mut meta = Shrinkwrap::meta_with_tree(node, flags[path], Some(tree))?;
             if let Some(dest) = &node.target {
                 let rel = crate::relpath::relpath(Path::new(base), Path::new(dest));
                 meta["resolved"] = rel.into();
+            } else {
+                if bundled.contains(path) {
+                    meta["inBundle"] = true.into();
+                }
+                // Virtual rows store file specs relative to the original
+                // project. An absolute file spec already identifies its
+                // destination, so use the new lock's directory directly.
+                if let Some(dest) = meta["resolved"]
+                    .as_str()
+                    .and_then(|spec| spec.strip_prefix("file:"))
+                    .map(Path::new)
+                {
+                    let from = if dest.is_absolute() {
+                        self.project_root().unwrap_or(Path::new(base))
+                    } else {
+                        Path::new(base)
+                    };
+                    let rel = crate::relpath::relpath(from, dest);
+                    meta["resolved"] = format!("file:{rel}").into();
+                }
             }
-            packages.insert(relative.into(), meta);
+            // commit includes a project entry only when it has fields.
+            // An empty child, in contrast, can be a valid local package.
+            if !relative.is_empty() || meta.as_object().is_some_and(|row| !row.is_empty()) {
+                packages.insert(relative.into(), meta);
+            }
         }
+        let packages = Value::Object(packages);
+        // Keep the same live graph for commit(Some(1)) and commit(Some(2)).
+        // Rehydrating the rebased table would lose individual link flags.
+        let dependencies = if self.hidden {
+            None
+        } else {
+            Some(tree.walk_legacy_dependencies(&packages, false, false, Some(&flags), base)?)
+        };
         self.clear();
-        self.data["packages"] = Value::Object(packages);
-        self.data["name"] = target.package_name().into();
-        if let Some(version) = &target.version {
-            self.data["version"] = version.clone().into();
+        self.data["packages"] = packages;
+        // A reset hidden lock has no inherited header and commit skips
+        // #buildLegacyLockfile entirely.
+        let Some(dependencies) = dependencies else {
+            return Ok(());
+        };
+        if dependencies.is_empty() {
+            self.data
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("dependencies");
+        } else {
+            self.data["dependencies"] = Value::Object(dependencies);
+        }
+        // The target is the metadata root but not Node.root. The
+        // legacy header therefore retains aliases and reads the live
+        // manifest even if the link still has an earlier snapshot.
+        let name = &target.package["name"];
+        self.data["name"] = if crate::node::truthy(name) {
+            name.clone()
+        } else {
+            target.name.clone().into()
+        };
+        if let Some(version) = target.legacy_registry_version() {
+            self.data["version"] = version;
         }
         if flags[base].extraneous {
             self.data["extraneous"] = true.into();
@@ -362,15 +423,8 @@ impl LockfileEditor {
                 self.data["name"] = node.package["name"].clone();
             } else if !node.name.is_empty() {
                 self.data["name"] = node.name.clone().into();
-            } else if let Some(dir) = self.filename.parent() {
-                let root = if self.hidden {
-                    dir.parent().unwrap_or(dir)
-                } else {
-                    dir
-                };
-                if let Some(name) = crate::node::detached::folder_name(root) {
-                    self.data["name"] = name.into();
-                }
+            } else if let Some(name) = self.project_root().and_then(folder_name) {
+                self.data["name"] = name.into();
             }
             if crate::node::truthy(&node.package["version"]) {
                 self.data["version"] = node.package["version"].clone();
@@ -513,15 +567,9 @@ impl LockfileEditor {
     /// can contain missing manifests and detached filesystem targets that
     /// are not permitted as input to frozen installation.
     pub fn commit_actual(&self, tree: &crate::Tree) -> Result<Value, Error> {
-        let path = self
-            .filename
-            .parent()
+        let root = self
+            .project_root()
             .ok_or_else(|| Error::new("ENOENT", "Missing lockfile directory"))?;
-        let root = if self.hidden {
-            path.parent().unwrap_or(path)
-        } else {
-            path
-        };
         let project = tree
             .root()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing project root"))?;
@@ -778,6 +826,41 @@ fn inert_commit_reads_the_current_package_version() {
             if let Some(meta) = entry {
                 assert_eq!(meta["version"], version);
             }
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/shrinkwrap.js "skip inert nodes in commit"
+// and "shrinkwrap where root is a link node". The project row can
+// disappear, but only failed versionless children are omitted.
+#[cfg(test)]
+#[test]
+fn linked_commit_skips_empty_project_metadata_and_inert_children() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = "actual/project/path";
+    let link = "node_modules/path";
+    let slot = "actual/project/path/node_modules/kid";
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"dependencies":{"path":"file:actual/project/path"}},
+        (link):{"link":true,"resolved":target},
+        (target):{"name":"path"},
+        (slot):{"name":"kid"},
+        "actual/project/path/node_modules/local":{"name":"local"}
+    }}))
+    .unwrap();
+    let mut tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for hidden in [false, true] {
+        let mut editor = LockfileEditor::reset(&tmp.path().join(target), hidden).unwrap();
+        for version in ["", "2.0.0"] {
+            let child = &mut tree.inventory.nodes[slot];
+            child.failed_optional = true;
+            child.package["version"] = version.into();
+            editor.add_link_root(&tree, link).unwrap();
+            let packages = &editor.commit(None).unwrap()["packages"];
+            assert!(packages.get("").is_none());
+            assert!(packages.get("node_modules/local").is_some());
+            let kid = packages.get("node_modules/kid");
+            assert_eq!(kid.is_some(), !version.is_empty());
         }
     }
 }

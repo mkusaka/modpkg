@@ -1,6 +1,6 @@
 //! Node relationships. Cross-node lookups go through the owning
 //! inventory so an edited graph cannot retain stale pointers.
-use crate::{Node, Tree};
+use crate::{Edge, Node, Tree};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
@@ -54,45 +54,65 @@ impl Node {
         self.matches_release(current, link.version())
     }
 
+    fn same_project_path(&self, tree: &Tree, other: &Self, other_tree: &Tree) -> bool {
+        let path = |tree: &Tree, node: &Node| {
+            let base = tree.inventory.known_root_path()?;
+            modpkg_npm_package_arg::node_resolve(&base.join(&node.location)).ok()
+        };
+        match (path(tree, self), path(other_tree, other)) {
+            (Some(left), Some(right)) => left == right,
+            _ => self.location == other.location,
+        }
+    }
+
     // Links in different inventories may share a location without sharing
     // a package. Resolve each side before applying npm's identity priority.
     pub(crate) fn matches_in(&self, tree: &Tree, other: &Self, other_tree: &Tree) -> bool {
-        let (Some(left), Some(right)) = (&self.target, &other.target) else {
-            if self.target.is_none()
-                && other.target.is_none()
-                && self.is_top()
-                && other.is_top()
-                && !(tree.is_project_root(self) && other_tree.is_project_root(other))
-            {
-                // A physical workspace is a top but not a project root.
-                // Its location cannot establish package identity.
-                return std::ptr::eq(self, other)
-                    || self.name == other.name && self.matches_package(other);
-            }
-            return self.matches_installed(other, other_tree)
-                || std::ptr::eq(tree, other_tree)
-                    && self.target.is_none()
-                    && other.target.is_none()
-                    && self.name == other.name
-                    && self.same_lock_resolution(other);
-        };
         if self.name != other.name {
             return false;
         }
-        let (Some(a), Some(b)) = (tree.inventory.get(left), other_tree.inventory.get(right)) else {
-            return false;
-        };
-        if std::ptr::eq(a, b) {
+        match (&self.target, &other.target) {
+            (None, None) => self.matches_physical(tree, other, other_tree),
+            (Some(left), Some(right)) => {
+                let Some(a) = tree.inventory.get(left) else {
+                    return false;
+                };
+                let Some(b) = other_tree.inventory.get(right) else {
+                    return false;
+                };
+                a.target.is_none()
+                    && b.target.is_none()
+                    && a.name == b.name
+                    && a.matches_physical(tree, b, other_tree)
+            }
+            _ => self.matches_installed(other, other_tree),
+        }
+    }
+
+    fn matches_physical(&self, tree: &Tree, other: &Self, other_tree: &Tree) -> bool {
+        if std::ptr::eq(self, other) {
             return true;
         }
-        if a.target.is_some() || b.target.is_some() || a.name != b.name {
-            return false;
+        // A physical workspace is a top but not a project root.
+        if tree.is_project_root(self) && other_tree.is_project_root(other) {
+            return self.same_project_path(tree, other, other_tree);
         }
-        if tree.is_project_root(a) && other_tree.is_project_root(b) {
-            return left == right;
+        // loadVirtual resolves local files from each lock's own directory.
+        // Keep integrity authoritative even when the archives move.
+        if tree.inventory.virtual_inspection && other_tree.inventory.virtual_inspection {
+            let file = |node: &Node, tree: &Tree| {
+                let base = tree.inventory.known_root_path()?;
+                let source = node.package["resolved"].as_str()?;
+                source.strip_prefix("file:")?;
+                let spec = modpkg_npm_package_arg::npa(source, base).ok()?;
+                spec.fetch_spec
+            };
+            if let (Some(a), Some(b)) = (file(self, tree), file(other, other_tree)) {
+                return self.matching_integrity(other).unwrap_or(a == b);
+            }
         }
-        // A linked folder can be a physical top without being a project root.
-        a.matches_package(b)
+        self.matches_package(other)
+            || std::ptr::eq(tree, other_tree) && self.same_lock_resolution(other)
     }
 
     // loadVirtual assigns consistentResolve(sw.resolved) before matches.
@@ -101,10 +121,7 @@ impl Node {
     fn same_lock_resolution(&self, other: &Self) -> bool {
         use modpkg_npm_package_arg::{npa, Kind};
         use std::path::Component;
-        if [self, other]
-            .iter()
-            .all(|n| n.package_integrity().is_some_and(|s| !s.is_empty()))
-        {
+        if self.matching_integrity(other).is_some() {
             return false;
         }
         let normalize = |node: &Self| {
@@ -141,12 +158,15 @@ impl Node {
         self.resolved_from(Path::new(".")).map(Cow::Owned)
     }
 
+    fn matching_integrity(&self, other: &Self) -> Option<bool> {
+        let a = self.package_integrity().filter(|s| !s.is_empty())?;
+        let b = other.package_integrity().filter(|s| !s.is_empty())?;
+        Some(a == b)
+    }
+
     fn matches_package(&self, other: &Self) -> bool {
-        if let (Some(a), Some(b)) = (
-            self.package_integrity().filter(|s| !s.is_empty()),
-            other.package_integrity().filter(|s| !s.is_empty()),
-        ) {
-            return a == b;
+        if let Some(same) = self.matching_integrity(other) {
+            return same;
         }
         if let (Some(a), Some(b)) = (self.identity_resolution(), other.identity_resolution()) {
             return a == b;
@@ -216,18 +236,36 @@ impl Tree {
     /// Classify the incoming request types, including unsatisfied edges.
     /// Fetch authorization instead uses registry_package_names.
     pub fn is_registry_dependency(&self, node: &Node) -> bool {
-        !node.edges_in.is_empty()
-            && node.edges_in.iter().all(|(from, key)| {
-                self.inventory
-                    .get(from)
-                    .and_then(|n| n.edges_out.get(key))
-                    .is_some_and(|edge| {
-                        // Node.isRegistryDependency calls npa(edge.spec).
-                        // The spec can already include a registry name.
-                        modpkg_npm_package_arg::npa(&edge.spec, Path::new("."))
-                            .is_ok_and(|spec| spec.registry == Some(true))
-                    })
-            })
+        let mut found = false;
+        for (_, edge) in self.live_incoming(node) {
+            // Node.isRegistryDependency calls npa(edge.spec).
+            // The spec can already include a registry name.
+            if !modpkg_npm_package_arg::npa(&edge.spec, Path::new("."))
+                .is_ok_and(|spec| spec.registry == Some(true))
+            {
+                return false;
+            }
+            found = true;
+        }
+        found
+    }
+
+    // A removed or replaced owner may still appear in the reverse
+    // index until the next edge reload. npm follows live Edge objects.
+    fn live_request(&self, node: &Node, key: &(String, String)) -> Option<(&Node, &Edge)> {
+        let (from, name) = key;
+        let source = self.inventory.get(from)?;
+        let edge = source.edges_out.get(name)?;
+        (edge.to.as_deref() == Some(node.location.as_str())).then_some((source, edge))
+    }
+
+    pub(crate) fn live_incoming<'a>(
+        &'a self,
+        node: &'a Node,
+    ) -> impl Iterator<Item = (&'a Node, &'a Edge)> {
+        node.edges_in
+            .iter()
+            .filter_map(move |key| self.live_request(node, key))
     }
 
     pub(super) fn workspace_edge_for(&self, node: &Node) -> Option<&crate::Edge> {
@@ -351,9 +389,9 @@ impl Tree {
                         continue;
                     }
                     owner = None;
-                    if let Some((from, _)) = node.edges_in.get(i) {
+                    if let Some(key) = node.edges_in.get(i) {
                         pending.push(Step::Consumer(node, parent, i + 1));
-                        if let Some(consumer) = self.inventory.get(from) {
+                        if let Some((consumer, _)) = self.live_request(node, key) {
                             pending.push(Step::Enter(consumer));
                         }
                     }
@@ -412,6 +450,61 @@ mod tests {
     use super::*;
     use crate::Inventory;
     use serde_json::json;
+
+    // npm/cli 7acc3775 test/node.js "same resolved means same thing,
+    // if no integrity" and load-virtual.js #loadNode. Identical relative
+    // file specs may resolve to different archives in separate projects.
+    #[test]
+    fn virtual_file_identity_uses_each_lock_directory_after_integrity() {
+        let make = |base: &str, source: &str, integrity: &str| {
+            let mut inventory = Inventory::with_root_path(base);
+            inventory.virtual_inspection = true;
+            inventory.add(Node::new("", json!({})).unwrap());
+            let pkg = json!({"name":"x","resolved":source,"integrity":integrity});
+            inventory.add(Node::new("node_modules/x", pkg).unwrap());
+            Tree::from_inventory(inventory, false)
+        };
+        for (source, left, right, expected) in [
+            ("file:x.tgz", "", "", false),
+            ("file:x.tgz", "sha512-a", "", false),
+            ("file:x.tgz", "sha512-a", "sha512-a", true),
+            ("file:../a/x.tgz", "", "", true),
+            ("file:../a/x.tgz", "sha512-a", "sha512-b", false),
+        ] {
+            let a = make("a", "file:x.tgz", left);
+            let b = make("b", source, right);
+            let x = a.inventory.get("node_modules/x").unwrap();
+            let y = b.inventory.get("node_modules/x").unwrap();
+            assert_eq!(x.matches_in(&a, y, &b), expected);
+            assert_eq!(y.matches_in(&b, x, &a), expected);
+        }
+    }
+
+    // npm/cli 7acc3775 test/node.js "root nodes do not match if paths
+    // differ". Equal package identity and empty locations are insufficient
+    // for separate projects, even when compared through self-links.
+    #[test]
+    fn project_roots_compare_known_paths_across_inventories() {
+        let make = |base: &str| {
+            let mut inventory = Inventory::with_root_path(base);
+            let pkg = json!({"name":"x","version":"1.2.3"});
+            inventory.add(Node::new("", pkg.clone()).unwrap());
+            let mut link = Node::new("node_modules/x", pkg).unwrap();
+            link.target = Some(String::new());
+            inventory.add(link);
+            Tree::from_inventory(inventory, false)
+        };
+        let a = make("a/x");
+        for (path, expected) in [("a/x", true), ("a/lib/../x", true), ("b/x", false)] {
+            let b = make(path);
+            for location in ["", "node_modules/x"] {
+                let left = a.inventory.get(location).unwrap();
+                let right = b.inventory.get(location).unwrap();
+                assert_eq!(left.matches_in(&a, right, &b), expected);
+                assert_eq!(right.matches_in(&b, left, &a), expected);
+            }
+        }
+    }
 
     // npm/cli 7acc3775 test/node.js "detect that two nodes are the same
     // thing". The path shortcut in Node.matches is for project roots only.

@@ -23,10 +23,14 @@ impl Tree {
         while cursor < deps.len() {
             let node = &self.inventory.nodes[&deps[cursor]];
             for edge in node.edges_out.values() {
-                if let Some(to) = edge.to.as_ref().filter(|_| filter(edge)) {
-                    if boundary == 0 || !deps.contains(to) {
-                        deps.insert(to.clone());
-                    }
+                // A detached optional dependency can still satisfy the
+                // filter. Only follow it if it remains in the inventory.
+                if let Some(to) = edge.to.as_ref()
+                    && (boundary == 0 || !deps.contains(to))
+                    && self.inventory.get(to).is_some()
+                    && filter(edge)
+                {
+                    deps.insert(to.clone());
                 }
             }
             cursor += 1;
@@ -37,9 +41,10 @@ impl Tree {
         let mut queue = Vec::new();
         for (index, path) in deps.iter().enumerate().skip(boundary) {
             let node = &self.inventory.nodes[path];
-            if node.edges_in.iter().any(|(from, name)| {
-                !deps.contains(from) && filter(&self.inventory.nodes[from].edges_out[name])
-            }) {
+            if self
+                .live_incoming(node)
+                .any(|(source, edge)| !deps.contains(&source.location) && filter(edge))
+            {
                 queue.push(index);
             }
         }

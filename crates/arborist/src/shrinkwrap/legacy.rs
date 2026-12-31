@@ -436,6 +436,18 @@ fn link_target(source: &str) -> Result<String, Error> {
     Ok(parts.join("/"))
 }
 
+// A link-root lock rebases only the target subtree. Keep similarly
+// prefixed siblings out of both the modern table and the legacy walk.
+pub(super) fn package_key<'a>(location: &'a str, base: &str) -> Option<&'a str> {
+    if base.is_empty() {
+        Some(location)
+    } else if location == base {
+        Some("")
+    } else {
+        location.strip_prefix(base)?.strip_prefix('/')
+    }
+}
+
 // npm/cli 7acc3775 shrinkwrap.js compares only the final section at equal depth.
 fn legacy_request_key(location: &str) -> (usize, &str) {
     let mut parts = location.rsplit("node_modules");
@@ -1035,15 +1047,16 @@ impl Tree {
         packages: &Value,
         flags: Option<&indexmap::IndexMap<&str, crate::Flags>>,
     ) -> Result<Map<String, Value>, Error> {
-        self.walk_legacy_dependencies(packages, false, false, flags)
+        self.walk_legacy_dependencies(packages, false, false, flags, "")
     }
 
-    fn walk_legacy_dependencies(
+    pub(super) fn walk_legacy_dependencies(
         &self,
         packages: &Value,
         strict: bool,
         omit_resolved: bool,
         flags: Option<&indexmap::IndexMap<&str, crate::Flags>>,
+        base: &str,
     ) -> Result<Map<String, Value>, Error> {
         struct Frame<'a> {
             target: &'a str,
@@ -1058,7 +1071,10 @@ impl Tree {
             let Some(parent) = node.in_node_modules() else {
                 continue;
             };
-            if packages.get(location).is_some() || !self.is_archive_member(node) {
+            let Some(key) = package_key(location, base) else {
+                continue;
+            };
+            if packages.get(key).is_some() || !self.is_archive_member(node) {
                 children.entry(parent).or_default().push(node);
             }
         }
@@ -1071,11 +1087,11 @@ impl Tree {
         };
         let installed = |path: &str| children.get(path).map(Vec::as_slice).unwrap_or_default();
         let mut stack = vec![Frame {
-            target: "",
+            target: base,
             name: "",
             entry: Value::Null,
             dependencies: Map::new(),
-            children: installed("").iter(),
+            children: installed(base).iter(),
         }];
         loop {
             let current = stack.len() - 1;
@@ -1093,7 +1109,7 @@ impl Tree {
                 stack.push(Frame {
                     target,
                     name: &node.name,
-                    entry: self.legacy_entry(packages, node, depender, omit_resolved, flags),
+                    entry: self.legacy_entry(packages, node, depender, omit_resolved, flags, base),
                     dependencies: Map::new(),
                     children: installed(target).iter(),
                 });
@@ -1125,12 +1141,18 @@ impl Tree {
         depender: &crate::Node,
         omit_resolved: bool,
         flags: Option<&indexmap::IndexMap<&str, crate::Flags>>,
+        base: &str,
     ) -> Value {
         let location = node.location.as_str();
-        let meta = &packages[location];
+        let meta = &packages[package_key(location, base).unwrap_or(location)];
         let mut legacy = json!({});
         if let Some(target) = &node.target {
-            legacy["version"] = format!("file:{target}").into();
+            let dest = if base.is_empty() {
+                target.as_str()
+            } else {
+                meta["resolved"].as_str().unwrap_or(target)
+            };
+            legacy["version"] = format!("file:{dest}").into();
             // #buildLegacyLockfile reads node.extraneous, not
             // node.target.extraneous. Only an externally supplied
             // package table needs the loadVirtual target fallback.
@@ -1270,7 +1292,7 @@ impl Tree {
                     || !targets.insert(target)
             })
         }) {
-            return self.walk_legacy_dependencies(packages, true, omit_resolved, Some(flags));
+            return self.walk_legacy_dependencies(packages, true, omit_resolved, Some(flags), "");
         }
         // Descendants of a workspace are physically under its target, but
         // serialized as children of the link in v1.
@@ -1291,7 +1313,7 @@ impl Tree {
                 .and_then(|t| self.inventory.get(t))
                 .unwrap_or(node);
             let mut legacy =
-                self.legacy_entry(packages, node, depender, omit_resolved, Some(flags));
+                self.legacy_entry(packages, node, depender, omit_resolved, Some(flags), "");
             if let Some(mut nested) = (!depender.location.is_empty())
                 .then(|| children.shift_remove(&depender.location))
                 .flatten()

@@ -1519,17 +1519,44 @@ impl Tree {
         deferred: &[String],
         preserve_flags: bool,
     ) {
-        let stale: Vec<_> = self
-            .flags_for_install(Flags::default(), keep_optional_peers)
-            .into_iter()
-            .filter(|(loc, flags)| flags.extraneous && !self.shadowed_local(loc, None))
-            .filter(|(loc, _)| !installed_only || crate::node::package_parent(loc).is_some())
-            .filter(|(loc, _)| !deferred.iter().any(|slot| slot == *loc))
-            .map(|(loc, _)| loc.to_owned())
-            .collect();
+        let flags = self.flags_for_install(Flags::default(), keep_optional_peers);
+        let mut stale = Vec::new();
+        let mut overlaps = indexmap::IndexSet::new();
+        for (&loc, state) in &flags {
+            if !state.extraneous
+                || self.shadowed_local(loc, None)
+                || installed_only && crate::node::package_parent(loc).is_none()
+                || deferred.iter().any(|slot| slot == loc)
+            {
+                continue;
+            }
+            stale.push(loc.to_owned());
+            // #fixDepFlags runs before #idealTreePrune. A reachable but
+            // extraneous optional peer can contribute an optional path
+            // to a surviving dev dependency. A disconnected package has
+            // all flags set and cannot supply this path.
+            if self.original.is_some() && state.peer && state.optional && !state.dev {
+                let node = &self.inventory.nodes[loc];
+                // Link targets are reached without an outgoing edge.
+                let children = node
+                    .edges_out
+                    .values()
+                    .filter(|edge| edge.kind != crate::EdgeType::Dev)
+                    .filter_map(|edge| edge.to.as_deref());
+                for to in children.chain(node.target.as_deref()) {
+                    if flags
+                        .get(to)
+                        .is_some_and(|f| !f.extraneous && (f.dev_optional || f.optional))
+                    {
+                        overlaps.insert(to);
+                    }
+                }
+            }
+        }
         if stale.is_empty() {
             return;
         }
+        let overlaps = overlaps.into_iter().map(str::to_owned).collect();
         let mut removed = Vec::new();
         for loc in stale {
             if let Some(node) = self.inventory.delete(&loc) {
@@ -1539,6 +1566,7 @@ impl Tree {
             }
         }
         self.resolve_edges();
+        self.inventory.pruned_optional_paths = overlaps;
         // npm retains the flags calculated just before pruning. Keep
         // the actual fallback edge visible for inspection without adding
         // an optional path to the previously shadowed provider.
@@ -1590,4 +1618,40 @@ fn late_hoists_recheck_the_failed_optional_request() {
         assert_eq!(private.is_some_and(Node::inert), shadow);
         assert!(!tree.inventory.get("node_modules/x").unwrap().inert());
     }
+}
+
+// npm/cli 7acc3775 test/calc-dep-flags.js "multiple links to one
+// target keep the most permissive flags", combined with #fixDepFlags.
+// The stale peer links have no edgesOut. Their shared target retains
+// its devOptional overlap when only the dev alias survives pruning.
+#[cfg(test)]
+#[test]
+fn advisory_links_preserve_one_optional_path_to_a_shared_dev_target() {
+    use serde_json::json;
+
+    let lock = crate::Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"dependencies":{"plugin":"1"},"devDependencies":{"alias":"file:tools"}},
+        "node_modules/plugin":{
+            "version":"1.0.0","peerDependencies":{"tools":"1","other":"1"},
+            "peerDependenciesMeta":{"tools":{"optional":true},"other":{"optional":true}}
+        },
+        "node_modules/tools":{"link":true,"resolved":"tools"},
+        "node_modules/other":{"link":true,"resolved":"tools"},
+        "node_modules/alias":{"link":true,"resolved":"tools"},
+        "tools":{"name":"tools","version":"1.0.0","dependencies":{"kid":"1"}},
+        "tools/node_modules/kid":{"version":"1.0.0"}
+    }}))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let before = tree.calc_dep_flags(Flags::default());
+    assert!(before["tools"].dev_optional);
+    assert!(before["tools/node_modules/kid"].dev_optional);
+    tree.prune_stale_except(false, false, &[], true);
+    assert_eq!(tree.inventory.pruned_optional_paths, ["tools"]);
+    let after = tree.calc_dep_flags(Flags::default());
+    assert!(!after.contains_key("node_modules/tools"));
+    assert!(!after.contains_key("node_modules/other"));
+    assert!(after["node_modules/alias"].dev);
+    assert!(after["tools"].dev_optional);
+    assert!(after["tools/node_modules/kid"].dev_optional);
 }

@@ -513,3 +513,33 @@ fn optional_failures_preserve_the_boundary_and_shared_cycles() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/optional-set.js "shared-dep" after opt-p
+// has been removed entirely. It cannot become a parent of the next
+// failure or prevent the surviving owner from collecting its child.
+#[test]
+fn detached_optional_consumers_do_not_extend_the_failure_boundary() {
+    let first = "node_modules/opt-p";
+    let second = "node_modules/opt-q";
+    let shared = "node_modules/shared-dep";
+    let mut tree = graph(json!({
+        "":{"optionalDependencies":{"opt-p":"1","opt-q":"1"}},
+        (first):{"version":"1.0.0","dependencies":{"shared-dep":"1"}},
+        (second):{"version":"1.0.0","dependencies":{"shared-dep":"1"}},
+        (shared):{"version":"1.0.0"}
+    }));
+    let inert = IndexSet::new();
+    let before = tree.optional_set(second, &inert).unwrap();
+    assert_eq!(before.len(), 1);
+    tree.inventory.delete(first).unwrap();
+    for start in [shared, second] {
+        let set = tree.optional_set(start, &inert).unwrap();
+        assert_eq!(set.len(), 2);
+        assert!(set.contains(second));
+        assert!(set.contains(shared));
+    }
+    tree.inventory.delete(shared).unwrap();
+    let last = tree.optional_set(second, &inert).unwrap();
+    assert_eq!(last.len(), 1);
+    assert!(last.contains(second));
+}

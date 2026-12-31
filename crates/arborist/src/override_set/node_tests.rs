@@ -386,3 +386,44 @@ fn empty_override_metadata_does_not_change_peer_placement() {
         "2.0.0"
     );
 }
+
+// npm/cli 7acc3775 test/node.js "updateOverridesEdgeInRemoved calls
+// recalculateOutEdgesOverrides when new override set exists". Exercise
+// both sides with observable requests instead of spying on the method.
+#[test]
+fn removing_the_last_override_defers_outgoing_edge_recalculation() {
+    let original = consumer("a", json!({"child":"2"}));
+    let replacement = consumer("a", json!({"child":"3"}));
+    let unrelated = consumer("a", json!({"other":"4"}));
+    let pkg = json!({"name":"a","dependencies":{"child":"1"}});
+    let mut node = Node::new("node_modules/a", pkg).unwrap();
+    node.inherit_overrides(&original, &original).unwrap();
+    assert_eq!(node.edges_out["child"].spec, "2");
+
+    let changed = node.remove_override_source(&original, &original, &[&replacement]);
+    assert!(changed.unwrap());
+    assert!(node.has_overrides());
+    assert_eq!(node.edges_out["child"].spec, "3");
+    let changed = node.remove_override_source(&replacement, &replacement, &[]);
+    assert!(changed.unwrap());
+    assert!(!node.has_overrides());
+    assert_eq!(node.edges_out["child"].spec, "3");
+    assert_eq!(node.edges_out["child"].raw_spec, "1");
+
+    node.inherit_overrides(&unrelated, &unrelated).unwrap();
+    assert_eq!(node.edges_out["child"].spec, "1");
+    assert!(node.edges_out["child"].override_key.is_none());
+}
+
+// npm/cli 7acc3775 lib/node.js overridden considers only incoming
+// edges still attached to this package. A matching rule and version
+// at the old location cannot override a detached provider.
+#[test]
+fn overridden_requires_the_live_incoming_binding() {
+    let mut tree = transitive("1.0.0", "1.0.0");
+    check_overridden(&tree, true);
+    tree.inventory.nodes[BAR].edges_out["baz"].to = None;
+    check_overridden(&tree, false);
+    tree.inventory.nodes[BAR].edges_out["baz"].to = Some(BAZ.into());
+    check_overridden(&tree, true);
+}

@@ -162,16 +162,16 @@ impl CanPlaceDep {
                         && target.location.is_empty()
                         && provider.target.is_none()
                         && target.placement_edge(&peer.name).is_some()
-                        && provider.edges_in.iter().all(|(from, name)| {
+                        && tree.live_incoming(provider).all(|(source, request)| {
                             // A root replacement removes the old consumer's
                             // peer edge. Only surviving constraints need to
                             // intersect the incoming peer range.
                             if current.is_some_and(|old| {
-                                old.location == *from && !old.dep_valid(&edge.spec)
+                                old.location == source.location && !old.dep_valid(&edge.spec)
                             }) {
                                 return true;
                             }
-                            let constraint = &tree.inventory.nodes[from].edges_out[name].spec;
+                            let constraint = &request.spec;
                             modpkg_node_semver::intersects(constraint, &peer.spec).unwrap_or(false)
                         });
                     let can_force = self.force_peer_deps
@@ -253,11 +253,13 @@ impl CanPlaceDep {
     ) -> Placement {
         if target.location != source {
             if let Some(current) = tree.resolve(&target.location, name) {
-                for (from, name) in &tree.inventory.nodes[&current].edges_in {
-                    let other = &tree.inventory.nodes[from].edges_out[name];
+                let provider = &tree.inventory.nodes[&current];
+                for (source, other) in tree.live_incoming(provider) {
                     // Node.isDescendantOf follows resolveParent through
                     // both package children and filesystem children.
-                    let descendant = tree.ancestry(from).any(|n| n.location == target.location);
+                    let descendant = tree
+                        .ancestry(&source.location)
+                        .any(|n| n.location == target.location);
                     if descendant && tree.edge_valid(other) && !tree.satisfied_by(other, dep) {
                         return Placement::Conflict;
                     }

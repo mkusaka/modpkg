@@ -2690,3 +2690,138 @@ fn promotion_drops_the_unrequested_optional_peer_subtree() {
         }
     }
 }
+
+// npm/cli 7acc3775 #findHoistableNode and #fixDepFlags (#9249).
+// npm 11.21.3 retains y and z with the independent path's flags after
+// pruning ch. The optional or peer edge can sit on either side of an
+// intermediate consumer, or directly on the project. A dev owner
+// overlaps the stale optional path unless its own request is optional.
+#[test]
+fn promotion_preserves_shared_paths_through_a_pruned_consumer() {
+    use modpkg_arborist::{Flags, Shrinkwrap};
+
+    let dev = "devDependencies";
+    let optional = "optionalDependencies";
+    let peer = "peerDependencies";
+    let prod = "dependencies";
+    for field in [prod, optional, peer] {
+        for (direct, via) in [
+            (optional, None),
+            (optional, Some(prod)),
+            (prod, Some(optional)),
+            (peer, None),
+            (peer, Some(prod)),
+            (prod, Some(peer)),
+            (dev, None),
+            (dev, Some(prod)),
+            (dev, Some(peer)),
+            (dev, Some(optional)),
+        ] {
+            let owner = if via.is_some() { "consumer" } else { "y" };
+            let mut root = json!({"name":"root","dependencies":{"b":"1","plugin":"1"}});
+            root[direct][owner] = json!("1");
+            let mut packages = json!({
+                "":root,
+                "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":"1.0.0"},
+                "node_modules/b/node_modules/util":{
+                    "version":"2.0.0","peerDependencies":{"ch":"1"},
+                    "peerDependenciesMeta":{"ch":{"optional":true}}
+                },
+                "node_modules/ch":{"version":"1.0.0",(field):{"y":"1"}},
+                "node_modules/y":{"version":"1.0.0","dependencies":{"z":"1"}},
+                "node_modules/z":{"version":"1.0.0"}
+            });
+            if let Some(kind) = via {
+                let consumer = json!({"version":"1.0.0",(kind):{"y":"1"}});
+                packages["node_modules/consumer"] = consumer;
+            }
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"requires":true,"packages":packages
+            }))
+            .unwrap();
+            let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let tree = Arborist::build_ideal_tree_with_lock(root, Some(&current), |edge| {
+                panic!("unexpected request for {}@{}", edge.name, edge.spec)
+            })
+            .unwrap();
+            let winner = tree.inventory.get("node_modules/util").unwrap();
+            assert_eq!(winner.version(), "2.0.0");
+            assert!(tree.inventory.get("node_modules/ch").is_none());
+            let flags = tree.calc_dep_flags(Flags::default());
+            let expected = Flags {
+                optional: direct == optional || via == Some(optional),
+                peer: direct == peer || via == Some(peer),
+                dev_optional: direct == dev && via != Some(optional),
+                ..Flags::default()
+            };
+            let omit = Flags {
+                dev: true,
+                ..Flags::default()
+            };
+            for loc in ["node_modules/y", "node_modules/z"] {
+                assert_eq!(flags[loc], expected, "{field} / {direct} / {via:?}");
+                assert!(!tree.should_omit_at(loc, flags[loc], omit));
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #fixDepFlags runs calcDepFlags before #idealTreePrune.
+// npm 11.21.3 commits devOptional for both y and z after dropping ch.
+// Without the stale path y and z remain dev-only.
+#[test]
+fn a_pruned_advisory_peer_contributes_to_the_dev_optional_overlap() {
+    use modpkg_arborist::{Flags, Shrinkwrap};
+
+    let root = json!({"dependencies":{"plugin":"1"},"devDependencies":{"y":"1"}});
+    let fields = ["dependencies", "optionalDependencies", "peerDependencies"];
+    for field in fields.into_iter().chain([""]) {
+        let mut data = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":root,
+            "node_modules/plugin":{
+                "version":"1.0.0","peerDependencies":{"ch":"1"},
+                "peerDependenciesMeta":{"ch":{"optional":true}}
+            },
+            "node_modules/ch":{"version":"1.0.0"},
+            "node_modules/y":{"version":"1.0.0","dependencies":{"z":"1"}},
+            "node_modules/z":{"version":"1.0.0"}
+        }});
+        if !field.is_empty() {
+            data["packages"]["node_modules/ch"][field] = json!({"y":"1"});
+        }
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let manifest = root.clone();
+        let mut tree = Arborist::build_ideal_tree_with_lock(manifest, Some(&current), |edge| {
+            panic!("unexpected request for {}@{}", edge.name, edge.spec)
+        })
+        .unwrap();
+        assert!(tree.inventory.get("node_modules/ch").is_none());
+        let flags = tree.calc_dep_flags(Flags::default());
+        let packages = &tree.lockfile().unwrap()["packages"];
+        let dev = Flags {
+            dev: true,
+            ..Flags::default()
+        };
+        let both = Flags {
+            optional: true,
+            ..dev
+        };
+        for slot in ["node_modules/y", "node_modules/z"] {
+            assert_eq!(flags[slot].dev_optional, !field.is_empty());
+            assert_eq!(tree.should_omit_at(slot, flags[slot], dev), field.is_empty());
+            assert!(tree.should_omit_at(slot, flags[slot], both));
+            assert_eq!(packages[slot].get("devOptional").is_some(), !field.is_empty());
+        }
+        // Editing the project invalidates the overlap even if the same
+        // slots survive. A fresh flag walk sees only the live dev path.
+        let project = tree.inventory.delete("").unwrap();
+        tree.inventory.add(project);
+        assert!(tree.calc_dep_flags(Flags::default())["node_modules/y"].dev);
+    }
+}

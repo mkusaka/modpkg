@@ -15,9 +15,9 @@ impl Tree {
         let mut cursor = 0;
         while cursor < set.len() {
             let node = &self.inventory.nodes[&set[cursor]];
-            for (from, name) in &node.edges_in {
-                if !self.inventory.nodes[from].edges_out[name].optional() {
-                    set.insert(from.clone());
+            for (source, edge) in self.live_incoming(node) {
+                if !edge.optional() {
+                    set.insert(source.location.clone());
                 }
             }
             cursor += 1;

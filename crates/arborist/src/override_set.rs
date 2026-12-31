@@ -179,9 +179,11 @@ impl OverrideSet {
             if rule.key_spec == "*" {
                 return Ok(id);
             }
-            let Ok(spec) = resolve(Some(name), raw, Path::new(".")) else {
-                continue;
-            };
+            // getEdgeRule parses only after matching the name and
+            // checking for '*'. A malformed request at that point is
+            // a parser error, not a miss that can fall through.
+            let spec = resolve(Some(name), raw, Path::new("."))
+                .map_err(|error| Error::new(error.code, error.message))?;
             let spec = spec.sub_spec.as_deref().unwrap_or(&spec);
             let range = match spec.kind {
                 Kind::Git => spec.git_range.as_deref(),
@@ -477,6 +479,8 @@ impl Node {
     }
 
     /// Recalculate a detached node's rules using the surviving consumers.
+    /// With no remaining context, outgoing edges keep their last effective
+    /// requests until a new context arrives or the edges are reloaded.
     pub fn remove_override_source(
         &mut self,
         root: &Node,
@@ -500,7 +504,11 @@ impl Node {
         if next.as_ref() == Some(current) {
             return Ok(false);
         }
-        self.install_context(next, Some(&root.package))?;
+        if next.is_none() {
+            self.override_context = None;
+        } else {
+            self.install_context(next, Some(&root.package))?;
+        }
         Ok(true)
     }
 
@@ -551,17 +559,11 @@ impl Tree {
         if context.rule().name != node.name || context.rule().value.is_empty() {
             return false;
         }
-        node.edges_in.iter().any(|(from, name)| {
-            let Some(source) = self.inventory.get(from) else {
-                return false;
-            };
-            let Some(parent) = &source.override_context else {
-                return false;
-            };
-            let Some(edge) = source.edges_out.get(name) else {
-                return false;
-            };
-            parent.child(edge).applies_to(node, parent)
+        self.live_incoming(node).any(|(source, edge)| {
+            source
+                .override_context
+                .as_ref()
+                .is_some_and(|parent| parent.child(edge).applies_to(node, parent))
         })
     }
 }

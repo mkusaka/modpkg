@@ -846,3 +846,27 @@ fn reassigning_workspaces_replays_displayed_string_requests() {
     }
     assert_eq!(tree.root().unwrap().edges_out["0"].spec, "1");
 }
+
+// npm/cli 7acc3775 test/node.js "node with non registry edge in is
+// not a registry dep" plus getBundler. The same location can be reused
+// for a new package that no longer requests the shared dependency.
+#[test]
+fn replacing_a_consumer_drops_its_registry_and_bundle_votes() {
+    let tar = "node_modules/tar";
+    let registry = "node_modules/registry";
+    let slot = "node_modules/node";
+    let mut tree = graph(json!({
+        "":{"dependencies":{"tar":"","registry":""},"bundleDependencies":["tar"]},
+        (tar):{"version":"1.0.0","dependencies":{"node":"file:node"}},
+        (registry):{"version":"1.0.0","dependencies":{"node":"^1.0.0"}},
+        (slot):{"version":"1.0.0"}
+    }));
+    assert!(!tree.is_registry_dependency(tree.inventory.get(slot).unwrap()));
+    assert_eq!(tree.bundler(slot).unwrap().location, "");
+    let replacement = Node::new(tar, json!({"version":"2.0.0"})).unwrap();
+    tree.inventory.add(replacement);
+    assert!(tree.is_registry_dependency(tree.inventory.get(slot).unwrap()));
+    assert!(tree.bundler(slot).is_none());
+    tree.inventory.delete(registry).unwrap();
+    assert!(!tree.is_registry_dependency(tree.inventory.get(slot).unwrap()));
+}

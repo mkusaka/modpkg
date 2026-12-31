@@ -39,9 +39,7 @@ impl Tree {
             return false;
         }
         let mut private = None;
-        for (from, name) in &current.edges_in {
-            let consumer = &self.inventory.nodes[from];
-            let edge = &consumer.edges_out[name];
+        for (consumer, edge) in self.live_incoming(current) {
             if edge.peer()
                 && !self.is_top_for_peers(current)
                 && consumer.in_node_modules() == current.in_node_modules()
@@ -65,7 +63,7 @@ impl Tree {
                     edge.to.as_deref() != Some(location) && self.edge_valid(edge)
                 })
             });
-            if !removed.contains(from) {
+            if !removed.contains(&consumer.location) {
                 return false;
             }
         }
@@ -105,4 +103,35 @@ fn global_top_dependency_cycles_respect_the_private_replacement_set() {
             );
         }
     }
+}
+
+// npm/cli 7acc3775 lib/node.js canReplaceWith and gather-dep-set.js.
+// Removing a consumer frees the cycle, while a detached optional dep
+// no longer participates in the private dependency closure.
+#[cfg(test)]
+#[test]
+fn replacement_ignores_detached_consumers_of_the_node_and_its_cycle() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"dependencies":{"a":"*","client":"1","owner":"1"}},
+        "node_modules/a":{
+            "version":"1.0.0","dependencies":{"b":"1"},"optionalDependencies":{"maybe":"1"}
+        },
+        "node_modules/b":{"version":"1.0.0","dependencies":{"a":"1"}},
+        "node_modules/maybe":{"version":"1.0.0"},
+        "node_modules/client":{"version":"1.0.0","dependencies":{"a":"1"}},
+        "node_modules/owner":{"version":"1.0.0","dependencies":{"b":"1"}}
+    }}))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let slot = "node_modules/a";
+    let new = Node::new(slot, json!({"version":"2.0.0"})).unwrap();
+    assert!(!tree.can_replace_with(slot, &new, &[]));
+    tree.inventory.delete("node_modules/client").unwrap();
+    tree.inventory.delete("node_modules/maybe").unwrap();
+    assert!(!tree.can_replace_with(slot, &new, &[]));
+    tree.inventory.delete("node_modules/owner").unwrap();
+    assert!(tree.can_replace_with(slot, &new, &[]));
 }

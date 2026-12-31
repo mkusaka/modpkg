@@ -194,7 +194,10 @@ impl Node {
             errors.push(invalid("Inconsistent dependency type"));
             return false;
         }
-        self.valid_spec(&parsed) || fallback(errors)
+        // This API has no installed requestor. Match linkValid using
+        // the parsed request's lexical root, as for a positional selector.
+        // Never trust a caller-supplied fetchSpec over the reparsed path.
+        self.satisfies_spec(&parsed) || fallback(errors)
     }
 
     /// Directory dependencies under install-links must be copies. Workspace

@@ -110,6 +110,16 @@ impl Tree {
             return flags;
         };
         flags[root_index] = root;
+        // Restore just the optional path's contribution. It never
+        // supplies reachability or clears peer/optional. Walking the
+        // live dev path then propagates the overlap to descendants.
+        if root == Flags::default() {
+            for location in &self.inventory.pruned_optional_paths {
+                if let Some(slot) = flags.get_mut(location.as_str()) {
+                    slot.dev = false;
+                }
+            }
+        }
         // The inventory and flags keep identical insertion order throughout
         // the walk. Carry indices so a revisit needs no location hashing.
         let mut seen = vec![false; flags.len()];
