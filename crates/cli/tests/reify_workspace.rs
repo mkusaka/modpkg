@@ -121,6 +121,123 @@ impl Project {
         );
     }
 }
+// npm/cli 7acc3775 get-workspaces.js selects the union before Arborist reifies
+// the tree. A valid package name can live in an option-shaped directory.
+#[test]
+fn filtered_install_and_ci_match_declared_dash_directories_before_mutating() {
+    fn replay(
+        oracle: Option<&std::ffi::OsStr>,
+        filters: &[&str],
+        selected: Option<&str>,
+    ) -> Vec<Vec<u8>> {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_package(
+            root,
+            &json!({"name":"root","version":"1.0.0","workspaces":["-workspace","other"]}),
+        );
+        let owners = [("-workspace", "team"), ("other", "other")];
+        for (directory, name) in owners {
+            write_package(
+                &root.join(directory),
+                &json!({"name":name,"version":"1.0.0"}),
+            );
+        }
+        let manifests = [
+            "package.json",
+            "-workspace/package.json",
+            "other/package.json",
+        ];
+        let before = manifests.map(|path| fs::read(root.join(path)).unwrap());
+        let mut snapshots = Vec::new();
+        for action in ["install", "ci"] {
+            let mut command = match oracle {
+                Some(oracle) => {
+                    let mut node = Command::new("node");
+                    node.arg(std::path::absolute(oracle).unwrap());
+                    node
+                }
+                None => Command::new(env!("CARGO_BIN_EXE_mod")),
+            };
+            let out = command
+                .current_dir(root)
+                .args([
+                    action,
+                    "--offline",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                    "--silent",
+                    "--cache",
+                    "cache",
+                ])
+                .args(filters)
+                .output()
+                .unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(if selected.is_some() { 0 } else { 1 }),
+                "{action} {filters:?} {out:?}"
+            );
+            assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+            assert_eq!(
+                manifests.map(|path| fs::read(root.join(path)).unwrap()),
+                before
+            );
+            if let Some(selected) = selected {
+                for (directory, member) in owners {
+                    let link = root.join("node_modules").join(member);
+                    assert_eq!(
+                        link.symlink_metadata().is_ok(),
+                        member == selected,
+                        "{action} {filters:?} {member}"
+                    );
+                    if member == selected {
+                        assert_eq!(
+                            fs::canonicalize(link).unwrap(),
+                            fs::canonicalize(root.join(directory)).unwrap()
+                        );
+                    }
+                }
+                for filename in ["package-lock.json", "node_modules/.package-lock.json"] {
+                    let bytes = fs::read(root.join(filename)).unwrap();
+                    let lock: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(
+                        lock["packages"][format!("node_modules/{selected}")]["link"],
+                        true
+                    );
+                    snapshots.push(bytes);
+                }
+            } else {
+                assert!(!root.join("package-lock.json").exists());
+                assert!(!root.join("node_modules").exists());
+                break;
+            }
+        }
+        snapshots
+    }
+    for (filters, selected) in [
+        (&["--workspace=-workspace"][..], Some("team")),
+        (
+            &["--workspace=other", "--workspace=-missing"][..],
+            Some("other"),
+        ),
+        (
+            &["--workspace=-missing", "--include-workspace-root"][..],
+            None,
+        ),
+    ] {
+        let native = replay(None, filters, selected);
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            assert_eq!(
+                native,
+                replay(Some(&oracle), filters, selected),
+                "{filters:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn no_args() {
     let p = Project::mkdirp(true);

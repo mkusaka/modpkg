@@ -389,13 +389,6 @@ fn select_at_inner(
         let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(cwd);
         let relative_from = if cwd.starts_with(&root) { cwd } else { &root };
         for filter in &filters {
-            // A run-script workspace option has already consumed its operand.
-            // Match every literal filter before deciding there are no targets:
-            // a name may start with a dash, and another filter may still match.
-            // Mutation paths keep their stricter operand validation.
-            if !inspection && !scripts && (filter.is_empty() || filter.starts_with('-')) {
-                return Err("EUSAGE: missing workspace".into());
-            }
             let target = resolved_filter(relative_from, filter);
             let absolute = (cwd != relative_from).then(|| resolved_filter(cwd, filter));
             let relative_filter = relative_path(&root, absolute.as_deref().unwrap_or(&target));
@@ -423,18 +416,24 @@ fn select_at_inner(
             }
         }
     }
-    // Keep accidental option assignments out of script error messages.
-    // Simple nopt operands still appear in npm's ordinary no-match error.
-    if scripts
-        && selected.values().all(|path| path == &root)
-        && filters.iter().any(|f| {
-            f.starts_with('-')
+    // A workspace option has already consumed its operand. A directory can
+    // start with a dash, and another filter may select a declared member.
+    // Do not let option-shaped input fall back to a root-only mutation.
+    let option_shaped = |f: &&str| f.is_empty() || f.starts_with('-');
+    if !inspection && selected.values().all(|path| path == &root) {
+        // Keep accidental option assignments out of script error messages.
+        // Simple nopt operands still appear in npm's ordinary no-match error.
+        let unsafe_to_echo = |f: &&str| {
+            option_shaped(f)
                 && !f
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        })
-    {
-        return Err("EUSAGE: missing workspace".into());
+        };
+        if (!scripts && filters.iter().any(option_shaped))
+            || (scripts && filters.iter().any(unsafe_to_echo))
+        {
+            return Err("EUSAGE: missing workspace".into());
+        }
     }
     if selected.is_empty() && matches!(lookup, Lookup::Parents | Lookup::ConfiguredRoot) {
         return Err(no_matches(&filters));
