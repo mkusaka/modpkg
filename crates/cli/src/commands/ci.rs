@@ -1283,7 +1283,7 @@ pub(super) fn reify_selected(
             }
             // A linked preview compares only the ideal store slots.
             // npm defers orphan cleanup to its non-dry filesystem sweep.
-            if !dry && let Some(old) = actual {
+            if !dry && let Some(old) = actual.as_ref() {
                 for (loc, n) in old.inventory.iter() {
                     if n.is_top()
                         || n.target.is_some()
@@ -1357,8 +1357,8 @@ pub(super) fn reify_selected(
                     _ => {}
                 }
             }
-            if let Some(old) = actual {
-                for (loc, node) in diff_entries(&old, show_diff) {
+            if let Some(old) = actual.as_ref() {
+                for (loc, node) in diff_entries(old, show_diff) {
                     // Unlike ci, a workspace install keeps the existing payload
                     // outside its selection even though it is not reified.
                     if command != "ci" && arb.outside_selection(loc) {
@@ -1410,6 +1410,13 @@ pub(super) fn reify_selected(
     };
     if json {
         let mut result = reify_output::json_summary(add, remove, change, audited, funding, audit);
+        if command == "dedupe"
+            && scope.is_none()
+            && install_strategy == modpkg_arborist::InstallStrategy::Hoisted
+            && let Some(existing) = actual.as_ref()
+        {
+            super::dedupe::actions::order(&mut result, &cwd, existing, &tree);
+        }
         reify_output::include_scripts(&mut result, &tree.unreviewed_scripts, &cwd);
         hooks.report(format_args!("{result:#}"));
     } else {

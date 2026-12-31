@@ -1,4 +1,5 @@
 //! Ancestor replacement path of npm/cli dedupe and find-dupes.
+pub(super) mod actions;
 use super::{ci, install};
 use crate::utils::reify_output;
 use crate::utils::reify_output::diff::{Details, Package};
