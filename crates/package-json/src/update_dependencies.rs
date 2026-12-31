@@ -30,7 +30,9 @@ pub fn update_dependencies(next: &mut Value, original: &Value, changes: &Value) 
                 .flatten()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
-            items.sort_by_cached_key(|(k, _)| k.to_lowercase());
+            // npm/package-json uses a.localeCompare(b, "en"). The
+            // stable comparator preserves insertion order for equal keys.
+            items.sort_by(|(a, _), (b, _)| crate::compare_english(a, b));
             if items.is_empty() {
                 if let Some(m) = next.as_object_mut() {
                     m.shift_remove(key);

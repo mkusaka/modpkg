@@ -54,3 +54,45 @@ fn update_scripts() {
 fn update_workspaces() {
     check(include_str!("update-workspaces.json"), &["workspaces"]);
 }
+
+#[test]
+fn dependency_maps_use_npm_english_order() {
+    let types = [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ];
+    for scope in ["", "@fixture/"] {
+        let mut changes = json!({});
+        for (i, kind) in types.iter().enumerate() {
+            for suffix in ["-a", ".a", "_a", "b"] {
+                let key = format!("{scope}group{i}-ordinary{suffix}");
+                changes[*kind][key] = json!("1.0.0");
+            }
+        }
+        changes["ordinaryData"] =
+            json!({"ordinary-a":"dash","ordinary.a":"dot","ordinary_a":"underscore"});
+        let mut pkg = PackageJson::create(Path::new("."));
+        pkg.update(&changes).unwrap();
+        for (i, kind) in types.iter().enumerate() {
+            let expected =
+                ["_a", "-a", ".a", "b"].map(|suffix| format!("{scope}group{i}-ordinary{suffix}"));
+            let actual = pkg.content[*kind]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected.iter().collect::<Vec<_>>(), "{kind}");
+        }
+        assert_eq!(
+            pkg.content["ordinaryData"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["ordinary-a", "ordinary.a", "ordinary_a"]
+        );
+    }
+}

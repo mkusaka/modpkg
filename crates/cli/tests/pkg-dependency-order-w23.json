@@ -1,0 +1,627 @@
+{
+  "reference": "npm 12.2.3 / Node 24.24.0 actual ordinary fixture",
+  "baseline_source": "a384d4c86acd52aaa089552496cb81436b92fbff9909794170bb0711cbf54bb2",
+  "baseline_summary_sha256": "b6e7f9b6efee583d432a9306d64a217510f303ea295535ea964cfa0ff5787953",
+  "cases": [
+    {
+      "name": "plain-control",
+      "target": "package.json",
+      "initial": [
+        {
+          "path": "node_modules",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/.package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {}\n}\n"
+        },
+        {
+          "path": "node_modules/retained",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/retained/data.txt",
+          "type": "file",
+          "mode": 416,
+          "contents": "unchanged ordinary payload\n"
+        },
+        {
+          "path": "package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"ordinary-root\",\n      \"version\": \"1.0.0\"\n    }\n  }\n}\n"
+        },
+        {
+          "path": "package.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"ordinarya\": \"1.0.0\",\n    \"ordinaryb\": \"1.0.0\",\n    \"ordinaryc\": \"1.0.0\"\n  }\n}\n"
+        }
+      ],
+      "steps": [
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"ordinarya\": \"1.0.0\",\n    \"ordinaryb\": \"1.0.0\",\n    \"ordinaryc\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"ordinarya\": \"1.0.0\",\n    \"ordinaryb\": \"1.0.0\",\n    \"ordinaryc\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "set",
+            "description=ordinary control"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"ordinary control\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"ordinarya\": \"1.0.0\",\n    \"ordinaryb\": \"1.0.0\",\n    \"ordinaryc\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"ordinarya\": \"1.0.0\",\n    \"ordinaryb\": \"1.0.0\",\n    \"ordinaryc\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"ordinary control\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"ordinarya\": \"1.0.0\",\n    \"ordinaryb\": \"1.0.0\",\n    \"ordinaryc\": \"1.0.0\"\n  }\n}\n"
+        }
+      ]
+    },
+    {
+      "name": "new-prod-map",
+      "target": "package.json",
+      "initial": [
+        {
+          "path": "node_modules",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/.package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {}\n}\n"
+        },
+        {
+          "path": "node_modules/retained",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/retained/data.txt",
+          "type": "file",
+          "mode": 416,
+          "contents": "unchanged ordinary payload\n"
+        },
+        {
+          "path": "package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"ordinary-root\",\n      \"version\": \"1.0.0\"\n    }\n  }\n}\n"
+        },
+        {
+          "path": "package.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\"\n}\n"
+        }
+      ],
+      "steps": [
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\"\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "set",
+            "--json",
+            "dependencies={\"ordinary-a\":\"1.0.0\",\"ordinary.a\":\"1.0.0\",\"ordinary_a\":\"1.0.0\",\"ordinaryb\":\"1.0.0\"}"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"ordinary_a\": \"1.0.0\",\n    \"ordinary-a\": \"1.0.0\",\n    \"ordinary.a\": \"1.0.0\",\n    \"ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"ordinary_a\": \"1.0.0\",\n    \"ordinary-a\": \"1.0.0\",\n    \"ordinary.a\": \"1.0.0\",\n    \"ordinaryb\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"ordinary_a\": \"1.0.0\",\n    \"ordinary-a\": \"1.0.0\",\n    \"ordinary.a\": \"1.0.0\",\n    \"ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        }
+      ]
+    },
+    {
+      "name": "existing-all-maps",
+      "target": "package.json",
+      "initial": [
+        {
+          "path": "node_modules",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/.package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {}\n}\n"
+        },
+        {
+          "path": "node_modules/retained",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/retained/data.txt",
+          "type": "file",
+          "mode": 416,
+          "contents": "unchanged ordinary payload\n"
+        },
+        {
+          "path": "package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"ordinary-root\",\n      \"version\": \"1.0.0\"\n    }\n  }\n}\n"
+        },
+        {
+          "path": "package.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        }
+      ],
+      "steps": [
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "set",
+            "description=ordinary edit"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"ordinary edit\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"ordinary edit\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        }
+      ]
+    },
+    {
+      "name": "existing-all-maps-delete",
+      "target": "package.json",
+      "initial": [
+        {
+          "path": "node_modules",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/.package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {}\n}\n"
+        },
+        {
+          "path": "node_modules/retained",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/retained/data.txt",
+          "type": "file",
+          "mode": 416,
+          "contents": "unchanged ordinary payload\n"
+        },
+        {
+          "path": "package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"ordinary-root\",\n      \"version\": \"1.0.0\"\n    }\n  }\n}\n"
+        },
+        {
+          "path": "package.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        }
+      ],
+      "steps": [
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "delete",
+            "untouched"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"dependencies\": {\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"dependencies\": {\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        }
+      ]
+    },
+    {
+      "name": "scoped-deps",
+      "target": "package.json",
+      "initial": [
+        {
+          "path": "node_modules",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/.package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {}\n}\n"
+        },
+        {
+          "path": "node_modules/retained",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/retained/data.txt",
+          "type": "file",
+          "mode": 416,
+          "contents": "unchanged ordinary payload\n"
+        },
+        {
+          "path": "package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"ordinary-root\",\n      \"version\": \"1.0.0\"\n    }\n  }\n}\n"
+        },
+        {
+          "path": "package.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"@fixture/group0-ordinary-a\": \"1.0.0\",\n    \"@fixture/group0-ordinary.a\": \"1.0.0\",\n    \"@fixture/group0-ordinary_a\": \"1.0.0\",\n    \"@fixture/group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"@fixture/group1-ordinary-a\": \"1.0.0\",\n    \"@fixture/group1-ordinary.a\": \"1.0.0\",\n    \"@fixture/group1-ordinary_a\": \"1.0.0\",\n    \"@fixture/group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"@fixture/group2-ordinary-a\": \"1.0.0\",\n    \"@fixture/group2-ordinary.a\": \"1.0.0\",\n    \"@fixture/group2-ordinary_a\": \"1.0.0\",\n    \"@fixture/group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"@fixture/group3-ordinary-a\": \"1.0.0\",\n    \"@fixture/group3-ordinary.a\": \"1.0.0\",\n    \"@fixture/group3-ordinary_a\": \"1.0.0\",\n    \"@fixture/group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        }
+      ],
+      "steps": [
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"@fixture/group0-ordinary-a\": \"1.0.0\",\n    \"@fixture/group0-ordinary.a\": \"1.0.0\",\n    \"@fixture/group0-ordinary_a\": \"1.0.0\",\n    \"@fixture/group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"@fixture/group1-ordinary-a\": \"1.0.0\",\n    \"@fixture/group1-ordinary.a\": \"1.0.0\",\n    \"@fixture/group1-ordinary_a\": \"1.0.0\",\n    \"@fixture/group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"@fixture/group2-ordinary-a\": \"1.0.0\",\n    \"@fixture/group2-ordinary.a\": \"1.0.0\",\n    \"@fixture/group2-ordinary_a\": \"1.0.0\",\n    \"@fixture/group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"@fixture/group3-ordinary-a\": \"1.0.0\",\n    \"@fixture/group3-ordinary.a\": \"1.0.0\",\n    \"@fixture/group3-ordinary_a\": \"1.0.0\",\n    \"@fixture/group3-ordinaryb\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"@fixture/group0-ordinary-a\": \"1.0.0\",\n    \"@fixture/group0-ordinary.a\": \"1.0.0\",\n    \"@fixture/group0-ordinary_a\": \"1.0.0\",\n    \"@fixture/group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"@fixture/group1-ordinary-a\": \"1.0.0\",\n    \"@fixture/group1-ordinary.a\": \"1.0.0\",\n    \"@fixture/group1-ordinary_a\": \"1.0.0\",\n    \"@fixture/group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"@fixture/group2-ordinary-a\": \"1.0.0\",\n    \"@fixture/group2-ordinary.a\": \"1.0.0\",\n    \"@fixture/group2-ordinary_a\": \"1.0.0\",\n    \"@fixture/group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"@fixture/group3-ordinary-a\": \"1.0.0\",\n    \"@fixture/group3-ordinary.a\": \"1.0.0\",\n    \"@fixture/group3-ordinary_a\": \"1.0.0\",\n    \"@fixture/group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "set",
+            "description=ordinary scoped"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"ordinary scoped\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"@fixture/group0-ordinary_a\": \"1.0.0\",\n    \"@fixture/group0-ordinary-a\": \"1.0.0\",\n    \"@fixture/group0-ordinary.a\": \"1.0.0\",\n    \"@fixture/group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"@fixture/group1-ordinary_a\": \"1.0.0\",\n    \"@fixture/group1-ordinary-a\": \"1.0.0\",\n    \"@fixture/group1-ordinary.a\": \"1.0.0\",\n    \"@fixture/group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"@fixture/group2-ordinary_a\": \"1.0.0\",\n    \"@fixture/group2-ordinary-a\": \"1.0.0\",\n    \"@fixture/group2-ordinary.a\": \"1.0.0\",\n    \"@fixture/group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"@fixture/group3-ordinary_a\": \"1.0.0\",\n    \"@fixture/group3-ordinary-a\": \"1.0.0\",\n    \"@fixture/group3-ordinary.a\": \"1.0.0\",\n    \"@fixture/group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"@fixture/group0-ordinary_a\": \"1.0.0\",\n    \"@fixture/group0-ordinary-a\": \"1.0.0\",\n    \"@fixture/group0-ordinary.a\": \"1.0.0\",\n    \"@fixture/group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"@fixture/group1-ordinary_a\": \"1.0.0\",\n    \"@fixture/group1-ordinary-a\": \"1.0.0\",\n    \"@fixture/group1-ordinary.a\": \"1.0.0\",\n    \"@fixture/group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"@fixture/group2-ordinary_a\": \"1.0.0\",\n    \"@fixture/group2-ordinary-a\": \"1.0.0\",\n    \"@fixture/group2-ordinary.a\": \"1.0.0\",\n    \"@fixture/group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"@fixture/group3-ordinary_a\": \"1.0.0\",\n    \"@fixture/group3-ordinary-a\": \"1.0.0\",\n    \"@fixture/group3-ordinary.a\": \"1.0.0\",\n    \"@fixture/group3-ordinaryb\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"ordinary scoped\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"@fixture/group0-ordinary_a\": \"1.0.0\",\n    \"@fixture/group0-ordinary-a\": \"1.0.0\",\n    \"@fixture/group0-ordinary.a\": \"1.0.0\",\n    \"@fixture/group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"@fixture/group1-ordinary_a\": \"1.0.0\",\n    \"@fixture/group1-ordinary-a\": \"1.0.0\",\n    \"@fixture/group1-ordinary.a\": \"1.0.0\",\n    \"@fixture/group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"@fixture/group2-ordinary_a\": \"1.0.0\",\n    \"@fixture/group2-ordinary-a\": \"1.0.0\",\n    \"@fixture/group2-ordinary.a\": \"1.0.0\",\n    \"@fixture/group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"@fixture/group3-ordinary_a\": \"1.0.0\",\n    \"@fixture/group3-ordinary-a\": \"1.0.0\",\n    \"@fixture/group3-ordinary.a\": \"1.0.0\",\n    \"@fixture/group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        }
+      ]
+    },
+    {
+      "name": "workspace-selected-crlf-tabs",
+      "target": "packages/work/package.json",
+      "initial": [
+        {
+          "path": "node_modules",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/.package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {}\n}\n"
+        },
+        {
+          "path": "node_modules/retained",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/retained/data.txt",
+          "type": "file",
+          "mode": 416,
+          "contents": "unchanged ordinary payload\n"
+        },
+        {
+          "path": "package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"ordinary-root\",\n      \"version\": \"1.0.0\"\n    }\n  }\n}\n"
+        },
+        {
+          "path": "package.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"workspaces\": [\n    \"packages/work\"\n  ]\n}\n"
+        },
+        {
+          "path": "packages",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "packages/work",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "packages/work/package.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\r\n\t\"name\": \"ordinary-work\",\r\n\t\"version\": \"1.0.0\",\r\n\t\"description\": \"before\",\r\n\t\"private\": true,\r\n\t\"ordinaryData\": {\r\n\t\t\"ordinary-a\": \"dash\",\r\n\t\t\"ordinary.a\": \"dot\",\r\n\t\t\"ordinary_a\": \"underscore\"\r\n\t},\r\n\t\"untouched\": \"keep\",\r\n\t\"dependencies\": {\r\n\t\t\"group0-ordinary-a\": \"1.0.0\",\r\n\t\t\"group0-ordinary.a\": \"1.0.0\",\r\n\t\t\"group0-ordinary_a\": \"1.0.0\",\r\n\t\t\"group0-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"devDependencies\": {\r\n\t\t\"group1-ordinary-a\": \"1.0.0\",\r\n\t\t\"group1-ordinary.a\": \"1.0.0\",\r\n\t\t\"group1-ordinary_a\": \"1.0.0\",\r\n\t\t\"group1-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"optionalDependencies\": {\r\n\t\t\"group2-ordinary-a\": \"1.0.0\",\r\n\t\t\"group2-ordinary.a\": \"1.0.0\",\r\n\t\t\"group2-ordinary_a\": \"1.0.0\",\r\n\t\t\"group2-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"peerDependencies\": {\r\n\t\t\"group3-ordinary-a\": \"1.0.0\",\r\n\t\t\"group3-ordinary.a\": \"1.0.0\",\r\n\t\t\"group3-ordinary_a\": \"1.0.0\",\r\n\t\t\"group3-ordinaryb\": \"1.0.0\"\r\n\t}\r\n}\r\n"
+        }
+      ],
+      "steps": [
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData",
+            "-w",
+            "ordinary-work"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"ordinary-work\": {\n    \"dependencies\": {\n      \"group0-ordinary-a\": \"1.0.0\",\n      \"group0-ordinary.a\": \"1.0.0\",\n      \"group0-ordinary_a\": \"1.0.0\",\n      \"group0-ordinaryb\": \"1.0.0\"\n    },\n    \"devDependencies\": {\n      \"group1-ordinary-a\": \"1.0.0\",\n      \"group1-ordinary.a\": \"1.0.0\",\n      \"group1-ordinary_a\": \"1.0.0\",\n      \"group1-ordinaryb\": \"1.0.0\"\n    },\n    \"optionalDependencies\": {\n      \"group2-ordinary-a\": \"1.0.0\",\n      \"group2-ordinary.a\": \"1.0.0\",\n      \"group2-ordinary_a\": \"1.0.0\",\n      \"group2-ordinaryb\": \"1.0.0\"\n    },\n    \"peerDependencies\": {\n      \"group3-ordinary-a\": \"1.0.0\",\n      \"group3-ordinary.a\": \"1.0.0\",\n      \"group3-ordinary_a\": \"1.0.0\",\n      \"group3-ordinaryb\": \"1.0.0\"\n    },\n    \"ordinaryData\": {\n      \"ordinary-a\": \"dash\",\n      \"ordinary.a\": \"dot\",\n      \"ordinary_a\": \"underscore\"\n    }\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\r\n\t\"name\": \"ordinary-work\",\r\n\t\"version\": \"1.0.0\",\r\n\t\"description\": \"before\",\r\n\t\"private\": true,\r\n\t\"ordinaryData\": {\r\n\t\t\"ordinary-a\": \"dash\",\r\n\t\t\"ordinary.a\": \"dot\",\r\n\t\t\"ordinary_a\": \"underscore\"\r\n\t},\r\n\t\"untouched\": \"keep\",\r\n\t\"dependencies\": {\r\n\t\t\"group0-ordinary-a\": \"1.0.0\",\r\n\t\t\"group0-ordinary.a\": \"1.0.0\",\r\n\t\t\"group0-ordinary_a\": \"1.0.0\",\r\n\t\t\"group0-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"devDependencies\": {\r\n\t\t\"group1-ordinary-a\": \"1.0.0\",\r\n\t\t\"group1-ordinary.a\": \"1.0.0\",\r\n\t\t\"group1-ordinary_a\": \"1.0.0\",\r\n\t\t\"group1-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"optionalDependencies\": {\r\n\t\t\"group2-ordinary-a\": \"1.0.0\",\r\n\t\t\"group2-ordinary.a\": \"1.0.0\",\r\n\t\t\"group2-ordinary_a\": \"1.0.0\",\r\n\t\t\"group2-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"peerDependencies\": {\r\n\t\t\"group3-ordinary-a\": \"1.0.0\",\r\n\t\t\"group3-ordinary.a\": \"1.0.0\",\r\n\t\t\"group3-ordinary_a\": \"1.0.0\",\r\n\t\t\"group3-ordinaryb\": \"1.0.0\"\r\n\t}\r\n}\r\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "set",
+            "description=workspace edit",
+            "-w",
+            "ordinary-work"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": "",
+          "manifest": "{\r\n\t\"name\": \"ordinary-work\",\r\n\t\"version\": \"1.0.0\",\r\n\t\"description\": \"workspace edit\",\r\n\t\"private\": true,\r\n\t\"ordinaryData\": {\r\n\t\t\"ordinary-a\": \"dash\",\r\n\t\t\"ordinary.a\": \"dot\",\r\n\t\t\"ordinary_a\": \"underscore\"\r\n\t},\r\n\t\"untouched\": \"keep\",\r\n\t\"dependencies\": {\r\n\t\t\"group0-ordinary_a\": \"1.0.0\",\r\n\t\t\"group0-ordinary-a\": \"1.0.0\",\r\n\t\t\"group0-ordinary.a\": \"1.0.0\",\r\n\t\t\"group0-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"devDependencies\": {\r\n\t\t\"group1-ordinary_a\": \"1.0.0\",\r\n\t\t\"group1-ordinary-a\": \"1.0.0\",\r\n\t\t\"group1-ordinary.a\": \"1.0.0\",\r\n\t\t\"group1-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"optionalDependencies\": {\r\n\t\t\"group2-ordinary_a\": \"1.0.0\",\r\n\t\t\"group2-ordinary-a\": \"1.0.0\",\r\n\t\t\"group2-ordinary.a\": \"1.0.0\",\r\n\t\t\"group2-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"peerDependencies\": {\r\n\t\t\"group3-ordinary_a\": \"1.0.0\",\r\n\t\t\"group3-ordinary-a\": \"1.0.0\",\r\n\t\t\"group3-ordinary.a\": \"1.0.0\",\r\n\t\t\"group3-ordinaryb\": \"1.0.0\"\r\n\t}\r\n}\r\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "delete",
+            "untouched",
+            "-w",
+            "ordinary-work"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": "",
+          "manifest": "{\r\n\t\"name\": \"ordinary-work\",\r\n\t\"version\": \"1.0.0\",\r\n\t\"description\": \"workspace edit\",\r\n\t\"private\": true,\r\n\t\"ordinaryData\": {\r\n\t\t\"ordinary-a\": \"dash\",\r\n\t\t\"ordinary.a\": \"dot\",\r\n\t\t\"ordinary_a\": \"underscore\"\r\n\t},\r\n\t\"dependencies\": {\r\n\t\t\"group0-ordinary_a\": \"1.0.0\",\r\n\t\t\"group0-ordinary-a\": \"1.0.0\",\r\n\t\t\"group0-ordinary.a\": \"1.0.0\",\r\n\t\t\"group0-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"devDependencies\": {\r\n\t\t\"group1-ordinary_a\": \"1.0.0\",\r\n\t\t\"group1-ordinary-a\": \"1.0.0\",\r\n\t\t\"group1-ordinary.a\": \"1.0.0\",\r\n\t\t\"group1-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"optionalDependencies\": {\r\n\t\t\"group2-ordinary_a\": \"1.0.0\",\r\n\t\t\"group2-ordinary-a\": \"1.0.0\",\r\n\t\t\"group2-ordinary.a\": \"1.0.0\",\r\n\t\t\"group2-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"peerDependencies\": {\r\n\t\t\"group3-ordinary_a\": \"1.0.0\",\r\n\t\t\"group3-ordinary-a\": \"1.0.0\",\r\n\t\t\"group3-ordinary.a\": \"1.0.0\",\r\n\t\t\"group3-ordinaryb\": \"1.0.0\"\r\n\t}\r\n}\r\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData",
+            "-w",
+            "ordinary-work"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"ordinary-work\": {\n    \"dependencies\": {\n      \"group0-ordinary_a\": \"1.0.0\",\n      \"group0-ordinary-a\": \"1.0.0\",\n      \"group0-ordinary.a\": \"1.0.0\",\n      \"group0-ordinaryb\": \"1.0.0\"\n    },\n    \"devDependencies\": {\n      \"group1-ordinary_a\": \"1.0.0\",\n      \"group1-ordinary-a\": \"1.0.0\",\n      \"group1-ordinary.a\": \"1.0.0\",\n      \"group1-ordinaryb\": \"1.0.0\"\n    },\n    \"optionalDependencies\": {\n      \"group2-ordinary_a\": \"1.0.0\",\n      \"group2-ordinary-a\": \"1.0.0\",\n      \"group2-ordinary.a\": \"1.0.0\",\n      \"group2-ordinaryb\": \"1.0.0\"\n    },\n    \"peerDependencies\": {\n      \"group3-ordinary_a\": \"1.0.0\",\n      \"group3-ordinary-a\": \"1.0.0\",\n      \"group3-ordinary.a\": \"1.0.0\",\n      \"group3-ordinaryb\": \"1.0.0\"\n    },\n    \"ordinaryData\": {\n      \"ordinary-a\": \"dash\",\n      \"ordinary.a\": \"dot\",\n      \"ordinary_a\": \"underscore\"\n    }\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\r\n\t\"name\": \"ordinary-work\",\r\n\t\"version\": \"1.0.0\",\r\n\t\"description\": \"workspace edit\",\r\n\t\"private\": true,\r\n\t\"ordinaryData\": {\r\n\t\t\"ordinary-a\": \"dash\",\r\n\t\t\"ordinary.a\": \"dot\",\r\n\t\t\"ordinary_a\": \"underscore\"\r\n\t},\r\n\t\"dependencies\": {\r\n\t\t\"group0-ordinary_a\": \"1.0.0\",\r\n\t\t\"group0-ordinary-a\": \"1.0.0\",\r\n\t\t\"group0-ordinary.a\": \"1.0.0\",\r\n\t\t\"group0-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"devDependencies\": {\r\n\t\t\"group1-ordinary_a\": \"1.0.0\",\r\n\t\t\"group1-ordinary-a\": \"1.0.0\",\r\n\t\t\"group1-ordinary.a\": \"1.0.0\",\r\n\t\t\"group1-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"optionalDependencies\": {\r\n\t\t\"group2-ordinary_a\": \"1.0.0\",\r\n\t\t\"group2-ordinary-a\": \"1.0.0\",\r\n\t\t\"group2-ordinary.a\": \"1.0.0\",\r\n\t\t\"group2-ordinaryb\": \"1.0.0\"\r\n\t},\r\n\t\"peerDependencies\": {\r\n\t\t\"group3-ordinary_a\": \"1.0.0\",\r\n\t\t\"group3-ordinary-a\": \"1.0.0\",\r\n\t\t\"group3-ordinary.a\": \"1.0.0\",\r\n\t\t\"group3-ordinaryb\": \"1.0.0\"\r\n\t}\r\n}\r\n"
+        }
+      ]
+    },
+    {
+      "name": "read-only-no-sort",
+      "target": "package.json",
+      "initial": [
+        {
+          "path": "node_modules",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/.package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {}\n}\n"
+        },
+        {
+          "path": "node_modules/retained",
+          "type": "directory",
+          "mode": 493
+        },
+        {
+          "path": "node_modules/retained/data.txt",
+          "type": "file",
+          "mode": 416,
+          "contents": "unchanged ordinary payload\n"
+        },
+        {
+          "path": "package-lock.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"ordinary-root\",\n      \"version\": \"1.0.0\"\n    }\n  }\n}\n"
+        },
+        {
+          "path": "package.json",
+          "type": "file",
+          "mode": 416,
+          "contents": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        }
+      ],
+      "steps": [
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        },
+        {
+          "argv": [
+            "pkg",
+            "get",
+            "--json",
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "ordinaryData"
+          ],
+          "status": 0,
+          "stdout": "{\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  },\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  }\n}\n",
+          "stderr": "",
+          "manifest": "{\n  \"name\": \"ordinary-root\",\n  \"version\": \"1.0.0\",\n  \"description\": \"before\",\n  \"private\": true,\n  \"ordinaryData\": {\n    \"ordinary-a\": \"dash\",\n    \"ordinary.a\": \"dot\",\n    \"ordinary_a\": \"underscore\"\n  },\n  \"untouched\": \"keep\",\n  \"dependencies\": {\n    \"group0-ordinary-a\": \"1.0.0\",\n    \"group0-ordinary.a\": \"1.0.0\",\n    \"group0-ordinary_a\": \"1.0.0\",\n    \"group0-ordinaryb\": \"1.0.0\"\n  },\n  \"devDependencies\": {\n    \"group1-ordinary-a\": \"1.0.0\",\n    \"group1-ordinary.a\": \"1.0.0\",\n    \"group1-ordinary_a\": \"1.0.0\",\n    \"group1-ordinaryb\": \"1.0.0\"\n  },\n  \"optionalDependencies\": {\n    \"group2-ordinary-a\": \"1.0.0\",\n    \"group2-ordinary.a\": \"1.0.0\",\n    \"group2-ordinary_a\": \"1.0.0\",\n    \"group2-ordinaryb\": \"1.0.0\"\n  },\n  \"peerDependencies\": {\n    \"group3-ordinary-a\": \"1.0.0\",\n    \"group3-ordinary.a\": \"1.0.0\",\n    \"group3-ordinary_a\": \"1.0.0\",\n    \"group3-ordinaryb\": \"1.0.0\"\n  }\n}\n"
+        }
+      ]
+    }
+  ]
+}

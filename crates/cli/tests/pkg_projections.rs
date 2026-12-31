@@ -275,3 +275,172 @@ fn workspace_numeric_text_and_json_use_the_same_number_values() {
         assert_eq!(stored, original);
     }
 }
+
+// Actual pinned npm 12.2.3 responses from all seven ordinary W23
+// dependency-map order fixtures. The manifest and each observable file are
+// compared as bytes, not as semantically equal JSON maps.
+#[test]
+fn dependency_map_order_matches_pinned_npm_writes() {
+    use std::{collections::BTreeMap, path::Path};
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct Entry {
+        directory: bool,
+        contents: Vec<u8>,
+        mode: u32,
+    }
+
+    #[cfg(unix)]
+    fn mode(meta: &fs::Metadata) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o7777
+    }
+    #[cfg(not(unix))]
+    fn mode(_: &fs::Metadata) -> u32 {
+        0
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, value: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(value)).unwrap();
+    }
+    #[cfg(not(unix))]
+    fn set_mode(_: &Path, _: u32) {}
+
+    fn snapshot(root: &Path, path: &Path, out: &mut BTreeMap<String, Entry>) {
+        for entry in fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            assert!(meta.is_dir() || meta.is_file(), "{path:?}");
+            let key = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .replace('\\', "/");
+            let directory = meta.is_dir();
+            let contents = if directory {
+                Vec::new()
+            } else {
+                fs::read(&path).unwrap()
+            };
+            out.insert(
+                key,
+                Entry {
+                    directory,
+                    contents,
+                    mode: mode(&meta),
+                },
+            );
+            if directory {
+                snapshot(root, &path, out);
+            }
+        }
+    }
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("pkg-dependency-order-w23.json")).unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let id = case["name"].as_str().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("app");
+        let home = tmp.path().join("home");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&home).unwrap();
+        let mut expected = BTreeMap::new();
+        for seed in case["initial"].as_array().unwrap() {
+            let key = seed["path"].as_str().unwrap();
+            let path = root.join(key);
+            let directory = seed["type"] == "directory";
+            let contents = if directory {
+                fs::create_dir_all(&path).unwrap();
+                Vec::new()
+            } else {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let data = seed["contents"].as_str().unwrap().as_bytes().to_vec();
+                fs::write(&path, &data).unwrap();
+                data
+            };
+            set_mode(&path, seed["mode"].as_u64().unwrap() as u32);
+            expected.insert(
+                key.to_owned(),
+                Entry {
+                    directory,
+                    contents,
+                    mode: mode(&fs::symlink_metadata(path).unwrap()),
+                },
+            );
+        }
+        let mut initial = BTreeMap::new();
+        snapshot(&root, &root, &mut initial);
+        assert_eq!(initial, expected, "{id} seed");
+        let target = case["target"].as_str().unwrap();
+        for step in case["steps"].as_array().unwrap() {
+            let args: Vec<_> = step["argv"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| arg.as_str().unwrap())
+                .collect();
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+            cmd.current_dir(&root).env_clear();
+            for key in [
+                "PATH",
+                "SystemRoot",
+                "COMSPEC",
+                "PATHEXT",
+                "TEMP",
+                "TMP",
+                "TMPDIR",
+            ] {
+                if let Some(value) = std::env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
+            let out = cmd
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("LC_ALL", "C.UTF-8")
+                .env("TZ", "UTC")
+                .env("TERM", "dumb")
+                .env("NO_COLOR", "1")
+                .env("npm_config_offline", "true")
+                .env("npm_config_ignore_scripts", "true")
+                .env("npm_config_audit", "false")
+                .env("npm_config_fund", "false")
+                .env("npm_config_update_notifier", "false")
+                .env("npm_config_color", "false")
+                .env("npm_config_userconfig", home.join("nonexistent-user.npmrc"))
+                .env(
+                    "npm_config_globalconfig",
+                    home.join("nonexistent-global.npmrc"),
+                )
+                .env("npm_config_cache", home.join("cache"))
+                .env("npm_config_prefix", home.join("prefix"))
+                .args(&args)
+                .output()
+                .unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(step["status"].as_i64().unwrap() as i32),
+                "{id} {args:?}: {out:?}"
+            );
+            assert_eq!(
+                out.stdout,
+                step["stdout"].as_str().unwrap().as_bytes(),
+                "{id} {args:?} stdout"
+            );
+            assert_eq!(
+                out.stderr,
+                step["stderr"].as_str().unwrap().as_bytes(),
+                "{id} {args:?} stderr"
+            );
+            expected.get_mut(target).unwrap().contents =
+                step["manifest"].as_str().unwrap().as_bytes().to_vec();
+            let mut actual = BTreeMap::new();
+            snapshot(&root, &root, &mut actual);
+            assert_eq!(actual, expected, "{id} {args:?} files/modes");
+        }
+    }
+}

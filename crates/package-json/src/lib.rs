@@ -16,6 +16,17 @@ mod sort;
 mod update_dependencies;
 pub use update_dependencies::update_dependencies;
 
+static ENGLISH: std::sync::LazyLock<icu_collator::CollatorBorrowed<'static>> =
+    std::sync::LazyLock::new(|| {
+        icu_collator::Collator::try_new(icu_locale_core::locale!("en").into(), Default::default())
+            .expect("compiled English collation data")
+    });
+
+/// English collation for npm dependency maps and existing Arborist/CLI lists.
+pub fn compare_english(left: &str, right: &str) -> std::cmp::Ordering {
+    ENGLISH.compare(left, right)
+}
+
 #[derive(Debug, Default)]
 pub struct PackageJson {
     pub content: Value,

@@ -9,16 +9,7 @@ use std::{
     path::Path,
 };
 
-static ENGLISH: std::sync::LazyLock<icu_collator::CollatorBorrowed<'static>> =
-    std::sync::LazyLock::new(|| {
-        icu_collator::Collator::try_new(icu_locale_core::locale!("en").into(), Default::default())
-            .expect("compiled English collation data")
-    });
-
-/// English collation shared with CLI lists sorted by npm's locale comparator.
-pub fn compare_english(left: &str, right: &str) -> std::cmp::Ordering {
-    ENGLISH.compare(left, right)
-}
+pub use modpkg_package_json::compare_english;
 
 fn display(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
