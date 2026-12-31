@@ -697,6 +697,19 @@ impl crate::Tree {
                 continue;
             }
             let mut meta = Shrinkwrap::meta_from_node(node, flags)?;
+            // npm adds the explicit request spec alongside optionalDependencies
+            // only for the saved project/member in this reify. The member's
+            // hidden record uses it too; a later frozen load normalizes again.
+            if let Some(names) = self.optional_save_requests.get(loc) {
+                for name in names {
+                    if let (Some(_), Some(request)) = (
+                        meta["optionalDependencies"].get(name),
+                        node.package["dependencies"][name].as_str(),
+                    ) {
+                        meta["dependencies"][name] = Value::String(request.into());
+                    }
+                }
+            }
             // Legacy tarball pins on embedded nodes describe the original
             // packages. Modern locks use only the enclosing archive's pin.
             if self.original.as_ref().is_some_and(|lock| lock.version == 1)

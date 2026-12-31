@@ -772,6 +772,7 @@ pub(super) fn install_with_config(
         modpkg_arborist::timing::start_user_requests()
     };
     let mut updates = Vec::new();
+    let mut requested_optional_lock_copies = Vec::new();
     let mut selected = std::collections::HashMap::new();
     let mut edits = Vec::new();
     let mut update_targets = Vec::new();
@@ -1046,6 +1047,7 @@ pub(super) fn install_with_config(
         for (name, spec) in optional_copies {
             // Compatibility copy for older npm versions. Only the lock
             // carries this field, never the saved package.json.
+            requested_optional_lock_copies.push((location.clone(), name.clone()));
             tree_manifest["dependencies"][name] = spec.into();
         }
         if location.is_empty() {
@@ -1170,6 +1172,9 @@ pub(super) fn install_with_config(
             |node, dest| super::ci::extract_node(&cfg, &bundle_root, node, dest),
         )
         .map_err(|e| e.to_string())?;
+    for (owner, name) in requested_optional_lock_copies {
+        ideal.record_optional_save_request(owner, name);
+    }
     drop(loading);
     super::ci::warn_peer_overrides(&ideal);
     if cfg.get("loglevel") != Some("silent") {

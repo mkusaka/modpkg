@@ -388,6 +388,8 @@ pub struct Tree {
     overlays: Overlays,
     pub(crate) original: Option<std::sync::Arc<crate::Shrinkwrap>>,
     pub(crate) unsaved_header: Option<[Option<String>; 2]>,
+    // Per invocation, never loaded from a manifest, public lock or cache.
+    pub(crate) optional_save_requests: std::collections::BTreeMap<String, Vec<String>>,
     pub inventory: Inventory,
 }
 
@@ -438,7 +440,26 @@ impl Tree {
             inventory,
             original: None,
             unsaved_header: None,
+            optional_save_requests: Default::default(),
         }
+    }
+
+    /// Mark a dependency explicitly saved as optional by this invocation.
+    /// Ordinary installs and a subsequently loaded frozen graph have no marks.
+    pub fn record_optional_save_request(&mut self, owner: String, name: String) {
+        if !owner.is_empty()
+            && !self.root().is_some_and(|root| {
+                root.edges_out.values().any(|edge| {
+                    edge.workspace() && edge.raw_spec.strip_prefix("file:") == Some(owner.as_str())
+                })
+            })
+        {
+            return;
+        }
+        self.optional_save_requests
+            .entry(owner)
+            .or_default()
+            .push(name);
     }
 
     pub fn root(&self) -> Option<&Node> {
