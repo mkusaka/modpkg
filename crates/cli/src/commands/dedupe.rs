@@ -72,8 +72,28 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     let (added, hoisted, changed) = tree.hoist_with_changes().map_err(|e| e.to_string())?;
     let removed = removed + hoisted;
     let scoped = scope.is_some();
-    let scoped_payload = scoped && !lock_only;
-    let funding = if !scoped_payload && !silent && cfg.get("fund") != Some("false") {
+    // npm reifies the actual installation even if it moved no logical node.
+    // A frozen hoisted graph can still differ physically after an earlier
+    // omission (or after requesting a new one). Compute the physical diff,
+    // including dry-run output; do not save a new public lock just for this.
+    let reconcile_existing = !scoped
+        && !find
+        && !lock_only
+        && has_lock
+        && removed == 0
+        && ci::strategy(&cfg)? == modpkg_arborist::InstallStrategy::Hoisted
+        && arb
+            .path
+            .join("node_modules")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir())
+        && arb
+            .path
+            .join("node_modules/.store")
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let report_reify = (scoped && !lock_only) || reconcile_existing;
+    let funding = if !report_reify && !silent && cfg.get("fund") != Some("false") {
         modpkg_libnpmfund::read_tree_with_options(&tree, None, true, None)?["length"]
             .as_u64()
             .unwrap_or(0)
@@ -132,7 +152,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     } else {
         None
     };
-    if scoped_payload {
+    if report_reify {
         ci::reify_selected(
             &cfg,
             Some(tree),
@@ -150,7 +170,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         tmp.persist("package-lock.json")
             .map_err(|e| e.to_string())?;
     }
-    if silent || scoped_payload {
+    if silent || report_reify {
         return Ok(());
     }
     // package-lock-only skips the physical diff in npm.

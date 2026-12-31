@@ -236,3 +236,61 @@ fn local_cli_overrides_the_corresponding_inherited_global_setting() {
         assert!(output.status.success(), "{output:?}");
     }
 }
+
+#[test]
+fn hoisted_dedupe_reconciles_omission_without_any_logical_moves() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = root.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"tool","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","devDependencies":{"tool":"file:tool-1.0.0.tgz"}}"#,
+    )
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .args([
+                "--offline",
+                "--no-audit",
+                "--no-fund",
+                "--ignore-scripts",
+                "--cache",
+            ])
+            .arg(root.join("cache"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        out.stdout
+    };
+    invoke(&["pack", "./source"]);
+    invoke(&["install"]);
+    let path = root.join("node_modules/tool/package.json");
+    let file = root.join("package-lock.json");
+    let public = fs::read(&file).unwrap();
+    for (flags, present, added, removed) in [
+        (vec!["--omit=dev", "--dry-run"], true, 0, 1),
+        (vec!["--omit=dev"], false, 0, 1),
+        (vec!["--omit=dev"], false, 0, 0),
+        (vec!["--include=dev"], true, 1, 0),
+        (vec![], true, 0, 0),
+    ] {
+        let mut args = vec!["dedupe", "--json"];
+        args.extend(flags);
+        let result: Value = serde_json::from_slice(&invoke(&args)).unwrap();
+        assert_eq!(
+            (result["added"].as_u64(), result["removed"].as_u64()),
+            (Some(added), Some(removed)),
+            "{args:?}: {result}"
+        );
+        assert_eq!(path.is_file(), present, "{args:?}");
+        assert_eq!(fs::read(&file).unwrap(), public);
+    }
+}
