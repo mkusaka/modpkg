@@ -147,7 +147,7 @@ impl Tree {
         let mut store_parents = BTreeSet::new();
         if !virtual_tree {
             for (_, node) in self.inventory.iter() {
-                let Some(slot) = node.store_slot() else {
+                let Some(slot) = node.sibling_store_slot() else {
                     continue;
                 };
                 if !self.inventory.nodes.contains_key(slot)

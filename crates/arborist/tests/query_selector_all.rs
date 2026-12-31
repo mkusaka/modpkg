@@ -334,3 +334,61 @@ fn loaded_global_inventory_keeps_scoped_top_level_packages_in_link_queries() {
     let local = arb.load_actual().unwrap();
     assert!(local.query_selector_all(":link", "").unwrap().is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn physical_pnpm_dependency_siblings_project_only_their_dummy_parent() {
+    use std::{fs, os::unix::fs::symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ma = root.join("node_modules/.pnpm/a@1.0.0/node_modules");
+    let mb = root.join("node_modules/.pnpm/b@1.0.0/node_modules");
+    fs::create_dir_all(ma.join("a")).unwrap();
+    fs::create_dir_all(mb.join("b")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","dependencies":{"a":"1"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        mb.join("b/package.json"),
+        r#"{"name":"b","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    symlink(".pnpm/a@1.0.0/node_modules/a", root.join("node_modules/a")).unwrap();
+    symlink("../../b@1.0.0/node_modules/b", ma.join("b")).unwrap();
+    for (has_edge, manifest) in [
+        (false, json!({"name":"a","version":"1.0.0"})),
+        (
+            true,
+            json!({"name":"a","version":"1.0.0","dependencies":{"b":"1"}}),
+        ),
+    ] {
+        fs::write(ma.join("a/package.json"), manifest.to_string()).unwrap();
+        let tree = Arborist::new(root).load_actual_force().unwrap();
+        let slot = "node_modules/.pnpm/a@1.0.0";
+        for selector in [".prod", "*", ":link"] {
+            let items = tree.query_selector_all(selector, "").unwrap();
+            let found = items.iter().find(|item| item.node.location == slot);
+            assert_eq!(found.is_some(), has_edge, "{selector}");
+            if let Some(item) = found {
+                assert_eq!(item.node.package, json!({}));
+                assert!(item.node.edges_out.is_empty());
+            }
+        }
+        for selector in ["[name]", ".dev", ":extraneous", ":root"] {
+            assert!(
+                tree.query_selector_all(selector, "")
+                    .unwrap()
+                    .iter()
+                    .all(|item| item.node.location != slot),
+                "{selector}"
+            );
+        }
+        assert!(
+            tree.inventory.get(slot).is_none(),
+            "display-only container must not become an installed node"
+        );
+        assert!(!root.join(slot).join("package.json").exists());
+    }
+}

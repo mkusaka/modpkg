@@ -357,6 +357,14 @@ impl Node {
     pub fn is_in_store(&self) -> bool {
         self.store_slot().is_some()
     }
+    /// A known in-project directory whose node_modules can hold a package's
+    /// declared sibling. pnpm uses both flat keys and registry/scope/version keys.
+    pub(crate) fn sibling_store_slot(&self) -> Option<&str> {
+        self.store_slot().or_else(|| {
+            self.in_node_modules()
+                .filter(|slot| slot.starts_with("node_modules/.pnpm/"))
+        })
+    }
 }
 
 fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>, Error> {
@@ -659,10 +667,7 @@ impl Arborist {
             // The store itself is intentionally excluded from the root
             // scan. Follow declared sibling edges only, including optional
             // dependencies which do not report "missing" when unresolved.
-            let slot = node.store_slot().or_else(|| {
-                node.in_node_modules()
-                    .filter(|slot| slot.starts_with("node_modules/.pnpm/"))
-            });
+            let slot = node.sibling_store_slot();
             if let Some(slot) = slot.filter(|_| !node.edges_out.is_empty()) {
                 let dir = root.join(slot).join("node_modules");
                 for entry in module_children(root, &dir, false)? {
