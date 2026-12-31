@@ -4133,3 +4133,36 @@ fn workspace_normalization_precedes_an_empty_script_selection() {
         assert!(!err.contains("No workspaces found"), "{err}");
     }
 }
+
+// npm/cli@7acc3775 run.js, definitions.js and set-envs.js. The implicit
+// restart invokes a fresh start command with its own option boundary.
+#[test]
+fn lifecycle_scripts_get_pack_destination_before_their_own_separator() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"name":"app","scripts":{"start":"node report.js"}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    let probe = r#"const dest = process.env.npm_config_pack_destination
+console.log(JSON.stringify([dest, ...process.argv.slice(2)]))"#;
+    fs::write(root.join("report.js"), probe).unwrap();
+    let invoke = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .arg("--silent")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let expected = serde_json::json!(["dist", "--pack-destination", "literal"]);
+    for mut args in [
+        vec!["--pack-destination", "dist", "start"],
+        vec!["run", "start", "--pack-destination=dist"],
+        vec!["restart", "--", "--pack-destination", "dist"],
+    ] {
+        args.extend(["--", "--pack-destination", "literal"]);
+        assert_eq!(invoke(&args), expected, "{args:?}");
+    }
+    assert!(!root.join("dist").exists());
+}

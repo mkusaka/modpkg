@@ -3636,10 +3636,28 @@ fn global_uninstall_normalizes_the_inferred_source_before_reifying() {
     let file = prefix.join("package.json");
     let path = prefix.to_str().unwrap();
     let args = ["uninstall", "-g", "--prefix", path, "--json", "--silent"];
+    fs::create_dir(&file).unwrap();
+    let out = run(root, &args, false);
+    let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let summary =
+        "Could not read package.json: Error: EISDIR: illegal operation on a directory, read";
+    assert_eq!(body["error"]["code"], "EISDIR");
+    assert_eq!(body["error"]["summary"], summary);
+    assert_eq!(read(&installed, "package.json"), pkg);
+    fs::remove_dir(&file).unwrap();
     fs::write(&file, "not[json]").unwrap();
     let out = run(root, &args, false);
     let error: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(error["error"]["code"], "EJSONPARSE");
+    for empty in ["null", "false", "0", r#""""#] {
+        fs::write(&file, empty).unwrap();
+        let out = run(root, &args, false);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = json!({"summary":"Can not normalize without content","detail":""});
+        assert_eq!(body["error"], error, "{empty}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), empty);
+        assert_eq!(read(&installed, "package.json"), pkg);
+    }
     let invalid = json!({"name":"app","directories":{"bin":true}});
     manifest(&prefix, invalid.clone());
     for option in [None, Some("--dry-run"), Some("--package-lock-only")] {
@@ -4014,4 +4032,162 @@ fn global_install_error_output_uses_prefix_config_and_cli_negation() {
     assert!(plain.stderr.is_empty(), "{plain:?}");
     assert!(!global_modules(&prefix).exists());
     assert!(!project.join("package-lock.json").exists());
+}
+
+// npm/cli@7acc3775 ci.js, dedupe.js and prune.js reject global operations
+// after resolving output configuration but before opening either tree.
+#[test]
+fn global_rejections_honor_the_prefix_without_touching_either_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = root.join("project");
+    let prefix = root.join("prefix");
+    fs::create_dir_all(prefix.join("etc")).unwrap();
+    manifest(&project, json!({"name":"app","version":"1.0.0"}));
+    fs::write(project.join(".npmrc"), "json=false\n").unwrap();
+    let config = "json=true\nloglevel=silent\n";
+    fs::write(prefix.join("etc/npmrc"), config).unwrap();
+    for (name, code) in [
+        ("ci", Some("ECIGLOBAL")),
+        ("install-ci-test", Some("ECIGLOBAL")),
+        ("prune", None),
+        ("dedupe", Some("EDEDUPEGLOBAL")),
+        ("find-dupes", Some("EDEDUPEGLOBAL")),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_cache", root.join("cache"))
+            .env_remove("npm_config_json")
+            .env_remove("NPM_CONFIG_JSON")
+            .env_remove("npm_config_loglevel")
+            .env_remove("NPM_CONFIG_LOGLEVEL")
+            .args([name, "-g", "--offline", "--ignore-scripts", "--prefix"])
+            .arg(&prefix)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{name}: {out:?}");
+        assert!(out.stderr.is_empty(), "{name}: {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"].as_str(), code, "{report}");
+        if code.is_none() {
+            let summary = "global requires add, rm, or update option";
+            assert_eq!(report["error"]["summary"], summary);
+        }
+    }
+    assert!(!global_modules(&prefix).exists());
+    assert!(!project.join("node_modules").exists());
+    assert!(!project.join("package-lock.json").exists());
+}
+
+// npm/cli@7acc3775 link.js linkInstall and pacote/lib/dir.js manifest()
+// validate bin paths even when no executable links will be written.
+#[test]
+fn malformed_directory_bins_precede_global_registration_and_local_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let global = global_modules(&prefix);
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    let owner = json!({"name":"app","version":"1.0.0"});
+    manifest(root, owner.clone());
+    let lib = root.join("lib");
+    for (bad, summary) in [
+        (
+            json!({"name":"lib","version":"1.0.0","bin":[1]}),
+            r#"The "path" argument must be of type string. Received type number (1)"#,
+        ),
+        (
+            json!({"name":"lib","version":"1.0.0","directories":{"bin":true}}),
+            "ref.replace is not a function",
+        ),
+    ] {
+        manifest(&lib, bad.clone());
+        for args in [&["install"][..], &["install", "-g"], &["link", "--save"]] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .args(args)
+                .args(["./lib", "--json", "--no-bin-links", "--ignore-scripts"])
+                .env_remove("NPM_CONFIG_PREFIX")
+                .env("npm_config_prefix", &prefix)
+                .env("npm_config_cache", root.join("cache"))
+                .env("npm_config_offline", "true")
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+            let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(body["error"]["summary"], summary, "{args:?}");
+            assert_eq!(read(root, "package.json"), owner);
+            assert_eq!(read(&lib, "package.json"), bad);
+            assert!(!root.join("package-lock.json").exists());
+            assert!(!root.join("node_modules").exists());
+            assert!(!global.join("lib").exists());
+        }
+    }
+}
+
+// npm/cli@7acc3775 pacote/lib/file.js manifest() normalizes the unpacked
+// package.json before resolving a name or updating a dependency.
+#[test]
+fn invalid_archive_manifests_fail_before_pack_or_installation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    fs::create_dir(&prefix).unwrap();
+    let owner = json!({"name":"app","version":"1.0.0"});
+    manifest(root, owner.clone());
+    let missing = json!({"summary":"Can not normalize without content","detail":""});
+    let invalid = json!({
+        "code":"ERR_INVALID_ARG_TYPE",
+        "summary":r#"The "path" argument must be of type string. Received type number (1)"#,
+        "detail":""
+    });
+    let bad = r#"{"name":"bad","version":"1.0.0","bin":[1]}"#;
+    let blank = json!({
+        "code":"EJSONPARSE",
+        "summary":concat!(
+            "Invalid package.json: JSONParseError: Unexpected end of JSON input ",
+            "while parsing empty string"
+        ),
+        "detail":concat!(
+            "Failed to parse JSON data.\n",
+            "Note: package.json must be actual JSON, not just JavaScript."
+        )
+    });
+    let nameless = json!({"summary":"Invalid package, must have name and version","detail":""});
+    for (data, error) in [
+        ("null", missing),
+        (bad, invalid),
+        ("", blank),
+        ("{}", nameless),
+    ] {
+        // A complete V7 tar file with two end blocks.
+        let mut bytes = [0u8; 2048];
+        bytes[..20].copy_from_slice(b"package/package.json");
+        bytes[100..107].copy_from_slice(b"0000644");
+        bytes[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+        bytes[148..156].fill(b' ');
+        bytes[156] = b'0';
+        let sum: u32 = bytes[..512].iter().copied().map(u32::from).sum();
+        bytes[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        bytes[512..512 + data.len()].copy_from_slice(data.as_bytes());
+        fs::write(root.join("bad.tgz"), bytes).unwrap();
+        for (command, global) in [("install", false), ("install", true), ("pack", false)] {
+            if data == "{}" && command != "pack" {
+                continue;
+            }
+            let out = install_directory(root, &prefix, command, global, "./bad.tgz");
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["error"], error);
+            assert_eq!(read(root, "package.json"), owner);
+            assert!(!root.join("node_modules").exists());
+            assert!(!root.join("package-lock.json").exists());
+            assert!(!global_modules(&prefix).exists());
+            assert!(!root.join("bad-1.0.0.tgz").exists());
+        }
+    }
 }

@@ -283,7 +283,7 @@ pub fn run(
                     cli.insert(key.into(), value.trim_matches(js_space).into());
                 }
             }
-            "--tag" | "--scope" | "--user-agent" | "--save-prefix" => {
+            "--tag" | "--scope" | "--user-agent" | "--save-prefix" | "--pack-destination" => {
                 let value = it
                     .next_if(|arg| crate::utils::cmd_list::string_operand(arg))
                     .cloned()
@@ -320,6 +320,7 @@ pub fn run(
                 || s.starts_with("--scope=")
                 || s.starts_with("--user-agent=")
                 || s.starts_with("--save-prefix=")
+                || s.starts_with("--pack-destination=")
                 || s.starts_with("--node-gyp=")
                 || s.starts_with("--script-shell=")
                 || s.starts_with("--loglevel=") =>
@@ -925,6 +926,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             Some("tag") => Some(("npm_config_tag", "latest")),
             Some("scope") => Some(("npm_config_scope", "")),
             Some("save-prefix") => Some(("npm_config_save_prefix", "^")),
+            Some("pack-destination") => Some(("npm_config_pack_destination", ".")),
             Some("preid") => Some(("npm_config_preid", "")),
             Some("message") => Some(("npm_config_message", "%s")),
             _ if flag == "-m" => Some(("npm_config_message", "%s")),

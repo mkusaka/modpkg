@@ -132,6 +132,7 @@ fn place_tracked(
 ) -> Result<(String, Placement), String> {
     let source = source.canonicalize().map_err(|e| e.to_string())?;
     let mut manifest = super::pkg::load_for_normalize(&source)?.content;
+    PackageJson::validate_bin_declarations(&manifest)?;
     let name = manifest["name"]
         .as_str()
         .ok_or("Missing name in local package")?

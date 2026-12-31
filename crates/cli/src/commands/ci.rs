@@ -33,6 +33,7 @@ pub(super) fn takes_value(flag: &str) -> bool {
             | "--init-license"
             | "--init-type"
             | "--user-agent"
+            | "--pack-destination"
             | "--depth"
             | "--script-shell"
             | "--node-gyp"
@@ -323,7 +324,7 @@ fn load_flags(
                 .or_else(|| iter.next().map(String::as_str))
                 .unwrap_or_default()
                 .trim_matches(js_space),
-            "--save-prefix" | "--scope" | "--tag" | "--user-agent" => value
+            "--save-prefix" | "--scope" | "--tag" | "--user-agent" | "--pack-destination" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
             "--location" if value == Some("user") => "user",
@@ -513,9 +514,9 @@ pub(super) fn ci_with_config(
     history: Option<&super::run_script::NoticeHistory>,
     exit: &mut ExitHandler,
 ) -> Result<modpkg_config::Config, String> {
-    // Composite clean installs enter here without the top-level global dispatch.
+    // Ordinary and composite clean installs reject global mode before reify.
     if crate::utils::cmd_list::global_requested(args) {
-        super::workspaces::global_args(args)?;
+        super::global::configure_rejection(args, exit)?;
         return Err(GLOBAL_ERROR.into());
     }
     // Resolve command-level errors before probing the lockfile, including

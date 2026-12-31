@@ -6,7 +6,7 @@ use modpkg_npm_package_arg::npa;
 use std::{io::IsTerminal, path::Path};
 
 pub fn pack(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
-    let mut destination = None;
+    let mut bound = std::collections::BTreeMap::new();
     let mut dry_run = None;
     let mut ignore_scripts = None;
     let mut foreground = None;
@@ -107,16 +107,20 @@ pub fn pack(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
                     registry_args.push(format!("--color={}", enabled != flag.starts_with("--no-")));
                 }
             }
-            "--pack-destination" => {
-                destination = Some(
-                    iter.next()
-                        .ok_or("EUSAGE: missing pack destination")?
-                        .as_str(),
-                )
+            _ if crate::utils::cmd_list::pack_string(flag) => {
+                // nopt splits inline assignments before String lookahead.
+                // Never publish if a bare option was followed by --dry-run.
+                let value = match inline {
+                    Some("--dry-run") => {
+                        dry_run = Some(super::config::boolean_operand(None, &mut iter)?);
+                        ""
+                    }
+                    Some(value) => value,
+                    None => iter.next().map_or("", String::as_str),
+                };
+                bound.insert(flag[2..].into(), value.to_owned());
             }
-            s if s.starts_with("--pack-destination=") => destination = inline,
             "--registry"
-            | "--user-agent"
             | "--userconfig"
             | "--globalconfig"
             | "--loglevel"
@@ -130,8 +134,7 @@ pub fn pack(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
             | "--min-release-age"
             | "--min-release-age-exclude"
             | "--fetch-retries"
-            | "--fetch-timeout"
-            | "--tag" => {
+            | "--fetch-timeout" => {
                 registry_args.push(arg.clone());
                 registry_args.push(
                     iter.next()
@@ -162,10 +165,6 @@ pub fn pack(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     // nopt maps false to null for a nullable shell, while an explicit
     // empty string still overrides a shell inherited from project config.
     let script_shell = script_shell.map(|s| if s == "false" { "null" } else { s });
-    let mut bound = std::collections::BTreeMap::new();
-    if let Some(path) = destination {
-        bound.insert("pack-destination".into(), path.to_owned());
-    }
     let (config, _) = super::config::parse_project_with_options(
         &registry_args,
         super::workspaces::explicit_switch(args),
@@ -227,13 +226,6 @@ pub fn pack(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
         let spec = npa(root, Path::new(".")).map_err(super::install::argument_error)?;
         let package = Source::load_spec(&spec, &config, super::ci::registry_download)?;
         packages.push(package);
-    }
-    // The diagnostic names the output tarball, which requires the selected
-    // manifest. Validate the directory before running any local hooks.
-    if !options.dry_run
-        && let Some(package) = packages.first()
-    {
-        validate_destination(&mut options, package)?;
     }
     let mut tarballs = Vec::with_capacity(packages.len());
     // JSON buffers the tarball report. Inherited child streams remain
@@ -305,34 +297,4 @@ pub fn pack(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
-}
-
-fn validate_destination(options: &mut Options, package: &Source) -> Result<(), String> {
-    use std::io::ErrorKind;
-    let kind = match options.destination.canonicalize() {
-        Ok(directory) if directory.is_dir() => {
-            options.destination = directory;
-            return Ok(());
-        }
-        Ok(_) => ErrorKind::NotADirectory,
-        Err(error) => match error.kind() {
-            ErrorKind::NotFound | ErrorKind::NotADirectory => error.kind(),
-            _ => return Err(error.to_string()),
-        },
-    };
-    let filename = match package {
-        Source::Directory(pkg) => pkg.filename(),
-        Source::Tarball { contents, .. } => contents["filename"]
-            .as_str()
-            .ok_or("Invalid package filename")?
-            .to_owned(),
-    };
-    let path = std::path::absolute(options.destination.join(filename))
-        .map_err(|error| error.to_string())?;
-    let message = if kind == ErrorKind::NotADirectory {
-        "ENOTDIR: not a directory"
-    } else {
-        "ENOENT: no such file or directory"
-    };
-    Err(format!("{message}, open '{}'", path.display()))
 }

@@ -81,7 +81,7 @@ pub(crate) fn missing_errno() -> i32 {
     if cfg!(windows) { -4058 } else { -2 }
 }
 
-fn directory_read_errno() -> i32 {
+fn directory_errno() -> i32 {
     if cfg!(windows) { -4068 } else { -21 }
 }
 
@@ -231,7 +231,7 @@ impl ExitHandler {
             match message.split_once(": ") {
                 _ if error_message::missing_file(message).is_some() => missing_errno(),
                 _ if error_message::non_directory_file(message).is_some() => non_directory_errno(),
-                _ if error_message::directory_read(message).is_some() => directory_read_errno(),
+                _ if error_message::directory_error(message).is_some() => directory_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
                 Some(("Z_BUF_ERROR", _)) => -5,
                 _ => owner_failure(message).map_or(1, |(code, _, _)| code),
@@ -465,10 +465,15 @@ impl ExitHandler {
                 }
                 return;
             }
-            if let Some(summary) = error_message::directory_read(&text) {
+            if let Some((path, summary)) = error_message::directory_error(&text) {
                 eprintln!("mod error code EISDIR");
-                eprintln!("mod error syscall read");
-                eprintln!("mod error errno {}", directory_read_errno());
+                if let Some(path) = path {
+                    eprintln!("mod error syscall open");
+                    eprintln!("mod error path {path}");
+                } else {
+                    eprintln!("mod error syscall read");
+                }
+                eprintln!("mod error errno {}", directory_errno());
                 eprintln!("mod error {summary}");
                 return;
             }

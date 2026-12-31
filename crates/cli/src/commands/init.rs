@@ -353,7 +353,7 @@ pub fn init(
             super::install::checked_save_type(flag, &mut save_flag)?;
             // nopt also accepts explicit alternatives on mixed boolean types.
             let alternate = match key {
-                "yes" | "production" | "optional" => Some("null"),
+                "yes" | "production" | "optional" | "workspaces" => Some("null"),
                 "color" => Some("always"),
                 _ => None,
             };
@@ -408,6 +408,7 @@ pub fn init(
             | "--registry"
             | "--tag"
             | "--save-prefix"
+            | "--pack-destination"
             | "--user-agent"
             | "--before"
             | "--depth"
@@ -443,6 +444,7 @@ pub fn init(
                     "--scope"
                         | "--tag"
                         | "--save-prefix"
+                        | "--pack-destination"
                         | "--user-agent"
                         | "--init.author.name"
                         | "--init.author.email"
@@ -694,6 +696,7 @@ pub fn init(
             "registry",
             "tag",
             "save-prefix",
+            "pack-destination",
             "user-agent",
             "cache",
             "allow-git",
@@ -742,7 +745,7 @@ fn initialize_packages(
         if project.join("package.json").is_symlink() {
             return Err("Refusing symlinked root manifest".into());
         }
-        super::pkg::load_manifest(project, false)
+        super::pkg::load_for_normalize(project)
     };
     let mut original = load_root().inspect_err(|e| {
         if e.starts_with("ENOENT") {

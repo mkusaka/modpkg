@@ -784,12 +784,27 @@ pub(super) fn install_with_config(
         crate::base_cmd::warn_force(&cfg);
         super::script_env::report_legacy(&cfg, &flags);
     }
+    // npm compares path.resolve(arg) to the installation prefix before
+    // deciding whether to run root scripts. Keep the original cwd as the
+    // operand base after workspace discovery or an explicit --prefix.
+    if cmd == "install" && !specs.is_empty() {
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        let base = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
+        let prefix = missing.unwrap_or(&cwd);
+        specs.retain(|arg| super::workspaces::resolved_filter(base, arg) != prefix);
+    }
+    let run_root = cmd == "install" && specs.is_empty();
+    let run_hooks = run_root && cfg.get("ignore-scripts") != Some("true");
     // npm.js checks devEngines before command-specific errors. Keep the
     // manifest (including any read error) for normal processing below.
     // Never read the caller's package for a missing explicit prefix.
     let loaded = if missing.is_none() {
         let root = fs::canonicalize(".").map_err(|e| e.to_string())?;
-        let package = super::pkg::load_manifest(&root, false);
+        let package = if run_hooks {
+            super::pkg::load_for_normalize(&root)
+        } else {
+            super::pkg::load_manifest(&root, false)
+        };
         // Workspace init already checked the owner before writing members.
         if cmd != "init"
             && let Ok(pkg) = &package
@@ -830,17 +845,6 @@ pub(super) fn install_with_config(
     let save_prefix = cfg.flat_save_prefix();
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let use_lock = lock_only || cfg.get("package-lock") != Some("false");
-    // npm compares path.resolve(arg) to the installation prefix before
-    // deciding whether to run root scripts. Keep the original cwd as the
-    // operand base after workspace discovery or an explicit --prefix.
-    if cmd == "install" && !specs.is_empty() {
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let base = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
-        let prefix = missing.unwrap_or(&cwd);
-        specs.retain(|arg| super::workspaces::resolved_filter(base, arg) != prefix);
-    }
-    let run_root = cmd == "install" && specs.is_empty();
-    let run_hooks = run_root && cfg.get("ignore-scripts") != Some("true");
     if let Some(prefix) = missing {
         // npm invokes preinstall before Arborist may create the prefix.
         // run-script normalizes package.json even when no hook is defined.

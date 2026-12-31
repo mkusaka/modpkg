@@ -3,10 +3,7 @@ use super::{Options, PackReporter, Package};
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use serde_json::Value;
-use std::{
-    io::{self, Write},
-    path::Path,
-};
+use std::{io, path::Path};
 
 pub enum Source {
     Directory(Package),
@@ -18,7 +15,18 @@ pub enum Source {
 }
 
 fn tarball(bytes: Vec<u8>, expected: Option<&Value>) -> Result<Source, String> {
-    let contents = super::inspect(&bytes).map_err(|error| {
+    let contents = if expected.is_some() {
+        super::inspect(&bytes)
+    } else {
+        super::inspect::inspect_local(&bytes)
+    }
+    .map_err(|error| {
+        if error
+            .get_ref()
+            .is_some_and(|e| e.is::<super::inspect::LocalManifestError>())
+        {
+            return error.to_string();
+        }
         let code = modpkg_pacote::archive_error_code(&error);
         format!("{code}: {error}")
     })?;
@@ -237,10 +245,7 @@ impl Source {
                     let filename = contents["filename"]
                         .as_str()
                         .ok_or("Invalid tarball filename")?;
-                    let mut file = tempfile::NamedTempFile::new_in(&options.destination)
-                        .map_err(|e| e.to_string())?;
-                    file.write_all(&bytes).map_err(|e| e.to_string())?;
-                    file.persist(options.destination.join(filename))
+                    super::write_tarball(&options.destination, filename, &bytes)
                         .map_err(|e| e.to_string())?;
                 }
                 contents

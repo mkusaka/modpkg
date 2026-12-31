@@ -152,7 +152,7 @@ fn local_manifest(
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     super::extract(bytes, temp.path())
         .map_err(|e| format!("{}: {e}", super::archive_error_code(&e)))?;
-    let mut manifest = modpkg_package_json::PackageJson::load(temp.path())?;
+    let mut manifest = modpkg_package_json::PackageJson::load_for_normalize(temp.path())?;
     manifest.normalize()?;
     let mut pkg = manifest.content;
     let dependency = match request {

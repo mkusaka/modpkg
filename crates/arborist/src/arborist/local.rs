@@ -355,6 +355,8 @@ impl Arborist {
             };
             return Err(Error::new("EINVALIDPACKAGEDATA", detail));
         }
+        modpkg_package_json::PackageJson::validate_bin_declarations(&pkg)
+            .map_err(|message| Error::new("EINVALIDPACKAGEDATA", message))?;
         Ok((relative, pkg))
     }
 

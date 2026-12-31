@@ -2890,3 +2890,29 @@ fn missing_workspace_owner_obeys_warning_color_and_loglevel() {
         assert!(!root.join("package.json").exists());
     }
 }
+
+// npm/cli@7acc3775 workspaces/config definitions.js workspaces is nullable.
+// A reset overrides the project's false without consuming an initializer.
+#[test]
+fn init_workspace_null_resets_the_project_switch_before_creating_members() {
+    for reset in [
+        &["--workspaces=null"][..],
+        &["--no-workspaces", "null"],
+        &["--workspaces", "null"],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let owner = r#"{"name":"owner","version":"1.0.0"}"#;
+        fs::write(root.join("package.json"), owner).unwrap();
+        fs::write(root.join(".npmrc"), "workspaces=false\n").unwrap();
+        let mut args = vec!["-y", "-w", "child", "--no-workspaces-update"];
+        init(root, &args, false);
+        assert!(!root.join("child").exists());
+        args.extend_from_slice(reset);
+        init(root, &args, true);
+        assert_eq!(read(root)["workspaces"], serde_json::json!(["child"]));
+        assert_eq!(read(&root.join("child"))["name"], "child");
+        assert!(!root.join("node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+}

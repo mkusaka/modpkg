@@ -1050,3 +1050,240 @@ fn prepack_receives_the_effective_destination() {
     assert!(!root.join("project").exists());
     assert!(!root.join("dist").exists());
 }
+
+// npm/cli@7acc3775 workspaces/libnpmpack/lib/index.js calls writeFile
+// for both a directory and a tarball spec. Use a regular file as the
+// umask reference without changing the test process's global umask.
+#[cfg(unix)]
+#[test]
+fn packed_files_follow_umask_and_keep_existing_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dist = root.join("dist");
+    fs::create_dir(&dist).unwrap();
+    let pkg = r#"{"name":"demo","version":"1.0.0"}"#;
+    let file = root.join("package.json");
+    fs::write(&file, pkg).unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let dest = dist.join("demo-1.0.0.tgz");
+    for spec in [".", "./input.tgz"] {
+        let args = ["--pack-destination", "dist", "--ignore-scripts", spec];
+        run(root, &args, true);
+        assert_eq!(mode(&dest), mode(&file), "{spec}");
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o640)).unwrap();
+        run(root, &args, true);
+        assert_eq!(mode(&dest), 0o640, "{spec}");
+        if spec == "." {
+            fs::rename(&dest, root.join("input.tgz")).unwrap();
+        } else {
+            let expected = fs::read(root.join("input.tgz")).unwrap();
+            assert_eq!(fs::read(&dest).unwrap(), expected);
+        }
+    }
+}
+
+// npm/cli@7acc3775 workspaces/libnpmpack/lib/index.js writes only on real runs.
+#[cfg(unix)]
+#[test]
+fn pack_directory_collision_reports_open_without_replacing_contents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let dist = root.join("dist");
+    let dest = dist.join("demo-1.0.0.tgz");
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(dest.join("keep"), "original").unwrap();
+    let pkg = r#"{"name":"demo","version":"1.0.0"}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    let args = ["--json", "--ignore-scripts", "--pack-destination", "dist"];
+    let mut dry = args.to_vec();
+    dry.push("--dry-run");
+    run(&root, &dry, true);
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&root)
+        .arg("pack")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(235), "{out:?}");
+    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "EISDIR");
+    let path = dest.display();
+    let summary = format!("EISDIR: illegal operation on a directory, open '{path}'");
+    assert_eq!(error["error"]["summary"], summary);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("mod error syscall open"), "{stderr}");
+    assert!(stderr.contains(&format!("mod error path {path}")), "{stderr}");
+    assert_eq!(fs::read_to_string(dest.join("keep")).unwrap(), "original");
+    assert_eq!(fs::read_dir(dist).unwrap().count(), 1);
+}
+
+// npm/cli@7acc3775 workspaces/libnpmpack/lib/index.js orders prepack,
+// tarball creation, writeFile and postpack within each selected package.
+#[test]
+fn prepack_may_create_the_destination_and_write_errors_prevent_postpack() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"demo", "version":"1.0.0",
+        "scripts":{"prepack":"node prepare.cjs", "postpack":"node after.cjs"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        root.join("prepare.cjs"),
+        "require('fs').mkdirSync('dist', {recursive:true})",
+    )
+    .unwrap();
+    fs::write(
+        root.join("after.cjs"),
+        "require('fs').writeFileSync('done', 'ok')",
+    )
+    .unwrap();
+    let args = ["--offline", "--json", "--no-foreground-scripts"];
+    let pack = |dir: &str, ok| {
+        let mut flags = args.to_vec();
+        flags.extend(["--pack-destination", dir]);
+        let output = run(root, &flags, ok);
+        serde_json::from_str::<Value>(&output).unwrap()
+    };
+    pack("dist", true);
+    assert!(root.join("dist/demo-1.0.0.tgz").is_file());
+    assert!(root.join("done").is_file());
+    fs::remove_file(root.join("done")).unwrap();
+    assert_eq!(pack("absent", false)["error"]["code"], "ENOENT");
+    assert!(!root.join("done").exists());
+    assert!(!root.join("absent").exists());
+}
+
+// npm/cli@7acc3775 nopt/lib/nopt-lib.js parse() and the String definition
+// of pack-destination. A switch-shaped directory must not consume dry-run.
+#[test]
+fn missing_pack_destination_leaves_switches_and_separators_active() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"name":"demo","version":"1.0.0"}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    let name = "demo-1.0.0.tgz";
+    let trap = root.join("--dry-run");
+    fs::create_dir(&trap).unwrap();
+    for args in [
+        ["pack", "--pack-destination", "--dry-run"],
+        ["--pack-destination", "--dry-run", "pack"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .args(["--offline", "--ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), name);
+        assert!(!root.join(name).exists());
+        assert!(!trap.join(name).exists());
+    }
+    run(root, &["--pack-destination=--dry-run"], true);
+    assert!(!root.join(name).exists());
+    assert!(!trap.join(name).exists());
+    fs::create_dir(root.join("true")).unwrap();
+    run(root, &["--pack-destination", "--", "."], true);
+    assert!(root.join("true").join(name).is_file());
+    run(root, &["--pack-destination"], true);
+    assert!(root.join(name).is_file());
+}
+
+// npm/cli@7acc3775 nopt parse() binds a negated String to "false";
+// only Boolean operands invert it, leaving the package spec untouched.
+#[test]
+fn negated_pack_destination_uses_the_literal_boolean_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = r#"{"name":"demo","version":"1.0.0"}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    for (mut args, dir) in [
+        (vec!["--no-pack-destination"], "false"),
+        (vec!["--no-pack-destination", "false"], "true"),
+        (vec!["--no-pack-destination=true"], "false"),
+    ] {
+        let dest = root.join(dir);
+        fs::create_dir_all(&dest).unwrap();
+        args.push(".");
+        run(root, &args, true);
+        fs::remove_file(dest.join("demo-1.0.0.tgz")).unwrap();
+        assert!(!root.join("demo-1.0.0.tgz").exists());
+    }
+}
+
+// npm/cli@7acc3775 test/lib/commands/pack.js "foreground-scripts defaults
+// to true" and @npmcli/config set-envs.js. Both flag forms reach prepack.
+#[test]
+fn pack_scalar_options_are_configuration_not_additional_packages() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let pkg = json!({
+        "name":"demo", "version":"1.0.0",
+        "scripts":{"prepack":"node probe.cjs"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let probe = r#"const e = process.env
+const values = [e.npm_config_scope, e.npm_config_save_prefix,
+  e.npm_config_tag, e.npm_config_user_agent]
+require('fs').writeFileSync('seen', JSON.stringify(values))"#;
+    fs::write(root.join("probe.cjs"), probe).unwrap();
+    let args = [
+        "--scope",
+        "team",
+        "--save-prefix=~",
+        "--tag",
+        "alpha",
+        "--user-agent=probe",
+        "--offline",
+        "--dry-run",
+    ];
+    run(root, &args, true);
+    let seen = fs::read(root.join("seen")).unwrap();
+    let values: Value = serde_json::from_slice(&seen).unwrap();
+    assert_eq!(values, json!(["team", "~", "alpha", "probe"]));
+    let bare = ["--scope", "--save-prefix", "--tag", "--user-agent"];
+    let mut args = bare.to_vec();
+    args.extend(["--offline", "--dry-run"]);
+    run(root, &args, true);
+    assert!(!root.join("demo-1.0.0.tgz").exists());
+}
+
+// npm/cli@7acc3775 lib/commands/pack.js resolves all pacote manifests
+// before libnpmpack runs the first hook or publishes any archive.
+#[test]
+fn invalid_bins_in_a_later_pack_request_prevent_earlier_side_effects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let first = root.join("first");
+    let last = root.join("last");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&last).unwrap();
+    let valid = json!({
+        "name":"first", "version":"1.0.0",
+        "scripts":{"prepack":"echo started > marker"}
+    });
+    fs::write(first.join("package.json"), valid.to_string()).unwrap();
+    for (bad, summary) in [
+        (
+            json!({"name":"last","version":"1.0.0","bin":[1]}),
+            r#"The "path" argument must be of type string. Received type number (1)"#,
+        ),
+        (
+            json!({"name":"last","version":"1.0.0","directories":{"bin":true}}),
+            "ref.replace is not a function",
+        ),
+    ] {
+        fs::write(last.join("package.json"), bad.to_string()).unwrap();
+        for option in ["--ignore-scripts=false", "--ignore-scripts"] {
+            let args = ["--json", "--silent", "--offline", option, "./first", "./last"];
+            let output = run(root, &args, false);
+            let report: Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(report["error"]["summary"], summary);
+            assert!(!first.join("marker").exists());
+            assert!(!root.join("first-1.0.0.tgz").exists());
+            assert!(!root.join("last-1.0.0.tgz").exists());
+        }
+    }
+}

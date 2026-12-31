@@ -166,10 +166,10 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         "install" | "i" | "add" | "update" | "up" | "uninstall" | "remove" | "rm" | "ci"
     ) {
         return match args[0].as_str() {
+            "ci" => commands::ci::ci(&args[1..], exit),
             cmd if utils::cmd_list::global_requested(&args[1..]) => {
                 commands::global::run(cmd, &args[1..], exit)
             }
-            "ci" => commands::ci::ci(&args[1..], exit),
             cmd => {
                 let command = match cmd {
                     "uninstall" | "remove" | "rm" => "uninstall",

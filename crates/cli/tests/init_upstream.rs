@@ -245,7 +245,8 @@ if (args[0] === 'where') {
   process.exit(0)
 }
 const values = args[0] === 'template'
-  ? [e.npm_config_init_license, e.npm_config_init_type, e.npm_config_init_version, ...args.slice(1)]
+  ? [e.npm_config_init_license, e.npm_config_init_type, e.npm_config_init_version,
+     e.npm_config_pack_destination, ...args.slice(1)]
   : args[0] === 'display'
     ? [e.npm_config_parseable, e.npm_config_all, e.npm_config_long,
        e.npm_config_rebuild_bundle, e.npm_config_if_present,
@@ -291,6 +292,8 @@ require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
         "--init-license=MIT",
         "--init-type=module",
         "--init-version=2.3.4",
+        "--pack-destination",
+        "dist",
         "--",
         "template",
         "--init-license=ISC",
@@ -298,7 +301,7 @@ require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
     invoke(root, &template, true);
     assert_eq!(
         read(root, "npm-init-test-success"),
-        json!(["MIT", "module", "2.3.4", "--init-license=ISC"])
+        json!(["MIT", "module", "2.3.4", "dist", "--init-license=ISC"])
     );
     let release = [
         "@npmcli",
@@ -564,6 +567,17 @@ fn workspace_owner_normalization_precedes_mkdir_and_initializer_resolution() {
         assert!(!root.join("node_modules").exists());
         assert!(!root.join("package-lock.json").exists());
         assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), body);
+
+        let file = root.join("package.json");
+        fs::write(&file, "false").unwrap();
+        let out = invoke(root, &args, false);
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = json!({"summary":"Can not normalize without content","detail":""});
+        assert_eq!(result["error"], error);
+        assert_eq!(fs::read_to_string(file).unwrap(), "false");
+        assert!(!root.join("packages").exists());
+        assert!(!root.join("node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
     }
 }
 

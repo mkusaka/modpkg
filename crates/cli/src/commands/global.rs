@@ -1892,24 +1892,13 @@ fn install_requests<'a>(
     Ok(requests)
 }
 
-pub fn run(cmd: &str, args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
-    run_with_config(cmd, args, exit).map(drop)
+struct GlobalOptions<'a> {
+    cfg: Config,
+    prefix: Option<&'a str>,
+    specs: Vec<&'a String>,
 }
 
-pub(super) fn run_with_config(
-    cmd: &str,
-    args: &[String],
-    exit: &mut ExitHandler,
-) -> Result<(Config, Option<PathBuf>), String> {
-    let composite = cmd == "install-test";
-    let cmd = if composite { "install" } else { cmd };
-    let args = super::workspaces::global_args(args)?;
-    if cmd == "ci" {
-        return Err(super::ci::GLOBAL_ERROR.into());
-    }
-    if !matches!(cmd, "install" | "uninstall" | "update") {
-        return Err(format!("ENOTSUP: global {cmd}"));
-    }
+fn global_options(args: &[String]) -> Result<GlobalOptions<'_>, String> {
     let mut specs = Vec::new();
     let mut flags = Vec::new();
     let mut scope = std::collections::BTreeMap::new();
@@ -1940,6 +1929,38 @@ pub(super) fn run_with_config(
     // Load the global scope before reading config files. A CLI prefix
     // selects its etc/npmrc, while the caller's project npmrc is ignored.
     let cfg = super::ci::global_config(&flags, prefix, scope)?;
+    Ok(GlobalOptions { cfg, prefix, specs })
+}
+
+// Global mode is rejected before opening a tree. Resolve output settings
+// from the same prefix and CLI arguments as an allowed global command.
+pub(super) fn configure_rejection(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
+    let args = super::workspaces::global_args(args)?;
+    let options = global_options(&args)?;
+    exit.configure_output(&options.cfg);
+    Ok(())
+}
+
+pub fn run(cmd: &str, args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
+    run_with_config(cmd, args, exit).map(drop)
+}
+
+pub(super) fn run_with_config(
+    cmd: &str,
+    args: &[String],
+    exit: &mut ExitHandler,
+) -> Result<(Config, Option<PathBuf>), String> {
+    let composite = cmd == "install-test";
+    let cmd = if composite { "install" } else { cmd };
+    let args = super::workspaces::global_args(args)?;
+    if !matches!(cmd, "install" | "uninstall" | "update") {
+        return Err(format!("ENOTSUP: global {cmd}"));
+    }
+    let GlobalOptions {
+        cfg,
+        prefix,
+        mut specs,
+    } = global_options(&args)?;
     exit.configure_output(&cfg);
     crate::base_cmd::warn_force(&cfg);
     super::install::warn_update_depth(cmd, &cfg);
@@ -2018,7 +2039,7 @@ pub(super) fn run_with_config(
         }
         // uninstall.js normalizes localPrefix before Arborist checks the
         // global lockfile policy. Never infer a removal from a broken project.
-        let mut pkg = PackageJson::load(&root)?;
+        let mut pkg = PackageJson::load_for_normalize(&root)?;
         pkg.normalize()?;
         // Uninstall infers a raw operand, which Arborist passes to npa
         // only after rejecting a global lockfile-only request.

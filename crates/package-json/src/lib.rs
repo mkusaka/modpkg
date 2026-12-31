@@ -285,6 +285,14 @@ impl PackageJson {
             .is_some_and(|name| name == "package.json");
         let bytes = fs::read(&filename).map_err(|e| match e.kind() {
             io::ErrorKind::IsADirectory if package => MANIFEST_IS_DIRECTORY.to_owned(),
+            // Windows can refuse the directory at open time. Node's readFile
+            // reports EISDIR, but keep access errors on regular files intact.
+            #[cfg(windows)]
+            io::ErrorKind::PermissionDenied
+                if package && filename.symlink_metadata().is_ok_and(|m| m.is_dir()) =>
+            {
+                MANIFEST_IS_DIRECTORY.to_owned()
+            }
             io::ErrorKind::NotFound => format!("ENOENT: Could not read package.json: {e}"),
             io::ErrorKind::NotADirectory => format!("ENOTDIR: Could not read package.json: {e}"),
             _ => format!("Could not read package.json: {e}"),

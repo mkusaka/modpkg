@@ -41,18 +41,57 @@ mod normalize_data;
 pub(crate) use normalize_data::{
     description, indexed_length, normalize_keywords, normalize_people, present,
 };
+fn bin_directory(data: &Value) -> Result<Option<&str>, String> {
+    let dir = &data["directories"]["bin"];
+    if present(&data["bin"]) || !present(dir) {
+        return Ok(None);
+    }
+    let dir = dir.as_str().ok_or("ref.replace is not a function")?;
+    Ok(Some(dir))
+}
+
+fn validate_bin_array(data: &Value, changes: Option<&mut Vec<String>>) -> Result<(), String> {
+    if let Some(invalid) = data["bin"]
+        .as_array()
+        .and_then(|paths| paths.iter().find(|path| !path.is_string()))
+    {
+        // normalize.js reduces the entire array with path.basename before
+        // assigning the result. Unlike object entries, a bad element aborts
+        // the conversion and leaves the original array in the manifest.
+        if let Some(log) = changes {
+            log.push(r#""bin" was converted to an object"#.into());
+        }
+        let received = match invalid {
+            Value::Null => "null".to_owned(),
+            Value::Bool(b) => format!("type boolean ({b})"),
+            Value::Number(n) => {
+                // Node inspects an invalid path argument, retaining -0.
+                let value = n.as_f64().unwrap();
+                if value == 0.0 && value.is_sign_negative() {
+                    "type number (-0)".to_owned()
+                } else {
+                    format!("type number ({})", field_label(invalid)?)
+                }
+            }
+            Value::Array(_) => "an instance of Array".to_owned(),
+            Value::Object(_) => "an instance of Object".to_owned(),
+            Value::String(_) => unreachable!(),
+        };
+        return Err(format!(
+            r#"The "path" argument must be of type string. Received {received}"#
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn normalize_bin(
     data: &mut Value,
     root: Option<&Path>,
     changes: Option<&mut Vec<String>>,
 ) -> Result<(), String> {
     if let Some(root) = root
-        && !present(&data["bin"])
-        && present(&data["directories"]["bin"])
+        && let Some(dir) = bin_directory(data)?
     {
-        let dir = data["directories"]["bin"]
-            .as_str()
-            .ok_or("ref.replace is not a function")?;
         let mut prefix = crate::prepare::relative(dir);
         if !prefix.is_empty() && dir.ends_with(['/', '\\', ':']) {
             prefix.push('/');
@@ -97,36 +136,9 @@ pub(super) fn normalize_bin(
             }
         }
         data["bin"] = ordered_object(result);
-    } else if let Some(invalid) = data["bin"]
-        .as_array()
-        .and_then(|paths| paths.iter().find(|path| !path.is_string()))
-    {
-        // normalize.js reduces the entire array with path.basename before
-        // assigning the result. Unlike object entries, a bad element aborts
-        // the conversion and leaves the original array in the manifest.
-        if let Some(log) = changes {
-            log.push(r#""bin" was converted to an object"#.into());
-        }
-        let received = match invalid {
-            Value::Null => "null".to_owned(),
-            Value::Bool(b) => format!("type boolean ({b})"),
-            Value::Number(n) => {
-                // Node inspects an invalid path argument, retaining -0.
-                let value = n.as_f64().unwrap();
-                if value == 0.0 && value.is_sign_negative() {
-                    "type number (-0)".to_owned()
-                } else {
-                    format!("type number ({})", field_label(invalid)?)
-                }
-            }
-            Value::Array(_) => "an instance of Array".to_owned(),
-            Value::Object(_) => "an instance of Object".to_owned(),
-            Value::String(_) => unreachable!(),
-        };
-        return Err(format!(
-            r#"The "path" argument must be of type string. Received {received}"#
-        ));
     } else if data.get("bin").is_some() {
+        let mut changes = changes;
+        validate_bin_array(data, changes.as_deref_mut())?;
         normalize_bin_field(data, changes)?;
     }
     Ok(())
@@ -828,6 +840,15 @@ fn invalid_version_text_keeps_quotes_and_backslashes() {
 }
 
 impl PackageJson {
+    /// Validate path arguments before committing a batch. Preserve raw fields
+    /// and leave directory traversal to the requested normalization step.
+    pub fn validate_bin_declarations(data: &Value) -> Result<(), String> {
+        if bin_directory(data)?.is_some() {
+            return Ok(());
+        }
+        validate_bin_array(data, None)
+    }
+
     /// Property key used by pacote when synthesizing a local packument.
     /// This is JavaScript string coercion, independent of semver validation.
     pub fn version_key(content: &Value) -> Result<std::borrow::Cow<'_, str>, String> {

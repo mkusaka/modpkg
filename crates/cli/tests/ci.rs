@@ -4187,3 +4187,61 @@ fn numeric_socket_and_log_settings_survive_real_reify_and_reach_owner_hooks() {
         assert_eq!(fs::read_to_string(root.join("timed")).unwrap(), "true");
     }
 }
+
+// npm/cli@7acc3775 install.js filters the prefix before running preinstall.
+// run-script.js normalizes the owner even when no preinstall event exists.
+#[test]
+fn falsy_owner_is_rejected_before_install_reifies_the_project() {
+    for spec in [None, Some(".")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("package.json");
+        fs::write(&file, "null").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["install", "--offline", "--silent", "--json"])
+            .arg("--ignore-scripts=false")
+            .args(spec)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = json!({"summary":"Can not normalize without content","detail":""});
+        assert_eq!(body["error"], error);
+        assert_eq!(fs::read_to_string(file).unwrap(), "null");
+        assert!(!root.join("node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
+// npm/cli@7acc3775 install.js and ci.js carry String options into
+// postinstall via @npmcli/config's set-envs.js without adding requests.
+#[test]
+fn installation_hooks_receive_pack_destination_without_installing_the_operand() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"app", "version":"1.0.0",
+        "scripts":{"postinstall":"node probe.cjs"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let probe = "console.log(process.env.npm_config_pack_destination)";
+    fs::write(root.join("probe.cjs"), probe).unwrap();
+    for (args, expected) in [
+        (vec!["--pack-destination", "dist", "install"], "dist"),
+        (vec!["ci", "--pack-destination=archive"], "archive"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .args(["--offline", "--silent", "--ignore-scripts=false"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+        assert!(!root.join(expected).exists());
+        let current = fs::read(root.join("package.json")).unwrap();
+        let current: serde_json::Value = serde_json::from_slice(&current).unwrap();
+        assert_eq!(current, pkg);
+    }
+}

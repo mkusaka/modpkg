@@ -136,11 +136,18 @@ pub fn non_directory_manifest(file: &std::path::Path) -> String {
     )
 }
 
-pub fn directory_read(message: &str) -> Option<&str> {
+pub fn directory_error(message: &str) -> Option<(Option<&str>, &str)> {
     match message {
-        modpkg_package_json::MANIFEST_IS_DIRECTORY => message.strip_prefix("EISDIR: "),
-        "EISDIR: illegal operation on a directory, read" => Some(message),
-        _ => None,
+        modpkg_package_json::MANIFEST_IS_DIRECTORY => {
+            Some((None, message.strip_prefix("EISDIR: ")?))
+        }
+        "EISDIR: illegal operation on a directory, read" => Some((None, message)),
+        _ => {
+            let path = message
+                .strip_prefix("EISDIR: illegal operation on a directory, open '")?
+                .strip_suffix('\'')?;
+            Some((Some(path), message))
+        }
     }
 }
 
@@ -162,7 +169,7 @@ pub fn describe(message: &str) -> (&str, String) {
     {
         return ("command failed", format!("{signal}\n{command}"));
     }
-    if let Some(summary) = directory_read(message) {
+    if let Some((_, summary)) = directory_error(message) {
         return (summary, String::new());
     }
     if let Some((_, _, summary)) = non_directory_file(message) {

@@ -133,9 +133,42 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
 }
 
 fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Value)> {
+    inspect_archive(data, max_entries, false)
+}
+
+// FileFetcher validates a local manifest after unpacking, independently
+// of the archive decoder. Keep staging and registry identity checks strict.
+#[derive(Debug)]
+pub(super) struct LocalManifestError(String);
+
+impl std::fmt::Display for LocalManifestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LocalManifestError {}
+
+pub(super) fn inspect_local(data: &[u8]) -> io::Result<Value> {
+    inspect_archive(data, MAX_ENTRIES, true).map(|(contents, _)| contents)
+}
+
+fn validate_local(manifest: &Value) -> Result<(), String> {
+    use modpkg_package_json::{NO_CONTENT, PackageJson, has_content};
+    if !has_content(manifest) {
+        return Err(NO_CONTENT.into());
+    }
+    PackageJson::validate_bin_declarations(manifest)?;
+    if !has_content(&manifest["name"]) || !has_content(&manifest["version"]) {
+        return Err("Invalid package, must have name and version".into());
+    }
+    Ok(())
+}
+
+fn inspect_archive(data: &[u8], max_entries: usize, local: bool) -> io::Result<(Value, Value)> {
     let limit = 1024 * 1024 * 1024u64;
     let mut decoder = tar_reader(data)?.take(limit);
-    let mut manifest = Value::Null;
+    let mut manifest = None;
     let mut names = HashSet::new();
     let mut files = vec![];
     let mut unpacked = 0;
@@ -208,8 +241,7 @@ fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Val
             if bytes.len() as u64 != entry.size() {
                 return Err(Error::other("incomplete package.json"));
             }
-            let text = String::from_utf8_lossy(&bytes);
-            manifest = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text))?;
+            manifest = Some(bytes);
         }
         // node-tar reports a logical size of zero for directory headers.
         // tar-rs still consumes any physical body under the decoder limit.
@@ -235,9 +267,21 @@ fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Val
     if decoder.limit() == 0 {
         return Err(Error::other("archive exceeds size limit"));
     }
-    let name = manifest["name"]
-        .as_str()
-        .ok_or_else(|| Error::other("Could not read package.json from tarball"))?;
+    let missing = || Error::other("Could not read package.json from tarball");
+    let bytes = manifest.ok_or_else(missing)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let manifest: Value = serde_json::from_str(text).map_err(|error| {
+        if !local {
+            return Error::from(error);
+        }
+        let detail = modpkg_package_json::syntax_error(text.as_bytes(), &error);
+        Error::other(LocalManifestError(format!("EJSONPARSE: {detail}")))
+    })?;
+    if local {
+        validate_local(&manifest).map_err(|message| Error::other(LocalManifestError(message)))?;
+    }
+    let name = manifest["name"].as_str().ok_or_else(missing)?;
     let version = manifest["version"].as_str().unwrap_or_default();
     if modpkg_validate_npm_package_name::validate_legacy(name).is_err()
         || modpkg_node_semver::valid(version).is_none()

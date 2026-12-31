@@ -13,6 +13,7 @@ pub fn dedupe(args: &[String], exit: &mut ExitHandler, find: bool) -> Result<(),
     // tail override --dry-run or select a different project.
     let args = ci::clean_options(args);
     if crate::utils::cmd_list::global_requested(args) {
+        super::global::configure_rejection(args, exit)?;
         return Err("EDEDUPEGLOBAL: `mod dedupe` does not work in global mode.".into());
     }
     let mut selection = super::workspaces::select_implicit(args)?;

@@ -61,6 +61,74 @@ pub struct Package {
     manifest: Value,
 }
 
+// libnpmpack writes with fs.promises.writeFile. Create new outputs with
+// the process umask and preserve the ordinary permissions of replacements
+// while keeping the archive write and publication separate.
+fn write_tarball(dir: &Path, filename: &str, bytes: &[u8]) -> io::Result<()> {
+    // npm resolves the output after prepack and prepare, which can create
+    // the requested directory. A failed write must still prevent postpack.
+    let directory = output_directory(dir, filename)?;
+    let dir = directory.as_path();
+    let dest = dir.join(filename);
+    let existing = match dest.symlink_metadata() {
+        Ok(meta) => Some(meta),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    if existing.as_ref().is_some_and(fs::Metadata::is_dir) {
+        let path = std::path::absolute(&dest)?;
+        let path = path.display();
+        return Err(io::Error::new(
+            io::ErrorKind::IsADirectory,
+            format!("EISDIR: illegal operation on a directory, open '{path}'"),
+        ));
+    }
+    #[cfg(unix)]
+    let (mut temp, previous) = {
+        use std::os::unix::fs::PermissionsExt;
+        let mut builder = tempfile::Builder::new();
+        let mode = match existing {
+            Some(meta) if meta.is_file() => Some(meta.permissions().mode() & 0o777),
+            Some(_) => None,
+            None => {
+                builder.permissions(fs::Permissions::from_mode(0o666));
+                None
+            }
+        };
+        let previous = mode.map(fs::Permissions::from_mode);
+        (builder.tempfile_in(dir)?, previous)
+    };
+    #[cfg(not(unix))]
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(bytes)?;
+    #[cfg(unix)]
+    if let Some(permissions) = previous {
+        temp.as_file().set_permissions(permissions)?;
+    }
+    temp.persist(dest)?;
+    Ok(())
+}
+
+fn output_directory(dir: &Path, filename: &str) -> io::Result<PathBuf> {
+    use io::ErrorKind;
+    let kind = match dir.canonicalize() {
+        Ok(directory) if directory.is_dir() => return Ok(directory),
+        Ok(_) => ErrorKind::NotADirectory,
+        Err(error) => match error.kind() {
+            ErrorKind::NotFound | ErrorKind::NotADirectory => error.kind(),
+            _ => return Err(error),
+        },
+    };
+    let path = std::path::absolute(dir.join(filename))?;
+    let message = if kind == ErrorKind::NotADirectory {
+        "ENOTDIR: not a directory"
+    } else {
+        "ENOENT: no such file or directory"
+    };
+    let detail = format!("{message}, open '{}'", path.display());
+    Err(io::Error::new(kind, detail))
+}
+
 fn read_manifest(root: &Path) -> io::Result<PackageJson> {
     let metadata = root.join("package.json").symlink_metadata()?;
     if metadata.is_dir() {
@@ -107,21 +175,28 @@ impl Package {
             workspace_prefix: None,
             global_ignore_file: None,
         };
-        let archive = Self::from_directory(dir, false, dependency)?.archive(&options, &[])?;
+        let root = dir.canonicalize()?;
+        let manifest = read_manifest(&root)?.content;
+        let package = Self::from_manifest(root, manifest, false, dependency)?;
+        let archive = package.archive(&options, &[])?;
         Ok(archive.data)
     }
 
     fn load_directory(dir: &Path, explicit_pack: bool) -> io::Result<Self> {
-        Self::from_directory(dir, explicit_pack, None)
+        let root = dir.canonicalize()?;
+        let manifest = read_manifest(&root)?.content;
+        // pacote.manifest normalizes bins for every argument before the
+        // first prepack hook. Keep the raw fields for the subsequent packlist.
+        PackageJson::validate_bin_declarations(&manifest).map_err(io::Error::other)?;
+        Self::from_manifest(root, manifest, explicit_pack, None)
     }
 
-    fn from_directory(
-        dir: &Path,
+    fn from_manifest(
+        root: PathBuf,
+        manifest: Value,
         explicit_pack: bool,
         dependency: Option<&str>,
     ) -> io::Result<Self> {
-        let root = dir.canonicalize()?;
-        let manifest = read_manifest(&root)?.content;
         let name = manifest
             .get("name")
             .map_or(dependency, Value::as_str)
@@ -398,9 +473,7 @@ impl Package {
         let integrity = modpkg_ssri::from_data(&bytes, "sha512")?.to_string();
         let shasum = modpkg_ssri::from_data(&bytes, "sha1")?.hex_digest();
         if !matches!(output, Output::Archive) && !options.dry_run {
-            let mut temp = tempfile::NamedTempFile::new_in(&options.destination)?;
-            temp.write_all(&bytes)?;
-            temp.persist(&dest)?;
+            write_tarball(&options.destination, &filename, &bytes)?;
         }
         self.lifecycle("postpack", manifest, options, Some(&integrity), &reporter)?;
         let mut contents = json!({

@@ -223,6 +223,7 @@ pub(crate) fn exec_config_value(flag: &str) -> bool {
         || matches!(
             flag,
             "--tag"
+                | "--pack-destination"
                 | "--preid"
                 | "--tag-version-prefix"
                 | "--message"
@@ -435,11 +436,17 @@ pub(crate) fn is_separator(value: &str) -> bool {
     value.starts_with("--") && value.bytes().all(|b| b == b'-')
 }
 
+pub(crate) fn pack_string(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--tag" | "--scope" | "--user-agent" | "--save-prefix" | "--pack-destination"
+    )
+}
+
 // nopt leaves a switch or separator in argv. A separator supplies
 // true for a String option, unlike the empty value before another flag.
 fn bare_script_string(arg: &str, next: Option<&String>) -> Option<&'static str> {
-    let string = matches!(arg, "--tag" | "--scope" | "--user-agent" | "--save-prefix");
-    if !string && !template_operand(arg) {
+    if !pack_string(arg) && !template_operand(arg) {
         return None;
     }
     match next.map(String::as_str) {
@@ -888,7 +895,6 @@ fn takes_value(arg: &str) -> bool {
                 | "--searchexclude"
                 | "--expect-result-count"
                 | "--location"
-                | "--pack-destination"
                 | "--global-ignore-file"
         )
 }
@@ -1501,7 +1507,7 @@ fn negated_script_string(args: &[String], init: bool) -> Option<(String, usize)>
                 | "init.author.email"
                 | "init.license"
         );
-    let field = matches!(key, "init-license" | "init-type");
+    let field = matches!(key, "init-license" | "init-type" | "pack-destination");
     if !template && !field && !matches!(key, "scope" | "tag" | "user-agent" | "save-prefix") {
         return None;
     }
@@ -1782,7 +1788,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 leading_search.get_or_insert(i);
                 i += 2;
             }
-            "--pack-destination" | "--global-ignore-file" => {
+            "--pack-destination" => {
+                leading_pack.get_or_insert(i);
+                let operand = args.get(i + 1).is_some_and(|s| string_operand(s));
+                i += 1 + usize::from(operand);
+            }
+            "--global-ignore-file" => {
                 leading_pack.get_or_insert(i);
                 i += 2;
             }
@@ -2057,8 +2068,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
+    let lifecycle = run || install || matches!(family, Some("exec" | "init"));
     if let Some(index) = leading_pack
         && family != Some("pack")
+        && !(lifecycle && args[index] == "--pack-destination")
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -2210,7 +2223,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             expand_group(args, end);
             // A bare String option releases the next flag before scanning
             // operands. In particular, never take --ignore-scripts as a tag.
-            if (run || install || matches!(command.as_str(), "exec" | "init"))
+            if (lifecycle || command == "pack" && pack_string(&args[end]))
                 && let Some(suffix) = bare_script_string(&args[end], args.get(end + 1))
             {
                 args[end].push_str(suffix);
@@ -2227,7 +2240,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             {
                 args[end] = format!("--loglevel={level}");
             }
-            if run || install || matches!(command.as_str(), "exec" | "init") {
+            if lifecycle || command == "pack" {
                 bind_negated_script_string(args, end, command == "init");
             }
             if run || install || matches!(command.as_str(), "exec" | "init" | "version" | "pack") {

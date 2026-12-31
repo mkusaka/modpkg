@@ -16,7 +16,7 @@ pub fn prune(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     // tail override --dry-run or select a different project.
     let args = super::ci::clean_options(args);
     if crate::utils::cmd_list::global_requested(args) {
-        super::workspaces::global_args(args)?;
+        super::global::configure_rejection(args, exit)?;
         return Err(GLOBAL_ERROR.into());
     }
     let selection = super::workspaces::select_implicit(args)?;

@@ -1745,3 +1745,22 @@ fn no_bin_links_skips_project_sources_but_keeps_installed_shims() {
     run(root, &["exec", "--", "npx-test"], true);
     assert!(root.join("project-ran").is_file());
 }
+
+// npm/cli@7acc3775 exec.js callExec and @npmcli/config set-envs.js.
+#[test]
+fn exec_keeps_pack_destination_out_of_the_call_arguments() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let probe = "console.log(process.env.npm_config_pack_destination)";
+    fs::write(root.join("probe.cjs"), probe).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for mut args in [
+        vec!["--pack-destination", "dist", "exec"],
+        vec!["exec", "--pack-destination=dist"],
+    ] {
+        args.extend(["--silent", "--call", "node probe.cjs"]);
+        let out = run(root, &args, true);
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "dist");
+        assert!(!root.join("dist").exists());
+    }
+}
