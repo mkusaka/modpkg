@@ -77,6 +77,31 @@ samples after warmups; only Bun's absent private npm lock was exempt.
 These shared-host smoke runs establish correctness on these fixtures, not
 an across-workload latency ranking.
 
+A later complete Linux regression on the exact 2733a5df tree passed
+6,075/6,075, zero skipped (+11 tests since df0dc842). All 646 test
+binaries were present in the 71 disjoint batches. This full run is distinct
+from the 247 affected tests that qualified its initial main update.
+
+On [b9fad802](https://github.com/mkusaka/modpkg/commit/b9fad8020bfc5353f2f5bd21de356115315453bdbc9dc70c23d7c8743ee9b9e8),
+the ordinary local `npm pack` mode corpus improved from 5/10 to 10/10:
+actual tarball bytes, member modes, exit status, stdout and stderr matched.
+The targeted Rust tests passed 122/122 (zero skipped). The native path
+comparison also matched 30 npm paths and both global prefix defaults.
+
+The [opt-in locked project check](tools/locked-project-checks.py) compared
+the same binary with npm 12.2.3 in separate installations. Eleventy
+Navigation and Eleventy RSS passed their own 25 and 44 Node tests in both
+clients; their 17- and 2,134-entry trees and both locks matched. Running the
+installed, pinned Eleventy renderer produced four byte-identical RSS sample
+files on the same unchanged source. This does not certify the authored
+`run sample`: its unqualified npx request failed offline in both arms.
+For Azure/cli, the unmodified `run build` rebuilt the deleted
+`dist/index.js` via TypeScript/ncc in both installations, yielding 65,503
+bytes, mode 0644, SHA-256
+`a33346ab84f540093472103e73b1dd350650c734fd2bc8c0584025003a24ff10`;
+all 550 installed entries and both locks matched. Its placeholder test was
+not counted, and the generated Action was not executed.
+
 The broad unmodified CLI comparator remains unqualified on this local
 host. The pinned npm control could not enumerate interfaces with Node's
 `os.networkInterfaces()`, so its own `local-address=127.0.0.1` fixture
