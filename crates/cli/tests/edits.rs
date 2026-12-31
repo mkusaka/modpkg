@@ -3636,6 +3636,24 @@ fn global_uninstall_normalizes_the_inferred_source_before_reifying() {
     let file = prefix.join("package.json");
     let path = prefix.to_str().unwrap();
     let args = ["uninstall", "-g", "--prefix", path, "--json", "--silent"];
+    // npm/cli@7acc3775 test/lib/commands/uninstall.js, "no args global
+    // but no package.json". A missing link target also fails readFile.
+    let out = run(root, &args, false);
+    let missing: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(missing["error"]["code"], "EUSAGE");
+    #[cfg(unix)]
+    {
+        fs::write(prefix.join("blocked"), "file").unwrap();
+        for target in ["missing", "blocked/package.json"] {
+            std::os::unix::fs::symlink(target, &file).unwrap();
+            let out = run(root, &args, false);
+            let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(body, missing, "{target}");
+            assert_eq!(fs::read_link(&file).unwrap(), Path::new(target));
+            assert_eq!(read(&installed, "package.json"), pkg);
+            fs::remove_file(&file).unwrap();
+        }
+    }
     fs::create_dir(&file).unwrap();
     let out = run(root, &args, false);
     let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();

@@ -541,7 +541,9 @@ fn run_with_exit(
         {
             workspace = Some(modpkg_package_json::field_label(name)?.into_owned());
         }
-        if let Some(Value::Array(items)) = pkg.get_mut("scripts") {
+        if pos.first().is_none_or(|event| event != "length")
+            && let Some(Value::Array(items)) = pkg.get_mut("scripts")
+        {
             // normalize.js deletes non-string entries without shifting later
             // keys. JSON preserves the holes, Object.entries skips them.
             let items = std::mem::take(items);
@@ -1276,6 +1278,19 @@ fn run_at(
             ));
         }
         return Err(NULL_SCRIPTS.into());
+    }
+    // An array owns a non-enumerable length, even after normalize.js
+    // deletes all its elements. run-script-pkg skips zero and tries to
+    // trim any positive length after printing the event notice.
+    if event == "length"
+        && let Some(items) = pkg["scripts"].as_array()
+    {
+        if items.is_empty() {
+            return Ok(None);
+        }
+        let [title, _] = modpkg_run_script::command_banner(pkg, event, "", &[]);
+        notice(&title);
+        return Err("cmd.trim is not a function".into());
     }
     let mut main = RunOptions::new(root, event);
     let mut restart = false;

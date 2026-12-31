@@ -2034,21 +2034,15 @@ pub(super) fn run_with_config(
         } else {
             super::prefix::local_prefix()?
         };
-        if root
-            .join("package.json")
-            .symlink_metadata()
-            .is_err_and(|e| {
-                matches!(
-                    e.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                )
-            })
-        {
-            return Err(super::help::usage_error("uninstall", ""));
-        }
-        // uninstall.js normalizes localPrefix before Arborist checks the
-        // global lockfile policy. Never infer a removal from a broken project.
-        let mut pkg = PackageJson::load_for_normalize(&root)?;
+        // uninstall.js handles read errors from normalize itself. A dangling
+        // manifest symlink exists at lstat time but cannot supply a name.
+        let mut pkg = PackageJson::load_for_normalize(&root).map_err(|error| {
+            if error.starts_with("ENOENT:") || error.starts_with("ENOTDIR:") {
+                super::help::usage_error("uninstall", "")
+            } else {
+                error
+            }
+        })?;
         pkg.normalize()?;
         // Uninstall infers a raw operand, which Arborist passes to npa
         // only after rejecting a global lockfile-only request.

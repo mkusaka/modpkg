@@ -476,7 +476,7 @@ pub fn outdated(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
     let has_updates = !rows.is_empty();
     output(rows, json, long, parseable, color)?;
     if has_updates {
-        std::process::exit(1)
+        exit.status = 1;
     }
     Ok(())
 }

@@ -2215,6 +2215,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             i = 0;
             prefixes.clear();
         }
+        let reify = matches!(
+            command.as_str(),
+            "link" | "prune" | "dedupe" | "find-dupes" | "rebuild"
+        );
         let mut end = i;
         while end < args.len() && args[end] != "--" {
             if command == "fund" {
@@ -2235,7 +2239,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             if run || install || matches!(command.as_str(), "exec" | "init") {
                 normalize_lockfile_choice(&mut args[end..]);
             }
-            if (run || install || matches!(family, Some("ls" | "ll" | "exec" | "init")))
+            if (run || install || reify || matches!(family, Some("ls" | "ll" | "exec" | "init")))
                 && let Some(level) = log_shorthand(&args[end])
             {
                 args[end] = format!("--loglevel={level}");
@@ -3274,7 +3278,9 @@ fn leading_log_levels_do_not_become_command_names() {
 #[test]
 fn init_and_install_commands_expand_log_levels_before_the_separator() {
     // npm/cli 7acc3775 workspaces/config/lib/{definitions/index,index}.js.
-    for command in ["install", "ci", "update", "init"] {
+    let install = ["install", "ci", "update", "init"];
+    let reify = ["link", "prune", "dedupe", "find-dupes", "rebuild"];
+    for command in install.into_iter().chain(reify) {
         for (arg, level) in [
             ("-d", "info"),
             ("--d", "info"),

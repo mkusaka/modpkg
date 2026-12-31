@@ -1,5 +1,6 @@
 //! npm/cli cache.js npx subcommands. Resolve keys only against directory entries.
 use super::{Config, Kind, Path, Value, npa};
+use modpkg_arborist::case_insensitive_map::{CaseInsensitiveMap, Key};
 use modpkg_arborist::{Arborist, Shrinkwrap};
 use std::{fs, io::IsTerminal, path::PathBuf};
 
@@ -64,7 +65,7 @@ fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
     let mut raw = read_object(&path.join("package-lock.json"))?;
     // A legacy npx lock may point to a sibling of the cache entry.
     // Display these paths lexically, without loading or following outside links.
-    let mut links = std::collections::HashMap::new();
+    let mut links = CaseInsensitiveMap::<String>::from_iter([]);
     if raw["packages"].is_null()
         && let Some(deps) = raw["dependencies"].as_object_mut()
     {
@@ -74,7 +75,7 @@ fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
                 .and_then(|v| v.strip_prefix("file:"))
                 .filter(|link| !link.ends_with(".tgz"))
             {
-                links.insert(name.clone(), link.to_string());
+                links.set(Key::Text(name.clone()), link.to_string());
                 false
             } else {
                 true
@@ -82,8 +83,14 @@ fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
         });
     }
     let lock = Shrinkwrap::from_json(raw).ok()?;
-    let tree = Arborist::load_from_shrinkwrap(lock, Some(pkg.clone())).ok()?;
-    let child = |name: &str| tree.inventory.get(&format!("node_modules/{name}"));
+    // load-virtual.js can fall back to the root lock record. cache.js
+    // still inspects the original JSON value for request metadata.
+    let manifest = pkg.is_object().then(|| pkg.clone());
+    let tree = Arborist::load_from_shrinkwrap(lock, manifest).ok()?;
+    // cache.js looks up tree.children, whose names follow Arborist's
+    // case-insensitive keys even on a case-sensitive filesystem.
+    let children = tree.child_index("");
+    let child = |name: &str| children.get(Key::Text(name)).copied();
     let mut out = vec![];
     if let Some(npx) = request_metadata(pkg) {
         out.push("packages:".to_string());
@@ -118,7 +125,7 @@ fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
         let mut add = |name: &str| {
             let node = child(name);
             let link = links
-                .get(name)
+                .get(Key::Text(name))
                 .map(String::as_str)
                 .or_else(|| node?.target.as_deref());
             let id = if let Some(link) = link {
@@ -227,10 +234,9 @@ pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), Stri
             }
         }
     }
-    if action != "rm" {
-        // Object.keys enumerates canonical array indices before other keys.
-        selected.sort_by_key(|id| modpkg_cli::display::array_index(id).unwrap_or(u32::MAX));
-    }
+    // All three commands enumerate the selected object with for-in.
+    // Integer keys sort first, other keys keep their first selection order.
+    selected.sort_by_key(|id| modpkg_cli::display::array_index(id).unwrap_or(u32::MAX));
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     for id in selected {
         let path = root.join(id);
@@ -253,7 +259,8 @@ pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), Stri
             continue;
         }
         let lines = pkg
-            .filter(Value::is_object)
+            // Accessing pkg._npx throws only for null, unlike pkg?._npx in ls.
+            .filter(|pkg| !pkg.is_null())
             .and_then(|pkg| info(&path, &pkg, color));
         let valid = if lines.is_some() {
             style(color, 32, "valid")

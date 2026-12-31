@@ -339,7 +339,7 @@ pub fn view(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
                 },
             )?;
             if failed {
-                std::process::exit(1);
+                exit.status = 1;
             }
             return Ok(());
         }

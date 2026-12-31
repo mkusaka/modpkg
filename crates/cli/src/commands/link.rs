@@ -127,6 +127,7 @@ fn missing_bins(
 // rewriting the source or changing the treatment of explicit bin entries.
 fn source_package(source: &Path) -> Result<PackageJson, String> {
     let mut pkg = super::pkg::load_for_normalize(source)?;
+    modpkg_package_json::check_id_fields(&pkg.content)?;
     PackageJson::validate_bin_declarations(&pkg.content)?;
     expand_directory_bins(&mut pkg)?;
     Ok(pkg)
@@ -399,6 +400,9 @@ pub fn link(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
                     | "fund"
                     | "json"
                     | "offline"
+                    | "prefer-offline"
+                    | "prefer-online"
+                    | "audit"
                     | "ignore-scripts"
                     | "foreground-scripts"
                     | "strict-allow-scripts"
@@ -444,6 +448,18 @@ pub fn link(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
                 }
                 _ => return Err(format!("EUSAGE: expected a boolean for {key}")),
             };
+            // nopt consumes separated booleans. Keep explicit audit
+            // requests unsupported until link can report the audit result.
+            if flag == Some("audit") {
+                if !matches!(
+                    (key, value),
+                    ("--audit", Some("false")) | ("--no-audit", None | Some("true"))
+                ) {
+                    return Err(format!("EUSAGE: unsupported link option {arg}"));
+                }
+                flags.push("--no-audit".into());
+                continue;
+            }
             flags.push(format!("{key}={enabled}"));
             continue;
         }
@@ -484,7 +500,6 @@ pub fn link(args: &[String], exit: &mut ExitHandler) -> Result<(), String> {
                 flags.push(arg.clone());
             }
             _ if takes_value => flags.push(arg.clone()),
-            "--no-audit" | "--no-audit=true" | "--audit=false" => flags.push("--no-audit".into()),
             "-s" | "--silent" | "--no-script-shell" | "--no-only" | "--no-also" => {
                 flags.push(arg.clone());
             }

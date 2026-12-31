@@ -644,6 +644,27 @@ fn npx_listing_orders_index_keys_and_reads_bom_manifests() {
         String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
         "2: a, 5, , [object Object], p,q\n10: (unknown)\n001: (unknown)\nb: tool@1\n"
     );
+
+    // cache.js "cache npx rm: removing more than 1, less than all entries".
+    // The preview enumerates the resolved keys once and leaves all entries.
+    let out = command(root)
+        .args(["cache", "npx", "rm", "--dry-run"])
+        .args(["b", "10", "2", "10"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let ids: Vec<_> = text
+        .lines()
+        .map(|line| {
+            let path = line.strip_prefix("Removing npx key at ").unwrap();
+            Path::new(path).file_name().unwrap().to_str().unwrap()
+        })
+        .collect();
+    assert_eq!(ids, ["2", "10", "b"]);
+    for id in ["b", "001", "10", "2"] {
+        assert!(cache.join(id).join("package.json").is_file());
+    }
 }
 
 #[test]
@@ -779,6 +800,13 @@ fn npx_info_enumerates_dependency_keys_before_looking_up_children() {
     let ids = stdout.lines().filter_map(|s| s.strip_prefix("- "));
     let expected = ["2@1.0.0", "10@1.0.0", "z@1.0.0", "a@1.0.0"];
     assert_eq!(ids.collect::<Vec<_>>(), expected);
+
+    // npm/cli 7acc3775 cache.js npxInfo calls tree.children.get() for
+    // both explicit package specs and old cache dependency names.
+    let requested = info(r#"{"_npx":{"packages":["Z@1"]}}"#);
+    assert!(requested.lines().any(|s| s == "- Z@1 (z@1.0.0)"), "{requested}");
+    let inferred = info(r#"{"dependencies":{"A":"1"}}"#);
+    assert!(inferred.lines().any(|s| s == "- a@1.0.0"), "{inferred}");
     for malformed in [r#"{"dependencies":["foo"]}"#, r#"{"dependencies":"x"}"#] {
         let stdout = info(malformed);
         assert!(stdout.starts_with("invalid npx cache entry with key a"));
@@ -803,6 +831,8 @@ fn npx_ls_distinguishes_non_object_json_from_corrupt_entries() {
         let dir = cache.join(id);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("package.json"), text).unwrap();
+        let lock = r#"{"lockfileVersion":3,"packages":{"":{"name":"app"}}}"#;
+        fs::write(dir.join("package-lock.json"), lock).unwrap();
     }
     let out = command(root).args(["cache", "npx", "ls"]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
@@ -812,6 +842,26 @@ fn npx_ls_distinguishes_non_object_json_from_corrupt_entries() {
     );
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(text.replace("\r\n", "\n"), expected);
+
+    // npm/cli 7acc3775 cache.js npxInfo reads pkg._npx after loading
+    // the virtual tree. null fails here while other primitives do not.
+    let out = command(root)
+        .args(["cache", "npx", "info", "a", "b", "c", "d", "e", "f"])
+        .arg("--no-color")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    for key in ["a", "b", "c", "d", "e", "f"] {
+        let status = if matches!(key, "a" | "f") {
+            "invalid"
+        } else {
+            "valid"
+        };
+        let header = format!("{status} npx cache entry with key {key}");
+        assert!(text.lines().any(|line| line == header), "{text}");
+    }
+    assert_eq!(text.matches("packages: (unknown)").count(), 4);
 }
 
 // npm/cli 7acc3775 test/lib/commands/cache.js "cache npx info: valid and

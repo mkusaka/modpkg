@@ -28,6 +28,24 @@ fn invoke(d: &Path, args: &[&str]) -> Output {
         .output()
         .unwrap()
 }
+
+// npm/cli 7acc3775 view.js and outdated.js set process.exitCode after
+// rendering results. cli/exit-handler.js still finishes the command.
+fn invoke_with_failure_status(d: &Path, args: &[&str]) -> Output {
+    let mut args = args.to_vec();
+    args.push("--logs-dir=records");
+    let out = invoke(d, &args);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let path = fs::read_dir(d.join("records"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().ends_with("-debug-0.log"))
+        .unwrap();
+    let log = fs::read_to_string(path).unwrap();
+    assert!(log.contains("verbose exit 1"), "{log}");
+    out
+}
+
 #[test]
 fn config_get() {
     let tmp = tempfile::tempdir().unwrap();
@@ -196,8 +214,7 @@ fn view_fields() {
     // npm/cli 7acc3775 view.js uses the workspace name as the error
     // key, but the packument's _id plus requested version in its detail.
     let args = ["view", "--workspaces", "--json", "--offline", ".@2"];
-    let out = invoke(d, &args);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let out = invoke_with_failure_status(d, &args);
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let error = &report["error"]["purple"];
     assert_eq!(error["code"], "E404");
@@ -1254,8 +1271,7 @@ fn outdated_json_preserves_the_index_zero_buffer_shape() {
         }
     });
     let worker = local_registry(d, "GET /prefix/0 ", body);
-    let out = invoke(d, &["outdated", "--json"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let out = invoke_with_failure_status(d, &["outdated", "--json"]);
     assert!(out.stderr.is_empty(), "{out:?}");
     worker.join().unwrap();
     let data: Value = serde_json::from_slice(&out.stdout).unwrap();

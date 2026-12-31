@@ -1247,7 +1247,18 @@ fn array_scripts_keep_indices_for_listing_json_and_execution() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "third");
     assert!(!run(&["2"]).status.success());
+    // npm/cli@7acc3775 run.js #run checks own properties, including
+    // length. run-script-pkg.js logs the event before cmd.trim().
+    let out = run(&["length", "--if-present", "--no-color", "--loglevel=notice"]);
+    assert!(!out.status.success(), "{out:?}");
+    let log = String::from_utf8(out.stderr).unwrap();
+    assert!(log.contains("mod notice run length"), "{log}");
+    assert!(log.contains("cmd.trim is not a function"), "{log}");
     assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+    fs::write(&manifest, r#"{"scripts":[]}"#).unwrap();
+    let out = run(&["length", "--silent"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
 
     fs::write(&manifest, r#"{"name":"root","workspaces":["member"]}"#).unwrap();
     fs::create_dir(root.join("member")).unwrap();

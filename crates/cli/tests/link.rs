@@ -2295,7 +2295,9 @@ fn link_workspace_config_is_checked_before_registration_and_used_by_hooks() {
     fs::write(project.join("package.json"), owner.to_string()).unwrap();
     fs::write(
         project.join("probe.cjs"),
-        "require('fs').writeFileSync('agent', process.env.npm_config_user_agent)",
+        r#"const e = process.env
+require('fs').writeFileSync('agent', [e.npm_config_user_agent,
+  e.npm_config_prefer_offline, e.npm_config_audit].join(':'))"#,
     )
     .unwrap();
     let config = home.join("user.conf");
@@ -2307,7 +2309,10 @@ fn link_workspace_config_is_checked_before_registration_and_used_by_hooks() {
             .env_remove("NPM_CONFIG_PREFIX")
             .env("npm_config_prefix", &prefix)
             .args(["link", "--offline", "-w", "child", "../lib"])
-            .args(["--user-agent", "scope/{workspaces}"])
+            // npm/cli@7acc3775 link.js spreads flatOptions into both
+            // reifiers. nopt consumes the operands before npa sees them.
+            .args(["--prefer-online", "false", "--prefer-offline", "true"])
+            .args(["--audit", "false", "--user-agent", "scope/{workspaces}"])
             .args(["--strict-npmrc", "true", "--userconfig"])
             .arg(&config)
             .output()
@@ -2329,7 +2334,7 @@ fn link_workspace_config_is_checked_before_registration_and_used_by_hooks() {
     let out = run();
     assert!(out.status.success(), "{out:?}");
     let agent = fs::read_to_string(project.join("agent")).unwrap();
-    assert_eq!(agent, "scope/true");
+    assert_eq!(agent, "scope/true:true:");
 }
 
 // npm/cli test/lib/commands/link.js, "hash character in working directory
@@ -2387,7 +2392,7 @@ fn link_filters_lexical_self_arguments_before_planning_registration() {
         .env_remove("NPM_CONFIG_PREFIX")
         .env("npm_config_prefix", &prefix)
         .env("npm_config_cache", root.join("cache"))
-        .args(["link", "--json", "--offline", "--ignore-scripts"])
+        .args(["link", "--verbose", "--json", "--offline", "--ignore-scripts"])
         .args(["", "./absent/.."])
         .output()
         .unwrap();
@@ -2419,7 +2424,6 @@ fn link_expands_directory_commands_without_editing_the_source_manifest() {
     fs::create_dir_all(lib.join("tools")).unwrap();
     fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
     let source = r#"{"name":"lib","version":"1.0.0","directories":{"bin":"tools"}}"#;
-    fs::write(lib.join("package.json"), source).unwrap();
     fs::write(lib.join("tools/tool"), "#!/usr/bin/env node\n").unwrap();
     let link = |flag: &str| {
         Command::new(env!("CARGO_BIN_EXE_mod"))
@@ -2433,6 +2437,24 @@ fn link_expands_directory_commands_without_editing_the_source_manifest() {
             .output()
             .unwrap()
     };
+    // npm/cli@7acc3775 link.js normalizes a directory before saving.
+    // normalize.js syncSteps interpolates pkgId before inspecting bin.
+    let file = lib.join("package.json");
+    for version in [r#"{"toString":0}"#, r#"[{"toString":null}]"#] {
+        let invalid = format!(r#"{{"name":"lib","version":{version},"bin":[1]}}"#);
+        fs::write(&file, &invalid).unwrap();
+        let out = link("--no-bin-links");
+        assert!(!out.status.success(), "{out:?}");
+        let log = String::from_utf8_lossy(&out.stderr);
+        let message = "Cannot convert object to primitive value";
+        assert!(log.contains(message), "{log}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), invalid);
+        assert!(!app.join("node_modules/lib").exists());
+        assert!(!app.join("package-lock.json").exists());
+        assert!(!prefix.join("node_modules/lib").exists());
+        assert!(!prefix.join("lib/node_modules/lib").exists());
+    }
+    fs::write(&file, source).unwrap();
     let (local, global) = if cfg!(windows) {
         ("node_modules/.bin/tool.cmd", "tool.cmd")
     } else {
