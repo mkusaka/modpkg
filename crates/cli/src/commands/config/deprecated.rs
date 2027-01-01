@@ -18,6 +18,10 @@ pub(super) fn check_set(key: &str) -> Result<(), String> {
 }
 
 pub(super) fn report(cfg: &Config, order: &[String]) {
+    report_matching(cfg, order, |_| true);
+}
+
+pub(super) fn report_matching(cfg: &Config, order: &[String], include: impl Fn(&str) -> bool) {
     if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         return;
     }
@@ -37,6 +41,9 @@ pub(super) fn report(cfg: &Config, order: &[String]) {
             continue;
         }
         super::visit_loaded_keys(cfg, source, order, |key| {
+            if !include(key) {
+                return;
+            }
             let Some(message) = MESSAGES.get(key) else {
                 return;
             };

@@ -626,6 +626,11 @@ fn init_operand(arg: &str) -> bool {
             | "--init-author-url"
             | "--init-license"
             | "--init-type"
+            | "--init.version"
+            | "--init.license"
+            | "--init.author.name"
+            | "--init.author.email"
+            | "--init.author.url"
     )
 }
 
@@ -2715,6 +2720,11 @@ fn leading_command_names_are_values_and_child_argv_is_opaque() {
         ("-c", "run", "exec", "exec"),
         ("--scope", "exec", "create", "init"),
         ("--init-author-name", "run", "innit", "init"),
+        ("--init.author.name", "run", "innit", "init"),
+        ("--init.author.email", "run", "innit", "init"),
+        ("--init.author.url", "run", "innit", "init"),
+        ("--init.version", "run", "innit", "init"),
+        ("--init.license", "run", "innit", "init"),
     ] {
         let child = ["--", "run", "--ws", "-C", "--usage", "--"];
         let mut args = Vec::from([flag, operand, alias].map(String::from));
@@ -2962,6 +2972,10 @@ fn unknown_flags_exclude_values_and_forwarded_operands() {
         (
             "init",
             ["--init-author-name", "--literal", "--", "--forwarded"],
+        ),
+        (
+            "init",
+            ["--init.author.name", "--literal", "--", "--forwarded"],
         ),
         ("init", ["--no", "app", "--", "--forwarded"]),
         ("test", ["--no", "false", "--", "--forwarded"]),

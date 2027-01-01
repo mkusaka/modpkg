@@ -1148,3 +1148,193 @@ fn repeated_selectors_use_patterns_from_the_start_of_each_init() {
         }
     }
 }
+
+// Ordinary default template fixture; exact stock values and ordered deprecation
+// descriptions from the paired npm 12.2.3 baseline. Keep mod warning branding.
+#[test]
+fn ordinary_init_dotted_metadata_aliases() {
+    let seed = r#"{"name":"ordinary-init","description":"Ordinary existing description","private":true,"main":"index.js","kept":"unchanged ordinary value"}"#;
+    type Case<'a> = (
+        &'a str,
+        &'a [&'a str],
+        Option<&'a str>,
+        &'a [(&'a str, &'a str)],
+        &'a [&'a str],
+    );
+    let cases: &[Case<'_>] = &[
+        (
+            "",
+            &["--init-version=2.3.4", "--init-license=MIT"],
+            None,
+            &[("version", "2.3.4"), ("license", "MIT")],
+            &[],
+        ),
+        (
+            "init.version=1.0.0\ninit-version=2.3.4\n",
+            &[],
+            None,
+            &[("version", "2.3.4")],
+            &["init.version"],
+        ),
+        (
+            "init.version=3.4.5\ninit-version=2.3.4\n",
+            &[],
+            None,
+            &[("version", "3.4.5")],
+            &["init.version"],
+        ),
+        (
+            "init.license=\ninit-license=MIT\n",
+            &[],
+            None,
+            &[("license", "MIT")],
+            &["init.license"],
+        ),
+        (
+            "",
+            &["--init.version=3.4.5"],
+            None,
+            &[("version", "3.4.5")],
+            &["init.version"],
+        ),
+        (
+            "",
+            &["--init.version", "3.4.5", "--init.license", "MIT"],
+            None,
+            &[("version", "3.4.5"), ("license", "MIT")],
+            &["init.version", "init.license"],
+        ),
+        (
+            "",
+            &[
+                "--init.author.name=Fixture Person",
+                "--init.author.email=person@example.invalid",
+                "--init.author.url=https://example.invalid/ordinary",
+            ],
+            None,
+            &[(
+                "author",
+                "Fixture Person <person@example.invalid> (https://example.invalid/ordinary)",
+            )],
+            &["init.author.name", "init.author.email", "init.author.url"],
+        ),
+        (
+            "init.version=1.0.0\ninit-version=2.3.4\n",
+            &[],
+            Some("4.5.6"),
+            &[("version", "4.5.6")],
+            &["init.version"],
+        ),
+        (
+            "init.version=1.0.0\ninit-version=2.3.4\n",
+            &["--loglevel=error"],
+            None,
+            &[("version", "2.3.4")],
+            &[],
+        ),
+    ];
+    for (npmrc, args, existing, expected, warnings) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ordinary-init");
+        let home = tmp.path().join("home");
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::create_dir(&home).unwrap();
+        let mut m: serde_json::Value = serde_json::from_str(seed).unwrap();
+        if let Some(version) = existing {
+            m["version"] = serde_json::json!(version);
+        }
+        fs::write(
+            root.join("package.json"),
+            format!("{}\n", serde_json::to_string_pretty(&m).unwrap()),
+        )
+        .unwrap();
+        let stable = [
+            ("package-lock.json", b"{\"name\":\"ordinary-init\",\"lockfileVersion\":3,\"packages\":{\"\":{\"name\":\"ordinary-init\"}}}\n".as_slice()),
+            ("node_modules/.package-lock.json", b"{\"name\":\"ordinary-init\",\"lockfileVersion\":3,\"packages\":{}}\n".as_slice()),
+            ("ordinary.txt", b"unchanged ordinary fixture file\n".as_slice()),
+            (".npmrc", npmrc.as_bytes()),
+        ];
+        for (name, bytes) in stable {
+            fs::write(root.join(name), bytes).unwrap();
+        }
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command
+            .env_clear()
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("npm_config_userconfig", home.join("user.npmrc"))
+            .env("npm_config_globalconfig", home.join("global.npmrc"))
+            .env("npm_config_cache", home.join("cache"))
+            .env("npm_config_update_notifier", "false")
+            .env("npm_config_audit", "false")
+            .env("npm_config_fund", "false")
+            .env("NO_COLOR", "1");
+        for name in ["SystemRoot", "COMSPEC", "PATHEXT"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        let out = command
+            .current_dir(&root)
+            .args(["init", "-y", "--offline", "--ignore-scripts"])
+            .args(*args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let after = read(&root);
+        for &(key, value) in *expected {
+            assert_eq!(after[key], value, "{args:?} {npmrc}");
+        }
+        for key in ["name", "description", "private", "main", "kept"] {
+            assert_eq!(after[key], m[key]);
+        }
+        let warning_text = warnings
+            .iter()
+            .map(|key| {
+                format!(
+                    "mod warn config {key} Use `--{}` instead.\n",
+                    key.replace('.', "-")
+                )
+            })
+            .collect::<String>();
+        assert_eq!(out.stderr, warning_text.as_bytes(), "{args:?} {npmrc}");
+        let saved = fs::read_to_string(root.join("package.json")).unwrap();
+        assert!(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .ends_with(&format!("{saved}\n\n"))
+        );
+        for (name, bytes) in stable {
+            assert_eq!(fs::read(root.join(name)).unwrap(), bytes);
+        }
+    }
+
+    // Metadata aliases must not enable a positional initializer or a custom
+    // init module. Both checks are rejected before touching the fixture.
+    for args in [
+        ["--init.version=3.4.5", "ordinary-unsupported-initializer"],
+        ["--init.module=./not-an-input.js", "--offline"],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), seed).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_cache", root.join("cache"))
+            .args(["init", "-y", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert_eq!(out.stderr, b"mod error EUSAGE: unsupported init option\n");
+        assert_eq!(
+            fs::read(root.join("package.json")).unwrap(),
+            seed.as_bytes()
+        );
+        assert!(!root.join("node_modules").exists());
+    }
+}

@@ -1106,6 +1106,10 @@ pub(super) fn report_deprecated(cfg: &Config, order: &[String]) {
     deprecated::report(cfg, order);
 }
 
+pub(super) fn report_deprecated_only(cfg: &Config, order: &[String], keys: &[&str]) {
+    deprecated::report_matching(cfg, order, |key| keys.contains(&key));
+}
+
 // CLI and npmrc names were captured at parse time. npm reads environment
 // declarations in process order before applying case and underscore rules.
 fn visit_loaded_keys(cfg: &Config, source: Source, order: &[String], mut visit: impl FnMut(&str)) {

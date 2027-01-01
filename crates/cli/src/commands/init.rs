@@ -7,6 +7,16 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+// Only the ordinary, deprecated metadata aliases. In particular this does
+// not add init.module or permit a new initializer execution path.
+const DOTTED_METADATA: &[&str] = &[
+    "init.version",
+    "init.license",
+    "init.author.name",
+    "init.author.email",
+    "init.author.url",
+];
+
 fn ask(label: &str, current: &str) -> Result<String, String> {
     print!("{label}: ");
     if !current.is_empty() {
@@ -156,6 +166,7 @@ pub fn init(
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let mut values = BTreeMap::new();
     let mut workspaces = vec![];
+    let mut dotted_order = Vec::new();
 
     let mut initializer = vec![];
     let mut iter = args.iter().peekable();
@@ -243,6 +254,11 @@ pub fn init(
             | "--init-author-url"
             | "--init-license"
             | "--init-type"
+            | "--init.version"
+            | "--init.license"
+            | "--init.author.name"
+            | "--init.author.email"
+            | "--init.author.url"
             | "-w"
             | "--workspace" => {
                 let value = value
@@ -251,7 +267,11 @@ pub fn init(
                 if matches!(flag, "-w" | "--workspace") {
                     workspaces.push(value)
                 } else {
-                    values.insert(flag[2..].into(), value.into());
+                    let key = flag[2..].to_owned();
+                    if DOTTED_METADATA.contains(&key.as_str()) && !dotted_order.contains(&key) {
+                        dotted_order.push(key.clone());
+                    }
+                    values.insert(key, value.into());
                 }
             }
             "--" => {
@@ -261,6 +281,11 @@ pub fn init(
             s if s.starts_with('-') => return Err("EUSAGE: unsupported init option".into()),
             _ => initializer.push(arg.clone()),
         }
+    }
+    // These aliases are accepted for the existing ordinary template only.
+    // Preserve positional initializer rejection and everything after --.
+    if !initializer.is_empty() && !dotted_order.is_empty() {
+        return Err("EUSAGE: unsupported init option".into());
     }
     // A new subdirectory inherits the nearest project's npmrc. The template
     // still writes to cwd, and explicit config paths are relative to cwd.
@@ -275,6 +300,9 @@ pub fn init(
     // settings as the template and initializer, including npmrc defaults.
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
+    if initializer.is_empty() {
+        super::config::report_deprecated_only(&cfg, &dotted_order, DOTTED_METADATA);
+    }
     crate::base_cmd::warn_force(&cfg);
     if !workspaces.is_empty() && cfg.get("workspaces") == Some("false") {
         return Err(super::workspaces::WORKSPACE_CONFLICT.into());

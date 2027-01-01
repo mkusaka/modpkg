@@ -584,3 +584,35 @@ fn native_project_defaults_respect_explicit_script_and_gypfile_settings() {
         assert!(explicit.get("gypfile").is_none());
     }
 }
+
+// Pinned init-package-json default-input getConfig: an explicitly selected
+// dotted value equal to the dotted default still falls back to the dashed key.
+#[test]
+fn explicit_dotted_default_falls_back_to_dashed_metadata() {
+    let f = Fixture::new("dotted-defaults");
+    assert_eq!(
+        f.yes(&[("init.version", "1.0.0"), ("init-version", "2.3.4")])["version"],
+        "2.3.4"
+    );
+    assert_eq!(
+        f.yes(&[("init.version", "3.4.5"), ("init-version", "2.3.4")])["version"],
+        "3.4.5"
+    );
+    // Exercise the actually observed project source, not just CLI values.
+    f.file(".npmrc", "init.version=1.0.0\ninit-version=2.3.4\n");
+    assert_eq!(f.yes(&[])["version"], "2.3.4");
+    f.file(".npmrc", "init.version=3.4.5\ninit-version=2.3.4\n");
+    assert_eq!(f.yes(&[])["version"], "3.4.5");
+    fs::remove_file(f.root.join(".npmrc")).unwrap();
+    assert_eq!(
+        f.yes(&[("init.license", ""), ("init-license", "MIT")])["license"],
+        "MIT"
+    );
+    assert!(f.yes(&[]).get("private").is_none());
+    assert_eq!(f.yes(&[("init-private", "true")])["private"], true);
+    f.existing(json!({"name":"existing-package","version":"4.5.6"}));
+    assert_eq!(
+        f.yes(&[("init.version", "3.4.5"), ("init-version", "2.3.4")])["version"],
+        "4.5.6"
+    );
+}

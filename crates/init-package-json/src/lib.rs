@@ -5,12 +5,22 @@ use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+const DEFAULT_VERSION: &str = "1.0.0";
+
 fn setting<'a>(cfg: &'a Config, key: &str) -> Option<&'a str> {
     let dotted = format!("init.{key}");
     let dashed = format!("init-{}", key.replace('.', "-"));
     let explicit = |key: &str| cfg.source(key).is_some_and(|s| s != Source::Default);
     if explicit(&dotted)
         && let Some(value) = cfg.get(&dotted).filter(|s| !s.is_empty())
+        && cfg
+            .get_all_at(Source::Default, &dotted)
+            .last()
+            .map(String::as_str)
+            // Config's runtime Default layer contains dynamic defaults only.
+            // Reuse the pinned ordinary init version default when absent.
+            .or((key == "version").then_some(DEFAULT_VERSION))
+            != Some(value)
     {
         return Some(value);
     }
@@ -103,7 +113,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     }
     pkg["name"] = name.into();
     if pkg.get("version").is_none() {
-        pkg["version"] = setting(cfg, "version").unwrap_or("1.0.0").into();
+        pkg["version"] = setting(cfg, "version").unwrap_or(DEFAULT_VERSION).into();
     }
     if missing_default(&pkg["description"]) {
         pkg["description"] = "".into();
