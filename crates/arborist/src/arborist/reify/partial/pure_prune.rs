@@ -20,6 +20,29 @@ fn simple_bins(value: &Value, package: &str) -> Option<BTreeMap<String, PathBuf>
     Some(bins)
 }
 
+// The previous non-last-launcher policy remains unchanged. A sole last
+// launcher is admitted only as a separately marked, exact scope transition.
+fn bin_retirement(
+    has_bin: bool,
+    retired: &BTreeMap<String, PathBuf>,
+    bins: &BTreeMap<String, PathBuf>,
+) -> Option<bool> {
+    if has_bin == bins.is_empty()
+        || retired
+            .iter()
+            .any(|(name, target)| bins.get(name) != Some(target))
+    {
+        return None;
+    }
+    let last = has_bin && retired.len() == 1 && retired == bins;
+    if retired.len() > 1
+        || (has_bin && (retired.is_empty() || (retired.len() == bins.len() && !last)))
+    {
+        return None;
+    }
+    Some(last)
+}
+
 fn equivalent_map(a: &Value, b: &Value) -> bool {
     a == b
         || ((a.is_null() || a.as_object().is_some_and(|v| v.is_empty()))
@@ -329,9 +352,7 @@ pub(super) fn prepare(
         return None;
     }
     let retired = simple_bins(&leaf["bin"], removed)?;
-    if retired.len() > 1 || (has_bin && (retired.is_empty() || retired.len() == bins.len())) {
-        return None;
-    }
+    let last_launcher = bin_retirement(has_bin, &retired, &bins)?;
     if has_bin {
         let directory = current.join(".bin");
         let md = directory.symlink_metadata().ok()?;
@@ -384,6 +405,7 @@ pub(super) fn prepare(
         edits,
         stamps,
         launcher,
+        last_launcher,
     })
 }
 
@@ -393,6 +415,28 @@ mod retired_identity {
     use serde_json::json;
 
     const REGISTRY: &str = "https://registry.npmjs.org/";
+
+    #[test]
+    fn last_launcher_retirement_is_an_exact_owned_scope_special_case() {
+        let map = |items: &[(&str, &str)]| {
+            items
+                .iter()
+                .map(|(name, target)| ((*name).to_owned(), PathBuf::from(target)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let empty = map(&[]);
+        let one = map(&[("tool", "../retired/asset")]);
+        let both = map(&[("tool", "../retired/asset"), ("other", "../kept/bin")]);
+        let changed = map(&[("tool", "../different/asset")]);
+        assert_eq!(bin_retirement(false, &empty, &empty), Some(false));
+        assert_eq!(bin_retirement(true, &one, &both), Some(false));
+        assert_eq!(bin_retirement(true, &one, &one), Some(true));
+        assert_eq!(bin_retirement(true, &both, &both), None);
+        assert_eq!(bin_retirement(true, &empty, &one), None);
+        assert_eq!(bin_retirement(true, &changed, &one), None);
+        assert_eq!(bin_retirement(false, &one, &one), None);
+        assert_eq!(bin_retirement(true, &empty, &empty), None);
+    }
 
     fn prior(name: &str, spec: &str, kind: &str, mutate: impl FnOnce(&mut Value)) -> Tree {
         let mut data = json!({"lockfileVersion":3,"packages":{

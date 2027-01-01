@@ -752,6 +752,9 @@ fn probe_volume(stage: &Path) -> Option<()> {
 
 pub(super) struct Plan {
     launcher: Option<String>,
+    // The planner proved that the retiring launcher is the only member
+    // of the live .bin directory. Keep that directory, not any other entry.
+    last_launcher: bool,
     nested: Option<(String, String)>,
     create: BTreeSet<String>,
     edits: BTreeMap<String, Edit>,
@@ -947,6 +950,7 @@ impl Plan {
         }
         Some(Self {
             launcher: None,
+            last_launcher: false,
             nested: subtree.map(|(parent, child)| (parent.name.clone(), child.name.clone())),
             create,
             edits,
@@ -1027,6 +1031,15 @@ impl Plan {
             .map(fs::File::from)
             .map_err(|e| io_error(e.into()))
         };
+        if self.last_launcher
+            && (self.launcher.is_none()
+                || self.nested.is_some()
+                || !self.create.is_empty()
+                || self.edits.len() != 2
+                || self.edits.values().any(|edit| *edit != Edit::Retire))
+        {
+            return Err(stale());
+        }
         let live = directory(current)?;
         let source = directory(staged)?;
         let next = pin(&source, LOCK, false)?;
@@ -1149,6 +1162,42 @@ impl Plan {
                 pin(from, leaf, true).map(|file| (leaf, from, to, anchor, file))
             })
             .collect::<Result<Vec<_>, Error>>()?;
+        // A last-launcher plan must continue to describe the entire .bin
+        // scope. Bind the owned link to the pinned live/backup parents and
+        // never treat an extra or redirected entry as a retiring package.
+        let last_bin = if self.last_launcher {
+            let leaf = self
+                .launcher
+                .as_deref()
+                .and_then(|name| name.strip_prefix(".bin/"))
+                .ok_or_else(stale)?;
+            let parent = scopes.get(".bin").ok_or_else(stale)?;
+            let (_, _, _, _, file) = packages
+                .iter()
+                .find(|p| p.0 == leaf && p.3.is_some_and(|(name, _)| name == ".bin"))
+                .ok_or_else(stale)?;
+            Some((
+                parent,
+                BTreeMap::from([(leaf.to_owned(), file.try_clone().map_err(io_error)?)]),
+            ))
+        } else {
+            None
+        };
+        let last_bin_backup_intact = |retired| {
+            last_bin.as_ref().is_none_or(|(parent, expected)| {
+                let empty = BTreeMap::new();
+                same_entry(&backup, ".bin", &parent.backup)
+                    && scope_intact(&parent.backup, if retired { expected } else { &empty })
+            })
+        };
+        let last_bin_intact = |retired| {
+            last_bin.as_ref().is_none_or(|(parent, expected)| {
+                let empty = BTreeMap::new();
+                same_entry(&live, ".bin", &parent.live)
+                    && scope_intact(&parent.live, if retired { &empty } else { expected })
+                    && last_bin_backup_intact(retired)
+            })
+        };
         let nested_intact =
             || nested.is_none() || packages.iter().all(|&(n, _, to, _, _)| complete(to, n));
         // A normal incremental install creates an empty .bin in its private stage
@@ -1162,8 +1211,20 @@ impl Plan {
                 expected.insert(".bin".to_owned());
             }
         }
+        // If a foreign entry already appeared in the private backup scope,
+        // do not let TempDir cleanup discard it even before the first move.
+        if !last_bin_backup_intact(false) {
+            return Err(Error::new(
+                "ESTALE",
+                format!(
+                    "Unexpected incremental launcher backup. Recovery directory: {}",
+                    saved.keep().display()
+                ),
+            ));
+        }
         if installed_packages(staged, None).as_ref() != Some(&expected)
             || !intact()
+            || !last_bin_intact(false)
             || self
                 .stamps
                 .iter()
@@ -1176,17 +1237,30 @@ impl Plan {
         let exchange = || renameat_with(&backup, LOCK, &live, LOCK, RenameFlags::EXCHANGE);
         let mut moved = 0;
         let mut committed = false;
+        let mut last_retired = false;
         let result = (|| {
             for (index, &(name, from, to, anchor, ref package)) in packages.iter().enumerate() {
-                if !anchored(anchor) || !same_entry(from, name, package) || !complete(from, name) {
+                if !anchored(anchor)
+                    || !same_entry(from, name, package)
+                    || !complete(from, name)
+                    || !last_bin_intact(last_retired)
+                {
                     return Err(stale());
                 }
                 renameat_with(from, name, to, name, exclusive).map_err(|e| io_error(e.into()))?;
                 moved = index + 1;
+                if self.last_launcher && anchor.is_some_and(|(scope, _)| scope == ".bin") {
+                    last_retired = true;
+                }
+                if !last_bin_intact(last_retired) {
+                    return Err(stale());
+                }
             }
             if !intact()
                 || !fresh.keys().all(|name| complete(&live, name))
                 || !nested_intact()
+                || (self.last_launcher && !last_retired)
+                || !last_bin_intact(last_retired)
                 || !same_entry(&live, LOCK, &prior)
                 || !same_entry(&backup, LOCK, &next)
             {
@@ -1195,7 +1269,7 @@ impl Plan {
             exchange().map_err(|e| io_error(e.into()))?;
             committed = true;
             finish()?;
-            if !nested_intact() {
+            if !nested_intact() || !last_bin_intact(last_retired) {
                 return Err(stale());
             }
             Ok(())
@@ -1216,6 +1290,10 @@ impl Plan {
                     package_error = true;
                 }
             }
+            // Restore every owned move even when foreign data appeared. Do
+            // not certify restoration of the last-launcher scope unless its
+            // exact original membership and empty backup are re-established.
+            package_error |= !last_bin_intact(false);
             if lock_error || package_error {
                 return Err(Error::new(
                     "EREIFYROLLBACK",
@@ -1976,6 +2054,7 @@ mod tests {
         fs::write(package.join("asset"), "payload").unwrap();
         let plan = Plan {
             launcher: None,
+            last_launcher: false,
             nested: None,
             create: BTreeSet::new(),
             edits: BTreeMap::from([(
@@ -1985,6 +2064,258 @@ mod tests {
             stamps: BTreeMap::from([(current.clone(), stamp(&current).unwrap())]),
         };
         (root, current, staged, plan)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn last_launcher_fixture() -> (tempfile::TempDir, PathBuf, PathBuf, Plan) {
+        use std::os::unix::fs::symlink;
+        let (root, current, stage, mut plan) = fixture(false);
+        let bin = current.join(".bin");
+        fs::create_dir(&bin).unwrap();
+        fs::create_dir(stage.join(".bin")).unwrap();
+        let link = bin.join("tool");
+        symlink("../development/asset", &link).unwrap();
+        let stable = current.join("stable");
+        fs::create_dir(&stable).unwrap();
+        fs::write(stable.join("asset"), "unchanged").unwrap();
+        let name = ".bin/tool".to_owned();
+        plan.launcher = Some(name.clone());
+        plan.last_launcher = true;
+        plan.edits.insert(name, Edit::Retire);
+        plan.stamps = [
+            current.clone(),
+            current.join(LOCK),
+            current.join("development"),
+            current.join("development/asset"),
+            bin,
+            link,
+            stable.clone(),
+            stable.join("asset"),
+        ]
+        .into_iter()
+        .map(|p| {
+            let value = stamp(&p).unwrap();
+            (p, value)
+        })
+        .collect();
+        (root, current, stage, plan)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn last_launcher_retirement_preserves_empty_live_parent_and_rolls_back_owned_link() {
+        for interrupted in [false, true] {
+            let (_root, current, stage, plan) = last_launcher_fixture();
+            let bin = current.join(".bin");
+            let link = bin.join("tool");
+            let stable = current.join("stable/asset");
+            let paths = [
+                current.clone(),
+                current.join(LOCK),
+                current.join("development"),
+                current.join("development/asset"),
+                bin.clone(),
+                link.clone(),
+                stable.clone(),
+            ];
+            let identity = |path: &Path| {
+                let m = path.symlink_metadata().unwrap();
+                (m.dev(), m.ino(), m.mode())
+            };
+            let before = paths.each_ref().map(|p| identity(p));
+            let result = plan.publish(&current, &stage, || {
+                assert!(!current.join("development").exists());
+                assert!(names(&bin).unwrap().is_empty());
+                assert_eq!(identity(&bin), before[4]);
+                assert_eq!(identity(&current), before[0]);
+                assert_eq!(identity(&stable), before[6]);
+                assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"next");
+                if interrupted {
+                    Err(Error::new("EINTR", "interrupted last launcher retirement"))
+                } else {
+                    Ok(())
+                }
+            });
+            if interrupted {
+                assert_eq!(result.unwrap_err().code, "EINTR");
+                assert_eq!(paths.each_ref().map(|p| identity(p)), before);
+                assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+                assert_eq!(
+                    fs::read_link(&link).unwrap(),
+                    Path::new("../development/asset")
+                );
+                assert_eq!(fs::read(&link).unwrap(), b"payload");
+            } else {
+                result.unwrap();
+                assert!(!current.join("development").exists());
+                assert!(names(&bin).unwrap().is_empty());
+                assert_eq!(identity(&bin), before[4]);
+                assert_eq!(identity(&current), before[0]);
+                assert_eq!(identity(&stable), before[6]);
+                assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"next");
+            }
+            assert_eq!(fs::read(&stable).unwrap(), b"unchanged");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn last_launcher_retirement_rejects_unexpected_membership_even_with_current_stamp() {
+        let (_root, current, stage, mut plan) = last_launcher_fixture();
+        let bin = current.join(".bin");
+        let other = bin.join("unrelated");
+        fs::write(&other, "keep").unwrap();
+        // A matching directory stamp alone is not proof of its membership.
+        plan.stamps.insert(bin.clone(), stamp(&bin).unwrap());
+        let before = [
+            current.join(LOCK),
+            current.join("development/asset"),
+            bin.join("tool"),
+            current.join("stable/asset"),
+            other.clone(),
+        ]
+        .map(|p| (p.clone(), stamp(&p).unwrap()));
+        let result = plan.publish(&current, &stage, || panic!("unexpected publication"));
+        assert_eq!(result.unwrap_err().code, "ESTALE");
+        assert!(before.iter().all(|(p, s)| stamp(p).as_ref() == Some(s)));
+        assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+        assert_eq!(fs::read(&other).unwrap(), b"keep");
+        assert_eq!(
+            fs::read_link(bin.join("tool")).unwrap(),
+            Path::new("../development/asset")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn last_launcher_retirement_requires_an_unchanged_real_bin_directory() {
+        use std::os::unix::fs::symlink;
+        for kind in ["absent", "file", "redirected"] {
+            let (root, current, stage, plan) = last_launcher_fixture();
+            let bin = current.join(".bin");
+            let original = root.path().join("original-bin");
+            fs::rename(&bin, &original).unwrap();
+            let outside = root.path().join("outside");
+            fs::create_dir(&outside).unwrap();
+            fs::write(outside.join("marker"), "outside").unwrap();
+            match kind {
+                "file" => fs::write(&bin, "keep").unwrap(),
+                "redirected" => symlink(&outside, &bin).unwrap(),
+                _ => {}
+            }
+            let payload = current.join("development/asset");
+            let old_lock = current.join(LOCK);
+            let stable = current.join("stable/asset");
+            let paths = [payload.clone(), old_lock.clone(), stable.clone()];
+            let before = paths.each_ref().map(|p| stamp(p).unwrap());
+            let result = plan.publish(&current, &stage, || panic!("unexpected publication"));
+            assert!(result.is_err());
+            assert!(paths
+                .iter()
+                .zip(&before)
+                .all(|(p, s)| stamp(p).as_ref() == Some(s)));
+            assert_eq!(fs::read(&old_lock).unwrap(), b"previous");
+            assert_eq!(fs::read(&payload).unwrap(), b"payload");
+            assert_eq!(fs::read(&stable).unwrap(), b"unchanged");
+            assert_eq!(fs::read(outside.join("marker")).unwrap(), b"outside");
+            assert_eq!(
+                fs::read_link(original.join("tool")).unwrap(),
+                Path::new("../development/asset")
+            );
+            match kind {
+                "file" => assert_eq!(fs::read(&bin).unwrap(), b"keep"),
+                "redirected" => assert_eq!(fs::read_link(&bin).unwrap(), outside),
+                _ => assert!(bin.symlink_metadata().is_err()),
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn last_launcher_retirement_preserves_foreign_entry_and_reports_rollback_conflict() {
+        let (root, current, stage, plan) = last_launcher_fixture();
+        let bin = current.join(".bin");
+        let other = bin.join("unrelated");
+        let stable = current.join("stable/asset");
+        let link = bin.join("tool");
+        let before = link.symlink_metadata().unwrap().ino();
+        let stable_inode = stable.metadata().unwrap().ino();
+        let result = plan.publish(&current, &stage, || {
+            assert!(names(&bin).unwrap().is_empty());
+            fs::write(&other, "keep").unwrap();
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().code, "EREIFYROLLBACK");
+        assert_eq!(fs::read(&other).unwrap(), b"keep");
+        assert_eq!(link.symlink_metadata().unwrap().ino(), before);
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            Path::new("../development/asset")
+        );
+        assert_eq!(fs::read(&link).unwrap(), b"payload");
+        assert_eq!(stable.metadata().unwrap().ino(), stable_inode);
+        assert_eq!(fs::read(&stable).unwrap(), b"unchanged");
+        assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+        assert!(root.path().read_dir().unwrap().flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".modpkg-restore-")
+        }));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn last_launcher_rollback_refuses_replaced_moved_link() {
+        use std::os::unix::fs::symlink;
+        let (root, current, stage, plan) = last_launcher_fixture();
+        let link = current.join(".bin/tool");
+        let stable = current.join("stable/asset");
+        let owned_inode = link.symlink_metadata().unwrap().ino();
+        let stable_inode = stable.metadata().unwrap().ino();
+        let recovery = || {
+            root.path()
+                .read_dir()
+                .unwrap()
+                .flatten()
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".modpkg-restore-")
+                })
+                .unwrap()
+                .path()
+        };
+        let result = plan.publish(&current, &stage, || {
+            let saved = recovery();
+            let parked = saved.join(".bin/tool");
+            fs::rename(&parked, saved.join("owned-link")).unwrap();
+            symlink("../unrelated", &parked).unwrap();
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().code, "EREIFYROLLBACK");
+        let saved = recovery();
+        assert!(link.symlink_metadata().is_err());
+        assert_eq!(
+            fs::read_link(saved.join(".bin/tool")).unwrap(),
+            Path::new("../unrelated")
+        );
+        assert_eq!(
+            saved.join("owned-link").symlink_metadata().unwrap().ino(),
+            owned_inode
+        );
+        assert_eq!(
+            fs::read_link(saved.join("owned-link")).unwrap(),
+            Path::new("../development/asset")
+        );
+        assert_eq!(
+            fs::read(current.join("development/asset")).unwrap(),
+            b"payload"
+        );
+        assert_eq!(stable.metadata().unwrap().ino(), stable_inode);
+        assert_eq!(fs::read(&stable).unwrap(), b"unchanged");
+        assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
     }
 
     #[cfg(target_os = "linux")]
