@@ -450,7 +450,7 @@ def build_pair(root,evidence,parent,candidate,env,deadline):
     # The official toolchain and locked crates are acquired before offline
     # producers. No user profile/RUSTFLAGS/CARGO_PROFILE_RELEASE overrides.
     admit(root,evidence,'toolchain',RELEASE,deadline)
-    command(root,evidence,'toolchain-install',['rustup','toolchain','install',RUST,'--profile','minimal'],root,tool_env,deadline,policy=RELEASE,timeout=360)
+    command(root,evidence,'toolchain-install',['rustup','toolchain','install',RUST,'--profile','minimal','--no-self-update'],root,tool_env,deadline,policy=RELEASE,timeout=360)
     rust=subprocess.check_output(['rustc','+'+RUST,'-Vv'],env=tool_env,text=True);need('commit-hash: '+RUST_COMMIT+'\n' in rust and 'host: x86_64-unknown-linux-gnu' in rust,'wrong Rust toolchain')
     cargo=subprocess.check_output(['cargo','+'+RUST,'--version'],env=tool_env,text=True).strip()
     emit(evidence/'toolchain.json',{'rustc':rust,'cargo':cargo,'explicit_profile':'default release','target':'x86_64-unknown-linux-gnu'})

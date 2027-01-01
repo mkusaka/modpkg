@@ -17,7 +17,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: proposal
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,8 +44,9 @@ jobs:
           test "$GITHUB_REF" = refs/heads/codex/verify-p0-matched-release-6fc504be
           cd "$GITHUB_WORKSPACE/proposal"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = fc929f5aab4eb0636cc350b77125f2d80b1f81aba0ee382a6193d8dd2d73a933
-          test "$(git rev-parse HEAD^^)" = 6fc504be14526376c5f3354dd61d8c8a30ae9a1122f33eb6658c97bff55f035a
+          test "$(git rev-parse HEAD^)" = e510408174df75d1189a7af184fb509fefc10e4606c9657a85732f8ba5f7b6eb
+          test "$(git rev-parse HEAD^^)" = fc929f5aab4eb0636cc350b77125f2d80b1f81aba0ee382a6193d8dd2d73a933
+          test "$(git rev-parse HEAD^^^)" = 6fc504be14526376c5f3354dd61d8c8a30ae9a1122f33eb6658c97bff55f035a
           test -z "$(git status --porcelain=v1)"
           # Only the documented preinstalled ordinary CPython cache; no
           # interpreter installation, network fallback or security-policy change.
@@ -103,7 +104,7 @@ jobs:
           import hashlib, subprocess
           from pathlib import Path
           expected={
-            '.github/verify-p0/matched-release.py':'01e60db508d5d3ece3ee60b7f81f23cc4d5439ce85763880d75c92d8b681ad6f',
+            '.github/verify-p0/matched-release.py':'7f3c61a1aeef0395d0e6e5db4d43e2b8912955566958f7c8054f0940a2cf9fd6',
             '.github/verify-p0/offline-exec.py':'76584c2310bc45d634590a852753c88cc323a1444c52880ef59764e45da945e7',
             '.github/verify-p0/public-inputs.json':'5b443c269547dcb88ae73e45883ac2131085755538e8dd3a55c4322f15bcfbc1',
             '.github/verify-p0/tiny-package.json':'5e3d417995d176263269821574d658ba74340f06e375c8f4a7e6fb7f7ea0b9ad',
@@ -111,8 +112,8 @@ jobs:
           }
           workflow='.github/workflows/verify-p0-matched-release.yml'
           delta=subprocess.check_output(['git','diff-tree','--no-commit-id','--name-status','-r','HEAD^','HEAD'],text=True).splitlines()
-          assert delta==['M\t'+workflow]
-          rows=subprocess.check_output(['git','diff-tree','--no-commit-id','--name-status','-r','HEAD^^','HEAD'],text=True).splitlines()
+          assert len(delta)==2 and set(delta)=={'M\t'+workflow,'M\t.github/verify-p0/matched-release.py'}
+          rows=subprocess.check_output(['git','diff-tree','--no-commit-id','--name-status','-r','HEAD^^^','HEAD'],text=True).splitlines()
           assert set(rows)=={'A\t'+p for p in set(expected)|{workflow}} and len(rows)==6
           for path,h in expected.items():
               p=Path(path); assert p.is_file() and not p.is_symlink() and hashlib.sha256(p.read_bytes()).hexdigest()==h
