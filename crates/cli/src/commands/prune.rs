@@ -146,7 +146,10 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
                 super::dedupe::actions::order(&mut report, root, &tree, &tree);
             }
         }
-        println!("{report}");
+        println!(
+            "{}",
+            modpkg_cli::display::pretty_json(&report).map_err(|e| e.to_string())?
+        );
     } else {
         for line in details.lines() {
             println!("{line}");

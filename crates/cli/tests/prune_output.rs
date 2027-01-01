@@ -408,3 +408,118 @@ fn disabled_workspace_copy_funding_uses_filtered_report_tree() {
 fn disabled_workspace_link_funding_uses_filtered_report_tree() {
     disabled_workspace_funding(true);
 }
+
+// npm 12.2.3 flushes its buffered prune summary with JSON.stringify(...,
+// null, 2) and one newline. Check the actual command bytes independently of
+// the production formatter, keeping raw layout separate from report semantics.
+#[cfg(target_os = "linux")]
+#[test]
+fn prune_json_uses_npm_two_space_stdout_layout() {
+    const REMOVAL: &str = r#"{
+  "add": [],
+  "added": 0,
+  "audited": 0,
+  "change": [],
+  "changed": 0,
+  "funding": <FUNDING>,
+  "remove": [
+    {
+      "name": "@scope/unused",
+      "version": "2.3.4",
+      "path": <PATH>
+    }
+  ],
+  "removed": 1
+}
+"#;
+    const EMPTY: &str = r#"{
+  "add": [],
+  "added": 0,
+  "audited": 0,
+  "change": [],
+  "changed": 0,
+  "funding": 0,
+  "remove": [],
+  "removed": 0
+}
+"#;
+    let temp = fixture();
+    let root = temp.path().canonicalize().unwrap();
+    let unused = root.join("node_modules/@scope/unused");
+    let expected = |funding: u64| {
+        REMOVAL
+            .replace("<FUNDING>", &funding.to_string())
+            .replace("<PATH>", &serde_json::to_string(&unused).unwrap())
+    };
+    let paths = [
+        "package.json",
+        "package-lock.json",
+        "node_modules/keep/package.json",
+        "node_modules/@scope/unused/package.json",
+    ];
+    let before = paths.map(|p| fs::read(root.join(p)).unwrap());
+    let hidden = root.join("node_modules/.package-lock.json");
+    let oracle = std::env::var_os("MODPKG_NPM_ORACLE");
+    let run = |flags: &[&str], stock: Option<&std::ffi::OsStr>| {
+        let home = tempfile::tempdir().unwrap();
+        let mut command = if let Some(oracle) = stock {
+            let mut command = Command::new("node");
+            command.arg(oracle);
+            command
+        } else {
+            Command::new(env!("CARGO_BIN_EXE_mod"))
+        };
+        command.current_dir(&root).env_clear();
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
+        let output = command
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("LC_ALL", "C.UTF-8")
+            .env("TZ", "UTC")
+            .env("NO_COLOR", "1")
+            .env("npm_config_cache", home.path().join("cache"))
+            .env(
+                "npm_config_userconfig",
+                home.path().join("absent-user.npmrc"),
+            )
+            .env(
+                "npm_config_globalconfig",
+                home.path().join("absent-global.npmrc"),
+            )
+            .env("npm_config_update_notifier", "false")
+            .env("npm_config_registry", "https://registry.npmjs.org/")
+            .env("npm_config_fetch_retries", "0")
+            .args(["prune", "--offline", "--ignore-scripts", "--no-audit"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flags:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{flags:?}: {output:?}");
+        output.stdout
+    };
+    for (flags, want) in [
+        (&["--dry-run", "--json", "--fund"][..], expected(1)),
+        (&["--dry-run", "--json", "--no-fund"][..], expected(0)),
+        (&["--dry-run", "--json", "--silent"][..], String::new()),
+    ] {
+        assert_eq!(run(flags, None), want.as_bytes());
+        assert_eq!(paths.map(|p| fs::read(root.join(p)).unwrap()), before);
+        assert!(!hidden.exists());
+        if let Some(oracle) = oracle.as_deref() {
+            assert_eq!(run(flags, Some(oracle)), want.as_bytes());
+            assert_eq!(paths.map(|p| fs::read(root.join(p)).unwrap()), before);
+            assert!(!hidden.exists());
+        }
+    }
+    assert_eq!(run(&["--json", "--no-fund"], None), expected(0).as_bytes());
+    assert!(!unused.exists());
+    assert_eq!(fs::read(root.join(paths[2])).unwrap(), before[2]);
+    // The separate prune lock/physical tests and raw differential remain
+    // authoritative for saved runs; do not normalize their lock differences.
+    assert_eq!(
+        run(&["--dry-run", "--json", "--no-fund"], None),
+        EMPTY.as_bytes()
+    );
+}
