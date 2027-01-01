@@ -97,9 +97,9 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         removed.clear();
         filtered = None;
     }
-    // In the disabled-workspaces route, the filtered reify diff is the npm
-    // action report, while the separate cleanup remains a physical removal.
-    // Keep `removed` for funding and all physical graph computations.
+    // In the disabled-workspaces route, npm reports the filtered reify diff
+    // and counts funding from its resulting logical tree, including nodes
+    // outside the filter. The separate cleanup remains a physical removal.
     let reported = filtered.as_deref().unwrap_or(&removed);
     if silent {
         return Ok(());
@@ -126,7 +126,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
             .inventory
             .iter()
             .map(|(loc, _)| loc)
-            .filter(|loc| removed.binary_search_by(|r| r.as_str().cmp(loc)).is_err())
+            .filter(|loc| reported.binary_search_by(|r| r.as_str().cmp(loc)).is_err())
             .collect();
         let info = modpkg_libnpmfund::read_tree_with_options(&tree, None, true, Some(&retained))?;
         funding = info["length"].as_u64().unwrap_or(0);

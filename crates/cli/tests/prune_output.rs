@@ -260,3 +260,151 @@ fn disabled_workspace_copies_report_only_filtered_actions() {
 fn disabled_workspace_links_report_only_filtered_actions() {
     disabled_workspace_report(true);
 }
+
+// Pinned npm 12.2.3 retains nodes outside the disabled-workspace filter in
+// its logical reporting tree, even when the separate cleanup retires their
+// physical copies or links. Funding counts follow that logical tree.
+fn disabled_workspace_funding(links: bool) {
+    for omit in [None, Some("dev"), Some("optional")] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let package = |location: &str, value: Value| {
+            let path = root.join(location);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("package.json"), value.to_string()).unwrap();
+        };
+        let mut host = json!({
+            "name":"host","version":"1.0.0","workspaces":["packages/a","packages/b"],
+            "dependencies":{"qs":"","derp":""}
+        });
+        if let Some(kind) = omit {
+            host[if kind == "dev" {
+                "devDependencies"
+            } else {
+                "optionalDependencies"
+            }] = json!({"roottool":"1.0.0"});
+            package(
+                "node_modules/roottool",
+                json!({"name":"roottool","version":"1.0.0","funding":"https://example.org/roottool"}),
+            );
+        }
+        package("", host);
+        for name in ["a", "b"] {
+            let value = if name == "a" {
+                json!({"name":name,"version":"1.2.3","dependencies":{"once":""},"funding":"https://example.org/a"})
+            } else {
+                json!({"name":name,"version":"1.2.3"})
+            };
+            package(&format!("packages/{name}"), value.clone());
+            if links {
+                #[cfg(unix)]
+                {
+                    fs::create_dir_all(root.join("node_modules")).unwrap();
+                    std::os::unix::fs::symlink(
+                        format!("../packages/{name}"),
+                        root.join(format!("node_modules/{name}")),
+                    )
+                    .unwrap();
+                }
+                #[cfg(not(unix))]
+                unreachable!("links fixture is Unix-only");
+            } else {
+                package(&format!("node_modules/{name}"), value);
+            }
+        }
+        package(
+            "node_modules/derp",
+            json!({"name":"derp","version":"90.2.11"}),
+        );
+        for name in ["qs", "once", "wrappy"] {
+            let mut value = json!({"name":name,"version":"1.2.3","funding":format!("https://example.org/{name}")});
+            if name == "once" {
+                value["dependencies"] = json!({"derp":"","wrappy":""});
+            }
+            package(&format!("node_modules/{name}"), value);
+        }
+        let mut flags = vec!["--workspaces=false", "--ignore-scripts", "--fund", "--json"];
+        let omission = omit.map(|kind| format!("--omit={kind}"));
+        if let Some(arg) = &omission {
+            flags.push(arg);
+        }
+        let physical = [
+            "node_modules/a",
+            "node_modules/b",
+            "node_modules/once",
+            "node_modules/wrappy",
+        ];
+        flags.push("--dry-run");
+        let preview: Value = serde_json::from_str(&prune(&root, &flags)).unwrap();
+        let expected_remove = if omit.is_some() {
+            let path = Path::new(preview["remove"][0]["path"].as_str().unwrap());
+            assert!(path.is_absolute());
+            assert_eq!(
+                path.canonicalize().unwrap(),
+                root.join("node_modules/roottool").canonicalize().unwrap()
+            );
+            json!([{"name":"roottool","version":"1.0.0","path":path}])
+        } else {
+            json!([])
+        };
+        let expected_count = if omit.is_some() { 1 } else { 0 };
+        let expected = json!({
+            "add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":4,
+            "remove":expected_remove,"removed":expected_count
+        });
+        assert_eq!(preview, expected);
+        let unfunded_flags: Vec<_> = flags
+            .iter()
+            .copied()
+            .map(|arg| if arg == "--fund" { "--no-fund" } else { arg })
+            .collect();
+        let mut unfunded = expected.clone();
+        unfunded["funding"] = 0.into();
+        assert_eq!(
+            serde_json::from_str::<Value>(&prune(&root, &unfunded_flags)).unwrap(),
+            unfunded
+        );
+        let text_flags: Vec<_> = flags
+            .iter()
+            .copied()
+            .filter(|arg| *arg != "--json")
+            .collect();
+        assert!(prune(&root, &text_flags).contains("4 packages are looking for funding"));
+        for loc in physical {
+            assert!(root.join(loc).join("package.json").is_file(), "{loc}");
+        }
+        if omit.is_some() {
+            assert!(root.join("node_modules/roottool/package.json").is_file());
+        }
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules/.package-lock.json").exists());
+        flags.pop();
+        assert_eq!(
+            serde_json::from_str::<Value>(&prune(&root, &flags)).unwrap(),
+            expected
+        );
+        for loc in physical {
+            assert!(root.join(loc).symlink_metadata().is_err(), "{loc}");
+        }
+        assert!(!root.join("node_modules/roottool").exists());
+        for loc in [
+            "packages/a",
+            "packages/b",
+            "node_modules/qs",
+            "node_modules/derp",
+        ] {
+            assert!(root.join(loc).join("package.json").is_file(), "{loc}");
+        }
+    }
+}
+
+#[test]
+fn disabled_workspace_copy_funding_uses_filtered_report_tree() {
+    disabled_workspace_funding(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn disabled_workspace_link_funding_uses_filtered_report_tree() {
+    disabled_workspace_funding(true);
+}
