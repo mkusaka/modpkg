@@ -83,8 +83,18 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         arb.prune_selected(options, plan_only, &names, include_root)
             .map(|(removed, tree)| (removed, tree, None))
     } else {
-        arb.prune_with_report_snapshot(options, plan_only, enabled)
-            .map(|snapshot| (snapshot.removed, snapshot.tree, snapshot.filtered_removals))
+        let snapshot = if hoisted_project
+            && options.ignore_scripts
+            && !plan_only
+            && cfg.get("save") != Some("false")
+            && (options.omit.dev ^ options.omit.optional)
+            && !options.omit.peer
+        {
+            arb.prune_with_fresh_hidden_report_snapshot(options, plan_only, enabled)
+        } else {
+            arb.prune_with_report_snapshot(options, plan_only, enabled)
+        };
+        snapshot.map(|snapshot| (snapshot.removed, snapshot.tree, snapshot.filtered_removals))
     }
     .map_err(|e| e.to_string())?;
     if lock_only {

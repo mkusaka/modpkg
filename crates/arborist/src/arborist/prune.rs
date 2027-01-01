@@ -57,7 +57,7 @@ impl PruneSnapshot {
 }
 
 enum CachePolicy {
-    Full,
+    Full { fresh_hidden: bool },
     Selected(Option<serde_json::Value>),
 }
 
@@ -180,6 +180,28 @@ impl Arborist {
         dry_run: bool,
         enabled: bool,
     ) -> Result<PruneSnapshot, Error> {
+        self.prune_report_snapshot(options, dry_run, enabled, false)
+    }
+
+    /// Opt in to a fresh hidden-lock projection for an ordinary saved local
+    /// prune. A declined projection takes exactly the existing prune path.
+    /// Callers must exclude unsaved, lock-only and non-hoisted CLI routes.
+    pub fn prune_with_fresh_hidden_report_snapshot(
+        &self,
+        options: ReifyOptions,
+        dry_run: bool,
+        enabled: bool,
+    ) -> Result<PruneSnapshot, Error> {
+        self.prune_report_snapshot(options, dry_run, enabled, true)
+    }
+
+    fn prune_report_snapshot(
+        &self,
+        options: ReifyOptions,
+        dry_run: bool,
+        enabled: bool,
+        fresh_hidden: bool,
+    ) -> Result<PruneSnapshot, Error> {
         let mut tree = self.load_actual()?;
         let root = self.path.canonicalize().map_err(io_error)?;
         if let Some(workspaces) = tree
@@ -225,8 +247,28 @@ impl Arborist {
             }
             removals.push(loc.to_owned());
         }
-        self.finish_prune(tree, root, removals, dry_run, CachePolicy::Full)
-            .map(|transaction| PruneSnapshot::new(transaction, None))
+        let fresh_hidden = fresh_hidden
+            && enabled
+            && !dry_run
+            && options.ignore_scripts
+            && self.save
+            && (options.omit.dev ^ options.omit.optional)
+            && !options.omit.peer
+            && !options.omit.dev_optional
+            && !options.omit.extraneous
+            && !removals.is_empty()
+            && tree.inventory.iter().len() > removals.len() + 1
+            && removals.iter().all(|loc| {
+                !flags[loc.as_str()].extraneous && flags[loc.as_str()].should_omit(options.omit)
+            });
+        self.finish_prune(
+            tree,
+            root,
+            removals,
+            dry_run,
+            CachePolicy::Full { fresh_hidden },
+        )
+        .map(|transaction| PruneSnapshot::new(transaction, None))
     }
 
     /// Restrict the removal transaction to named workspace members. Return
@@ -349,6 +391,7 @@ impl Arborist {
             Err(error) if error.kind() == io::ErrorKind::NotFound => true,
             _ => false,
         };
+        let fresh_hidden = matches!(policy, CachePolicy::Full { fresh_hidden: true });
         let data = if !cacheable {
             None
         } else if let CachePolicy::Selected(data) = policy {
@@ -364,6 +407,12 @@ impl Arborist {
             baseline
                 .as_ref()
                 .and_then(|ideal| ideal.pruned_hidden(&tree, &removals))
+                .or_else(|| {
+                    if !fresh_hidden {
+                        return None;
+                    }
+                    self.fresh_prune_hidden(&root, &tree, &removals, lock.as_ref()?)
+                })
         };
         let cache = if let Some(data) = data {
             let reference = fs::read(root.join("package.json")).map_err(io_error)?;
@@ -374,6 +423,180 @@ impl Arborist {
         paths.extend(targets);
         retire(&root, &paths, lock.as_ref(), cache)?;
         Ok((removals, tree))
+    }
+
+    // Only the already-authorized *fresh* public editor, never a hidden
+    // cache, stale lock, Yarn pin, archive member or unobserved location.
+    fn fresh_prune_hidden(
+        &self,
+        root: &Path,
+        actual: &Tree,
+        removals: &[String],
+        editor: &LockfileEditor,
+    ) -> Option<serde_json::Value> {
+        let missing = |path: &Path| {
+            path.symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        };
+        let modules = root.join("node_modules");
+        if !self.save
+            || self.linked
+            || self.global_install
+            || self.legacy_peer_deps
+            || self.install_strategy != crate::InstallStrategy::Hoisted
+            || self.patch_policy.is_some()
+            || actual.original.is_some()
+            || editor.loaded_from_disk
+            || editor.original_version.is_some()
+            || editor.filename != root.join("package-lock.json")
+            || !missing(&editor.filename)
+            || !missing(&root.join("npm-shrinkwrap.json"))
+            || !missing(&root.join("yarn.lock"))
+            || !missing(&modules.join(".package-lock.json"))
+            || !modules.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+            || modules.canonicalize().ok().as_ref() != Some(&modules)
+        {
+            return None;
+        }
+
+        // Keep the new projection limited to ordinary direct packages, with
+        // no linked or nested placement, overrides, bundles or extensions.
+        // No location from serialized lock data is used for a filesystem read.
+        let unsupported = |pkg: &serde_json::Value| {
+            [
+                "workspaces",
+                "overrides",
+                "patched",
+                "patches",
+                "patchedDependencies",
+                "packageExtensions",
+                "packageExtensionsHash",
+                "packageExtensionsApplied",
+                "npmExtension",
+                "npmExtensionHash",
+                "npmExtensionApplied",
+                "inBundle",
+                "bundleDependencies",
+                "bundledDependencies",
+                "link",
+                "hasShrinkwrap",
+            ]
+            .iter()
+            .any(|key| pkg.get(*key).is_some())
+        };
+        let clean_metadata = |pkg: &serde_json::Value| {
+            pkg.is_object()
+                && !unsupported(pkg)
+                && [
+                    "resolved",
+                    "_resolved",
+                    "integrity",
+                    "_integrity",
+                    "extraneous",
+                ]
+                .iter()
+                .all(|key| pkg.get(*key).is_none())
+        };
+        let manifest = &actual.root()?.package;
+        let data = editor.data();
+        if data["lockfileVersion"] != 3
+            || data["requires"] != true
+            || !["name", "version"].iter().all(|key| {
+                manifest[*key].as_str().is_some_and(|s| !s.is_empty())
+                    && manifest[*key] == data[*key]
+            })
+            || data.as_object()?.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "name"
+                        | "version"
+                        | "lockfileVersion"
+                        | "requires"
+                        | "packages"
+                        | "dependencies"
+                )
+            })
+            || !data["dependencies"].as_object()?.is_empty()
+        {
+            return None;
+        }
+        let packages = data["packages"].as_object()?;
+        if packages.len() != actual.inventory.iter().len() || !packages.contains_key("") {
+            return None;
+        }
+        for (loc, node) in actual.inventory.iter() {
+            if node.target.is_some()
+                || node.is_in_store()
+                || node.inert()
+                || !node.errors.is_empty()
+                || unsupported(&node.package)
+                || !clean_metadata(packages.get(loc)?)
+                || node
+                    .edges_out
+                    .values()
+                    .any(|edge| edge.missing() || !actual.edge_valid(edge))
+            {
+                return None;
+            }
+            if !loc.is_empty() {
+                let name = loc.strip_prefix("node_modules/")?;
+                let direct =
+                    name.split_once('/')
+                        .map_or(!name.starts_with('@'), |(scope, leaf)| {
+                            scope.starts_with('@') && scope.len() > 1 && !leaf.contains('/')
+                        });
+                if !direct
+                    || name.split('/').any(|part| {
+                        part.is_empty()
+                            || part.starts_with('.')
+                            || part.contains(['\\', ':', '\0'])
+                            || part.ends_with([' ', '.'])
+                    })
+                    || name != node.name
+                    || name != node.package_name()
+                {
+                    return None;
+                }
+            }
+            let path = root.join(loc);
+            if !path.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+                || path.canonicalize().ok().as_ref() != Some(&path)
+                || !path
+                    .join("package.json")
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.is_file())
+            {
+                return None;
+            }
+        }
+
+        let lock = crate::Shrinkwrap::from_json(data.clone()).ok()?;
+        lock.validate_install_format().ok()?;
+        let ideal = self.read_virtual(lock, Some(manifest.clone())).ok()?;
+        let hidden = ideal.pruned_hidden(actual, removals)?;
+        if hidden.as_object()?.len() != 5
+            || hidden["lockfileVersion"] != 3
+            || hidden["requires"] != true
+            || hidden["name"] != data["name"]
+            || hidden["version"] != data["version"]
+        {
+            return None;
+        }
+        // The only accepted result is the exact live retained subset of the
+        // sanitized public table. No root record, ghosts or new provenance.
+        let retained = hidden["packages"].as_object()?;
+        if retained.len() + removals.len() + 1 != packages.len()
+            || actual.inventory.iter().any(|(loc, _)| {
+                if loc.is_empty() || removals.binary_search_by(|r| r.as_str().cmp(loc)).is_ok() {
+                    retained.contains_key(loc)
+                } else {
+                    retained.get(loc) != packages.get(loc)
+                }
+            })
+        {
+            return None;
+        }
+        Some(hidden)
     }
 }
 

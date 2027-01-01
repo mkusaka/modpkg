@@ -270,3 +270,298 @@ fn lock_only_prune_never_retires_payloads_or_bins() {
         }
     }
 }
+
+#[cfg(unix)]
+mod fresh_plain_root_hidden {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::{
+        os::unix::fs::{MetadataExt, symlink},
+        path::Path,
+    };
+
+    // The unchanged stock npm 12.2.3 ordinary fresh hidden-lock oracle.
+    const PUBLIC_DEV: &str = r#"{
+  "name": "plain-root",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "plain-root",
+      "version": "1.0.0",
+      "dependencies": {
+        "qs": "1.0.0"
+      },
+      "devDependencies": {
+        "roottool": "1.0.0"
+      }
+    },
+    "node_modules/qs": {
+      "version": "1.0.0",
+      "funding": {
+        "url": "https://example.org/qs"
+      }
+    },
+    "node_modules/roottool": {
+      "version": "1.0.0",
+      "dev": true,
+      "funding": {
+        "url": "https://example.org/roottool"
+      }
+    }
+  }
+}
+"#;
+    const HIDDEN: &str = r#"{
+  "name": "plain-root",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "node_modules/qs": {
+      "version": "1.0.0",
+      "funding": {
+        "url": "https://example.org/qs"
+      }
+    }
+  }
+}
+"#;
+    const ROOT_DEV: &str = r#"{"name":"plain-root","version":"1.0.0","dependencies":{"qs":"1.0.0"},"devDependencies":{"roottool":"1.0.0"}}"#;
+    const KEEP: &str = r#"{"name":"qs","version":"1.0.0","funding":"https://example.org/qs"}"#;
+    const TOOL: &str =
+        r#"{"name":"roottool","version":"1.0.0","funding":"https://example.org/roottool"}"#;
+
+    fn seed(root: &Path, omit: &str) {
+        for (name, body) in [("qs", KEEP), ("roottool", TOOL)] {
+            let pkg = root.join("node_modules").join(name);
+            fs::create_dir_all(&pkg).unwrap();
+            fs::write(pkg.join("package.json"), body).unwrap();
+        }
+        let manifest = if omit == "dev" {
+            ROOT_DEV.to_owned()
+        } else {
+            ROOT_DEV.replace("devDependencies", "optionalDependencies")
+        };
+        fs::write(root.join("package.json"), manifest).unwrap();
+    }
+
+    fn stamp(path: &Path) -> (u64, u64, u32, i64, i64, Vec<u8>) {
+        let meta = fs::symlink_metadata(path).unwrap();
+        let body = if meta.file_type().is_symlink() {
+            fs::read_link(path)
+                .unwrap()
+                .into_os_string()
+                .into_encoded_bytes()
+        } else if meta.is_dir() {
+            Vec::new()
+        } else {
+            fs::read(path).unwrap()
+        };
+        (
+            meta.dev(),
+            meta.ino(),
+            meta.mode(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            body,
+        )
+    }
+
+    fn run(root: &Path, home: &Path, omit: &str, extra: &[&str]) -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .env_clear()
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("npm_config_userconfig", home.join("user-npmrc"))
+            .env("npm_config_globalconfig", home.join("global-npmrc"))
+            .env("npm_config_cache", home.join("cache"))
+            .env("npm_config_prefix", home.join("prefix"))
+            .env("npm_config_update_notifier", "false")
+            .env("npm_config_color", "false")
+            .current_dir(root)
+            .args([
+                "prune",
+                "--offline",
+                "--ignore-scripts",
+                "--no-audit",
+                "--json",
+                "--loglevel=error",
+                "--fund",
+            ])
+            .arg(format!("--omit={omit}"))
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{omit} {extra:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            output.stdout,
+            format!("{}\n", serde_json::to_string_pretty(&report).unwrap()).as_bytes()
+        );
+        report
+    }
+
+    #[test]
+    fn fresh_saved_plain_partial_prune_matches_original_hidden() {
+        for omit in ["dev", "optional"] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap().join("project");
+            let home = temp.path().join("home");
+            fs::create_dir(&home).unwrap();
+            seed(&root, omit);
+            let kept = [
+                root.join("package.json"),
+                root.join("node_modules/qs"),
+                root.join("node_modules/qs/package.json"),
+            ];
+            let before = kept.each_ref().map(|p| stamp(p));
+            let public = root.join("package-lock.json");
+            let hidden = root.join("node_modules/.package-lock.json");
+            assert!(!public.exists() && !hidden.exists());
+            let report = run(&root, &home, omit, &[]);
+            let expected = json!({
+                "add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":1,
+                "remove":[{"name":"roottool","version":"1.0.0",
+                    "path":root.join("node_modules/roottool")}],"removed":1
+            });
+            assert_eq!(report, expected);
+            assert_eq!(
+                serde_json::to_string_pretty(&report).unwrap(),
+                serde_json::to_string_pretty(&expected).unwrap()
+            );
+            assert!(!root.join("node_modules/roottool").exists());
+            assert_eq!(kept.each_ref().map(|p| stamp(p)), before);
+            let expected_public = if omit == "dev" {
+                PUBLIC_DEV.to_owned()
+            } else {
+                PUBLIC_DEV
+                    .replace("devDependencies", "optionalDependencies")
+                    .replace("\"dev\": true", "\"optional\": true")
+            };
+            assert_eq!(fs::read(&public).unwrap(), expected_public.as_bytes());
+            assert_eq!(fs::read(&hidden).unwrap(), HIDDEN.as_bytes());
+        }
+    }
+
+    #[test]
+    fn fresh_saved_plain_partial_prune_projection_is_conservative() {
+        for (label, args) in [
+            ("saved-bin", &[][..]),
+            ("no-save", &["--no-save"][..]),
+            ("no-lock", &["--no-package-lock"][..]),
+            ("dry", &["--dry-run"][..]),
+            ("lock-only-dry", &["--package-lock-only", "--dry-run"][..]),
+            ("lock-only", &["--package-lock-only"][..]),
+            ("extraneous", &[][..]),
+            ("old-hidden", &[][..]),
+            ("nested", &[][..]),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap().join("project");
+            let home = temp.path().join("home");
+            fs::create_dir(&home).unwrap();
+            seed(&root, "dev");
+            let modules = root.join("node_modules");
+            let keep = modules.join("qs");
+            let mut manifest: Value = serde_json::from_str(KEEP).unwrap();
+            manifest["bin"] = json!({"qs":"qs.js"});
+            // Harmless installed manifest metadata, not an authorized source.
+            manifest["_resolved"] = json!("https://example.invalid/local-only.tgz");
+            manifest["_integrity"] = json!(
+                "sha512-a3tlm7F/6KLLZXDcpFVbA2n3Opidcu5nwF0EKRKvyyTEA0S6WhirhyBfZpLiit8rLiiSk5AMprp6RkdGivY7lA=="
+            );
+            if label == "nested" {
+                manifest["dependencies"] = json!({"nested":"1.0.0"});
+                let nested = keep.join("node_modules/nested");
+                fs::create_dir_all(&nested).unwrap();
+                fs::write(
+                    nested.join("package.json"),
+                    r#"{"name":"nested","version":"1.0.0"}"#,
+                )
+                .unwrap();
+            }
+            fs::write(keep.join("package.json"), manifest.to_string()).unwrap();
+            fs::write(keep.join("qs.js"), "unchanged benign payload\n").unwrap();
+            fs::create_dir(modules.join(".bin")).unwrap();
+            symlink("../qs/qs.js", modules.join(".bin/qs")).unwrap();
+            if label == "extraneous" {
+                let extra = modules.join("extra");
+                fs::create_dir(&extra).unwrap();
+                fs::write(
+                    extra.join("package.json"),
+                    r#"{"name":"extra","version":"1.0.0"}"#,
+                )
+                .unwrap();
+            }
+            let public = root.join("package-lock.json");
+            let hidden = modules.join(".package-lock.json");
+            if label == "old-hidden" {
+                fs::write(&hidden, "{}\n").unwrap();
+            }
+            let retained = [
+                root.join("package.json"),
+                keep.clone(),
+                keep.join("package.json"),
+                keep.join("qs.js"),
+                modules.join(".bin"),
+                modules.join(".bin/qs"),
+            ];
+            let before = retained.each_ref().map(|p| stamp(p));
+            let tool = modules.join("roottool");
+            let tool_files = [tool.clone(), tool.join("package.json")];
+            let tool_before = tool_files.each_ref().map(|p| stamp(p));
+            let parent_dirs = [root.clone(), modules.clone()];
+            let parent_before = parent_dirs.each_ref().map(|p| stamp(p));
+            let report = run(&root, &home, "dev", args);
+            assert_eq!(retained.each_ref().map(|p| stamp(p)), before, "{label}");
+            if label == "lock-only" || label.ends_with("dry") {
+                assert_eq!(
+                    tool_files.each_ref().map(|p| stamp(p)),
+                    tool_before,
+                    "{label}"
+                );
+            } else {
+                assert!(!tool.exists(), "{label}");
+            }
+            if label.ends_with("dry") {
+                assert_eq!(
+                    parent_dirs.each_ref().map(|p| stamp(p)),
+                    parent_before,
+                    "{label}"
+                );
+            }
+            if label.ends_with("dry") || matches!(label, "no-save" | "no-lock") {
+                assert!(!public.exists() && !hidden.exists(), "{label}");
+                continue;
+            }
+            let public_data: Value = serde_json::from_slice(&fs::read(&public).unwrap()).unwrap();
+            let kept = &public_data["packages"]["node_modules/qs"];
+            assert!(
+                ["resolved", "_resolved", "integrity", "_integrity"]
+                    .iter()
+                    .all(|key| kept.get(*key).is_none())
+            );
+            assert!(public_data["packages"]["node_modules/roottool"].is_object());
+            if matches!(label, "saved-bin" | "lock-only") {
+                let data: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+                assert_eq!(data["name"], "plain-root");
+                assert_eq!(data["version"], "1.0.0");
+                assert_eq!(&data["packages"]["node_modules/qs"], kept);
+                assert_eq!(
+                    data["packages"].as_object().unwrap().len(),
+                    if label == "lock-only" { 2 } else { 1 }
+                );
+                assert_eq!(report["removed"], if label == "lock-only" { 0 } else { 1 });
+            } else {
+                // The explicit fresh projection does not extend the old path
+                // to existing hidden metadata, mixed extraneous removals or
+                // nested placements. Other compatibility work is separate.
+                assert!(!hidden.exists(), "{label}");
+            }
+        }
+    }
+}
