@@ -1,0 +1,78 @@
+{
+  "entries": [
+    {
+      "bytes": 9669334,
+      "name": "@typescript/typescript-linux-x64",
+      "sri": "sha512-EYdf2cNg7rgCWJnxCdJ+F3V39O8ihb37eHAu1LK8oAFizgTQbPOK7zHHXbPt8rX24COqODXeI3sIf0fCXG7H/A==",
+      "url": "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-7.0.2.tgz",
+      "version": "7.0.2"
+    },
+    {
+      "bytes": 6765015,
+      "name": "@oxlint/binding-linux-x64-gnu",
+      "sri": "sha512-iUfCFJN8ZIresSnpTfiIkhF3s8X+XA4I9KJ249QwR2QYTMwh0+pla1pj1xaFi+HtR9McjM4Jaemf70HzX7ilOQ==",
+      "url": "https://registry.npmjs.org/@oxlint/binding-linux-x64-gnu/-/binding-linux-x64-gnu-1.94.0.tgz",
+      "version": "1.94.0"
+    },
+    {
+      "bytes": 4069201,
+      "name": "@oxfmt/binding-linux-x64-gnu",
+      "sri": "sha512-5pW/ZHYfjjQ71gQR+EKzDz8ZzWIDHlTUtWtxVFNgZbKxVZnRxiSXVrllbjpJtx1q8VtSPZ+Lyg9BLny3yw+PTA==",
+      "url": "https://registry.npmjs.org/@oxfmt/binding-linux-x64-gnu/-/binding-linux-x64-gnu-0.79.0.tgz",
+      "version": "0.79.0"
+    },
+    {
+      "bytes": 2472533,
+      "name": "oxfmt",
+      "sri": "sha512-92iLHGxAgtYk6jLp/1ZBnEeABveNduHZgMDQj7tyqO9iafuJG3q+YHJq0R5Aa4YT+E6xswMQXdmPZYMwynS8ig==",
+      "url": "https://registry.npmjs.org/oxfmt/-/oxfmt-0.79.0.tgz",
+      "version": "0.79.0"
+    },
+    {
+      "bytes": 480378,
+      "name": "@types/node",
+      "sri": "sha512-MzQj+8Kx3XI40OmUAE6Qoh58ZMNstNNMwn2nfd3qWsfe7nDNSqJNzes4njhz6AHwrSHOffSLwXU6yb474Q4aog==",
+      "url": "https://registry.npmjs.org/@types/node/-/node-26.6.6.tgz",
+      "version": "26.6.6"
+    },
+    {
+      "bytes": 380054,
+      "name": "oxlint",
+      "sri": "sha512-Fnt+3wSKRhtLmvgRfxgRX0excSPCoyiXRol4eWKZLtXxWMQtwQ3KjKQUYXOw5loyinfnZfGzh4RCYf7opfL0vw==",
+      "url": "https://registry.npmjs.org/oxlint/-/oxlint-1.94.0.tgz",
+      "version": "1.94.0"
+    },
+    {
+      "bytes": 365612,
+      "name": "typescript",
+      "sri": "sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==",
+      "url": "https://registry.npmjs.org/typescript/-/typescript-7.0.2.tgz",
+      "version": "7.0.2"
+    },
+    {
+      "bytes": 29764,
+      "name": "undici-types",
+      "sri": "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==",
+      "url": "https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz",
+      "version": "8.9.0"
+    },
+    {
+      "bytes": 14283,
+      "name": "tinypool",
+      "sri": "sha512-jBrmx4lYmaC9k/mgPbylxs7kBUxHtD8256up+HjLaDFfXScKJQyil+SWXSvhAtT7XHo+yTVlpB81PGmHP8oLSQ==",
+      "url": "https://registry.npmjs.org/tinypool/-/tinypool-2.2.0.tgz",
+      "version": "2.2.0"
+    },
+    {
+      "bytes": 2448,
+      "name": "husky",
+      "sri": "sha512-5gs5ytaNjBrh5Ow3zrvdUUY+0VxIuWVL4i9irt6friV+BqdCfmV11CQTWMiBYWHbXhco+J1kHfTOUkePhCDvMA==",
+      "url": "https://registry.npmjs.org/husky/-/husky-9.1.7.tgz",
+      "version": "9.1.7"
+    }
+  ],
+  "lock_sha256": "6dff9257e8b551d4a48377a964a0bc9098ef58d5e7dd45bf55b2ce11ea40ed10",
+  "manifest_sha256": "196edfb7a62aa79fe037ab6468bfe9f7634c07a380d727412e80721585957fa7",
+  "revision": "6a6a4398d6c9ee72459491d89c81b818fc26e949",
+  "scope": "Public immutable lowdb root pins and public official registry tarball declarations; synthetic tiny root is separate. No private cache bytes or historical indexes."
+}

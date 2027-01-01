@@ -1,0 +1,77 @@
+name: Exact P0 paired release verification only
+on:
+  push:
+    branches: [codex/verify-p0-matched-release-6fc504be]
+    paths:
+      - '.github/workflows/verify-p0-matched-release.yml'
+      - '.github/verify-p0/**'
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.repository == 'mkusaka/modpkg' && github.event_name == 'push' && github.ref == 'refs/heads/codex/verify-p0-matched-release-6fc504be'
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: proposal
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: '0a03c62a4aaabe1a42c194db601da21956bf2b790d9dac9878afaa95372551da'
+          path: parent
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: '6fc504be14526376c5f3354dd61d8c8a30ae9a1122f33eb6658c97bff55f035a'
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Exact two optimized producers and isolated paired clean controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = mkusaka/modpkg
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/codex/verify-p0-matched-release-6fc504be
+          cd "$GITHUB_WORKSPACE/proposal"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 6fc504be14526376c5f3354dd61d8c8a30ae9a1122f33eb6658c97bff55f035a
+          test -z "$(git status --porcelain=v1)"
+          python3 -B - <<'PY'
+          import hashlib, subprocess
+          from pathlib import Path
+          expected={
+            '.github/verify-p0/matched-release.py':'01e60db508d5d3ece3ee60b7f81f23cc4d5439ce85763880d75c92d8b681ad6f',
+            '.github/verify-p0/offline-exec.py':'76584c2310bc45d634590a852753c88cc323a1444c52880ef59764e45da945e7',
+            '.github/verify-p0/public-inputs.json':'5b443c269547dcb88ae73e45883ac2131085755538e8dd3a55c4322f15bcfbc1',
+            '.github/verify-p0/tiny-package.json':'5e3d417995d176263269821574d658ba74340f06e375c8f4a7e6fb7f7ea0b9ad',
+            '.github/verify-p0/tiny-package-lock.json':'7bc360db502236e0715b35bd95a9cf3a5edb47c4edc463d477050990d28fea04',
+          }
+          rows=subprocess.check_output(['git','diff-tree','--no-commit-id','--name-status','-r','HEAD^','HEAD'],text=True).splitlines()
+          assert set(rows)=={'A\t'+p for p in set(expected)|{'.github/workflows/verify-p0-matched-release.yml'}} and len(rows)==6
+          for path,h in expected.items():
+              p=Path(path); assert p.is_file() and not p.is_symlink() and hashlib.sha256(p.read_bytes()).hexdigest()==h
+          PY
+          python3 -B .github/verify-p0/matched-release.py \
+            --parent "$GITHUB_WORKSPACE/parent" \
+            --candidate "$GITHUB_WORKSPACE/candidate" \
+            --out "$RUNNER_TEMP/p0-matched-release-evidence.zip"
+      - name: Preserve exact bounded public raw evidence (required)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: p0-exact-paired-release-${{ github.sha }}
+          path: ${{ runner.temp }}/p0-matched-release-evidence.zip
+          retention-days: 7
+          compression-level: 1
+          if-no-files-found: error
+          overwrite: false
