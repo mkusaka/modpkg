@@ -10,14 +10,14 @@ permissions:
 jobs:
   paired:
     if: github.repository == 'mkusaka/modpkg' && github.event_name == 'push' && github.ref == 'refs/heads/codex/verify-p0-matched-release-6fc504be'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: proposal
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,9 +44,62 @@ jobs:
           test "$GITHUB_REF" = refs/heads/codex/verify-p0-matched-release-6fc504be
           cd "$GITHUB_WORKSPACE/proposal"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 6fc504be14526376c5f3354dd61d8c8a30ae9a1122f33eb6658c97bff55f035a
+          test "$(git rev-parse HEAD^)" = fc929f5aab4eb0636cc350b77125f2d80b1f81aba0ee382a6193d8dd2d73a933
+          test "$(git rev-parse HEAD^^)" = 6fc504be14526376c5f3354dd61d8c8a30ae9a1122f33eb6658c97bff55f035a
           test -z "$(git status --porcelain=v1)"
-          python3 -B - <<'PY'
+          # Only the documented preinstalled ordinary CPython cache; no
+          # interpreter installation, network fallback or security-policy change.
+          PY=/opt/hostedtoolcache/Python/3.14.11/x64/bin/python3.14
+          test "$RUNNER_TOOL_CACHE" = /opt/hostedtoolcache
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test -f "$PY"
+          test ! -L "$PY"
+          test -x "$PY"
+          test -z "${PYTHONHOME:-}"
+          test -z "${PYTHONPATH:-}"
+          test -z "${PYTHONOPTIMIZE:-}"
+          test -f /opt/hostedtoolcache/Python/3.14.11/x64.complete
+          test ! -L /opt/hostedtoolcache/Python/3.14.11/x64.complete
+          export PATH="$(dirname "$PY"):$PATH"
+          test "$(command -v unshare)" = /usr/bin/unshare
+          python_identity() {
+            "$PY" -B - <<'PY'
+          import hashlib, json, os, platform, shutil, stat, struct, sys, sysconfig
+          from pathlib import Path
+          exe=Path('/opt/hostedtoolcache/Python/3.14.11/x64/bin/python3.14')
+          prefix=Path('/opt/hostedtoolcache/Python/3.14.11/x64')
+          complete=Path('/opt/hostedtoolcache/Python/3.14.11/x64.complete')
+          if not __debug__ or sys.flags.optimize!=0: raise RuntimeError('cached Python assertions disabled')
+          assert not any(os.environ.get(k) for k in ('PYTHONHOME','PYTHONPATH','PYTHONOPTIMIZE'))
+          assert os.environ['RUNNER_TOOL_CACHE']=='/opt/hostedtoolcache'
+          assert os.environ['RUNNER_OS']=='Linux' and os.environ['RUNNER_ARCH']=='X64'
+          assert sys.platform=='linux' and platform.machine()=='x86_64' and struct.calcsize('P')==8
+          assert sys.implementation.name=='cpython' and tuple(sys.version_info)==(3,14,11,'final',0)
+          assert sys.executable==str(exe) and exe.resolve(strict=True)==exe
+          assert sys.prefix==sys.base_prefix==str(prefix) and prefix.resolve(strict=True)==prefix
+          assert Path(shutil.which('python3')).resolve(strict=True)==exe
+          assert sysconfig.get_config_var('Py_GIL_DISABLED') in (None,0) and sys._is_gil_enabled() is True
+          assert callable(hashlib.file_digest) and os.getuid()==os.geteuid()!=0 and os.getgid()==os.getegid()
+          release=dict(line.split('=',1) for line in Path('/etc/os-release').read_text().splitlines() if '=' in line and not line.startswith('#'))
+          assert release['ID'].strip('"')=='ubuntu' and release['VERSION_ID'].strip('"')=='22.04'
+          def checked_stamp(s):
+              assert stat.S_ISREG(s.st_mode) and s.st_nlink>=1
+              return dict(dev=s.st_dev,ino=s.st_ino,nlink=s.st_nlink,mode=stat.S_IMODE(s.st_mode),bytes=s.st_size,mtime_ns=s.st_mtime_ns,ctime_ns=s.st_ctime_ns)
+          before=checked_stamp(exe.lstat()); assert before['bytes']>0 and before['mode']&0o111
+          with os.fdopen(os.open(exe,os.O_RDONLY|os.O_NOFOLLOW),'rb') as f:
+              assert checked_stamp(os.fstat(f.fileno()))==before
+              digest=hashlib.file_digest(f,'sha256').hexdigest()
+              assert checked_stamp(os.fstat(f.fileno()))==before
+          assert checked_stamp(exe.lstat())==before
+          marker=checked_stamp(complete.lstat())
+          record=dict(toolcache='/opt/hostedtoolcache',executable=str(exe),prefix=str(prefix),complete=str(complete),implementation='cpython',version='3.14.11',release_level='final',architecture='x86_64',pointer_bytes=8,os='Linux',distribution='ubuntu',distribution_version='22.04',free_threaded=False,gil_enabled=True,file_digest=True,assertions_enabled=True,sha256=digest,executable_stamp=before,complete_stamp=marker)
+          print(json.dumps(record,sort_keys=True,separators=(',',':')))
+          PY
+          }
+          before="$(python_identity)"
+          printf 'P0_CACHED_PYTHON_BEFORE %s\n' "$before"
+          "$PY" -B - <<'PY'
           import hashlib, subprocess
           from pathlib import Path
           expected={
@@ -56,15 +109,25 @@ jobs:
             '.github/verify-p0/tiny-package.json':'5e3d417995d176263269821574d658ba74340f06e375c8f4a7e6fb7f7ea0b9ad',
             '.github/verify-p0/tiny-package-lock.json':'7bc360db502236e0715b35bd95a9cf3a5edb47c4edc463d477050990d28fea04',
           }
-          rows=subprocess.check_output(['git','diff-tree','--no-commit-id','--name-status','-r','HEAD^','HEAD'],text=True).splitlines()
-          assert set(rows)=={'A\t'+p for p in set(expected)|{'.github/workflows/verify-p0-matched-release.yml'}} and len(rows)==6
+          workflow='.github/workflows/verify-p0-matched-release.yml'
+          delta=subprocess.check_output(['git','diff-tree','--no-commit-id','--name-status','-r','HEAD^','HEAD'],text=True).splitlines()
+          assert delta==['M\t'+workflow]
+          rows=subprocess.check_output(['git','diff-tree','--no-commit-id','--name-status','-r','HEAD^^','HEAD'],text=True).splitlines()
+          assert set(rows)=={'A\t'+p for p in set(expected)|{workflow}} and len(rows)==6
           for path,h in expected.items():
               p=Path(path); assert p.is_file() and not p.is_symlink() and hashlib.sha256(p.read_bytes()).hexdigest()==h
           PY
-          python3 -B .github/verify-p0/matched-release.py \
+          set +e
+          "$PY" -B .github/verify-p0/matched-release.py \
             --parent "$GITHUB_WORKSPACE/parent" \
             --candidate "$GITHUB_WORKSPACE/candidate" \
             --out "$RUNNER_TEMP/p0-matched-release-evidence.zip"
+          rc=$?
+          set -e
+          after="$(python_identity)"
+          printf 'P0_CACHED_PYTHON_AFTER %s\n' "$after"
+          test "$before" = "$after"
+          exit "$rc"
       - name: Preserve exact bounded public raw evidence (required)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
