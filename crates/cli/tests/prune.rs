@@ -328,6 +328,20 @@ mod fresh_plain_root_hidden {
   }
 }
 "#;
+    // Exact stock npm 12.2.3 measured bytes, no public-save header.
+    const HEADERLESS: &str = r#"{
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "node_modules/qs": {
+      "version": "1.0.0",
+      "funding": {
+        "url": "https://example.org/qs"
+      }
+    }
+  }
+}
+"#;
     const ROOT_DEV: &str = r#"{"name":"plain-root","version":"1.0.0","dependencies":{"qs":"1.0.0"},"devDependencies":{"roottool":"1.0.0"}}"#;
     const KEEP: &str = r#"{"name":"qs","version":"1.0.0","funding":"https://example.org/qs"}"#;
     const TOOL: &str =
@@ -448,6 +462,150 @@ mod fresh_plain_root_hidden {
     }
 
     #[test]
+    fn fresh_unsaved_plain_partial_prune_matches_headerless_hidden() {
+        for omit in ["dev", "optional"] {
+            for flag in ["--no-save", "--no-package-lock"] {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path().canonicalize().unwrap().join("project");
+                let home = temp.path().join("home");
+                fs::create_dir(&home).unwrap();
+                seed(&root, omit);
+                let kept = [
+                    root.join("package.json"),
+                    root.join("node_modules/qs"),
+                    root.join("node_modules/qs/package.json"),
+                ];
+                let before = kept.each_ref().map(|p| stamp(p));
+                let public = root.join("package-lock.json");
+                let hidden = root.join("node_modules/.package-lock.json");
+                assert!(!public.exists() && !hidden.exists());
+                let report = run(&root, &home, omit, &[flag]);
+                let expected = json!({
+                    "add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":1,
+                    "remove":[{"name":"roottool","version":"1.0.0",
+                        "path":root.join("node_modules/roottool")}],"removed":1
+                });
+                assert_eq!(report, expected);
+                assert_eq!(
+                    serde_json::to_string_pretty(&report).unwrap(),
+                    serde_json::to_string_pretty(&expected).unwrap()
+                );
+                assert!(!root.join("node_modules/roottool").exists());
+                assert_eq!(kept.each_ref().map(|p| stamp(p)), before);
+                assert!(
+                    public
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                );
+                assert!(hidden.symlink_metadata().unwrap().is_file());
+                assert_eq!(fs::read(&hidden).unwrap(), HEADERLESS.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_unsaved_plain_partial_prune_declines_unverified_metadata() {
+        for flag in ["--no-save", "--no-package-lock"] {
+            for label in [
+                "public",
+                "shrinkwrap",
+                "yarn",
+                "invalid-hidden",
+                "ghost-hidden",
+                "linked-hidden",
+                "nested",
+                "mixed-extraneous",
+                "dry",
+                "lock-only-dry",
+            ] {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path().canonicalize().unwrap().join("project");
+                let home = temp.path().join("home");
+                fs::create_dir(&home).unwrap();
+                seed(&root, "dev");
+                let modules = root.join("node_modules");
+                let keep = modules.join("qs");
+                let public = root.join("package-lock.json");
+                let hidden = modules.join(".package-lock.json");
+                let sentinel = temp.path().join("sentinel");
+                fs::write(&sentinel, "outside sentinel\n").unwrap();
+                let sentinel_before = stamp(&sentinel);
+                let mut protected = Vec::new();
+                match label {
+                    "public" => { fs::write(&public, PUBLIC_DEV).unwrap(); protected.push(public.clone()); }
+                    "shrinkwrap" => { let p = root.join("npm-shrinkwrap.json"); fs::write(&p, PUBLIC_DEV).unwrap(); protected.push(p); }
+                    "yarn" => { let p = root.join("yarn.lock"); fs::write(&p, "# frozen fixture\n").unwrap(); protected.push(p); }
+                    "invalid-hidden" => fs::write(&hidden, "not JSON\n").unwrap(),
+                    "ghost-hidden" => fs::write(&hidden, r#"{"lockfileVersion":3,"requires":true,"packages":{"node_modules/qs":{"version":"1.0.0"},"node_modules/roottool":{"version":"1.0.0","dev":true},"node_modules/ghost":{"version":"1.0.0"}}}"#).unwrap(),
+                    "linked-hidden" => { symlink(&sentinel, &hidden).unwrap(); protected.push(hidden.clone()); }
+                    "nested" => {
+                        let mut manifest: Value = serde_json::from_str(KEEP).unwrap();
+                        manifest["dependencies"] = json!({"nested":"1.0.0"});
+                        fs::write(keep.join("package.json"), manifest.to_string()).unwrap();
+                        let nested = keep.join("node_modules/nested");
+                        fs::create_dir_all(&nested).unwrap();
+                        fs::write(nested.join("package.json"), r#"{"name":"nested","version":"1.0.0"}"#).unwrap();
+                        protected.extend([nested.clone(), nested.join("package.json")]);
+                    }
+                    "mixed-extraneous" => {
+                        let extra = modules.join("extra"); fs::create_dir_all(&extra).unwrap();
+                        fs::write(extra.join("package.json"), r#"{"name":"extra","version":"1.0.0"}"#).unwrap();
+                    }
+                    _ => {}
+                }
+                protected.extend([
+                    root.join("package.json"),
+                    keep.clone(),
+                    keep.join("package.json"),
+                ]);
+                let dry = label.ends_with("dry");
+                let tool = modules.join("roottool");
+                let mut args = vec![flag];
+                if dry {
+                    protected.extend([
+                        root.clone(),
+                        modules.clone(),
+                        tool.clone(),
+                        tool.join("package.json"),
+                    ]);
+                    args.push("--dry-run");
+                    if label == "lock-only-dry" {
+                        args.push("--package-lock-only");
+                    }
+                }
+                let before: Vec<_> = protected.iter().map(|p| stamp(p)).collect();
+                let _ = run(&root, &home, "dev", &args);
+                assert_eq!(
+                    protected.iter().map(|p| stamp(p)).collect::<Vec<_>>(),
+                    before,
+                    "{label} {flag}"
+                );
+                assert_eq!(stamp(&sentinel), sentinel_before, "{label} {flag}");
+                assert_eq!(tool.exists(), dry, "{label} {flag}");
+                if label == "mixed-extraneous" {
+                    assert!(!modules.join("extra").exists());
+                }
+                if label != "public" {
+                    assert!(
+                        public
+                            .symlink_metadata()
+                            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                        "{label} {flag}"
+                    );
+                }
+                if label != "linked-hidden" {
+                    assert!(
+                        hidden
+                            .symlink_metadata()
+                            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                        "{label} {flag}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn fresh_saved_plain_partial_prune_projection_is_conservative() {
         for (label, args) in [
             ("saved-bin", &[][..]),
@@ -534,8 +692,26 @@ mod fresh_plain_root_hidden {
                     "{label}"
                 );
             }
-            if label.ends_with("dry") || matches!(label, "no-save" | "no-lock") {
+            if label.ends_with("dry") {
                 assert!(!public.exists() && !hidden.exists(), "{label}");
+                continue;
+            }
+            if matches!(label, "no-save" | "no-lock") {
+                assert!(!public.exists(), "{label}");
+                let data: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+                assert_eq!(data.as_object().unwrap().len(), 3);
+                assert_eq!(data["lockfileVersion"], 3);
+                assert_eq!(data["requires"], true);
+                assert_eq!(data["packages"].as_object().unwrap().len(), 1);
+                let retained = &data["packages"]["node_modules/qs"];
+                assert_eq!(retained["version"], "1.0.0");
+                assert_eq!(retained["bin"], json!({"qs":"qs.js"}));
+                assert_eq!(retained["funding"], json!({"url":"https://example.org/qs"}));
+                assert!(
+                    ["resolved", "_resolved", "integrity", "_integrity"]
+                        .iter()
+                        .all(|key| retained.get(*key).is_none())
+                );
                 continue;
             }
             let public_data: Value = serde_json::from_slice(&fs::read(&public).unwrap()).unwrap();

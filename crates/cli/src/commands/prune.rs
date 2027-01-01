@@ -39,12 +39,14 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let fund = cfg.get("fund") != Some("false");
     let show = json || dry_run || long;
     let options = super::ci::options(&cfg, false);
-    let hoisted_project = enabled
+    let hoisted_local_project = enabled
         && cfg.get("global") != Some("true")
         && selection.workspace_prefix.is_none()
         && super::ci::strategy(&cfg)? == modpkg_arborist::InstallStrategy::Hoisted
-        && cfg.get("package-lock-only") != Some("true")
-        && cfg.get("package-lock") != Some("false");
+        && cfg.get("package-lock-only") != Some("true");
+    // Preserve the existing restore and report gates; only the explicitly
+    // unsaved fresh hidden projection may enter with package-lock disabled.
+    let hoisted_project = hoisted_local_project && cfg.get("package-lock") != Some("false");
     if hoisted_project
         && options.ignore_scripts
         && let Some(ideal) = omission::restorable(&arb, options, |names, url| {
@@ -83,14 +85,17 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         arb.prune_selected(options, plan_only, &names, include_root)
             .map(|(removed, tree)| (removed, tree, None))
     } else {
-        let snapshot = if hoisted_project
-            && options.ignore_scripts
+        let fresh_partial = options.ignore_scripts
             && !plan_only
-            && cfg.get("save") != Some("false")
             && (options.omit.dev ^ options.omit.optional)
-            && !options.omit.peer
-        {
+            && !options.omit.peer;
+        let snapshot = if hoisted_project && fresh_partial && cfg.get("save") != Some("false") {
             arb.prune_with_fresh_hidden_report_snapshot(options, plan_only, enabled)
+        } else if hoisted_local_project
+            && fresh_partial
+            && (cfg.get("save") == Some("false") || cfg.get("package-lock") == Some("false"))
+        {
+            arb.prune_with_fresh_headerless_report_snapshot(options, plan_only, enabled)
         } else {
             arb.prune_with_report_snapshot(options, plan_only, enabled)
         };

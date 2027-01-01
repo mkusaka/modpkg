@@ -56,8 +56,15 @@ impl PruneSnapshot {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FreshHidden {
+    Disabled,
+    Saved,
+    Headerless,
+}
+
 enum CachePolicy {
-    Full { fresh_hidden: bool },
+    Full { fresh_hidden: FreshHidden },
     Selected(Option<serde_json::Value>),
 }
 
@@ -93,27 +100,9 @@ impl Arborist {
             if editor.filename.try_exists().map_err(io_error)? {
                 return Ok(None);
             }
-            let flags = actual.calc_dep_flags(Flags::default());
-            for (loc, node) in actual.inventory.iter() {
-                if flags[loc].extraneous {
-                    continue;
-                }
-                if !node.errors.is_empty()
-                    || node.edges_out.values().any(|edge| {
-                        (!edge.optional() && edge.missing())
-                            || !modpkg_npm_package_arg::resolve(
-                                Some(&edge.name),
-                                &edge.raw_spec,
-                                root,
-                            )
-                            .is_ok_and(|spec| spec.registry == Some(true))
-                    })
-                {
-                    return Ok(None);
-                }
-                editor.add(&installed_metadata(node), flags[loc])?;
-            }
-            return Ok(Some(editor));
+            return Ok(
+                Self::populate_fresh_prune_editor(root, actual, &mut editor)?.then_some(editor),
+            );
         }
         if !matches!(editor.original_version, Some(2 | 3)) {
             return Ok(None);
@@ -141,6 +130,32 @@ impl Arborist {
         }
         *baseline = Some(tree);
         Ok(changed.then_some(editor))
+    }
+
+    // The same sanitized fresh table is used for saved metadata and for a
+    // strictly in-memory, never-saved headerless projection.
+    fn populate_fresh_prune_editor(
+        root: &Path,
+        actual: &Tree,
+        editor: &mut LockfileEditor,
+    ) -> Result<bool, Error> {
+        let flags = actual.calc_dep_flags(Flags::default());
+        for (loc, node) in actual.inventory.iter() {
+            if flags[loc].extraneous {
+                continue;
+            }
+            if !node.errors.is_empty()
+                || node.edges_out.values().any(|edge| {
+                    (!edge.optional() && edge.missing())
+                        || !modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.raw_spec, root)
+                            .is_ok_and(|spec| spec.registry == Some(true))
+                })
+            {
+                return Ok(false);
+            }
+            editor.add(&installed_metadata(node), flags[loc])?;
+        }
+        Ok(true)
     }
 
     /// Only retire installed entries under the project and its declared workspaces.
@@ -180,7 +195,7 @@ impl Arborist {
         dry_run: bool,
         enabled: bool,
     ) -> Result<PruneSnapshot, Error> {
-        self.prune_report_snapshot(options, dry_run, enabled, false)
+        self.prune_report_snapshot(options, dry_run, enabled, FreshHidden::Disabled)
     }
 
     /// Opt in to a fresh hidden-lock projection for an ordinary saved local
@@ -192,7 +207,18 @@ impl Arborist {
         dry_run: bool,
         enabled: bool,
     ) -> Result<PruneSnapshot, Error> {
-        self.prune_report_snapshot(options, dry_run, enabled, true)
+        self.prune_report_snapshot(options, dry_run, enabled, FreshHidden::Saved)
+    }
+
+    /// Opt in only for a fresh whole-root unsaved prune. No public editor
+    /// from this projection may reach the retirement transaction.
+    pub fn prune_with_fresh_headerless_report_snapshot(
+        &self,
+        options: ReifyOptions,
+        dry_run: bool,
+        enabled: bool,
+    ) -> Result<PruneSnapshot, Error> {
+        self.prune_report_snapshot(options, dry_run, enabled, FreshHidden::Headerless)
     }
 
     fn prune_report_snapshot(
@@ -200,7 +226,7 @@ impl Arborist {
         options: ReifyOptions,
         dry_run: bool,
         enabled: bool,
-        fresh_hidden: bool,
+        fresh_hidden: FreshHidden,
     ) -> Result<PruneSnapshot, Error> {
         let mut tree = self.load_actual()?;
         let root = self.path.canonicalize().map_err(io_error)?;
@@ -247,11 +273,13 @@ impl Arborist {
             }
             removals.push(loc.to_owned());
         }
-        let fresh_hidden = fresh_hidden
-            && enabled
+        let fresh_hidden = if (match fresh_hidden {
+            FreshHidden::Disabled => false,
+            FreshHidden::Saved => self.save,
+            FreshHidden::Headerless => !self.save,
+        }) && enabled
             && !dry_run
             && options.ignore_scripts
-            && self.save
             && (options.omit.dev ^ options.omit.optional)
             && !options.omit.peer
             && !options.omit.dev_optional
@@ -260,7 +288,11 @@ impl Arborist {
             && tree.inventory.iter().len() > removals.len() + 1
             && removals.iter().all(|loc| {
                 !flags[loc.as_str()].extraneous && flags[loc.as_str()].should_omit(options.omit)
-            });
+            }) {
+            fresh_hidden
+        } else {
+            FreshHidden::Disabled
+        };
         self.finish_prune(
             tree,
             root,
@@ -391,7 +423,10 @@ impl Arborist {
             Err(error) if error.kind() == io::ErrorKind::NotFound => true,
             _ => false,
         };
-        let fresh_hidden = matches!(policy, CachePolicy::Full { fresh_hidden: true });
+        let fresh_hidden = match &policy {
+            CachePolicy::Full { fresh_hidden } => *fresh_hidden,
+            CachePolicy::Selected(_) => FreshHidden::Disabled,
+        };
         let data = if !cacheable {
             None
         } else if let CachePolicy::Selected(data) = policy {
@@ -407,11 +442,15 @@ impl Arborist {
             baseline
                 .as_ref()
                 .and_then(|ideal| ideal.pruned_hidden(&tree, &removals))
-                .or_else(|| {
-                    if !fresh_hidden {
-                        return None;
+                .or_else(|| match fresh_hidden {
+                    FreshHidden::Disabled => None,
+                    FreshHidden::Saved => {
+                        self.fresh_prune_hidden(&root, &tree, &removals, lock.as_ref()?, false)
                     }
-                    self.fresh_prune_hidden(&root, &tree, &removals, lock.as_ref()?)
+                    FreshHidden::Headerless if lock.is_none() && baseline.is_none() => {
+                        self.fresh_headerless_prune_hidden(&root, &tree, &removals)
+                    }
+                    FreshHidden::Headerless => None,
                 })
         };
         let cache = if let Some(data) = data {
@@ -425,7 +464,46 @@ impl Arborist {
         Ok((removals, tree))
     }
 
-    // Only the already-authorized *fresh* public editor, never a hidden
+    fn fresh_prune_metadata_absent(root: &Path) -> bool {
+        let missing = |path: &Path| {
+            path.symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        };
+        let modules = root.join("node_modules");
+        missing(&root.join("package-lock.json"))
+            && missing(&root.join("npm-shrinkwrap.json"))
+            && missing(&root.join("yarn.lock"))
+            && missing(&modules.join(".package-lock.json"))
+            && modules.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+            && modules.canonicalize().ok().as_ref() == Some(&modules)
+    }
+
+    // Do not load any public editor from disk for the unsaved path. Reset
+    // constructs only an in-memory table; neither this table nor its root
+    // metadata is ever saved publicly. The shared proof still rejects every
+    // pre-existing lock and unverified installed entry.
+    fn fresh_headerless_prune_hidden(
+        &self,
+        root: &Path,
+        actual: &Tree,
+        removals: &[String],
+    ) -> Option<serde_json::Value> {
+        if self.save || !Self::fresh_prune_metadata_absent(root) {
+            return None;
+        }
+        let mut editor = LockfileEditor::reset(root, false).ok()?;
+        if editor.loaded_from_disk {
+            return None;
+        }
+        editor.original_version = None;
+        if !Self::populate_fresh_prune_editor(root, actual, &mut editor).ok()? {
+            return None;
+        }
+        let hidden = self.fresh_prune_hidden(root, actual, removals, &editor, true)?;
+        Self::fresh_prune_metadata_absent(root).then_some(hidden)
+    }
+
+    // Only the already-authorized *fresh* sanitized table, never a hidden
     // cache, stale lock, Yarn pin, archive member or unobserved location.
     fn fresh_prune_hidden(
         &self,
@@ -433,13 +511,9 @@ impl Arborist {
         actual: &Tree,
         removals: &[String],
         editor: &LockfileEditor,
+        headerless: bool,
     ) -> Option<serde_json::Value> {
-        let missing = |path: &Path| {
-            path.symlink_metadata()
-                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-        };
-        let modules = root.join("node_modules");
-        if !self.save
+        if self.save == headerless
             || self.linked
             || self.global_install
             || self.legacy_peer_deps
@@ -449,12 +523,7 @@ impl Arborist {
             || editor.loaded_from_disk
             || editor.original_version.is_some()
             || editor.filename != root.join("package-lock.json")
-            || !missing(&editor.filename)
-            || !missing(&root.join("npm-shrinkwrap.json"))
-            || !missing(&root.join("yarn.lock"))
-            || !missing(&modules.join(".package-lock.json"))
-            || !modules.symlink_metadata().is_ok_and(|meta| meta.is_dir())
-            || modules.canonicalize().ok().as_ref() != Some(&modules)
+            || !Self::fresh_prune_metadata_absent(root)
         {
             return None;
         }
@@ -572,14 +641,20 @@ impl Arborist {
 
         let lock = crate::Shrinkwrap::from_json(data.clone()).ok()?;
         lock.validate_install_format().ok()?;
-        let ideal = self.read_virtual(lock, Some(manifest.clone())).ok()?;
+        let mut ideal = self.read_virtual(lock, Some(manifest.clone())).ok()?;
+        if headerless {
+            ideal.retain_unsaved_header(None);
+        }
         let hidden = ideal.pruned_hidden(actual, removals)?;
-        if hidden.as_object()?.len() != 5
-            || hidden["lockfileVersion"] != 3
-            || hidden["requires"] != true
-            || hidden["name"] != data["name"]
-            || hidden["version"] != data["version"]
-        {
+        let object = hidden.as_object()?;
+        let header_valid = if headerless {
+            object.len() == 3 && !object.contains_key("name") && !object.contains_key("version")
+        } else {
+            object.len() == 5
+                && hidden["name"] == data["name"]
+                && hidden["version"] == data["version"]
+        };
+        if !header_valid || hidden["lockfileVersion"] != 3 || hidden["requires"] != true {
             return None;
         }
         // The only accepted result is the exact live retained subset of the
