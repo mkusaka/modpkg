@@ -1,0 +1,222 @@
+# PRIVATE source-only outline. Deliberately nonactivatable. Never publish draft.
+name: Verify exact saved2 external prune behavior on authenticated cached Rust 1.100.1
+on:
+  push:
+    branches:
+      - verify/prune-saved2-runtime-3850031d-rust1001
+permissions:
+  contents: read
+jobs:
+  external-saved2-exact:
+    if: ${{ github.repository == 'mkusaka/modpkg' && github.repository_id == '1512940140' && github.ref == 'refs/heads/verify/prune-saved2-runtime-3850031d-rust1001' && github.event_name == 'push' && github.run_attempt == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '1'
+    steps:
+      - name: Checkout reviewed helper only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: helper
+      - name: Fail closed early unless declared cached stable metadata identifies Rust 1.100.1
+        id: exact_toolchain_cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/hosted-behavioral-1.100.1-authenticated-cache-input-PENDING-v6-bounded-sampled-input.py" early
+      - name: Checkout exact published parent
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 206b6bb8bd1346ce36696f7f761cd0838307260af56c5c18e96101aa804b1f16
+          persist-credentials: false
+          path: parent
+      - name: Checkout exact candidate without helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3850031d779a8d8e4c76c956e7b323c017f40ef2716bd641c15b8ac908543b09
+          persist-credentials: false
+          path: candidate
+      - name: Checkout exact pinned npm source fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: npm/cli
+          ref: 7acc37758c66bd6c7fb04d80e21b61c2e886a71a
+          persist-credentials: false
+          path: stock-source
+      - name: Checkout exact named fixture historical subject
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c165d65cb5a89f7ff9e6a019e40809122af0d5b8220d77233d0d1e9a3c76d5a6
+          persist-credentials: false
+          path: named-source
+      - name: Prepare official exact pinned Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Authenticate and compare full cached Rust 1.100.1 then produce exact behavioral-only pair
+        id: producer
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/hosted-behavioral-1.100.1-paired-producer-PENDING-v6-bounded-route-evidence.py"
+      - name: Seal exact pair producer custody before runtime
+        id: producer_seal
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/hosted-behavioral-1.100.1-seal-producer-pair-PENDING-v4-bounded-sampled-member-digests.py"
+      - name: Upload exact bounded parent and candidate producer custody
+        id: producer_evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: saved2-3850031d-exact-hosted-producers
+          path: ${{ runner.temp }}/saved2-exact-hosted-output/producers.tar.gz
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7
+          include-hidden-files: false
+      - name: Restore exact producer artifact before any fixture runtime
+        id: restore_producer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ steps.producer_evidence.outputs.artifact-id }}
+          path: ${{ runner.temp }}/saved2-exact-hosted-producer-restore
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Independently verify exact restored producer pair before runtime
+        id: producer_custody
+        shell: bash
+        env:
+          SAVED2_PRODUCER_ARTIFACT_ID: ${{ steps.producer_evidence.outputs.artifact-id }}
+          SAVED2_PRODUCER_ARTIFACT_DIGEST: ${{ steps.producer_evidence.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/hosted-behavioral-1.100.1-independent-producer-restore-PENDING-v3-bounded-sealer-cpu0-replay.py"
+      - name: Seal exact known nonbinary producer adverse diagnostics in first artifact slot only
+        id: producer_adverse_seal
+        if: ${{ !cancelled() && steps.exact_toolchain_cache.outcome == 'success' && (steps.producer.outcome == 'failure' || (steps.producer.outcome == 'success' && steps.producer_seal.outcome == 'failure')) && steps.producer_evidence.outcome == 'skipped' }}
+        shell: bash
+        env:
+          SAVED2_EXACT_TOOLCHAIN_CACHE_STEP_OUTCOME: ${{ steps.exact_toolchain_cache.outcome }}
+          SAVED2_PRODUCER_STEP_OUTCOME: ${{ steps.producer.outcome }}
+          SAVED2_PRODUCER_SEAL_STEP_OUTCOME: ${{ steps.producer_seal.outcome }}
+          SAVED2_PRODUCER_UPLOAD_STEP_OUTCOME: ${{ steps.producer_evidence.outcome }}
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/hosted-behavioral-1.100.1-producer-adverse-seal-PENDING-v2-route119.py"
+      - name: Upload first-slot synthetic-only producer adverse diagnostics
+        id: producer_adverse_evidence
+        if: ${{ !cancelled() && steps.producer_adverse_seal.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: saved2-3850031d-hosted-producer-adverse
+          path: ${{ runner.temp }}/saved2-exact-hosted-output/producer-adverse.tar.gz
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7
+          include-hidden-files: false
+      - name: Restore actual first-slot nonqualifying producer diagnostics
+        id: restore_producer_adverse
+        if: ${{ !cancelled() && steps.producer_adverse_evidence.outcome == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ steps.producer_adverse_evidence.outputs.artifact-id }}
+          path: ${{ runner.temp }}/saved2-exact-hosted-producer-adverse-restore
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Verify exact restored nonqualifying first-slot adverse diagnostics
+        if: ${{ !cancelled() && steps.producer_adverse_evidence.outcome == 'success' && steps.restore_producer_adverse.outcome == 'success' }}
+        shell: bash
+        env:
+          SAVED2_ADVERSE_ARTIFACT_ID: ${{ steps.producer_adverse_evidence.outputs.artifact-id }}
+          SAVED2_ADVERSE_ARTIFACT_DIGEST: ${{ steps.producer_adverse_evidence.outputs.artifact-digest }}
+          SAVED2_EXACT_TOOLCHAIN_CACHE_STEP_OUTCOME: ${{ steps.exact_toolchain_cache.outcome }}
+          SAVED2_PRODUCER_STEP_OUTCOME: ${{ steps.producer.outcome }}
+          SAVED2_PRODUCER_SEAL_STEP_OUTCOME: ${{ steps.producer_seal.outcome }}
+          SAVED2_PRODUCER_UPLOAD_STEP_OUTCOME: ${{ steps.producer_evidence.outcome }}
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/hosted-behavioral-1.100.1-producer-adverse-restore-PENDING-v2-route119.py"
+      - name: Preserve bounded clear pre-runtime failure diagnostics in ordinary logs
+        if: ${{ !cancelled() && (steps.exact_toolchain_cache.outcome == 'failure' || steps.producer.outcome == 'failure' || steps.producer_seal.outcome == 'failure' || steps.producer_evidence.outcome == 'failure' || steps.restore_producer.outcome == 'failure' || steps.producer_custody.outcome == 'failure') }}
+        shell: bash
+        env:
+          SAVED2_EXACT_TOOLCHAIN_CACHE_STEP_OUTCOME: ${{ steps.exact_toolchain_cache.outcome }}
+          SAVED2_PRODUCER_STEP_OUTCOME: ${{ steps.producer.outcome }}
+          SAVED2_PRODUCER_SEAL_STEP_OUTCOME: ${{ steps.producer_seal.outcome }}
+          SAVED2_PRODUCER_UPLOAD_STEP_OUTCOME: ${{ steps.producer_evidence.outcome }}
+          SAVED2_PRODUCER_RESTORE_STEP_OUTCOME: ${{ steps.restore_producer.outcome }}
+          SAVED2_PRODUCER_CUSTODY_STEP_OUTCOME: ${{ steps.producer_custody.outcome }}
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/hosted-behavioral-1.100.1-pre-runtime-adverse-summary-PENDING-v2-route119.py"
+      - name: Run full original exact synthetic behavior after producer custody proof
+        id: runtime
+        if: ${{ success() && steps.producer_custody.outcome == 'success' }}
+        shell: bash
+        env:
+          SAVED2_PRODUCER_ARTIFACT_ID: ${{ steps.producer_evidence.outputs.artifact-id }}
+          SAVED2_PRODUCER_ARTIFACT_DIGEST: ${{ steps.producer_evidence.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/portable-synthetic-fixture-proposal/portable-behavioral-1.100.1-runtime-controller-PENDING-v4-cpu0-replay-pin.py"
+      - name: Independently adjudicate complete actual original raw scope before final seal
+        id: raw_qualification
+        shell: bash
+        env:
+          SAVED2_PRODUCER_ARTIFACT_ID: ${{ steps.producer_evidence.outputs.artifact-id }}
+          SAVED2_PRODUCER_ARTIFACT_DIGEST: ${{ steps.producer_evidence.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/portable-synthetic-fixture-proposal/portable-behavioral-1.100.1-runtime-adjudicate-PENDING-v4-cpu0-replay-pins.py"
+      - name: Seal exact bounded synthetic-only full or adverse partial raw runtime artifact
+        id: runtime_seal
+        if: ${{ !cancelled() && (steps.runtime.outcome == 'success' || steps.runtime.outcome == 'failure') }}
+        shell: bash
+        env:
+          SAVED2_PRODUCER_ARTIFACT_ID: ${{ steps.producer_evidence.outputs.artifact-id }}
+          SAVED2_PRODUCER_ARTIFACT_DIGEST: ${{ steps.producer_evidence.outputs.artifact-digest }}
+          SAVED2_RUNTIME_STEP_OUTCOME: ${{ steps.runtime.outcome }}
+          SAVED2_QUALIFICATION_STEP_OUTCOME: ${{ steps.raw_qualification.outcome }}
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/hosted-behavioral-1.100.1-runtime-evidence-seal-PENDING-v5-bounded-sampled-raw-digests.py"
+      - name: Upload one bounded exact complete or explicitly adverse synthetic runtime artifact
+        id: evidence
+        if: ${{ !cancelled() && steps.runtime_seal.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: saved2-3850031d-exact-external-raw
+          path: ${{ runner.temp }}/saved2-exact-hosted-output/evidence.tar.gz
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7
+          include-hidden-files: false
+      - name: Restore the exact runtime artifact in the same original workflow job
+        id: restore_runtime
+        if: ${{ !cancelled() && steps.evidence.outcome == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ steps.evidence.outputs.artifact-id }}
+          path: ${{ runner.temp }}/saved2-exact-hosted-restore
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Independently validate exact restored bytes and actual qualified or adverse raw scope
+        if: ${{ !cancelled() && steps.evidence.outcome == 'success' && steps.restore_runtime.outcome == 'success' }}
+        shell: bash
+        env:
+          SAVED2_PRODUCER_ARTIFACT_ID: ${{ steps.producer_evidence.outputs.artifact-id }}
+          SAVED2_PRODUCER_ARTIFACT_DIGEST: ${{ steps.producer_evidence.outputs.artifact-digest }}
+          SAVED2_ARTIFACT_ID: ${{ steps.evidence.outputs.artifact-id }}
+          SAVED2_ARTIFACT_DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
+          SAVED2_RUNTIME_STEP_OUTCOME: ${{ steps.runtime.outcome }}
+          SAVED2_QUALIFICATION_STEP_OUTCOME: ${{ steps.raw_qualification.outcome }}
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/helper/tools/verify-saved2-hosted/hosted-behavioral-1.100.1-independent-runtime-raw-restore-PENDING-v2-final-held-pins.py"
